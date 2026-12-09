@@ -7,7 +7,8 @@
  *   npx vite --host 127.0.0.1 --port 5193, then open /tools/cotfly-card/index.html?...
  *   hero=<tank id>           the tank the fly rides (default m1a2_abrams_sepv3)
  *   around=<id,id,...>       the tanks in the ring (default eight modern tanks from eight nations)
- *   radius=<m>               ring radius (default 13)     fly=<m>     fly body width in metres (default 0.9)
+ *   radius=<m>               ring radius (default 13)     fly=<m>     fly body width in metres (default 1.1)
+ *   arc=<deg>                the ring's spread, centred behind the hero as the camera sees it (default 220; 360 = full)
  *   w=<px>&h=<px>            canvas size (default the window); dpr=<n> render scale (default 2)
  *   az=<deg>&el=<deg>&dist=<m>&fov=<deg>   camera orbit around the hero (defaults 35, 16, 15, 30)
  *   bg=transparent           transparent background (no ground); camo=<seed> camouflage seed (default 4100)
@@ -69,9 +70,12 @@ const build = (id: string) => {
 const hero = build(heroId);
 hero.root.rotation.y = THREE.MathUtils.degToRad(num('heroYaw', -20));
 const radius = num('radius', 13);
+const azimuth = THREE.MathUtils.degToRad(num('az', 35)), arc = THREE.MathUtils.degToRad(Math.min(360, num('arc', 220)));
 aroundIds.forEach((id, i) => {
   const visual = build(id);
-  const angle = (i / aroundIds.length) * Math.PI * 2 + Math.PI / aroundIds.length;
+  // spread over the arc opposite the camera, so no ring tank stands between the camera and the hero
+  const step = arc >= Math.PI * 2 ? arc / aroundIds.length : arc / Math.max(1, aroundIds.length - 1);
+  const angle = azimuth + Math.PI - arc / 2 + i * step;
   visual.root.position.set(Math.sin(angle) * radius, 0, Math.cos(angle) * radius);
   // Each tank faces the hero with a little variety, guns slewed off-axis so the ring reads as a standoff.
   visual.root.rotation.y = angle + Math.PI + Math.sin(i * 2.1) * 0.35;
@@ -80,8 +84,22 @@ aroundIds.forEach((id, i) => {
 // The fly perches on the hero's turret roof in its rest pose (toes at local y = -0.62, the roof plane).
 scene.updateMatrixWorld(true);
 const roof = hero.turretTopWorld(new THREE.Vector3());
+// turretTopWorld can sit above the roof (sights and masts); drop onto the first solid surface below it, ignoring thin
+// parts (antennas, wires) whose bounding boxes are narrower than 15 cm
+{
+  const caster = new THREE.Raycaster(new THREE.Vector3(roof.x, roof.y + 4, roof.z), new THREE.Vector3(0, -1, 0));
+  const size = new THREE.Vector3();
+  const hit = caster.intersectObject(hero.root, true).find((h) => {
+    const mesh = h.object as THREE.Mesh;
+    if (!mesh.geometry) return false;
+    mesh.geometry.computeBoundingBox();
+    mesh.geometry.boundingBox!.getSize(size).multiply(mesh.getWorldScale(new THREE.Vector3()));
+    return Math.min(size.x, size.z) > 0.15;
+  });
+  if (hit) roof.y = hit.point.y;
+}
 const fly = createFlyModel();
-const flyWidth = num('fly', 0.9);
+const flyWidth = num('fly', 1.1);
 fly.root.scale.setScalar(flyWidth);
 fly.root.position.set(roof.x, roof.y + 0.62 * flyWidth, roof.z);
 fly.root.rotation.y = hero.root.rotation.y + THREE.MathUtils.degToRad(num('flyYaw', 10));
@@ -90,7 +108,7 @@ shadowed(fly.root);
 scene.add(fly.root);
 
 const camera = new THREE.PerspectiveCamera(num('fov', 30), width / height, 0.1, 200);
-const az = THREE.MathUtils.degToRad(num('az', 35)), el = THREE.MathUtils.degToRad(num('el', 16)), dist = num('dist', 15);
+const az = azimuth, el = THREE.MathUtils.degToRad(num('el', 16)), dist = num('dist', 15);
 const look = new THREE.Vector3(roof.x, roof.y * 0.55, roof.z);
 camera.position.set(look.x + Math.sin(az) * Math.cos(el) * dist, look.y + Math.sin(el) * dist, look.z + Math.cos(az) * Math.cos(el) * dist);
 camera.lookAt(look);
