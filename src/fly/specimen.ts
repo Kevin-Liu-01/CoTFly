@@ -187,7 +187,7 @@ export function createSpecimen(
     const ctx = label.getContext("2d")!;
     ctx.clearRect(0, 0, 256, 64);
     ctx.fillStyle = "#b6cbd9";
-    ctx.font = "bold 27px Monument, Arial, sans-serif";
+    ctx.font = "bold 27px 'Cot UI', Arial, sans-serif";
     ctx.textAlign = "center";
     ctx.fillText(text, 128, 42);
     const texture = new THREE.CanvasTexture(label);
@@ -362,7 +362,7 @@ export function createSpecimen(
       c.stroke();
     }
     c.fillStyle = "#a2cf9b";
-    c.font = "bold 24px Monument, Arial, sans-serif";
+    c.font = "bold 24px 'Cot UI', Arial, sans-serif";
     c.fillText("COMMANDER  /  FLY-01", 20, 31);
     for (const [x, value, caption] of [
       [103, Math.abs(signals.speed ?? 0) / 60, "KM/H"],
@@ -380,7 +380,7 @@ export function createSpecimen(
       c.lineTo(x + Math.cos(a) * 58, 144 + Math.sin(a) * 58);
       c.stroke();
       c.fillStyle = "#b9dab1";
-      c.font = "20px Monument, Arial, sans-serif";
+      c.font = "20px 'Cot UI', Arial, sans-serif";
       c.fillText(caption, x - 30, 236);
     }
     c.strokeStyle = "#71946d";
@@ -406,7 +406,7 @@ export function createSpecimen(
         7,
       );
     }
-    c.font = "18px Monument, Arial, sans-serif";
+    c.font = "18px 'Cot UI', Arial, sans-serif";
     c.fillStyle = "#b9dab1";
     c.fillText(signals.active ? "TRACK" : "STBY", 696, 73);
     c.fillText((signals.reload ?? 0) > 0 ? "LOAD" : "READY", 690, 135);

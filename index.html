@@ -10,7 +10,7 @@
       name="description"
       content="A neural fly pilot playing Claude of Tanks. Watch its sensory neurons, decisions, and motor commands live."
     />
-    <meta name="theme-color" content="#141914" />
+    <meta name="theme-color" content="#1b1d13" />
     <link rel="canonical" href="https://fly.kevinliu.studio/" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="CoTFly" />
@@ -30,6 +30,7 @@
     <link rel="icon" href="/cotfly.svg" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://fly.kevinliu.studio/#website","name":"CoTFly","url":"https://fly.kevinliu.studio/"},{"@type":"Organization","@id":"https://fly.kevinliu.studio/#organization","name":"CoTFly","url":"https://fly.kevinliu.studio/","logo":"https://fly.kevinliu.studio/apple-touch-icon.png"}]}</script>
+    <!--cot:type ui mono display-600-->
     <link rel="stylesheet" href="/src/fly/style.css" />
   </head>
   <body>
@@ -98,15 +99,15 @@
       <header class="masthead" aria-label="Tank command controls">
         <a class="wordmark" href="/" aria-label="CoTFly"
           ><svg><use href="#i-fly" /></svg
-          ><span><span class="brand-cot">CoT</span>Fly<small>Autonomous tank command</small></span></a
+          ><span><span class="brand-cot">CoT</span>Fly</span></a
         >
         <div class="controls">
-          <button id="configure-trial" class="button" aria-label="Configure trial" title="Configure trial"><svg><use href="#i-target" /></svg><span>New trial</span></button
-          ><button id="pause" class="button" aria-label="Pause simulation" title="Pause simulation" disabled>
+          <button id="configure-trial" class="button switch-new" aria-label="Configure trial" title="Configure trial"><svg><use href="#i-target" /></svg><span>New trial</span></button
+          ><button id="pause" class="button" aria-label="Pause simulation" title="Pause simulation" aria-pressed="false" disabled>
             <svg><use href="#i-pause" /></svg><span>Pause</span></button
           ><button id="sugar" class="button" aria-label="Sugar boost" title="Sugar boost" disabled>
             <svg><use href="#i-sugar" /></svg><span>Sugar</span></button
-          ><button id="takeover" class="button" aria-label="Take control" title="Take control" disabled>
+          ><button id="takeover" class="button guarded" aria-label="Take control" title="Take control" aria-pressed="false" disabled>
             <svg><use href="#i-hand" /></svg><span>Take control</span></button
           ><button
             id="restart"
@@ -119,9 +120,9 @@
           </button>
         </div>
         <div class="header-status">
-          <span class="dot" id="pulse"></span
-          ><span id="session-state">READY TO DEPLOY</span
-          ><div class="mission-clock"><span>Mission time</span><time id="timer">00:00</time></div>
+          <span class="annunciator"><span class="dot" id="pulse"></span
+          ><span id="session-state">READY TO DEPLOY</span></span
+          ><div class="mission-clock"><time id="timer">00:00</time></div>
         </div>
         <button
           id="about-open"
@@ -155,9 +156,6 @@
                 id="specimen"
                 aria-label="Responsive fruit fly on a trackball. Drag to rotate; scroll to zoom."
               ></canvas>
-              <div class="specimen-caption">
-                <span>Drag to orbit · Scroll to zoom</span>
-              </div>
               <div class="sugar-pop" id="sugar-pop" role="status">
                 SUGAR BOOST
               </div>
@@ -233,12 +231,10 @@
               <div id="arena-idle" class="arena-idle">
                 <img id="idle-map" class="idle-map" alt="" />
                 <div class="trial-idle-content">
-                  <span class="eyebrow">TRIAL CONTROL / STANDBY</span>
                   <img id="idle-tank" class="idle-tank" alt="Selected vehicle preview" />
                   <h2 id="idle-tank-name"></h2>
                   <span id="idle-map-name"></span>
                   <button id="wake" class="button primary"><svg><use href="#i-target" /></svg><span>CONFIGURE TRIAL</span></button>
-                  <span class="load-note">Choose a vehicle and battlefield to begin</span>
                 </div>
               </div>
               <iframe
@@ -251,16 +247,16 @@
               <div id="loading" class="loading-veil" hidden>
                 <img id="loading-map" class="loading-map" alt="" />
                 <div class="trial-loading-content">
-                  <span class="loading-brand"><span class="brand-cot">CoT</span>Fly <small>TRIAL INITIALIZATION</small></span>
                   <img id="loading-tank" alt="Selected vehicle" />
                   <h3 id="loading-title">Preparing trial</h3>
                   <span id="loading-map-name" class="load-note"></span>
                   <div class="trial-progress-track" role="progressbar" aria-label="Trial loading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="trial-progress"><i id="trial-progress-fill"></i></div>
                   <div class="trial-progress-label"><span id="loading-text" role="status">Connecting battle systems…</span><b id="loading-percent">0%</b></div>
-                  <div class="loading-stages"><span id="load-stage-runtime">01 · Systems</span><span id="load-stage-world">02 · Battlefield</span><span id="load-stage-pilot">03 · Deployment</span></div>
+                  <div class="loading-stages"><span id="load-stage-runtime">Systems</span><span id="load-stage-world">Battlefield</span><span id="load-stage-pilot">Deployment</span></div>
                   <div class="loading-actions"><button id="retry" class="button" hidden>Retry trial</button><button id="cancel-trial" class="button">Cancel</button></div>
                 </div>
               </div>
+              <div class="sight" aria-hidden="true"></div>
               <div id="arena-tag" class="arena-tag" hidden>
                 <span class="dot"></span>FLY CONTROL
               </div>
@@ -268,38 +264,40 @@
           </article>
         </section>
         <section class="stats" aria-label="Battle telemetry">
-          <article>
-            <svg class="stat-icon"><use href="#i-speed" /></svg>
+          <article class="gauge-speed">
+            <svg class="dial" viewBox="0 0 48 48" aria-hidden="true">
+              <path class="dial-arc" d="M7.1 33.8A19.5 19.5 0 1 1 40.9 33.8" />
+              <path class="dial-ticks" d="M6.2 34.2L8.8 32.8M3.5 24L5.2 24M6.2 13.7L8.8 15.2M13.8 6.2L14.6 7.7M24 3.5L24 6.5M34.3 6.2L33.4 7.7M41.8 13.7L39.2 15.2M44.5 24L42.8 24M41.8 34.2L39.2 32.8" />
+              <path id="speed-needle" class="dial-needle" d="M24 24L24 7.5" />
+              <circle class="dial-hub" cx="24" cy="24" r="2.6" />
+            </svg>
             <div>
               <span class="stat-label">SPEED</span>
               <div class="stat-value">
                 <b id="speed">0.0</b><small>km/h</small>
               </div>
             </div>
-            <svg class="spark" viewBox="0 0 180 38" aria-label="Recent speed">
-              <path id="speed-trace" d="M0 34H180" />
-            </svg>
           </article>
-          <article>
+          <article class="gauge-armor">
             <svg class="stat-icon"><use href="#i-shield" /></svg>
             <div class="health-metric">
-              <span class="stat-label">ARMOR INTEGRITY</span>
+              <span class="stat-label">ARMOR</span>
               <div class="stat-value">
                 <b id="health">—</b><small id="health-unit">HP</small>
               </div>
               <div class="bar health"><i id="health-bar"></i></div>
             </div>
           </article>
-          <article>
-            <svg class="stat-icon"><use href="#i-shell" /></svg>
+          <article class="gauge-weapon">
+            <span class="stat-lamp" aria-hidden="true"></span>
             <div>
               <span class="stat-label">WEAPON</span>
               <div class="stat-value"><b id="reload">Standby</b></div>
               <span class="stat-note" id="fire-state">Awaiting deployment</span>
             </div>
           </article>
-          <article>
-            <svg class="stat-icon"><use href="#i-target" /></svg>
+          <article class="gauge-target">
+            <span class="stat-lamp" aria-hidden="true"></span>
             <div>
               <span class="stat-label">TARGET</span>
               <div class="stat-value">
@@ -329,7 +327,6 @@
                 aria-label="Rotatable anatomical neuron cluster. Drag or use arrow keys to rotate, scroll to zoom. Select a cell below to inspect."
               ></canvas>
               <div class="brain-tools"><button id="brain-context" aria-pressed="true" title="Show anatomical context">Context</button><button id="brain-reset" title="Reset brain view"><svg><use href="#i-reset" /></svg>Reset view</button></div>
-              <div class="cluster-hint">Drag to orbit · Scroll to zoom</div>
               <div class="circuit-footer">
                 <span
                   ><i class="key purple"></i>mAL · Inhibitory
@@ -362,7 +359,7 @@
               <p id="neuron-description" class="sr-only">Live firing cells will appear here.</p>
             </aside>
             <div class="neural-history">
-              <div class="history-label"><span>Population activity</span><span>124 cells · Last 6 seconds</span></div>
+              <div class="history-label"><span>Population activity</span><span>Last 6 seconds</span></div>
               <canvas id="brain-history" aria-label="Six second live spike raster for all 124 spiking neurons"></canvas>
               <div class="history-axis"><span>−6 s</span><span>−3 s</span><span>Now</span></div>
             </div>
@@ -388,20 +385,18 @@
       </footer>
     </div>
     <dialog id="trial-setup" aria-labelledby="trial-heading">
-      <div class="trial-dialog-heading"><div><span class="eyebrow"><span class="brand-cot">CoT</span>Fly / TRIAL CONTROL</span><h2 id="trial-heading">Initialize trial</h2></div><button id="trial-close" class="icon-button" aria-label="Close trial setup">×</button></div>
+      <div class="trial-dialog-heading"><h2 id="trial-heading">Initialize trial</h2><button id="trial-close" class="icon-button" aria-label="Close trial setup">×</button></div>
       <div class="trial-cards">
         <article class="trial-card"><button id="choose-tank" class="trial-select" aria-haspopup="listbox" aria-expanded="false" aria-controls="trial-options"><svg><use href="#i-shield" /></svg><span>Vehicle</span><span class="select-chevron">⌄</span></button><img id="trial-tank-image" alt="Selected vehicle preview" /><div class="trial-card-copy"><b id="trial-tank-name"></b><small id="trial-tank-detail"></small></div></article>
         <article class="trial-card map-card"><button id="choose-map" class="trial-select" aria-haspopup="listbox" aria-expanded="false" aria-controls="trial-options"><svg><use href="#i-target" /></svg><span>Battlefield</span><span class="select-chevron">⌄</span></button><img id="trial-map-image" alt="Selected battlefield preview" /><div class="trial-card-copy"><b id="trial-map-name"></b><small id="trial-map-detail"></small></div></article>
       </div>
-      <div class="trial-brief"><span><svg><use href="#i-brain" /></svg>Neural fly pilot</span><span><svg><use href="#i-target" /></svg>Solo · AI opponents</span></div>
       <div class="trial-dialog-footer"><span id="trial-summary"></span><button id="trial-launch" class="button primary"><svg><use href="#i-play" /></svg><span>INITIALIZE TRIAL</span></button></div>
       <div id="trial-dropdown" class="trial-dropdown" hidden><div class="trial-search-row"><input id="trial-search" type="search" autocomplete="off" aria-controls="trial-options" /><button id="trial-menu-close" class="icon-button" aria-label="Close selector">×</button></div><span id="trial-option-count" role="status"></span><div id="trial-options" role="listbox"></div><p id="trial-empty" hidden>No matches. Try another search.</p></div>
     </dialog>
     <dialog id="about">
       <button id="about-close" class="dialog-close" aria-label="Close about">
         ×</button
-      ><span class="eyebrow"><span class="brand-cot">CoT</span>Fly</span>
-      <h2>Inside the pilot</h2>
+      ><h2>Inside the pilot</h2>
       <p>
         124 identified MaleCNS neurons and 1,106 measured anatomical
         connections, from Fruitless’s reduced circuit, run a live leaky
