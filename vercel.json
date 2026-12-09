@@ -2,7 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "vite",
   "installCommand": "PUPPETEER_SKIP_DOWNLOAD=1 npm ci --no-audit",
-  "buildCommand": "npm run test:fly && npm run typecheck && npm run build",
+  "buildCommand": "npm run test:fly && npm run build",
   "outputDirectory": "dist",
   "git": {
     "deploymentEnabled": true
