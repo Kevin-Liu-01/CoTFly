@@ -5,6 +5,7 @@ import { createSpecimen } from "./specimen.ts";
 import type { SpecimenSignals } from "./specimen.ts";
 import { createStation } from "./actuators.ts";
 import { createBrainView } from "./brainView.ts";
+import { initialFlyChoice, mountFlyKit } from "./flyKit.ts";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 mountRepositoryStars();
@@ -25,10 +26,14 @@ const brain = createBrainView(
   $<HTMLCanvasElement>("brain-history"),
 );
 let specimen: ReturnType<typeof createSpecimen> | null = null;
+let flyKit: ReturnType<typeof mountFlyKit> | null = null;
+const flyChoice = initialFlyChoice();
 try {
-  specimen = createSpecimen($<HTMLCanvasElement>("specimen"), signals);
+  specimen = createSpecimen($<HTMLCanvasElement>("specimen"), signals, flyChoice);
+  flyKit = mountFlyKit(flyChoice, (choice) => specimen?.setFly(choice));
 } catch {
   $("specimen-status").textContent = "3D UNAVAILABLE";
+  $("fly-kit").hidden = true;
 }
 const game = $<HTMLIFrameElement>("game");
 let running = false,
@@ -362,6 +367,7 @@ document.addEventListener("visibilitychange", () => {
 });
 window.addEventListener("pagehide", () => {
   command("pause", { paused: true });
+  flyKit?.dispose();
   specimen?.dispose();
   brain.dispose();
   clearTimeout(errorTimer);

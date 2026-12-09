@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import anatomy from "./data/anatomy.json" with { type: "json" };
 import { CELLS, CONNECTIONS } from "./connectome.ts";
+import { createListbox } from "./listbox.ts";
 export interface BrainTelemetry {
   voltage: number[];
   rates: number[];
@@ -137,7 +138,13 @@ export function createBrainView(
   };
   const previous = new Uint32Array(CELLS.length),
     bursts = new Float32Array(CELLS.length);
-  const picker = $("cell-select") as unknown as HTMLSelectElement;
+  const select = (value: string) => {
+    followActivity = value === "auto";
+    if (!followActivity) selected = Number(value);
+    refreshActive(lastRank, true);
+    inspect();
+  };
+  const picker = createListbox($("cell-select") as HTMLButtonElement, select, "cell-picker-label");
   function inspect() {
     const cell = CELLS[selected]!;
     const active = (data.rates[selected] ?? 0) >= 1;
@@ -161,13 +168,9 @@ export function createBrainView(
     $("active-count").textContent = String(data.rates.reduce((count, rate) => count + Number(rate >= 1), 0));
     $("brain-output").textContent = `${Math.round(data.output * 100)}%`;
     marker.position.copy(positions[selected]!);
-    picker.value = followActivity ? "auto" : String(selected);
+    picker.set(followActivity ? "auto" : String(selected));
     dirty = true;
   }
-  const autoOption = document.createElement("option");
-  autoOption.value = "auto";
-  autoOption.textContent = "Follow most active";
-  picker.append(autoOption);
   function refreshActive(time: number, force = false) {
     const silent = (data.rates[selected] ?? 0) < 1;
     if (!force && !silent && time - lastRank < 0.5) return;
@@ -181,29 +184,19 @@ export function createBrainView(
         (data.rates[strongest] ?? 0) > (data.rates[selected] ?? 0) * 1.2)
     )
       selected = strongest;
-    if (!force && document.activeElement === picker) return;
+    if (!force && picker.isOpen()) return;
     lastRank = time;
     const active = ranked.filter((i) => (data.rates[i] ?? 0) >= 1).slice(0, 8);
     if (!followActivity && !active.includes(selected)) active.push(selected);
-    const options = active.map((i) => {
-      const option = document.createElement("option");
-      option.value = String(i);
-      option.textContent = `${CELLS[i]!.instance} · ${(data.rates[i] ?? 0).toFixed(0)} Hz`;
-      return option;
-    });
-    autoOption.textContent = active.length
-      ? "Follow most active"
-      : "Waiting for activity";
-    picker.replaceChildren(autoOption, ...options);
-    picker.value = followActivity ? "auto" : String(selected);
+    picker.setOptions([
+      { value: "auto", label: active.length ? "Follow most active" : "Waiting for activity" },
+      ...active.map((i) => ({
+        value: String(i),
+        label: `${CELLS[i]!.instance} · ${(data.rates[i] ?? 0).toFixed(0)} Hz`,
+      })),
+    ]);
+    picker.set(followActivity ? "auto" : String(selected));
   }
-  const select = () => {
-    followActivity = picker.value === "auto";
-    if (!followActivity) selected = Number(picker.value);
-    refreshActive(lastRank, true);
-    inspect();
-  };
-  picker.addEventListener("change", select);
   historyCanvas.width = 180;
   historyCanvas.height = CELLS.length;
   const ctx = historyCanvas.getContext("2d")!;
@@ -380,7 +373,7 @@ export function createBrainView(
       cancelAnimationFrame(frame);
       resize.disconnect();
       cancelAnimationFrame(resizeFrame);
-      picker.removeEventListener("change", select);
+      picker.dispose();
       $("brain-reset").removeEventListener("click", resetView);
       $("brain-context").removeEventListener("click", toggleContext);
       canvas.removeEventListener("pointerdown", down);

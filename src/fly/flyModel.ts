@@ -167,8 +167,13 @@ function part(geometry: THREE.BufferGeometry, hex: number) {
 
 const unitSphere = new THREE.SphereGeometry(1, 30, 20);
 
-export function createFlyModel(options: { variant?: string } = {}): FlyModel {
+/**
+ * `headgear` names the variant whose tanker kit (headgear, helmet and trim colours, decal) the fly wears;
+ * it defaults to the fly's own kit.
+ */
+export function createFlyModel(options: { variant?: string; headgear?: string } = {}): FlyModel {
   const variant = getFlyVariant(options.variant);
+  const kit = options.headgear ? getFlyVariant(options.headgear) : variant;
   const { build } = variant;
   const fly = new THREE.Group();
   fly.name = `fly:${variant.id}`;
@@ -487,7 +492,7 @@ export function createFlyModel(options: { variant?: string } = {}): FlyModel {
   fly.add(instanced);
 
   // ---- Headgear. ---------------------------------------------------------------------------------------------------
-  const helmet = createHeadgear(variant);
+  const helmet = createHeadgear(kit);
   helmet.position.set(0, 0.34 + (eyeScale - 1) * 0.2, 0.5);
   helmet.scale.setScalar(1 + (eyeScale - 1) * 0.4); // wider eyes, wider helmet
   fly.add(helmet);

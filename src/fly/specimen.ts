@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { CONTROL_POSITIONS } from "./actuators.ts";
-import { createFlyModel, flyVariantFromUrl } from "./flyModel.ts";
+import { createFlyModel } from "./flyModel.ts";
 import type { FlyStation } from "./actuators.ts";
 
 export interface SpecimenSignals {
@@ -21,9 +21,15 @@ export interface SpecimenSignals {
   gaitRight: number;
   arms: FlyStation;
 }
+/** Which fly sits in the cockpit, and whose tanker kit it wears (both are variant ids from flyModel.ts). */
+export interface FlyChoice {
+  variant: string;
+  headgear: string;
+}
 export function createSpecimen(
   canvas: HTMLCanvasElement,
   signals: SpecimenSignals,
+  choice: FlyChoice,
 ) {
   let surfaceVisible = true;
   const renderer = new THREE.WebGLRenderer({
@@ -154,9 +160,22 @@ export function createSpecimen(
     dots.setMatrixAt(i, matrix);
   }
   ball.add(dots);
-  const { root: fly, wings, legs, helmet } = createFlyModel({ variant: flyVariantFromUrl() });
+  let { root: fly, wings, legs, helmet } = createFlyModel(choice);
   fly.position.set(0, 0.72, 0);
   scene.add(fly);
+  const disposeTree = (root: THREE.Object3D) =>
+    root.traverse((o) => {
+      if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
+        o.geometry.dispose();
+        const materials = Array.isArray(o.material)
+          ? o.material
+          : [o.material];
+        materials.forEach((m) => {
+          if ("map" in m && m.map instanceof THREE.Texture) m.map.dispose();
+          m.dispose();
+        });
+      }
+    });
   // The console and its actual actuator destinations share one coordinate table.
   const consoleGroup = new THREE.Group();
   scene.add(consoleGroup);
@@ -599,6 +618,17 @@ export function createSpecimen(
       dirtyFrames = 24;
       cameraTarget.copy(mode === "top" ? top : side);
     },
+    /** Seat another fly, or the same fly in another kit; the next frames pose it like the last one. */
+    setFly(next: FlyChoice) {
+      const model = createFlyModel(next);
+      model.root.position.copy(fly.position);
+      model.root.rotation.copy(fly.rotation);
+      scene.remove(fly);
+      disposeTree(fly);
+      ({ root: fly, wings, legs, helmet } = model);
+      scene.add(fly);
+      dirtyFrames = 24;
+    },
     dispose() {
       cancelAnimationFrame(frame);
       resize.disconnect();
@@ -608,18 +638,7 @@ export function createSpecimen(
       canvas.removeEventListener("pointerup", up);
       canvas.removeEventListener("pointercancel", up);
       canvas.removeEventListener("wheel", wheel);
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh || o instanceof THREE.Line) {
-          o.geometry.dispose();
-          const materials = Array.isArray(o.material)
-            ? o.material
-            : [o.material];
-          materials.forEach((m) => {
-            if ("map" in m && m.map instanceof THREE.Texture) m.map.dispose();
-            m.dispose();
-          });
-        }
-      });
+      disposeTree(scene);
       renderer.dispose();
     },
   };
