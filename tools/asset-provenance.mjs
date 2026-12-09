@@ -20,7 +20,10 @@ if (check) {
   // openDigestCache); --no-cache reads every byte, as --check always does.
   const cache = process.argv.includes('--no-cache') ? null : await openDigestCache(
     resolve(root, 'node_modules/.cache/cot-asset-provenance'), cleanBlobIds(git('ls-files', '-s', '-z'), git('diff-files', '--name-only', '-z')));
-  const receipt = await createReceipt(root, paths, git('rev-parse', 'HEAD').trim(), { cache });
+  // CoTFly: Vercel clones without .git (vercel.json stages a throwaway index), so its commit comes from the deploy's
+  // own VERCEL_GIT_COMMIT_SHA, as tools/appVersion.ts reads it
+  const commit = process.env.VERCEL_GIT_COMMIT_SHA?.trim() || git('rev-parse', 'HEAD').trim();
+  const receipt = await createReceipt(root, paths, commit, { cache });
   const envelope = arg('sign-key') ? signReceipt(receipt, await readFile(arg('sign-key'))) : { receipt, signature: null };
   await mkdir(dirname(resolve(output)), { recursive: true });
   await writeFile(output, JSON.stringify(envelope, null, 2) + '\n', { flag: 'w' });
