@@ -12,6 +12,9 @@ export interface FlySense {
   sugar: boolean;
   obstacleLeft?: number;
   obstacleRight?: number;
+  /** Authored search cue with no target in view: the last sighting, else the enemy's starting area. */
+  goalBearing?: number | null;
+  goalKind?: "sighting" | "front" | null;
 }
 export interface FlyMotor {
   throttle: number;
@@ -50,9 +53,14 @@ export function thinkFly(
   dt = 1 / 60,
 ): FlyMotor {
   const hasTarget = s.targetBearing !== null;
+  const goal = !hasTarget && s.goalBearing != null ? s.goalBearing : null;
+  // With nothing in view the orientation channels follow the search cue (the last sighting, else the enemy's
+  // starting area), so the fly closes on the fight instead of drifting wherever the hull last pointed.
   const error = hasTarget
     ? wrapAngle(s.targetBearing! - s.yaw)
-    : Math.sin(s.time * 0.19) * 0.2;
+    : goal !== null
+      ? wrapAngle(goal - s.yaw)
+      : Math.sin(s.time * 0.19) * 0.2;
   const close = hasTarget && s.targetDistance < (s.sugar ? 70 : 125);
   controller.stuckFor =
     !close && Math.abs(s.speed) < 0.45 && s.time > 2
@@ -98,8 +106,8 @@ export function thinkFly(
   } else if (close) {
     out.throttle = 0;
   }
-  // Pivot first when a target is behind the hull, rather than driving past it.
-  else if (hasTarget && Math.abs(error) > 1.1) out.throttle *= 0.15;
+  // Pivot first when a target or the search cue is behind the hull, rather than driving past it.
+  else if ((hasTarget || goal !== null) && Math.abs(error) > 1.1) out.throttle *= 0.15;
   out.gaitLeft = clamp(n[22]!, 0, 1);
   out.gaitRight = clamp(n[23]!, 0, 1);
   out.intent = reversing
@@ -108,6 +116,10 @@ export function thinkFly(
       ? close
         ? "Holding firing position"
         : "Tracking target"
-      : "Scanning for targets";
+      : goal !== null
+        ? s.goalKind === "sighting"
+          ? "Searching last sighting"
+          : "Advancing on the enemy"
+        : "Scanning for targets";
   return out;
 }

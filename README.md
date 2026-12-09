@@ -25,7 +25,7 @@ Everything runs in your browser. No account, API key, or model server is needed 
 
 | Instrument | What you can do |
 | --- | --- |
-| **Trial control** | Browse illustrated, searchable selectors for **171 vehicles and 30 maps**, then launch directly into a battle. |
+| **Trial control** | Browse illustrated, searchable selectors for **316 vehicles and 33 battlefields**, then launch directly into a battle. |
 | **Fly cockpit** | Orbit an original 3D fly with a tanker helmet, steering wheel, guarded controls, and moving legs. Physical contact gates aiming, firing, ammo changes, and repairs. |
 | **Battle monitor** | Watch the actual Claude of Tanks simulation with its team lists, armor, modules, equipment, ammunition, speedometer, and minimap. The fly scopes in to aim and releases the fire button during reloads. |
 | **Neural link** | Rotate the anatomical cluster, follow active cells, and inspect membrane voltage, firing rate, spike counts, and a six-second population raster. |
@@ -41,11 +41,12 @@ CoTFly combines measured fly anatomy with an authored controller for tank combat
 - **1,106 measured anatomical connections:** original cell identities and synapse counts are retained.
 - **Leaky integrate-and-fire dynamics:** voltage integration, thresholds, resets, refractory periods, and inhibitory signaling advance in deterministic **1 ms substeps**.
 - **An authored 24-channel recurrent motor network:** converts spotted targets, obstacle sensing, and sugar state into steering, throttle, and firing intent.
+- **An authored search cue:** with no enemy in sight, the pilot heads for where it last saw one (for 30 seconds), else toward the enemy team's starting area, the way a player knows which side the enemy deploys on. It still sees only spotted tanks with a clear sightline.
 - **Embodied controls:** foreleg contact, physical turret alignment, ammunition, and the game's normal action rules determine what actually happens.
 
 ```mermaid
 flowchart LR
-    S[Spotted targets, obstacles, sugar] --> C[Authored motor controller]
+    S[Spotted targets, search cue, obstacles, sugar] --> C[Authored motor controller]
     S --> N[124-cell spiking circuit]
     N -->|Driving gain| C
     C --> A[Fly reaches cockpit controls]
@@ -83,10 +84,11 @@ npm run preview    # Serve the built app locally
 | Path | Responsibility |
 | --- | --- |
 | [`src/fly/main.ts`](src/fly/main.ts) | Console state, trial lifecycle, telemetry, and human takeover |
-| [`src/fly/runtime.ts`](src/fly/runtime.ts) | Pilot integration, visible-target selection, scope decisions, and canonical game actions |
+| [`src/fly/runtime.ts`](src/fly/runtime.ts) | Pilot integration, visible-target selection, search cue, score, scope decisions, and canonical game actions |
 | [`src/fly/connectome.ts`](src/fly/connectome.ts) | Deterministic spiking circuit and population output |
 | [`src/fly/controller.ts`](src/fly/controller.ts) | Sensing, recurrent motor control, obstacle recovery, and firing interlocks |
-| [`src/fly/specimen.ts`](src/fly/specimen.ts) | Procedural fly, helmet, cockpit, and physical button presses |
+| [`src/fly/flyModel.ts`](src/fly/flyModel.ts) | The procedural fly and its tanker helmet, shared by the cockpit and the card scene |
+| [`src/fly/specimen.ts`](src/fly/specimen.ts) | Cockpit, trackball, leg poses, and physical button presses |
 | [`src/fly/brainView.ts`](src/fly/brainView.ts) | Anatomical neuron display, active-cell inspection, and spike history |
 | [`src/fly/trialSetup.ts`](src/fly/trialSetup.ts) | Searchable tank and map selectors with previews |
 | [`src/main.ts`](src/main.ts) | Embedded Claude of Tanks runtime |
@@ -97,11 +99,11 @@ The selector catalog is generated from game registries with `node tools/cotfly-c
 
 ### Deploy
 
-The included [Vercel configuration](vercel.json) runs fly tests, type checks, and the production build, then serves `dist`. The build publishes the console at `/` and the embedded battle at `/game.html`. The autonomous solo experience needs no environment variables. Inherited multiplayer services have separate configuration and are optional.
+The included [Vercel configuration](vercel.json) runs fly tests, type checks, and the production build, then serves `dist`. The build publishes the console at `/` and the embedded battle at `/game.html`. Large game media is served from Claude of Tanks' public media store, as in its own build. The autonomous solo experience needs no environment variables. Inherited multiplayer services have separate configuration and are optional.
 
 ## Credits and provenance
 
-Created by **Kevin B. Liu**. CoTFly builds on [Claude of Tanks](https://github.com/Kevin-Liu-01/claude-of-tanks), source snapshot `9cde7b8f0`. The game source remains in this repository so CoTFly can run independently, with its own console and pilot.
+Created by **Kevin B. Liu**. CoTFly builds on [Claude of Tanks](https://github.com/Kevin-Liu-01/claude-of-tanks) release 281 (`17521871a4`). The game source remains in this repository so CoTFly can run independently, with its own console and pilot.
 
 - **Circuit data:** [Fruitless](https://github.com/nicodunks/fruitless) and [MaleCNS](https://male-cns.janelia.org/), credited under CC BY 4.0 in the [data notice](src/fly/data/NOTICE.md).
 - **Fly simulation inspiration:** [flybody](https://github.com/TuragaLab/flybody), [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), and [NeuroMechFly](https://github.com/NeLy-EPFL/flygym).

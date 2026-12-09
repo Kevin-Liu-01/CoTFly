@@ -322,12 +322,13 @@ window.addEventListener("message", (event) => {
       ? "CENTER"
       : `${d.steer < 0 ? "L" : "R"} ${Math.round(Math.abs(d.steer) * 100)}%`;
   $("reload").textContent = d.reload > 0 ? `${d.reload.toFixed(1)} s` : "Ready";
-  $("fire-state").textContent = d.weapon ?? (d.fire ? "Firing" : "Gun loaded");
+  // The fly's own score: hits from its shots and enemy tanks it destroyed (counted only while it drives).
+  const shots = d.shots ?? 0, hits = d.hits ?? 0, kills = d.kills ?? 0;
+  $("fire-state").textContent = `${d.weapon ?? "Cannon"} · ${hits}/${shots} hit${shots === 1 ? "" : "s"}`;
   $("target-range").textContent =
     d.range === null ? "—" : String(Math.round(d.range));
-  $("target-state").textContent = d.target
-    ? "Visual contact"
-    : `${d.enemies} enemies remaining`;
+  $("target-state").textContent =
+    `${d.target ? "In sight" : `${d.enemies} left`} · ${kills} kill${kills === 1 ? "" : "s"}`;
   $("tank-label").textContent = `${d.tank} · ${trial.map.name}`;
   $("repair-status").textContent =
     d.repairRemaining > 0 ? `${Math.ceil(d.repairRemaining)}s` : "Ready";

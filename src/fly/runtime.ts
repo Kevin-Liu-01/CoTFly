@@ -49,6 +49,9 @@ export interface FlyPorts {
   setFire?(pressed: boolean): void;
   onShot?(listener: () => void): void;
   onConsumableUsed?(listener: (slot: number, readyAt: number) => void): void;
+  /** The battle's hit and kill receipts, for the fly's own score (shell:hit and tank:destroyed). */
+  onHit?(listener: (attackerId: string, targetId: string, hpRemoved: number) => void): void;
+  onKill?(listener: (killerId: string, victimId: string) => void): void;
   raycast(
     origin: Vector3,
     direction: Vector3,
@@ -78,7 +81,26 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
     scoped = false;
   const trialId = new URLSearchParams(location.search).get("trial") ?? "";
   let lastShotAt = -Infinity;
-  ports.onShot?.(() => { if (enabled) lastShotAt = ports.game.timeS; });
+  // The fly's own score: shots, hits on enemies, damage dealt and kills.
+  const score = { shots: 0, hits: 0, damage: 0, kills: 0 };
+  const isEnemy = (id: string) => {
+    const player = ports.game.player;
+    const other = ports.game.tanks.find((t) => t.id === id);
+    return !!player && !!other && other.team !== player.team;
+  };
+  ports.onShot?.(() => { if (enabled) { lastShotAt = ports.game.timeS; score.shots++; } });
+  ports.onHit?.((attackerId, targetId, hpRemoved) => {
+    if (!enabled || attackerId !== ports.game.player?.id || !isEnemy(targetId)) return;
+    score.hits++;
+    score.damage += Math.max(0, hpRemoved);
+  });
+  ports.onKill?.((killerId, victimId) => {
+    if (enabled && killerId === ports.game.player?.id && isEnemy(victimId)) score.kills++;
+  });
+  // Search cue: where an enemy was last seen, else the enemy's starting area (an authored map cue, like a player
+  // knowing which side the enemy deploys on). The fly still sees only spotted tanks with a clear sightline.
+  const lastSeen = new Vector3(), enemyStart = new Vector3();
+  let lastSeenAt = -Infinity, enemyStartKnown = false, enemyStartReached = false;
   const controller = createFlyController();
   const station = createStation();
   const kitReadyAt = [0, 0, 0];
@@ -95,6 +117,8 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
     targetDistance: Infinity,
     blocked: false,
     sugar: false,
+    goalBearing: null,
+    goalKind: null,
   };
   const motor: FlyMotor = {
     throttle: 0,
@@ -176,6 +200,31 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
         pendingAim.copy(targetPoint);
       }
       targetId = nextTarget;
+      if (nextTarget) { lastSeen.copy(pendingAim); lastSeenAt = game.timeS; }
+      if (!enemyStartKnown) {
+        let n = 0;
+        enemyStart.set(0, 0, 0);
+        for (const enemy of game.tanks)
+          if (enemy.team !== player.team && enemy.state) { enemyStart.add(enemy.state.pos); n++; }
+        if (n) { enemyStart.multiplyScalar(1 / n); enemyStartKnown = true; }
+      }
+      sense.goalBearing = null;
+      sense.goalKind = null;
+      if (!nextTarget) {
+        const sightingDistance = Math.hypot(lastSeen.x - state.pos.x, lastSeen.z - state.pos.z);
+        if (game.timeS - lastSeenAt < 30 && sightingDistance > 20) {
+          sense.goalBearing = Math.atan2(lastSeen.x - state.pos.x, lastSeen.z - state.pos.z);
+          sense.goalKind = "sighting";
+        } else {
+          lastSeenAt = -Infinity;
+          const frontDistance = Math.hypot(enemyStart.x - state.pos.x, enemyStart.z - state.pos.z);
+          if (frontDistance < 60) enemyStartReached = true;
+          if (enemyStartKnown && !enemyStartReached) {
+            sense.goalBearing = Math.atan2(enemyStart.x - state.pos.x, enemyStart.z - state.pos.z);
+            sense.goalKind = "front";
+          }
+        }
+      }
       thinkFly(sense, motor, controller);
       // Fire only after the physical turret has actually reached the bearing.
       if (sense.targetBearing !== null)
@@ -299,6 +348,12 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
           ? sense.targetDistance
           : null,
         sugarRemaining: Math.max(0, sugarUntil - game.timeS),
+        goal: sense.goalKind,
+        goalBearing: sense.goalBearing == null ? null : wrapAngle(sense.goalBearing - player.state.yaw),
+        shots: score.shots,
+        hits: score.hits,
+        damageDealt: Math.round(score.damage),
+        kills: score.kills,
         speed: player.state.speed * 3.6,
         hp: player.combat.hp,
         maxHp: player.spec.hp,

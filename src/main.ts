@@ -5554,6 +5554,14 @@ if (flyEmbedRequested) {
     onShot: (listener) => { bus.on('shell:fired', (event) => {
       if (event && typeof event === 'object' && 'shooterId' in event && event.shooterId === game.player?.id) listener();
     }); },
+    onHit: (listener) => { bus.on('shell:hit', (event) => {
+      const hit = Object(event) as { attackerId?: unknown; targetId?: unknown; hpRemoved?: unknown };
+      if (typeof hit.attackerId === 'string' && typeof hit.targetId === 'string') listener(hit.attackerId, hit.targetId, Number(hit.hpRemoved) || 0);
+    }); },
+    onKill: (listener) => { bus.on('tank:destroyed', (event) => {
+      const kill = Object(event) as { killerId?: unknown; id?: unknown };
+      if (typeof kill.killerId === 'string' && typeof kill.id === 'string') listener(kill.killerId, kill.id);
+    }); },
     setFire: (pressed) => pressed ? input.pressVirtual('fire') : input.releaseVirtual('fire'),
     action: (action) => {
       if (action === 'repair') input.tapVirtual('consumable1');

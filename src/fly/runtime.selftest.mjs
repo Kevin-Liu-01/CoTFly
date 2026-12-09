@@ -317,3 +317,53 @@ scopeGame.result='victory';
 scopeTicks(1);
 assert.equal(scopeReleases,2,'battle completion releases scope');
 console.log('fly scope: physical aim, elevation, reload hold, hysteresis, visibility and camera ownership PASS');
+
+// With nothing in sight the fly follows an authored search cue: the enemy's starting area, then its last sighting.
+// Its score counts only its own shots, hits and kills on enemies.
+let cueVisible = false, cueShot, cueHit, cueKill;
+const cuePlayer = entity('cue-player', 'player', 0), cueEnemy = entity('cue-enemy', 'enemy', 0), cueAlly = entity('cue-ally', 'player', -10);
+cueEnemy.state.pos.set(200, 0, 0);
+const cueGame = {phase:'battle', player:cuePlayer, tanks:[cuePlayer,cueEnemy,cueAlly], timeS:0, result:null};
+const cueRuntime = installFlyRuntime({
+  game:cueGame, start:async()=>{}, isSpotted:()=>cueVisible, raycast:()=>null, follow(){},
+  onShot: l => {cueShot = l;}, onHit: l => {cueHit = l;}, onKill: l => {cueKill = l;},
+});
+await request('start');
+const cueTicks = count => {for(let i=0;i<count;i++){cueGame.timeS+=1/60;cueRuntime.beforeStep();}};
+cueTicks(10);
+cueRuntime.afterStep();
+let cue = messages.at(-1).m;
+assert.equal(cue.goal, 'front', 'no sighting yet: head for the enemy starting area');
+assert.ok(Math.abs(cue.goalBearing - Math.PI / 2) < 1e-6, 'cue bearing is relative to the hull');
+assert.equal(cue.intent, 'Advancing on the enemy');
+cueEnemy.state.pos.set(0, 0, 150);
+cueVisible = true;
+cueTicks(5);
+cueVisible = false;
+cueEnemy.state.pos.set(0, 0, 400);
+cueTicks(5);
+cueRuntime.afterStep();
+cue = messages.at(-1).m;
+assert.equal(cue.goal, 'sighting', 'a lost target is searched where it was last seen');
+assert.ok(Math.abs(cue.goalBearing) < 0.05, 'the last sighting, not the hidden tank, sets the bearing');
+cueGame.timeS += 31;
+cueTicks(1);
+cueRuntime.afterStep();
+assert.equal(messages.at(-1).m.goal, 'front', 'an old sighting expires after 30 s');
+cueShot(); cueShot();
+cueHit('cue-player', 'cue-enemy', 240.4);
+cueHit('cue-player', 'cue-ally', 99);
+cueHit('cue-enemy', 'cue-player', 50);
+cueKill('cue-player', 'cue-enemy');
+cueKill('cue-player', 'cue-ally');
+cueTicks(3);
+cueRuntime.afterStep();
+cue = messages.at(-1).m;
+assert.deepEqual([cue.shots, cue.hits, cue.damageDealt, cue.kills], [2, 1, 240, 1], 'only the fly\'s hits and kills on enemies score');
+await request('pilot', {enabled:false});
+cueShot();
+cueHit('cue-player', 'cue-enemy', 100);
+cueTicks(3);
+cueRuntime.afterStep();
+assert.deepEqual([messages.at(-1).m.shots, messages.at(-1).m.hits], [2, 1], 'human driving does not add to the fly\'s score');
+console.log('fly search cue and score: enemy start, last sighting, expiry, own hits and kills only PASS');
