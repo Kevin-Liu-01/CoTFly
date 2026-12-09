@@ -14,6 +14,17 @@ Except for Reserved Content and third-party material, the project's
 first-party source code, tests, build tools, configuration, and general
 engineering documentation are licensed under the root MIT License.
 
+## CoTFly additions
+
+CoTFly is this policy's game (Claude of Tanks release 281, unchanged terms)
+plus its fly: `src/fly/`, the root console `index.html`, `game.html`,
+`public/fly-arena-guard.js`, `tools/cotfly-*` and `tools/cotfly-card/`. Those
+additions are first-party MIT material, except the MaleCNS circuit data in
+`src/fly/data/`, which stays under CC BY 4.0 as its
+[`NOTICE.md`](src/fly/data/NOTICE.md) states. Reserved Content below keeps its
+own terms inside CoTFly; CoTFly's share image `public/og.jpg` shows game
+models and is listed there.
+
 ## Reserved Content
 
 The following first-party paths are excluded from the root MIT grant and are
@@ -40,6 +51,7 @@ public/icons/**
 public/maps/**
 public/media/**
 public/minimaps/**
+public/og.jpg
 server/world-collision-manifests/**
 src/audio/*.generated.ts
 src/docs/*.generated.json
