@@ -497,8 +497,9 @@ export function scanPageCatalogs({ root = ROOT, pages, english, cache = new Map(
   let fullGroup = null;
   for (const [name, group] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
     if (name === FULL_CATALOG) {
-      const others = group.pages.filter((page) => page !== 'index.html');
-      if (others.length) issues.push(`${others.join(', ')}: only the game (index.html) loads the full catalogs`);
+      // CoTFly: the battle runtime document is game.html (index.html is the fly console, which shows no game strings)
+      const others = group.pages.filter((page) => page !== 'game.html');
+      if (others.length) issues.push(`${others.join(', ')}: only the game (game.html) loads the full catalogs`);
       catalogs[name] = null; // (scanned last: the public pages' workers load the full catalogs too)
       fullGroup = group;
       continue;

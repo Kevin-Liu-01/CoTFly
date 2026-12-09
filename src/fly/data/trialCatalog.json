@@ -15,37 +15,37 @@
       "icon": "/icons/m1a1ha_side_silhouette.png"
     },
     {
-      "id": "m1a2",
-      "name": "M1A2 Abrams",
+      "id": "m1a1_abrams_hc",
+      "name": "M1A1 Abrams HC",
       "detail": "USA · 120 mm",
-      "image": "/icons/m1a2_angle.webp",
-      "icon": "/icons/m1a2_side_silhouette.png"
+      "image": "/icons/m1a1_abrams_hc_angle.webp",
+      "icon": "/icons/m1a1_abrams_hc_side_silhouette.png"
     },
     {
-      "id": "m1a2_tusk",
-      "name": "M1A2 Abrams TUSK",
+      "id": "m1a1_abrams_sa",
+      "name": "M1A1 Abrams SA",
       "detail": "USA · 120 mm",
-      "image": "/icons/m1a2_tusk_angle.webp",
-      "icon": "/icons/m1a2_tusk_side_silhouette.png"
+      "image": "/icons/m1a1_abrams_sa_angle.webp",
+      "icon": "/icons/m1a1_abrams_sa_side_silhouette.png"
     },
     {
-      "id": "m1a2_sepv2",
-      "name": "M1A2 Abrams SEPv2",
+      "id": "m1a1_abrams_aim",
+      "name": "M1A1 Abrams AIM",
       "detail": "USA · 120 mm",
-      "image": "/icons/m1a2_sepv2_angle.webp",
-      "icon": "/icons/m1a2_sepv2_side_silhouette.png"
+      "image": "/icons/m1a1_abrams_aim_angle.webp",
+      "icon": "/icons/m1a1_abrams_aim_side_silhouette.png"
     },
     {
-      "id": "m1a2_sepv3",
-      "name": "M1A2 Abrams SEPv3",
+      "id": "m1a1_abrams_fep",
+      "name": "M1A1 Abrams FEP",
       "detail": "USA · 120 mm",
-      "image": "/icons/m1a2_sepv3_angle.webp",
-      "icon": "/icons/m1a2_sepv3_side_silhouette.png"
+      "image": "/icons/m1a1_abrams_fep_angle.webp",
+      "icon": "/icons/m1a1_abrams_fep_side_silhouette.png"
     },
     {
       "id": "m1a3",
-      "name": "M1A3 Abrams",
-      "detail": "USA · 130 mm · Missiles",
+      "name": "M1E3 Abrams",
+      "detail": "USA · 120 mm · Missiles",
       "image": "/icons/m1a3_angle.webp",
       "icon": "/icons/m1a3_side_silhouette.png"
     },
@@ -57,11 +57,18 @@
       "icon": "/icons/abramsx_side_silhouette.png"
     },
     {
-      "id": "t62mv1",
+      "id": "t55a",
+      "name": "T-55A",
+      "detail": "USSR/Russia · 100 mm",
+      "image": "/icons/t55a_angle.webp",
+      "icon": "/icons/t55a_side_silhouette.png"
+    },
+    {
+      "id": "t62_1975",
       "name": "T-62 obr. 1975",
       "detail": "USSR/Russia · 105 mm",
-      "image": "/icons/t62mv1_angle.webp",
-      "icon": "/icons/t62mv1_side_silhouette.png"
+      "image": "/icons/t62_1975_angle.webp",
+      "icon": "/icons/t62_1975_side_silhouette.png"
     },
     {
       "id": "t64bv1",
@@ -71,18 +78,25 @@
       "icon": "/icons/t64bv1_side_silhouette.png"
     },
     {
-      "id": "t72b3m",
-      "name": "T-72B3M obr. 2022",
-      "detail": "Russia · 125 mm",
-      "image": "/icons/t72b3m_angle.webp",
-      "icon": "/icons/t72b3m_side_silhouette.png"
+      "id": "t64bv",
+      "name": "T-64BV",
+      "detail": "USSR/Russia · 125 mm",
+      "image": "/icons/t64bv_angle.webp",
+      "icon": "/icons/t64bv_side_silhouette.png"
     },
     {
-      "id": "t72bu",
-      "name": "T-72BU",
+      "id": "t72b3m_2022",
+      "name": "T-72B3M obr. 2022",
+      "detail": "Russia · 125 mm",
+      "image": "/icons/t72b3m_2022_angle.webp",
+      "icon": "/icons/t72b3m_2022_side_silhouette.png"
+    },
+    {
+      "id": "t72bu_1989",
+      "name": "T-72BU obr. 1989",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t72bu_angle.webp",
-      "icon": "/icons/t72bu_side_silhouette.png"
+      "image": "/icons/t72bu_1989_angle.webp",
+      "icon": "/icons/t72bu_1989_side_silhouette.png"
     },
     {
       "id": "pt91m",
@@ -113,71 +127,71 @@
       "icon": "/icons/t80bv_side_silhouette.png"
     },
     {
-      "id": "t80u",
-      "name": "T-80U",
+      "id": "t80uk",
+      "name": "T-80UK",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t80u_angle.webp",
-      "icon": "/icons/t80u_side_silhouette.png"
+      "image": "/icons/t80uk_angle.webp",
+      "icon": "/icons/t80uk_side_silhouette.png"
     },
     {
       "id": "t84",
-      "name": "T-84 Oplot",
+      "name": "Object 478DU2",
       "detail": "Ukraine · 125 mm",
       "image": "/icons/t84_angle.webp",
       "icon": "/icons/t84_side_silhouette.png"
     },
     {
-      "id": "t90",
-      "name": "T-90",
+      "id": "t90_1992",
+      "name": "T-90 obr. 1992",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t90_angle.webp",
-      "icon": "/icons/t90_side_silhouette.png"
+      "image": "/icons/t90_1992_angle.webp",
+      "icon": "/icons/t90_1992_side_silhouette.png"
     },
     {
-      "id": "t90a",
-      "name": "T-90A",
+      "id": "t90a_2004",
+      "name": "T-90A obr. 2004",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t90a_angle.webp",
-      "icon": "/icons/t90a_side_silhouette.png"
+      "image": "/icons/t90a_2004_angle.webp",
+      "icon": "/icons/t90a_2004_side_silhouette.png"
     },
     {
-      "id": "t90a_vladimir",
-      "name": "T-90A Vladimir",
+      "id": "t90a_2006",
+      "name": "T-90A obr. 2006",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t90a_vladimir_angle.webp",
-      "icon": "/icons/t90a_vladimir_side_silhouette.png"
+      "image": "/icons/t90a_2006_angle.webp",
+      "icon": "/icons/t90a_2006_side_silhouette.png"
     },
     {
-      "id": "t90a_burlak",
-      "name": "T-90A Burlak",
+      "id": "t90a_burlak_proto",
+      "name": "T-90A Burlak Prototype",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t90a_burlak_angle.webp",
-      "icon": "/icons/t90a_burlak_side_silhouette.png"
+      "image": "/icons/t90a_burlak_proto_angle.webp",
+      "icon": "/icons/t90a_burlak_proto_side_silhouette.png"
     },
     {
-      "id": "t90sm",
-      "name": "T-90SM",
+      "id": "t90sm_2013",
+      "name": "T-90SM obr. 2013",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t90sm_angle.webp",
-      "icon": "/icons/t90sm_side_silhouette.png"
+      "image": "/icons/t90sm_2013_angle.webp",
+      "icon": "/icons/t90sm_2013_side_silhouette.png"
     },
     {
-      "id": "t90m",
-      "name": "T-90M",
+      "id": "t90am",
+      "name": "T-90AM",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t90m_angle.webp",
-      "icon": "/icons/t90m_side_silhouette.png"
+      "image": "/icons/t90am_angle.webp",
+      "icon": "/icons/t90am_side_silhouette.png"
     },
     {
-      "id": "t90ms",
-      "name": "T-90MS Tagil",
+      "id": "t90ms_2011",
+      "name": "T-90MS obr. 2011",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t90ms_angle.webp",
-      "icon": "/icons/t90ms_side_silhouette.png"
+      "image": "/icons/t90ms_2011_angle.webp",
+      "icon": "/icons/t90ms_2011_side_silhouette.png"
     },
     {
       "id": "t90m_proryv",
-      "name": "T-90M Proryv",
+      "name": "T-90AM II",
       "detail": "Russia · 125 mm",
       "image": "/icons/t90m_proryv_angle.webp",
       "icon": "/icons/t90m_proryv_side_silhouette.png"
@@ -204,11 +218,39 @@
       "icon": "/icons/strv103a_side_silhouette.png"
     },
     {
-      "id": "strv103",
+      "id": "strv103b",
       "name": "Stridsvagn 103B",
       "detail": "Sweden · 105 mm",
-      "image": "/icons/strv103_angle.webp",
-      "icon": "/icons/strv103_side_silhouette.png"
+      "image": "/icons/strv103b_angle.webp",
+      "icon": "/icons/strv103b_side_silhouette.png"
+    },
+    {
+      "id": "strv103b_net",
+      "name": "Stridsvagn 103B (Netted)",
+      "detail": "Sweden · 105 mm",
+      "image": "/icons/strv103b_net_angle.webp",
+      "icon": "/icons/strv103b_net_side_silhouette.png"
+    },
+    {
+      "id": "strv103e",
+      "name": "Stridsvagn 103E",
+      "detail": "Sweden · 120 mm",
+      "image": "/icons/strv103e_angle.webp",
+      "icon": "/icons/strv103e_side_silhouette.png"
+    },
+    {
+      "id": "strv152",
+      "name": "Stridsvagn 152",
+      "detail": "Sweden · 152 mm",
+      "image": "/icons/strv152_angle.webp",
+      "icon": "/icons/strv152_side_silhouette.png"
+    },
+    {
+      "id": "strv105",
+      "name": "Strv 105",
+      "detail": "Sweden · 105 mm",
+      "image": "/icons/strv105_angle.webp",
+      "icon": "/icons/strv105_side_silhouette.png"
     },
     {
       "id": "cv90",
@@ -218,18 +260,39 @@
       "icon": "/icons/cv90_side_silhouette.png"
     },
     {
-      "id": "strv122",
-      "name": "Stridsvagn 122",
-      "detail": "Sweden · 120 mm",
-      "image": "/icons/strv122_angle.webp",
-      "icon": "/icons/strv122_side_silhouette.png"
+      "id": "cv9040c",
+      "name": "CV9040C",
+      "detail": "Sweden · 40 mm",
+      "image": "/icons/cv9040c_angle.webp",
+      "icon": "/icons/cv9040c_side_silhouette.png"
     },
     {
-      "id": "cv90_mkiv",
-      "name": "CV90 Mk IV",
+      "id": "cv90105_tml",
+      "name": "CV90105 TML",
+      "detail": "Sweden · 105 mm",
+      "image": "/icons/cv90105_tml_angle.webp",
+      "icon": "/icons/cv90105_tml_side_silhouette.png"
+    },
+    {
+      "id": "strv121",
+      "name": "Stridsvagn 121",
+      "detail": "Sweden · 120 mm",
+      "image": "/icons/strv121_angle.webp",
+      "icon": "/icons/strv121_side_silhouette.png"
+    },
+    {
+      "id": "cv90_mk4_concept",
+      "name": "CV90 Mk 4 Concept",
       "detail": "Sweden · 50 mm · Missiles",
-      "image": "/icons/cv90_mkiv_angle.webp",
-      "icon": "/icons/cv90_mkiv_side_silhouette.png"
+      "image": "/icons/cv90_mk4_concept_angle.webp",
+      "icon": "/icons/cv90_mk4_concept_side_silhouette.png"
+    },
+    {
+      "id": "cv90_mk4",
+      "name": "CV90 Mk 4",
+      "detail": "Sweden · 50 mm · Missiles",
+      "image": "/icons/cv90_mk4_angle.webp",
+      "icon": "/icons/cv90_mk4_side_silhouette.png"
     },
     {
       "id": "kv2",
@@ -253,6 +316,48 @@
       "icon": "/icons/leopard2_proto_side_silhouette.png"
     },
     {
+      "id": "leo2a2",
+      "name": "Leopard 2A2",
+      "detail": "Germany · 120 mm",
+      "image": "/icons/leo2a2_angle.webp",
+      "icon": "/icons/leo2a2_side_silhouette.png"
+    },
+    {
+      "id": "leo2a3",
+      "name": "Leopard 2A3 OTCO",
+      "detail": "Germany · 120 mm",
+      "image": "/icons/leo2a3_angle.webp",
+      "icon": "/icons/leo2a3_side_silhouette.png"
+    },
+    {
+      "id": "leo2a3_b4",
+      "name": "Leopard 2A3",
+      "detail": "Germany · 120 mm",
+      "image": "/icons/leo2a3_b4_angle.webp",
+      "icon": "/icons/leo2a3_b4_side_silhouette.png"
+    },
+    {
+      "id": "leo2a4m_can",
+      "name": "Leopard 2A4M CAN",
+      "detail": "Germany · 120 mm",
+      "image": "/icons/leo2a4m_can_angle.webp",
+      "icon": "/icons/leo2a4m_can_side_silhouette.png"
+    },
+    {
+      "id": "leo2a4_v",
+      "name": "Leopard 2A4 V",
+      "detail": "Germany · 120 mm",
+      "image": "/icons/leo2a4_v_angle.webp",
+      "icon": "/icons/leo2a4_v_side_silhouette.png"
+    },
+    {
+      "id": "leo2a4m",
+      "name": "Leopard 2A4M",
+      "detail": "Germany · 120 mm",
+      "image": "/icons/leo2a4m_angle.webp",
+      "icon": "/icons/leo2a4m_side_silhouette.png"
+    },
+    {
       "id": "leo2a4",
       "name": "Leopard 2A4",
       "detail": "Germany · 120 mm",
@@ -265,41 +370,6 @@
       "detail": "Germany · 120 mm",
       "image": "/icons/leo2a4_otco_angle.webp",
       "icon": "/icons/leo2a4_otco_side_silhouette.png"
-    },
-    {
-      "id": "leo2a4m",
-      "name": "Leopard 2A4M",
-      "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a4m_angle.webp",
-      "icon": "/icons/leo2a4m_side_silhouette.png"
-    },
-    {
-      "id": "leo2a5",
-      "name": "Leopard 2A5",
-      "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a5_angle.webp",
-      "icon": "/icons/leo2a5_side_silhouette.png"
-    },
-    {
-      "id": "leo2a5_a5nl",
-      "name": "Leopard 2A5/A5NL",
-      "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a5_a5nl_angle.webp",
-      "icon": "/icons/leo2a5_a5nl_side_silhouette.png"
-    },
-    {
-      "id": "leo2a6",
-      "name": "Leopard 2A6",
-      "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a6_angle.webp",
-      "icon": "/icons/leo2a6_side_silhouette.png"
-    },
-    {
-      "id": "leo2a6m",
-      "name": "Leopard 2A6M",
-      "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a6m_angle.webp",
-      "icon": "/icons/leo2a6m_side_silhouette.png"
     },
     {
       "id": "leo2_revolution_proto",
@@ -316,32 +386,32 @@
       "icon": "/icons/leo2_revolution_side_silhouette.png"
     },
     {
-      "id": "leo2a7v",
-      "name": "Leopard 2A7V",
+      "id": "leo2_improved",
+      "name": "Leopard 2 Improved",
       "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a7v_angle.webp",
-      "icon": "/icons/leo2a7v_side_silhouette.png"
+      "image": "/icons/leo2_improved_angle.webp",
+      "icon": "/icons/leo2_improved_side_silhouette.png"
     },
     {
-      "id": "leclerc",
+      "id": "leclerc_s2",
       "name": "Leclerc S2",
       "detail": "France · 120 mm",
-      "image": "/icons/leclerc_angle.webp",
-      "icon": "/icons/leclerc_side_silhouette.png"
+      "image": "/icons/leclerc_s2_angle.webp",
+      "icon": "/icons/leclerc_s2_side_silhouette.png"
     },
     {
-      "id": "leclerc_xlr",
-      "name": "Leclerc XLR",
+      "id": "leclerc_sxxi",
+      "name": "Leclerc SXXI",
       "detail": "France · 120 mm",
-      "image": "/icons/leclerc_xlr_angle.webp",
-      "icon": "/icons/leclerc_xlr_side_silhouette.png"
+      "image": "/icons/leclerc_sxxi_angle.webp",
+      "icon": "/icons/leclerc_sxxi_side_silhouette.png"
     },
     {
-      "id": "amx56",
-      "name": "AMX 56",
+      "id": "leclerc_s1",
+      "name": "Leclerc S1",
       "detail": "France · 120 mm",
-      "image": "/icons/amx56_angle.webp",
-      "icon": "/icons/amx56_side_silhouette.png"
+      "image": "/icons/leclerc_s1_angle.webp",
+      "icon": "/icons/leclerc_s1_side_silhouette.png"
     },
     {
       "id": "type59",
@@ -353,23 +423,58 @@
     {
       "id": "ztz85_iii",
       "name": "ZTZ-85-III",
-      "detail": "China · 100 mm",
+      "detail": "China · 125 mm",
       "image": "/icons/ztz85_iii_angle.webp",
       "icon": "/icons/ztz85_iii_side_silhouette.png"
     },
     {
-      "id": "type99a",
-      "name": "ZTZ-99A (Type 99A)",
+      "id": "ztz99_longwei",
+      "name": "ZTZ-99 Longwei",
       "detail": "China · 125 mm",
-      "image": "/icons/type99a_angle.webp",
-      "icon": "/icons/type99a_side_silhouette.png"
+      "image": "/icons/ztz99_longwei_angle.webp",
+      "icon": "/icons/ztz99_longwei_side_silhouette.png"
     },
     {
-      "id": "ztz99a2_prototype",
-      "name": "ZTZ-99A2 Prototype",
+      "id": "type96b",
+      "name": "Type 96B",
       "detail": "China · 125 mm",
-      "image": "/icons/ztz99a2_prototype_angle.webp",
-      "icon": "/icons/ztz99a2_prototype_side_silhouette.png"
+      "image": "/icons/type96b_angle.webp",
+      "icon": "/icons/type96b_side_silhouette.png"
+    },
+    {
+      "id": "type96_72_long",
+      "name": "Type 96-72 Lóng (Concept)",
+      "detail": "China · 125 mm",
+      "image": "/icons/type96_72_long_angle.webp",
+      "icon": "/icons/type96_72_long_side_silhouette.png"
+    },
+    {
+      "id": "type96_80_feng",
+      "name": "Type 96-80 Fēng",
+      "detail": "China · 125 mm",
+      "image": "/icons/type96_80_feng_angle.webp",
+      "icon": "/icons/type96_80_feng_side_silhouette.png"
+    },
+    {
+      "id": "type96_72m_lei",
+      "name": "Type 96-72M Léi",
+      "detail": "China · 125 mm",
+      "image": "/icons/type96_72m_lei_angle.webp",
+      "icon": "/icons/type96_72m_lei_side_silhouette.png"
+    },
+    {
+      "id": "aft10",
+      "name": "AFT-10",
+      "detail": "China · 170 mm · Missiles",
+      "image": "/icons/aft10_angle.webp",
+      "icon": "/icons/aft10_side_silhouette.png"
+    },
+    {
+      "id": "ztz99a",
+      "name": "ZTZ-99A",
+      "detail": "China · 125 mm",
+      "image": "/icons/ztz99a_angle.webp",
+      "icon": "/icons/ztz99a_side_silhouette.png"
     },
     {
       "id": "ztz99a2",
@@ -379,11 +484,60 @@
       "icon": "/icons/ztz99a2_side_silhouette.png"
     },
     {
+      "id": "ztz99a2_qinglong",
+      "name": "ZTZ-99A2 Qinglong",
+      "detail": "China · 125 mm",
+      "image": "/icons/ztz99a2_qinglong_angle.webp",
+      "icon": "/icons/ztz99a2_qinglong_side_silhouette.png"
+    },
+    {
       "id": "vt4a1",
       "name": "VT-4A1",
       "detail": "China · 125 mm",
       "image": "/icons/vt4a1_angle.webp",
       "icon": "/icons/vt4a1_side_silhouette.png"
+    },
+    {
+      "id": "vt4a1_baihu",
+      "name": "VT-4A1 Baihu",
+      "detail": "China · 125 mm",
+      "image": "/icons/vt4a1_baihu_angle.webp",
+      "icon": "/icons/vt4a1_baihu_side_silhouette.png"
+    },
+    {
+      "id": "type100",
+      "name": "Type 100 IFV",
+      "detail": "China · 30 mm · Missiles",
+      "image": "/icons/type100_angle.webp",
+      "icon": "/icons/type100_side_silhouette.png"
+    },
+    {
+      "id": "ztz100",
+      "name": "ZTZ-100",
+      "detail": "China · 105 mm",
+      "image": "/icons/ztz100_angle.webp",
+      "icon": "/icons/ztz100_side_silhouette.png"
+    },
+    {
+      "id": "ztz100_prototype",
+      "name": "ZTZ-100 Prototype",
+      "detail": "China · 35 mm · Missiles",
+      "image": "/icons/ztz100_prototype_angle.webp",
+      "icon": "/icons/ztz100_prototype_side_silhouette.png"
+    },
+    {
+      "id": "ztz20_prototype",
+      "name": "ZTZ-20 Prototype",
+      "detail": "China · 105 mm",
+      "image": "/icons/ztz20_prototype_angle.webp",
+      "icon": "/icons/ztz20_prototype_side_silhouette.png"
+    },
+    {
+      "id": "ztz20",
+      "name": "ZTZ-20",
+      "detail": "China · 105 mm",
+      "image": "/icons/ztz20_angle.webp",
+      "icon": "/icons/ztz20_side_silhouette.png"
     },
     {
       "id": "mbt70",
@@ -393,46 +547,81 @@
       "icon": "/icons/mbt70_side_silhouette.png"
     },
     {
-      "id": "t14",
-      "name": "T-14 Armata",
+      "id": "object148_proto",
+      "name": "Object 148 Proto",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t14_angle.webp",
-      "icon": "/icons/t14_side_silhouette.png"
+      "image": "/icons/object148_proto_angle.webp",
+      "icon": "/icons/object148_proto_side_silhouette.png"
     },
     {
-      "id": "kf51",
-      "name": "KF51 Panther",
+      "id": "object695",
+      "name": "Object 695",
+      "detail": "Russia · 30 mm · Missiles",
+      "image": "/icons/object695_angle.webp",
+      "icon": "/icons/object695_side_silhouette.png"
+    },
+    {
+      "id": "kf51_evo",
+      "name": "KF51 EVO",
       "detail": "Germany · 130 mm",
-      "image": "/icons/kf51_angle.webp",
-      "icon": "/icons/kf51_side_silhouette.png"
+      "image": "/icons/kf51_evo_angle.webp",
+      "icon": "/icons/kf51_evo_side_silhouette.png"
     },
     {
-      "id": "kf51b",
-      "name": "KF51B Panther",
+      "id": "kf51_u",
+      "name": "KF51-U",
       "detail": "Germany · 130 mm",
-      "image": "/icons/kf51b_angle.webp",
-      "icon": "/icons/kf51b_side_silhouette.png"
+      "image": "/icons/kf51_u_angle.webp",
+      "icon": "/icons/kf51_u_side_silhouette.png"
     },
     {
-      "id": "chieftain5",
-      "name": "Chieftain Mk 5",
-      "detail": "UK · 120 mm",
-      "image": "/icons/chieftain5_angle.webp",
-      "icon": "/icons/chieftain5_side_silhouette.png"
+      "id": "leo1a2a1",
+      "name": "Leopard 1A2A1",
+      "detail": "Germany · 105 mm",
+      "image": "/icons/leo1a2a1_angle.webp",
+      "icon": "/icons/leo1a2a1_side_silhouette.png"
     },
     {
-      "id": "chieftain_mk10",
-      "name": "Chieftain Mk 10",
+      "id": "chieftain3",
+      "name": "Chieftain Mk 3",
       "detail": "UK · 120 mm",
-      "image": "/icons/chieftain_mk10_angle.webp",
-      "icon": "/icons/chieftain_mk10_side_silhouette.png"
+      "image": "/icons/chieftain3_angle.webp",
+      "icon": "/icons/chieftain3_side_silhouette.png"
     },
     {
-      "id": "challenger1",
-      "name": "Challenger 1 Mk 3",
+      "id": "chieftain_mk9",
+      "name": "Chieftain Mk 9",
       "detail": "UK · 120 mm",
-      "image": "/icons/challenger1_angle.webp",
-      "icon": "/icons/challenger1_side_silhouette.png"
+      "image": "/icons/chieftain_mk9_angle.webp",
+      "icon": "/icons/chieftain_mk9_side_silhouette.png"
+    },
+    {
+      "id": "challenger1_mk1",
+      "name": "Challenger 1 Mk 1",
+      "detail": "UK · 120 mm",
+      "image": "/icons/challenger1_mk1_angle.webp",
+      "icon": "/icons/challenger1_mk1_side_silhouette.png"
+    },
+    {
+      "id": "challenger1_mk2",
+      "name": "Challenger 1 Mk 2",
+      "detail": "UK · 120 mm",
+      "image": "/icons/challenger1_mk2_angle.webp",
+      "icon": "/icons/challenger1_mk2_side_silhouette.png"
+    },
+    {
+      "id": "challenger_x",
+      "name": "FV4030/5",
+      "detail": "UK · 120 mm",
+      "image": "/icons/challenger_x_angle.webp",
+      "icon": "/icons/challenger_x_side_silhouette.png"
+    },
+    {
+      "id": "challenger_x_sleek",
+      "name": "FV4030/6",
+      "detail": "UK · 120 mm",
+      "image": "/icons/challenger_x_sleek_angle.webp",
+      "icon": "/icons/challenger_x_sleek_side_silhouette.png"
     },
     {
       "id": "fv4034",
@@ -463,32 +652,46 @@
       "icon": "/icons/ua_challenger2_side_silhouette.png"
     },
     {
-      "id": "challenger_3",
+      "id": "challenger3_td",
+      "name": "Challenger 3 TD",
+      "detail": "UK · 120 mm",
+      "image": "/icons/challenger3_td_angle.webp",
+      "icon": "/icons/challenger3_td_side_silhouette.png"
+    },
+    {
+      "id": "challenger3_td_rws",
+      "name": "Challenger 3 TD (RWS)",
+      "detail": "UK · 120 mm",
+      "image": "/icons/challenger3_td_rws_angle.webp",
+      "icon": "/icons/challenger3_td_rws_side_silhouette.png"
+    },
+    {
+      "id": "challenger3_proto",
+      "name": "Challenger 3 Prototype",
+      "detail": "UK · 120 mm",
+      "image": "/icons/challenger3_proto_angle.webp",
+      "icon": "/icons/challenger3_proto_side_silhouette.png"
+    },
+    {
+      "id": "challenger3",
       "name": "Challenger 3",
       "detail": "UK · 120 mm",
-      "image": "/icons/challenger_3_angle.webp",
-      "icon": "/icons/challenger_3_side_silhouette.png"
+      "image": "/icons/challenger3_angle.webp",
+      "icon": "/icons/challenger3_side_silhouette.png"
     },
     {
-      "id": "challenger_3x",
-      "name": "Challenger 3 X",
-      "detail": "UK · 120 mm",
-      "image": "/icons/challenger_3x_angle.webp",
-      "icon": "/icons/challenger_3x_side_silhouette.png"
-    },
-    {
-      "id": "k2",
-      "name": "K2 Black Panther",
+      "id": "xk2_black_panther",
+      "name": "XK2 Black Panther",
       "detail": "South Korea · 120 mm",
-      "image": "/icons/k2_angle.webp",
-      "icon": "/icons/k2_side_silhouette.png"
+      "image": "/icons/xk2_black_panther_angle.webp",
+      "icon": "/icons/xk2_black_panther_side_silhouette.png"
     },
     {
-      "id": "k1a1",
-      "name": "K1A1",
+      "id": "k1e1",
+      "name": "K1E1",
       "detail": "South Korea · 120 mm",
-      "image": "/icons/k1a1_angle.webp",
-      "icon": "/icons/k1a1_side_silhouette.png"
+      "image": "/icons/k1e1_angle.webp",
+      "icon": "/icons/k1e1_side_silhouette.png"
     },
     {
       "id": "stb1",
@@ -505,25 +708,32 @@
       "icon": "/icons/type74_side_silhouette.png"
     },
     {
-      "id": "type90",
-      "name": "Type 90 (Kyū-maru)",
-      "detail": "Japan · 120 mm",
-      "image": "/icons/type90_angle.webp",
-      "icon": "/icons/type90_side_silhouette.png"
-    },
-    {
       "id": "type90a",
-      "name": "Type 90A",
+      "name": "STC-2",
       "detail": "Japan · 120 mm",
       "image": "/icons/type90a_angle.webp",
       "icon": "/icons/type90a_side_silhouette.png"
     },
     {
-      "id": "type10",
-      "name": "Type 10",
+      "id": "type90b",
+      "name": "Type 90 (B)",
       "detail": "Japan · 120 mm",
-      "image": "/icons/type10_angle.webp",
-      "icon": "/icons/type10_side_silhouette.png"
+      "image": "/icons/type90b_angle.webp",
+      "icon": "/icons/type90b_side_silhouette.png"
+    },
+    {
+      "id": "type10_tk_x",
+      "name": "Type 10 (TK-X)",
+      "detail": "Japan · 120 mm",
+      "image": "/icons/type10_tk_x_angle.webp",
+      "icon": "/icons/type10_tk_x_side_silhouette.png"
+    },
+    {
+      "id": "type10_dozer",
+      "name": "Type 10 Kaitaku",
+      "detail": "Japan · 120 mm",
+      "image": "/icons/type10_dozer_angle.webp",
+      "icon": "/icons/type10_dozer_side_silhouette.png"
     },
     {
       "id": "type10b",
@@ -554,25 +764,39 @@
       "icon": "/icons/spz_puma_side_silhouette.png"
     },
     {
-      "id": "spz_puma_s1",
-      "name": "Schützenpanzer Puma S1",
+      "id": "spz_wotan",
+      "name": "SPz Wotan",
       "detail": "Germany · 30 mm · Missiles",
-      "image": "/icons/spz_puma_s1_angle.webp",
-      "icon": "/icons/spz_puma_s1_side_silhouette.png"
+      "image": "/icons/spz_wotan_angle.webp",
+      "icon": "/icons/spz_wotan_side_silhouette.png"
     },
     {
-      "id": "type89_light_tiger",
-      "name": "Type 89 Light Tiger",
+      "id": "raiju_ifv",
+      "name": "Raijū IFV",
       "detail": "Japan · 35 mm · Missiles",
-      "image": "/icons/type89_light_tiger_angle.webp",
-      "icon": "/icons/type89_light_tiger_side_silhouette.png"
+      "image": "/icons/raiju_ifv_angle.webp",
+      "icon": "/icons/raiju_ifv_side_silhouette.png"
     },
     {
-      "id": "type89",
-      "name": "Type 89 IFV",
+      "id": "hayate_ifv",
+      "name": "Hayate IFV",
       "detail": "Japan · 35 mm · Missiles",
-      "image": "/icons/type89_angle.webp",
-      "icon": "/icons/type89_side_silhouette.png"
+      "image": "/icons/hayate_ifv_angle.webp",
+      "icon": "/icons/hayate_ifv_side_silhouette.png"
+    },
+    {
+      "id": "dardo",
+      "name": "Dardo",
+      "detail": "Italy · 25 mm",
+      "image": "/icons/dardo_angle.webp",
+      "icon": "/icons/dardo_side_silhouette.png"
+    },
+    {
+      "id": "lrmv_lynx",
+      "name": "LRMV Lynx",
+      "detail": "Italy · 30 mm",
+      "image": "/icons/lrmv_lynx_angle.webp",
+      "icon": "/icons/lrmv_lynx_side_silhouette.png"
     },
     {
       "id": "carro45t",
@@ -582,25 +806,39 @@
       "icon": "/icons/carro45t_side_silhouette.png"
     },
     {
-      "id": "ariete",
+      "id": "c1_ariete_preserie",
       "name": "C1 Ariete Preserie",
       "detail": "Italy · 120 mm",
-      "image": "/icons/ariete_angle.webp",
-      "icon": "/icons/ariete_side_silhouette.png"
+      "image": "/icons/c1_ariete_preserie_angle.webp",
+      "icon": "/icons/c1_ariete_preserie_side_silhouette.png"
     },
     {
-      "id": "ariete_c1",
+      "id": "c1_ariete_proto_serie1",
+      "name": "C1 Ariete Prototype (Serie 1)",
+      "detail": "Italy · 120 mm",
+      "image": "/icons/c1_ariete_proto_serie1_angle.webp",
+      "icon": "/icons/c1_ariete_proto_serie1_side_silhouette.png"
+    },
+    {
+      "id": "c2_ariete_proto",
+      "name": "C2 Ariete Prototype",
+      "detail": "Italy · 120 mm",
+      "image": "/icons/c2_ariete_proto_angle.webp",
+      "icon": "/icons/c2_ariete_proto_side_silhouette.png"
+    },
+    {
+      "id": "c1_ariete",
       "name": "C1 Ariete",
       "detail": "Italy · 120 mm",
-      "image": "/icons/ariete_c1_angle.webp",
-      "icon": "/icons/ariete_c1_side_silhouette.png"
+      "image": "/icons/c1_ariete_angle.webp",
+      "icon": "/icons/c1_ariete_side_silhouette.png"
     },
     {
-      "id": "ariete_c2",
+      "id": "c2_ariete",
       "name": "C2 Ariete",
       "detail": "Italy · 120 mm",
-      "image": "/icons/ariete_c2_angle.webp",
-      "icon": "/icons/ariete_c2_side_silhouette.png"
+      "image": "/icons/c2_ariete_angle.webp",
+      "icon": "/icons/c2_ariete_side_silhouette.png"
     },
     {
       "id": "fv510",
@@ -610,6 +848,34 @@
       "icon": "/icons/fv510_side_silhouette.png"
     },
     {
+      "id": "fv510_milan",
+      "name": "FV510 Warrior MILAN",
+      "detail": "UK · 30 mm · Missiles",
+      "image": "/icons/fv510_milan_angle.webp",
+      "icon": "/icons/fv510_milan_side_silhouette.png"
+    },
+    {
+      "id": "warrior_tes_h",
+      "name": "Warrior TES(H)",
+      "detail": "UK · 30 mm · Missiles",
+      "image": "/icons/warrior_tes_h_angle.webp",
+      "icon": "/icons/warrior_tes_h_side_silhouette.png"
+    },
+    {
+      "id": "ajax",
+      "name": "Ajax",
+      "detail": "UK · 40 mm",
+      "image": "/icons/ajax_angle.webp",
+      "icon": "/icons/ajax_side_silhouette.png"
+    },
+    {
+      "id": "ares_apc",
+      "name": "Ares APC",
+      "detail": "UK · 12.7 mm",
+      "image": "/icons/ares_apc_angle.webp",
+      "icon": "/icons/ares_apc_side_silhouette.png"
+    },
+    {
       "id": "m60a1",
       "name": "M60A1 Patton",
       "detail": "USA · 105 mm",
@@ -617,11 +883,46 @@
       "icon": "/icons/m60a1_side_silhouette.png"
     },
     {
+      "id": "magach3",
+      "name": "Magach 3",
+      "detail": "Israel · 105 mm",
+      "image": "/icons/magach3_angle.webp",
+      "icon": "/icons/magach3_side_silhouette.png"
+    },
+    {
+      "id": "magach6b",
+      "name": "Magach 6B",
+      "detail": "Israel · 105 mm",
+      "image": "/icons/magach6b_angle.webp",
+      "icon": "/icons/magach6b_side_silhouette.png"
+    },
+    {
       "id": "merkava1b",
       "name": "Merkava Mk 1B",
       "detail": "Israel · 120 mm",
       "image": "/icons/merkava1b_angle.webp",
       "icon": "/icons/merkava1b_side_silhouette.png"
+    },
+    {
+      "id": "magach7c",
+      "name": "Magach 7C",
+      "detail": "Israel · 105 mm",
+      "image": "/icons/magach7c_angle.webp",
+      "icon": "/icons/magach7c_side_silhouette.png"
+    },
+    {
+      "id": "sabra_mk2",
+      "name": "Sabra Mk 2",
+      "detail": "Israel · 120 mm",
+      "image": "/icons/sabra_mk2_angle.webp",
+      "icon": "/icons/sabra_mk2_side_silhouette.png"
+    },
+    {
+      "id": "shot_kal",
+      "name": "Sho't Kal",
+      "detail": "Israel · 105 mm",
+      "image": "/icons/shot_kal_angle.webp",
+      "icon": "/icons/shot_kal_side_silhouette.png"
     },
     {
       "id": "merkava2b",
@@ -638,11 +939,25 @@
       "icon": "/icons/merkava2d_side_silhouette.png"
     },
     {
+      "id": "namer_ifv",
+      "name": "Namer IFV",
+      "detail": "Israel · 30 mm",
+      "image": "/icons/namer_ifv_angle.webp",
+      "icon": "/icons/namer_ifv_side_silhouette.png"
+    },
+    {
       "id": "merkava3c",
       "name": "Merkava Mk 3C",
       "detail": "Israel · 120 mm",
       "image": "/icons/merkava3c_angle.webp",
       "icon": "/icons/merkava3c_side_silhouette.png"
+    },
+    {
+      "id": "merkava3_baz",
+      "name": "Merkava Mk 3 Baz",
+      "detail": "Israel · 120 mm",
+      "image": "/icons/merkava3_baz_angle.webp",
+      "icon": "/icons/merkava3_baz_side_silhouette.png"
     },
     {
       "id": "merkava3d",
@@ -652,6 +967,13 @@
       "icon": "/icons/merkava3d_side_silhouette.png"
     },
     {
+      "id": "merkava4",
+      "name": "Merkava Mk 4",
+      "detail": "Israel · 120 mm",
+      "image": "/icons/merkava4_angle.webp",
+      "icon": "/icons/merkava4_side_silhouette.png"
+    },
+    {
       "id": "merkava4b",
       "name": "Merkava Mk 4B",
       "detail": "Israel · 120 mm",
@@ -659,15 +981,22 @@
       "icon": "/icons/merkava4b_side_silhouette.png"
     },
     {
-      "id": "fv510_milan",
-      "name": "FV510 Warrior MILAN",
-      "detail": "UK · 30 mm · Missiles",
-      "image": "/icons/fv510_milan_angle.webp",
-      "icon": "/icons/fv510_milan_side_silhouette.png"
+      "id": "merkava4_trophy",
+      "name": "Merkava Mk 4 Trophy",
+      "detail": "Israel · 120 mm",
+      "image": "/icons/merkava4_trophy_angle.webp",
+      "icon": "/icons/merkava4_trophy_side_silhouette.png"
+    },
+    {
+      "id": "merkava4_barak",
+      "name": "Merkava Mk 4 Barak",
+      "detail": "Israel · 120 mm",
+      "image": "/icons/merkava4_barak_angle.webp",
+      "icon": "/icons/merkava4_barak_side_silhouette.png"
     },
     {
       "id": "amx30",
-      "name": "AMX-30B",
+      "name": "AMX-30",
       "detail": "France · 105 mm",
       "image": "/icons/amx30_angle.webp",
       "icon": "/icons/amx30_side_silhouette.png"
@@ -680,11 +1009,11 @@
       "icon": "/icons/amx30b2_side_silhouette.png"
     },
     {
-      "id": "m48",
+      "id": "m48a5_patton",
       "name": "M48A5 Patton",
       "detail": "USA · 105 mm",
-      "image": "/icons/m48_angle.webp",
-      "icon": "/icons/m48_side_silhouette.png"
+      "image": "/icons/m48a5_patton_angle.webp",
+      "icon": "/icons/m48a5_patton_side_silhouette.png"
     },
     {
       "id": "m60a2",
@@ -708,11 +1037,11 @@
       "icon": "/icons/centurion3_side_silhouette.png"
     },
     {
-      "id": "centurion5",
+      "id": "centurion5_2",
       "name": "Centurion Mk 5/2",
       "detail": "UK · 105 mm",
-      "image": "/icons/centurion5_angle.webp",
-      "icon": "/icons/centurion5_side_silhouette.png"
+      "image": "/icons/centurion5_2_angle.webp",
+      "icon": "/icons/centurion5_2_side_silhouette.png"
     },
     {
       "id": "m46_patton",
@@ -736,18 +1065,32 @@
       "icon": "/icons/m60a3_side_silhouette.png"
     },
     {
-      "id": "amx40",
-      "name": "AMX-40",
+      "id": "amx40_proto",
+      "name": "AMX-40 Prototype",
       "detail": "France · 120 mm",
-      "image": "/icons/amx40_angle.webp",
-      "icon": "/icons/amx40_side_silhouette.png"
+      "image": "/icons/amx40_proto_angle.webp",
+      "icon": "/icons/amx40_proto_side_silhouette.png"
     },
     {
-      "id": "ua_t64bv",
-      "name": "T-64BV Donbas",
+      "id": "t64bv_donbas",
+      "name": "T-64BV mod. 2017",
       "detail": "Ukraine · 125 mm",
-      "image": "/icons/ua_t64bv_angle.webp",
-      "icon": "/icons/ua_t64bv_side_silhouette.png"
+      "image": "/icons/t64bv_donbas_angle.webp",
+      "icon": "/icons/t64bv_donbas_side_silhouette.png"
+    },
+    {
+      "id": "t64b1v_2022",
+      "name": "T-64B1V mod. 2022",
+      "detail": "Ukraine · 125 mm",
+      "image": "/icons/t64b1v_2022_angle.webp",
+      "icon": "/icons/t64b1v_2022_side_silhouette.png"
+    },
+    {
+      "id": "t64bm1m",
+      "name": "T-64BM1M",
+      "detail": "Ukraine · 125 mm",
+      "image": "/icons/t64bm1m_angle.webp",
+      "icon": "/icons/t64bm1m_side_silhouette.png"
     },
     {
       "id": "ua_t80bv",
@@ -757,22 +1100,36 @@
       "icon": "/icons/ua_t80bv_side_silhouette.png"
     },
     {
-      "id": "ua_t80u_kursk",
+      "id": "t80u_kursk",
       "name": "T-80U Kursk",
       "detail": "Ukraine · 125 mm",
-      "image": "/icons/ua_t80u_kursk_angle.webp",
-      "icon": "/icons/ua_t80u_kursk_side_silhouette.png"
+      "image": "/icons/t80u_kursk_angle.webp",
+      "icon": "/icons/t80u_kursk_side_silhouette.png"
     },
     {
-      "id": "ua_t84_oplot_m",
+      "id": "t84bm_oplot_m",
+      "name": "T-84U Oplot",
+      "detail": "Ukraine · 125 mm",
+      "image": "/icons/t84bm_oplot_m_angle.webp",
+      "icon": "/icons/t84bm_oplot_m_side_silhouette.png"
+    },
+    {
+      "id": "bm_oplot_m",
       "name": "T-84BM Oplot-M",
       "detail": "Ukraine · 125 mm",
-      "image": "/icons/ua_t84_oplot_m_angle.webp",
-      "icon": "/icons/ua_t84_oplot_m_side_silhouette.png"
+      "image": "/icons/bm_oplot_m_angle.webp",
+      "icon": "/icons/bm_oplot_m_side_silhouette.png"
+    },
+    {
+      "id": "bm_oplot_t",
+      "name": "T-84BM Oplot-T",
+      "detail": "Ukraine · 125 mm",
+      "image": "/icons/bm_oplot_t_angle.webp",
+      "icon": "/icons/bm_oplot_t_side_silhouette.png"
     },
     {
       "id": "ua_m1a1",
-      "name": "M1A1 Abrams UA",
+      "name": "M1A1 SA (Ukraine)",
       "detail": "Ukraine · 120 mm",
       "image": "/icons/ua_m1a1_angle.webp",
       "icon": "/icons/ua_m1a1_side_silhouette.png"
@@ -785,6 +1142,90 @@
       "icon": "/icons/leo2a6_ua_side_silhouette.png"
     },
     {
+      "id": "ua_cv9040c",
+      "name": "CV9040C (Ukraine)",
+      "detail": "Ukraine · 40 mm",
+      "image": "/icons/ua_cv9040c_angle.webp",
+      "icon": "/icons/ua_cv9040c_side_silhouette.png"
+    },
+    {
+      "id": "t80u_husarz",
+      "name": "T-80U Husarz",
+      "detail": "Poland · 125 mm",
+      "image": "/icons/t80u_husarz_angle.webp",
+      "icon": "/icons/t80u_husarz_side_silhouette.png"
+    },
+    {
+      "id": "t72b3m_wilk",
+      "name": "T-72B3M Wilk",
+      "detail": "Poland · 125 mm",
+      "image": "/icons/t72b3m_wilk_angle.webp",
+      "icon": "/icons/t72b3m_wilk_side_silhouette.png"
+    },
+    {
+      "id": "t80u_irbis",
+      "name": "T-80U Irbis",
+      "detail": "Poland · 125 mm",
+      "image": "/icons/t80u_irbis_angle.webp",
+      "icon": "/icons/t80u_irbis_side_silhouette.png"
+    },
+    {
+      "id": "t72b3m_szabla",
+      "name": "T-72B3M Szabla",
+      "detail": "Poland · 125 mm",
+      "image": "/icons/t72b3m_szabla_angle.webp",
+      "icon": "/icons/t72b3m_szabla_side_silhouette.png"
+    },
+    {
+      "id": "t72b3_baszta",
+      "name": "T-72B3 Baszta",
+      "detail": "Poland · 125 mm",
+      "image": "/icons/t72b3_baszta_angle.webp",
+      "icon": "/icons/t72b3_baszta_side_silhouette.png"
+    },
+    {
+      "id": "t72b3_zubr",
+      "name": "T-72B3 Zubr",
+      "detail": "Poland · 125 mm",
+      "image": "/icons/t72b3_zubr_angle.webp",
+      "icon": "/icons/t72b3_zubr_side_silhouette.png"
+    },
+    {
+      "id": "t72b3_zubr_ii",
+      "name": "T-72B3 Zubr II",
+      "detail": "Poland · 125 mm",
+      "image": "/icons/t72b3_zubr_ii_angle.webp",
+      "icon": "/icons/t72b3_zubr_ii_side_silhouette.png"
+    },
+    {
+      "id": "pt64_tur",
+      "name": "PT-64 Tur",
+      "detail": "Poland · 125 mm",
+      "image": "/icons/pt64_tur_angle.webp",
+      "icon": "/icons/pt64_tur_side_silhouette.png"
+    },
+    {
+      "id": "pt84_sokol",
+      "name": "PT-84 Sokół",
+      "detail": "Poland · 120 mm",
+      "image": "/icons/pt84_sokol_angle.webp",
+      "icon": "/icons/pt84_sokol_side_silhouette.png"
+    },
+    {
+      "id": "pt84_orzel",
+      "name": "PT-84 Orzeł",
+      "detail": "Poland · 120 mm",
+      "image": "/icons/pt84_orzel_angle.webp",
+      "icon": "/icons/pt84_orzel_side_silhouette.png"
+    },
+    {
+      "id": "pt84_zbik",
+      "name": "PT-84 Żbik",
+      "detail": "Poland · 120 mm",
+      "image": "/icons/pt84_zbik_angle.webp",
+      "icon": "/icons/pt84_zbik_side_silhouette.png"
+    },
+    {
       "id": "t72m1_jaguar",
       "name": "T-72M1 Jaguar",
       "detail": "Poland · 125 mm",
@@ -792,11 +1233,18 @@
       "icon": "/icons/t72m1_jaguar_side_silhouette.png"
     },
     {
-      "id": "pt91_twardy",
+      "id": "t72_rys",
+      "name": "T-72 Ryś (Concept)",
+      "detail": "Poland · 125 mm",
+      "image": "/icons/t72_rys_angle.webp",
+      "icon": "/icons/t72_rys_side_silhouette.png"
+    },
+    {
+      "id": "pt91a_twardy",
       "name": "PT-91A Twardy",
       "detail": "Poland · 125 mm",
-      "image": "/icons/pt91_twardy_angle.webp",
-      "icon": "/icons/pt91_twardy_side_silhouette.png"
+      "image": "/icons/pt91a_twardy_angle.webp",
+      "icon": "/icons/pt91a_twardy_side_silhouette.png"
     },
     {
       "id": "pl01",
@@ -804,6 +1252,13 @@
       "detail": "Poland · 120 mm",
       "image": "/icons/pl01_angle.webp",
       "icon": "/icons/pl01_side_silhouette.png"
+    },
+    {
+      "id": "borsuk",
+      "name": "Borsuk",
+      "detail": "Poland · 30 mm · Missiles",
+      "image": "/icons/borsuk_angle.webp",
+      "icon": "/icons/borsuk_side_silhouette.png"
     },
     {
       "id": "pl01_105",
@@ -869,6 +1324,27 @@
       "icon": "/icons/bmp3_side_silhouette.png"
     },
     {
+      "id": "bmp3m_dragun125",
+      "name": "BMP-3M Dragun 125",
+      "detail": "Russia · 125 mm",
+      "image": "/icons/bmp3m_dragun125_angle.webp",
+      "icon": "/icons/bmp3m_dragun125_side_silhouette.png"
+    },
+    {
+      "id": "kurganets25",
+      "name": "Kurganets-25",
+      "detail": "Russia · 30 mm · Missiles",
+      "image": "/icons/kurganets25_angle.webp",
+      "icon": "/icons/kurganets25_side_silhouette.png"
+    },
+    {
+      "id": "tos1a_tagil",
+      "name": "TOS-1A Tagil",
+      "detail": "Russia · 220 mm",
+      "image": "/icons/tos1a_tagil_angle.webp",
+      "icon": "/icons/tos1a_tagil_side_silhouette.png"
+    },
+    {
       "id": "upior",
       "name": "Upiór IFV",
       "detail": "Poland · 30 mm · Missiles",
@@ -881,6 +1357,13 @@
       "detail": "Russia · 30 mm · Missiles",
       "image": "/icons/bmpt_t90_angle.webp",
       "icon": "/icons/bmpt_t90_side_silhouette.png"
+    },
+    {
+      "id": "bmpt_terminator",
+      "name": "BMPT Terminator",
+      "detail": "Russia · 30 mm · Missiles",
+      "image": "/icons/bmpt_terminator_angle.webp",
+      "icon": "/icons/bmpt_terminator_side_silhouette.png"
     },
     {
       "id": "m551_sheridan",
@@ -897,305 +1380,837 @@
       "icon": "/icons/m551a1_tts_side_silhouette.png"
     },
     {
-      "id": "leo2a7v_x",
-      "name": "Leopard 2A7V X",
+      "id": "leo2a7v",
+      "name": "Leopard 2A7V",
       "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a7v_x_angle.webp",
-      "icon": "/icons/leo2a7v_x_side_silhouette.png"
+      "image": "/icons/leo2a7v_angle.webp",
+      "icon": "/icons/leo2a7v_side_silhouette.png"
     },
     {
-      "id": "leo2a6m_x",
-      "name": "Leopard 2A6M X",
+      "id": "leo2a6m",
+      "name": "Leopard 2A6M",
       "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a6m_x_angle.webp",
-      "icon": "/icons/leo2a6m_x_side_silhouette.png"
+      "image": "/icons/leo2a6m_angle.webp",
+      "icon": "/icons/leo2a6m_side_silhouette.png"
     },
     {
-      "id": "leo2a4m_x",
-      "name": "Leopard 2A4M X",
+      "id": "leo2a5m",
+      "name": "Leopard 2A5M",
       "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a4m_x_angle.webp",
-      "icon": "/icons/leo2a4m_x_side_silhouette.png"
+      "image": "/icons/leo2a5m_angle.webp",
+      "icon": "/icons/leo2a5m_side_silhouette.png"
     },
     {
-      "id": "leo2a5_x",
-      "name": "Leopard 2A5 X",
+      "id": "leo2a5",
+      "name": "Leopard 2A5",
       "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a5_x_angle.webp",
-      "icon": "/icons/leo2a5_x_side_silhouette.png"
+      "image": "/icons/leo2a5_angle.webp",
+      "icon": "/icons/leo2a5_side_silhouette.png"
     },
     {
-      "id": "merkava4_x",
-      "name": "Merkava Mk4 X",
-      "detail": "Israel · 120 mm",
-      "image": "/icons/merkava4_x_angle.webp",
-      "icon": "/icons/merkava4_x_side_silhouette.png"
-    },
-    {
-      "id": "merkava3d_x",
-      "name": "Merkava Mk3D X",
-      "detail": "Israel · 120 mm",
-      "image": "/icons/merkava3d_x_angle.webp",
-      "icon": "/icons/merkava3d_x_side_silhouette.png"
-    },
-    {
-      "id": "k2_x",
-      "name": "K2 Black Panther X",
+      "id": "k2_black_panther",
+      "name": "K2 Black Panther",
       "detail": "South Korea · 120 mm",
-      "image": "/icons/k2_x_angle.webp",
-      "icon": "/icons/k2_x_side_silhouette.png"
+      "image": "/icons/k2_black_panther_angle.webp",
+      "icon": "/icons/k2_black_panther_side_silhouette.png"
     },
     {
-      "id": "kf51_x",
-      "name": "KF51 Panther X",
+      "id": "kf51_panther",
+      "name": "KF51 Panther",
       "detail": "Germany · 130 mm",
-      "image": "/icons/kf51_x_angle.webp",
-      "icon": "/icons/kf51_x_side_silhouette.png"
+      "image": "/icons/kf51_panther_angle.webp",
+      "icon": "/icons/kf51_panther_side_silhouette.png"
     },
     {
-      "id": "t90a_x",
-      "name": "T-90A X",
+      "id": "t90a",
+      "name": "T-90A",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t90a_x_angle.webp",
-      "icon": "/icons/t90a_x_side_silhouette.png"
+      "image": "/icons/t90a_angle.webp",
+      "icon": "/icons/t90a_side_silhouette.png"
     },
     {
-      "id": "t90a_vladimir_x",
-      "name": "T-90A Vladimir X",
+      "id": "t90a_vladimir",
+      "name": "T-90A Vladimir",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t90a_vladimir_x_angle.webp",
-      "icon": "/icons/t90a_vladimir_x_side_silhouette.png"
+      "image": "/icons/t90a_vladimir_angle.webp",
+      "icon": "/icons/t90a_vladimir_side_silhouette.png"
     },
     {
-      "id": "t90m_x",
-      "name": "T-90M X",
+      "id": "t90m",
+      "name": "T-90M Proryv",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t90m_x_angle.webp",
-      "icon": "/icons/t90m_x_side_silhouette.png"
+      "image": "/icons/t90m_angle.webp",
+      "icon": "/icons/t90m_side_silhouette.png"
     },
     {
-      "id": "t90sm_x",
-      "name": "T-90SM X",
+      "id": "t90sm",
+      "name": "T-90SM",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t90sm_x_angle.webp",
-      "icon": "/icons/t90sm_x_side_silhouette.png"
+      "image": "/icons/t90sm_angle.webp",
+      "icon": "/icons/t90sm_side_silhouette.png"
     },
     {
-      "id": "t14_x",
-      "name": "T-14 Armata X",
+      "id": "t14_armata",
+      "name": "T-14 Armata",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t14_x_angle.webp",
-      "icon": "/icons/t14_x_side_silhouette.png"
+      "image": "/icons/t14_armata_angle.webp",
+      "icon": "/icons/t14_armata_side_silhouette.png"
     },
     {
-      "id": "leo2a6_x",
-      "name": "Leopard 2A6 X",
+      "id": "griffin50mm",
+      "name": "Griffin 50 mm",
+      "detail": "USA · 50 mm",
+      "image": "/icons/griffin50mm_angle.webp",
+      "icon": "/icons/griffin50mm_side_silhouette.png"
+    },
+    {
+      "id": "kf41_lynx",
+      "name": "KF41 Lynx",
+      "detail": "Germany · 35 mm",
+      "image": "/icons/kf41_lynx_angle.webp",
+      "icon": "/icons/kf41_lynx_side_silhouette.png"
+    },
+    {
+      "id": "k21",
+      "name": "K21",
+      "detail": "South Korea · 40 mm · Missiles",
+      "image": "/icons/k21_angle.webp",
+      "icon": "/icons/k21_side_silhouette.png"
+    },
+    {
+      "id": "leo2a6",
+      "name": "Leopard 2A6",
       "detail": "Germany · 120 mm",
-      "image": "/icons/leo2a6_x_angle.webp",
-      "icon": "/icons/leo2a6_x_side_silhouette.png"
+      "image": "/icons/leo2a6_angle.webp",
+      "icon": "/icons/leo2a6_side_silhouette.png"
     },
     {
-      "id": "k1a1_x",
-      "name": "K1A1 X",
+      "id": "k1a1",
+      "name": "K1A1",
       "detail": "South Korea · 120 mm",
-      "image": "/icons/k1a1_x_angle.webp",
-      "icon": "/icons/k1a1_x_side_silhouette.png"
+      "image": "/icons/k1a1_angle.webp",
+      "icon": "/icons/k1a1_side_silhouette.png"
     },
     {
-      "id": "amx30_x",
-      "name": "AMX-30 B X",
+      "id": "amx30b",
+      "name": "AMX-30B",
       "detail": "France · 105 mm",
-      "image": "/icons/amx30_x_angle.webp",
-      "icon": "/icons/amx30_x_side_silhouette.png"
+      "image": "/icons/amx30b_angle.webp",
+      "icon": "/icons/amx30b_side_silhouette.png"
     },
     {
-      "id": "t62mv1_x",
-      "name": "T-62MV-1 X",
-      "detail": "USSR/Russia · 105 mm",
-      "image": "/icons/t62mv1_x_angle.webp",
-      "icon": "/icons/t62mv1_x_side_silhouette.png"
-    },
-    {
-      "id": "t72b_1987_x",
-      "name": "T-72B obr. 1987 X",
+      "id": "t62mv1",
+      "name": "T-62MV-1",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t72b_1987_x_angle.webp",
-      "icon": "/icons/t72b_1987_x_side_silhouette.png"
+      "image": "/icons/t62mv1_angle.webp",
+      "icon": "/icons/t62mv1_side_silhouette.png"
     },
     {
-      "id": "t80u_x",
-      "name": "T-80U X",
+      "id": "t72b_1987",
+      "name": "T-72B obr. 1987",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t80u_x_angle.webp",
-      "icon": "/icons/t80u_x_side_silhouette.png"
+      "image": "/icons/t72b_1987_angle.webp",
+      "icon": "/icons/t72b_1987_side_silhouette.png"
     },
     {
-      "id": "leclerc_x",
-      "name": "Char Leclerc X",
+      "id": "t80u",
+      "name": "T-80U",
+      "detail": "USSR/Russia · 125 mm",
+      "image": "/icons/t80u_angle.webp",
+      "icon": "/icons/t80u_side_silhouette.png"
+    },
+    {
+      "id": "leclerc_xlr",
+      "name": "Leclerc XLR",
       "detail": "France · 120 mm",
-      "image": "/icons/leclerc_x_angle.webp",
-      "icon": "/icons/leclerc_x_side_silhouette.png"
+      "image": "/icons/leclerc_xlr_angle.webp",
+      "icon": "/icons/leclerc_xlr_side_silhouette.png"
     },
     {
-      "id": "leclerc_classic_x",
-      "name": "Leclerc X",
+      "id": "amx56",
+      "name": "AMX 56",
       "detail": "France · 120 mm",
-      "image": "/icons/leclerc_classic_x_angle.webp",
-      "icon": "/icons/leclerc_classic_x_side_silhouette.png"
+      "image": "/icons/amx56_angle.webp",
+      "icon": "/icons/amx56_side_silhouette.png"
     },
     {
-      "id": "chieftain_mk10_x",
-      "name": "Chieftain Mk 10 X",
+      "id": "chieftain_mk10",
+      "name": "Chieftain Mk 10",
       "detail": "UK · 120 mm",
-      "image": "/icons/chieftain_mk10_x_angle.webp",
-      "icon": "/icons/chieftain_mk10_x_side_silhouette.png"
+      "image": "/icons/chieftain_mk10_angle.webp",
+      "icon": "/icons/chieftain_mk10_side_silhouette.png"
     },
     {
-      "id": "t72b3_x",
-      "name": "T-72B3 X",
+      "id": "t72b3",
+      "name": "T-72B3",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t72b3_x_angle.webp",
-      "icon": "/icons/t72b3_x_side_silhouette.png"
+      "image": "/icons/t72b3_angle.webp",
+      "icon": "/icons/t72b3_side_silhouette.png"
     },
     {
-      "id": "jpz_e100_x",
-      "name": "Jagdpanzer E100 X",
+      "id": "jpz_e100",
+      "name": "Jagdpanzer E100",
       "detail": "Germany · 170 mm",
-      "image": "/icons/jpz_e100_x_angle.webp",
-      "icon": "/icons/jpz_e100_x_side_silhouette.png"
+      "image": "/icons/jpz_e100_angle.webp",
+      "icon": "/icons/jpz_e100_side_silhouette.png"
     },
     {
-      "id": "type10_x",
-      "name": "Type 10 X",
+      "id": "type10",
+      "name": "Type 10",
       "detail": "Japan · 120 mm",
-      "image": "/icons/type10_x_angle.webp",
-      "icon": "/icons/type10_x_side_silhouette.png"
+      "image": "/icons/type10_angle.webp",
+      "icon": "/icons/type10_side_silhouette.png"
     },
     {
-      "id": "type90_x",
-      "name": "Type 90 X",
+      "id": "type90",
+      "name": "Type 90",
       "detail": "Japan · 120 mm",
-      "image": "/icons/type90_x_angle.webp",
-      "icon": "/icons/type90_x_side_silhouette.png"
+      "image": "/icons/type90_angle.webp",
+      "icon": "/icons/type90_side_silhouette.png"
     },
     {
-      "id": "amx40_x",
-      "name": "AMX-40 X",
+      "id": "amx40",
+      "name": "AMX-40",
       "detail": "France · 120 mm",
-      "image": "/icons/amx40_x_angle.webp",
-      "icon": "/icons/amx40_x_side_silhouette.png"
+      "image": "/icons/amx40_angle.webp",
+      "icon": "/icons/amx40_side_silhouette.png"
     },
     {
-      "id": "ariete_c1_x",
-      "name": "C1 Ariete X",
-      "detail": "Italy · 120 mm",
-      "image": "/icons/ariete_c1_x_angle.webp",
-      "icon": "/icons/ariete_c1_x_side_silhouette.png"
-    },
-    {
-      "id": "strv122_x",
-      "name": "Stridsvagn 122 X",
+      "id": "strv122",
+      "name": "Stridsvagn 122",
       "detail": "Sweden · 120 mm",
-      "image": "/icons/strv122_x_angle.webp",
-      "icon": "/icons/strv122_x_side_silhouette.png"
+      "image": "/icons/strv122_angle.webp",
+      "icon": "/icons/strv122_side_silhouette.png"
     },
     {
-      "id": "t72b3m_x",
-      "name": "T-72B3M obr. 2022 X",
+      "id": "t72b3m_2016",
+      "name": "T-72B3M obr. 2016",
       "detail": "Russia · 125 mm",
-      "image": "/icons/t72b3m_x_angle.webp",
-      "icon": "/icons/t72b3m_x_side_silhouette.png"
+      "image": "/icons/t72b3m_2016_angle.webp",
+      "icon": "/icons/t72b3m_2016_side_silhouette.png"
     },
     {
-      "id": "challenger1_x",
-      "name": "Challenger 1 X",
+      "id": "challenger1_mk3",
+      "name": "Challenger 1 Mk 3",
       "detail": "UK · 120 mm",
-      "image": "/icons/challenger1_x_angle.webp",
-      "icon": "/icons/challenger1_x_side_silhouette.png"
+      "image": "/icons/challenger1_mk3_angle.webp",
+      "icon": "/icons/challenger1_mk3_side_silhouette.png"
     },
     {
-      "id": "t72bu_x",
-      "name": "T-72BU X",
+      "id": "t72bu",
+      "name": "T-72BU",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t72bu_x_angle.webp",
-      "icon": "/icons/t72bu_x_side_silhouette.png"
+      "image": "/icons/t72bu_angle.webp",
+      "icon": "/icons/t72bu_side_silhouette.png"
     },
     {
-      "id": "chieftain5_x",
-      "name": "Chieftain Mk 5 X",
+      "id": "chieftain5",
+      "name": "Chieftain Mk 5",
       "detail": "UK · 120 mm",
-      "image": "/icons/chieftain5_x_angle.webp",
-      "icon": "/icons/chieftain5_x_side_silhouette.png"
+      "image": "/icons/chieftain5_angle.webp",
+      "icon": "/icons/chieftain5_side_silhouette.png"
     },
     {
-      "id": "t90_x",
-      "name": "T-90 X",
+      "id": "t90",
+      "name": "T-90",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t90_x_angle.webp",
-      "icon": "/icons/t90_x_side_silhouette.png"
+      "image": "/icons/t90_angle.webp",
+      "icon": "/icons/t90_side_silhouette.png"
     },
     {
-      "id": "t90a_burlak_x",
-      "name": "T-90A Burlak X",
+      "id": "t90a_burlak",
+      "name": "T-90A Burlak",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t90a_burlak_x_angle.webp",
-      "icon": "/icons/t90a_burlak_x_side_silhouette.png"
+      "image": "/icons/t90a_burlak_angle.webp",
+      "icon": "/icons/t90a_burlak_side_silhouette.png"
     },
     {
-      "id": "t90ms_x",
-      "name": "T-90MS Tagil X",
+      "id": "t90ms_tagil",
+      "name": "T-90MS Tagil",
       "detail": "USSR/Russia · 125 mm",
-      "image": "/icons/t90ms_x_angle.webp",
-      "icon": "/icons/t90ms_x_side_silhouette.png"
+      "image": "/icons/t90ms_tagil_angle.webp",
+      "icon": "/icons/t90ms_tagil_side_silhouette.png"
     },
     {
-      "id": "m1a1_x",
-      "name": "M1A1 Abrams X",
+      "id": "m1a2_abrams",
+      "name": "M1A2 Abrams",
       "detail": "USA · 120 mm",
-      "image": "/icons/m1a1_x_angle.webp",
-      "icon": "/icons/m1a1_x_side_silhouette.png"
+      "image": "/icons/m1a2_abrams_angle.webp",
+      "icon": "/icons/m1a2_abrams_side_silhouette.png"
     },
     {
-      "id": "m1a1ha_x",
-      "name": "M1A1 Abrams HA X",
+      "id": "m1a2_abrams_tusk",
+      "name": "M1A2 Abrams TUSK",
       "detail": "USA · 120 mm",
-      "image": "/icons/m1a1ha_x_angle.webp",
-      "icon": "/icons/m1a1ha_x_side_silhouette.png"
+      "image": "/icons/m1a2_abrams_tusk_angle.webp",
+      "icon": "/icons/m1a2_abrams_tusk_side_silhouette.png"
     },
     {
-      "id": "m1a2_x",
-      "name": "M1A2 Abrams X",
+      "id": "m1a2_abrams_sepv2",
+      "name": "M1A2 Abrams SEPv2",
       "detail": "USA · 120 mm",
-      "image": "/icons/m1a2_x_angle.webp",
-      "icon": "/icons/m1a2_x_side_silhouette.png"
+      "image": "/icons/m1a2_abrams_sepv2_angle.webp",
+      "icon": "/icons/m1a2_abrams_sepv2_side_silhouette.png"
     },
     {
-      "id": "m1a2_tusk_x",
-      "name": "M1A2 Abrams TUSK X",
+      "id": "m1a2_abrams_sepv3",
+      "name": "M1A2 Abrams SEPv3",
       "detail": "USA · 120 mm",
-      "image": "/icons/m1a2_tusk_x_angle.webp",
-      "icon": "/icons/m1a2_tusk_x_side_silhouette.png"
+      "image": "/icons/m1a2_abrams_sepv3_angle.webp",
+      "icon": "/icons/m1a2_abrams_sepv3_side_silhouette.png"
     },
     {
-      "id": "m1a2_sepv2_x",
-      "name": "M1A2 Abrams SEPv2 X",
-      "detail": "USA · 120 mm",
-      "image": "/icons/m1a2_sepv2_x_angle.webp",
-      "icon": "/icons/m1a2_sepv2_x_side_silhouette.png"
-    },
-    {
-      "id": "m1a2_sepv3_x",
-      "name": "M1A2 Abrams SEPv3 X",
-      "detail": "USA · 120 mm",
-      "image": "/icons/m1a2_sepv3_x_angle.webp",
-      "icon": "/icons/m1a2_sepv3_x_side_silhouette.png"
-    },
-    {
-      "id": "ua_m1a1_x",
-      "name": "M1A1 Abrams UA X",
+      "id": "ua_m1a2_abrams",
+      "name": "M1A2 Abrams UA",
       "detail": "Ukraine · 120 mm",
-      "image": "/icons/ua_m1a1_x_angle.webp",
-      "icon": "/icons/ua_m1a1_x_side_silhouette.png"
+      "image": "/icons/ua_m1a2_abrams_angle.webp",
+      "icon": "/icons/ua_m1a2_abrams_side_silhouette.png"
+    },
+    {
+      "id": "object292",
+      "name": "Object 292",
+      "detail": "USSR · 152 mm",
+      "image": "/icons/object292_angle.webp",
+      "icon": "/icons/object292_side_silhouette.png"
+    },
+    {
+      "id": "object477_molot",
+      "name": "Object 477 Molot",
+      "detail": "USSR · 152 mm",
+      "image": "/icons/object477_molot_angle.webp",
+      "icon": "/icons/object477_molot_side_silhouette.png"
+    },
+    {
+      "id": "object195",
+      "name": "Object 195",
+      "detail": "Russia · 152 mm",
+      "image": "/icons/object195_angle.webp",
+      "icon": "/icons/object195_side_silhouette.png"
+    },
+    {
+      "id": "t14_152",
+      "name": "T-14 152",
+      "detail": "Russia · 152 mm",
+      "image": "/icons/t14_152_angle.webp",
+      "icon": "/icons/t14_152_side_silhouette.png"
+    },
+    {
+      "id": "centurion5_2dk",
+      "name": "Centurion Mk 5/2 DK",
+      "detail": "Denmark · 105 mm",
+      "image": "/icons/centurion5_2dk_angle.webp",
+      "icon": "/icons/centurion5_2dk_side_silhouette.png"
+    },
+    {
+      "id": "leo1a3dk",
+      "name": "Leopard 1A3 DK",
+      "detail": "Denmark · 105 mm",
+      "image": "/icons/leo1a3dk_angle.webp",
+      "icon": "/icons/leo1a3dk_side_silhouette.png"
+    },
+    {
+      "id": "leo1a5dk",
+      "name": "Leopard 1A5 DK",
+      "detail": "Denmark · 105 mm",
+      "image": "/icons/leo1a5dk_angle.webp",
+      "icon": "/icons/leo1a5dk_side_silhouette.png"
+    },
+    {
+      "id": "leo1a5dk1",
+      "name": "Leopard 1A5 DK-1",
+      "detail": "Denmark · 105 mm",
+      "image": "/icons/leo1a5dk1_angle.webp",
+      "icon": "/icons/leo1a5dk1_side_silhouette.png"
+    },
+    {
+      "id": "cv9035dk",
+      "name": "CV9035 DK",
+      "detail": "Denmark · 35 mm",
+      "image": "/icons/cv9035dk_angle.webp",
+      "icon": "/icons/cv9035dk_side_silhouette.png"
+    },
+    {
+      "id": "leo2a5dk",
+      "name": "Leopard 2A5 DK",
+      "detail": "Denmark · 120 mm",
+      "image": "/icons/leo2a5dk_angle.webp",
+      "icon": "/icons/leo2a5dk_side_silhouette.png"
+    },
+    {
+      "id": "leo2a7dk",
+      "name": "Leopard 2A7 DK",
+      "detail": "Denmark · 120 mm",
+      "image": "/icons/leo2a7dk_angle.webp",
+      "icon": "/icons/leo2a7dk_side_silhouette.png"
+    },
+    {
+      "id": "christian2",
+      "name": "Christian II",
+      "detail": "Denmark · 120 mm",
+      "image": "/icons/christian2_angle.webp",
+      "icon": "/icons/christian2_side_silhouette.png"
+    },
+    {
+      "id": "m48a3_patton",
+      "name": "M48A3 Patton",
+      "detail": "USA · 90 mm",
+      "image": "/icons/m48a3_patton_angle.webp",
+      "icon": "/icons/m48a3_patton_side_silhouette.png"
+    },
+    {
+      "id": "m48a2ga2",
+      "name": "Kpz M48A2GA2",
+      "detail": "Germany · 105 mm",
+      "image": "/icons/m48a2ga2_angle.webp",
+      "icon": "/icons/m48a2ga2_side_silhouette.png"
+    },
+    {
+      "id": "m48_super",
+      "name": "M48 Super",
+      "detail": "Germany · 105 mm",
+      "image": "/icons/m48_super_angle.webp",
+      "icon": "/icons/m48_super_side_silhouette.png"
+    },
+    {
+      "id": "centurion13",
+      "name": "Centurion Mk 13",
+      "detail": "UK · 105 mm",
+      "image": "/icons/centurion13_angle.webp",
+      "icon": "/icons/centurion13_side_silhouette.png"
+    },
+    {
+      "id": "semel",
+      "name": "Semel",
+      "detail": "South Africa · 84 mm",
+      "image": "/icons/semel_angle.webp",
+      "icon": "/icons/semel_side_silhouette.png"
+    },
+    {
+      "id": "olifant_mk1",
+      "name": "Olifant Mk 1",
+      "detail": "South Africa · 84 mm",
+      "image": "/icons/olifant_mk1_angle.webp",
+      "icon": "/icons/olifant_mk1_side_silhouette.png"
+    },
+    {
+      "id": "olifant_mk1a",
+      "name": "Olifant Mk 1A",
+      "detail": "South Africa · 105 mm",
+      "image": "/icons/olifant_mk1a_angle.webp",
+      "icon": "/icons/olifant_mk1a_side_silhouette.png"
+    },
+    {
+      "id": "olifant_mk1b",
+      "name": "Olifant Mk 1B",
+      "detail": "South Africa · 105 mm",
+      "image": "/icons/olifant_mk1b_angle.webp",
+      "icon": "/icons/olifant_mk1b_side_silhouette.png"
+    },
+    {
+      "id": "olifant_mk2",
+      "name": "Olifant Mk 2",
+      "detail": "South Africa · 105 mm",
+      "image": "/icons/olifant_mk2_angle.webp",
+      "icon": "/icons/olifant_mk2_side_silhouette.png"
+    },
+    {
+      "id": "ttd",
+      "name": "Olifant TTD",
+      "detail": "South Africa · 105 mm",
+      "image": "/icons/ttd_angle.webp",
+      "icon": "/icons/ttd_side_silhouette.png"
+    },
+    {
+      "id": "centurion5_avre",
+      "name": "Centurion Mk 5 AVRE",
+      "detail": "UK · 165 mm",
+      "image": "/icons/centurion5_avre_angle.webp",
+      "icon": "/icons/centurion5_avre_side_silhouette.png"
+    },
+    {
+      "id": "centurion5_1_aus",
+      "name": "Centurion Mk 5/1 (Aust)",
+      "detail": "Australia · 84 mm",
+      "image": "/icons/centurion5_1_aus_angle.webp",
+      "icon": "/icons/centurion5_1_aus_side_silhouette.png"
+    },
+    {
+      "id": "m41a3",
+      "name": "M41A3 Walker Bulldog",
+      "detail": "USA · 76 mm",
+      "image": "/icons/m41a3_angle.webp",
+      "icon": "/icons/m41a3_side_silhouette.png"
+    },
+    {
+      "id": "m41_bw",
+      "name": "M41 (Bundeswehr)",
+      "detail": "Germany · 76 mm",
+      "image": "/icons/m41_bw_angle.webp",
+      "icon": "/icons/m41_bw_side_silhouette.png"
+    },
+    {
+      "id": "m41_jgsdf",
+      "name": "M41 (JGSDF)",
+      "detail": "Japan · 76 mm",
+      "image": "/icons/m41_jgsdf_angle.webp",
+      "icon": "/icons/m41_jgsdf_side_silhouette.png"
+    },
+    {
+      "id": "m41dk1",
+      "name": "M41 DK-1",
+      "detail": "Denmark · 76 mm",
+      "image": "/icons/m41dk1_angle.webp",
+      "icon": "/icons/m41dk1_side_silhouette.png"
+    },
+    {
+      "id": "t49",
+      "name": "T49",
+      "detail": "USA · 152 mm · Missiles",
+      "image": "/icons/t49_angle.webp",
+      "icon": "/icons/t49_side_silhouette.png"
+    },
+    {
+      "id": "puma_s1",
+      "name": "Puma S1",
+      "detail": "Germany · 30 mm · Missiles",
+      "image": "/icons/puma_s1_angle.webp",
+      "icon": "/icons/puma_s1_side_silhouette.png"
+    },
+    {
+      "id": "type89",
+      "name": "Type 89",
+      "detail": "Japan · 35 mm · Missiles",
+      "image": "/icons/type89_angle.webp",
+      "icon": "/icons/type89_side_silhouette.png"
+    },
+    {
+      "id": "m113a1_fsv",
+      "name": "M113A1 FSV",
+      "detail": "Australia · 76 mm · Missiles",
+      "image": "/icons/m113a1_fsv_angle.webp",
+      "icon": "/icons/m113a1_fsv_side_silhouette.png"
+    },
+    {
+      "id": "m113a1_mrv",
+      "name": "M113A1 MRV",
+      "detail": "Australia · 76 mm · Missiles",
+      "image": "/icons/m113a1_mrv_angle.webp",
+      "icon": "/icons/m113a1_mrv_side_silhouette.png"
+    },
+    {
+      "id": "leopard_as1",
+      "name": "Leopard AS1",
+      "detail": "Australia · 105 mm",
+      "image": "/icons/leopard_as1_angle.webp",
+      "icon": "/icons/leopard_as1_side_silhouette.png"
+    },
+    {
+      "id": "m113as4",
+      "name": "M113AS4",
+      "detail": "Australia · 12.7 mm · Missiles",
+      "image": "/icons/m113as4_angle.webp",
+      "icon": "/icons/m113as4_side_silhouette.png"
+    },
+    {
+      "id": "m1a1_aim_sa_aus",
+      "name": "M1A1 AIM SA",
+      "detail": "Australia · 120 mm",
+      "image": "/icons/m1a1_aim_sa_aus_angle.webp",
+      "icon": "/icons/m1a1_aim_sa_aus_side_silhouette.png"
+    },
+    {
+      "id": "m1a2_sepv3_aus",
+      "name": "M1A2 SEPv3 (Aus)",
+      "detail": "Australia · 120 mm",
+      "image": "/icons/m1a2_sepv3_aus_angle.webp",
+      "icon": "/icons/m1a2_sepv3_aus_side_silhouette.png"
+    },
+    {
+      "id": "redback",
+      "name": "AS21 Redback",
+      "detail": "Australia · 30 mm · Missiles",
+      "image": "/icons/redback_angle.webp",
+      "icon": "/icons/redback_side_silhouette.png"
+    },
+    {
+      "id": "m113a3",
+      "name": "M113A3",
+      "detail": "USA · 12.7 mm",
+      "image": "/icons/m113a3_angle.webp",
+      "icon": "/icons/m113a3_side_silhouette.png"
+    },
+    {
+      "id": "x1_pioneiro",
+      "name": "CCL X1 Pioneiro",
+      "detail": "Brazil · 90 mm",
+      "image": "/icons/x1_pioneiro_angle.webp",
+      "icon": "/icons/x1_pioneiro_side_silhouette.png"
+    },
+    {
+      "id": "x1a2_carcara",
+      "name": "CCL X1A2 Carcará",
+      "detail": "Brazil · 90 mm",
+      "image": "/icons/x1a2_carcara_angle.webp",
+      "icon": "/icons/x1a2_carcara_side_silhouette.png"
+    },
+    {
+      "id": "tamoyo1",
+      "name": "MB-3 Tamoyo 1",
+      "detail": "Brazil · 90 mm",
+      "image": "/icons/tamoyo1_angle.webp",
+      "icon": "/icons/tamoyo1_side_silhouette.png"
+    },
+    {
+      "id": "tamoyo3",
+      "name": "MB-3 Tamoyo 3",
+      "detail": "Brazil · 105 mm",
+      "image": "/icons/tamoyo3_angle.webp",
+      "icon": "/icons/tamoyo3_side_silhouette.png"
+    },
+    {
+      "id": "osorio_p1",
+      "name": "EE-T1 Osório (105)",
+      "detail": "Brazil · 105 mm",
+      "image": "/icons/osorio_p1_angle.webp",
+      "icon": "/icons/osorio_p1_side_silhouette.png"
+    },
+    {
+      "id": "osorio_p2",
+      "name": "EE-T1 Osório (120)",
+      "detail": "Brazil · 120 mm",
+      "image": "/icons/osorio_p2_angle.webp",
+      "icon": "/icons/osorio_p2_side_silhouette.png"
+    },
+    {
+      "id": "ee_t3_osorio",
+      "name": "EE-T3 Osório",
+      "detail": "Brazil · 120 mm",
+      "image": "/icons/ee_t3_osorio_angle.webp",
+      "icon": "/icons/ee_t3_osorio_side_silhouette.png"
+    },
+    {
+      "id": "ee_t4_osorio",
+      "name": "EE-T4 Osório",
+      "detail": "Brazil · 130 mm",
+      "image": "/icons/ee_t4_osorio_angle.webp",
+      "icon": "/icons/ee_t4_osorio_side_silhouette.png"
+    },
+    {
+      "id": "t95",
+      "name": "T95 (152 mm)",
+      "detail": "USA · 152 mm",
+      "image": "/icons/t95_angle.webp",
+      "icon": "/icons/t95_side_silhouette.png"
+    },
+    {
+      "id": "griffin_viper",
+      "name": "Griffin Viper",
+      "detail": "USA · 140 mm · Missiles",
+      "image": "/icons/griffin_viper_angle.webp",
+      "icon": "/icons/griffin_viper_side_silhouette.png"
+    },
+    {
+      "id": "amx10p",
+      "name": "AMX-10P",
+      "detail": "France · 20 mm",
+      "image": "/icons/amx10p_angle.webp",
+      "icon": "/icons/amx10p_side_silhouette.png"
+    },
+    {
+      "id": "amx10p_25",
+      "name": "AMX-10P 25",
+      "detail": "France · 25 mm",
+      "image": "/icons/amx10p_25_angle.webp",
+      "icon": "/icons/amx10p_25_side_silhouette.png"
+    },
+    {
+      "id": "marder2",
+      "name": "Marder 2",
+      "detail": "Germany · 50 mm",
+      "image": "/icons/marder2_angle.webp",
+      "icon": "/icons/marder2_side_silhouette.png"
+    },
+    {
+      "id": "m6_linebacker",
+      "name": "M6 Linebacker",
+      "detail": "USA · 25 mm · Missiles",
+      "image": "/icons/m6_linebacker_angle.webp",
+      "icon": "/icons/m6_linebacker_side_silhouette.png"
+    },
+    {
+      "id": "m3a2_bradley",
+      "name": "M3A2 Bradley",
+      "detail": "USA · 25 mm · Missiles",
+      "image": "/icons/m3a2_bradley_angle.webp",
+      "icon": "/icons/m3a2_bradley_side_silhouette.png"
+    },
+    {
+      "id": "t80u_zoria",
+      "name": "T-80U Zoria",
+      "detail": "Ukraine · 125 mm",
+      "image": "/icons/t80u_zoria_angle.webp",
+      "icon": "/icons/t80u_zoria_side_silhouette.png"
+    },
+    {
+      "id": "t72b3m_hetman",
+      "name": "T-72B3M Hetman",
+      "detail": "Ukraine · 125 mm",
+      "image": "/icons/t72b3m_hetman_angle.webp",
+      "icon": "/icons/t72b3m_hetman_side_silhouette.png"
+    },
+    {
+      "id": "t72b3m_hetman_ii",
+      "name": "T-72B3M Hetman II",
+      "detail": "Ukraine · 125 mm",
+      "image": "/icons/t72b3m_hetman_ii_angle.webp",
+      "icon": "/icons/t72b3m_hetman_ii_side_silhouette.png"
+    },
+    {
+      "id": "t72b3_sich",
+      "name": "T-72B3 Sich",
+      "detail": "Ukraine · 125 mm",
+      "image": "/icons/t72b3_sich_angle.webp",
+      "icon": "/icons/t72b3_sich_side_silhouette.png"
+    },
+    {
+      "id": "t80u_yun",
+      "name": "T-80U Yun",
+      "detail": "China · 125 mm",
+      "image": "/icons/t80u_yun_angle.webp",
+      "icon": "/icons/t80u_yun_side_silhouette.png"
+    },
+    {
+      "id": "t72b3m_kunlun",
+      "name": "T-72B3M Kunlun",
+      "detail": "China · 125 mm",
+      "image": "/icons/t72b3m_kunlun_angle.webp",
+      "icon": "/icons/t72b3m_kunlun_side_silhouette.png"
+    },
+    {
+      "id": "t72b3_qilin",
+      "name": "T-72B3 Qilin",
+      "detail": "China · 125 mm",
+      "image": "/icons/t72b3_qilin_angle.webp",
+      "icon": "/icons/t72b3_qilin_side_silhouette.png"
+    },
+    {
+      "id": "t72b3m_xuanwu",
+      "name": "T-72B3M Xuanwu",
+      "detail": "China · 125 mm",
+      "image": "/icons/t72b3m_xuanwu_angle.webp",
+      "icon": "/icons/t72b3m_xuanwu_side_silhouette.png"
+    },
+    {
+      "id": "t72b3_zhuque",
+      "name": "T-72B3 Zhuque",
+      "detail": "China · 125 mm",
+      "image": "/icons/t72b3_zhuque_angle.webp",
+      "icon": "/icons/t72b3_zhuque_side_silhouette.png"
+    },
+    {
+      "id": "t80u_bars_m",
+      "name": "T-80U Bars-M",
+      "detail": "Russia · 125 mm",
+      "image": "/icons/t80u_bars_m_angle.webp",
+      "icon": "/icons/t80u_bars_m_side_silhouette.png"
+    },
+    {
+      "id": "t72b3m_bulat_m",
+      "name": "T-72B3M Bulat-M",
+      "detail": "Russia · 125 mm",
+      "image": "/icons/t72b3m_bulat_m_angle.webp",
+      "icon": "/icons/t72b3m_bulat_m_side_silhouette.png"
+    },
+    {
+      "id": "t72b3_bastion_m",
+      "name": "T-72B3 Bastion-M",
+      "detail": "Russia · 125 mm",
+      "image": "/icons/t72b3_bastion_m_angle.webp",
+      "icon": "/icons/t72b3_bastion_m_side_silhouette.png"
+    },
+    {
+      "id": "tunguska_m",
+      "name": "2K22M Tunguska-M",
+      "detail": "Russia · 30 mm · Missiles",
+      "image": "/icons/tunguska_m_angle.webp",
+      "icon": "/icons/tunguska_m_side_silhouette.png"
+    },
+    {
+      "id": "pantsir_s1",
+      "name": "Pantsir-S1 (tracked)",
+      "detail": "Russia · 30 mm · Missiles",
+      "image": "/icons/pantsir_s1_angle.webp",
+      "icon": "/icons/pantsir_s1_side_silhouette.png"
+    },
+    {
+      "id": "gepard_1a2",
+      "name": "Flakpanzer Gepard 1A2",
+      "detail": "Germany · 35 mm",
+      "image": "/icons/gepard_1a2_angle.webp",
+      "icon": "/icons/gepard_1a2_side_silhouette.png"
+    },
+    {
+      "id": "pgz95",
+      "name": "PGZ-95",
+      "detail": "China · 25 mm · Missiles",
+      "image": "/icons/pgz95_angle.webp",
+      "icon": "/icons/pgz95_side_silhouette.png"
+    },
+    {
+      "id": "pgz09",
+      "name": "PGZ-09",
+      "detail": "China · 35 mm",
+      "image": "/icons/pgz09_angle.webp",
+      "icon": "/icons/pgz09_side_silhouette.png"
+    },
+    {
+      "id": "type87_aw",
+      "name": "Type 87 Self-Propelled Anti-Aircraft Gun",
+      "detail": "Japan · 35 mm",
+      "image": "/icons/type87_aw_angle.webp",
+      "icon": "/icons/type87_aw_side_silhouette.png"
+    },
+    {
+      "id": "marksman_t55",
+      "name": "Marksman (T-55)",
+      "detail": "UK · 35 mm",
+      "image": "/icons/marksman_t55_angle.webp",
+      "icon": "/icons/marksman_t55_side_silhouette.png"
+    },
+    {
+      "id": "itpsv_leopard2",
+      "name": "ItPsv Leopard 2 (Leopard 2 Marksman)",
+      "detail": "UK · 35 mm",
+      "image": "/icons/itpsv_leopard2_angle.webp",
+      "icon": "/icons/itpsv_leopard2_side_silhouette.png"
+    },
+    {
+      "id": "lvkv9040",
+      "name": "Lvkv 9040",
+      "detail": "Sweden · 40 mm",
+      "image": "/icons/lvkv9040_angle.webp",
+      "icon": "/icons/lvkv9040_side_silhouette.png"
+    },
+    {
+      "id": "k30_biho",
+      "name": "K30 Biho",
+      "detail": "South Korea · 30 mm",
+      "image": "/icons/k30_biho_angle.webp",
+      "icon": "/icons/k30_biho_side_silhouette.png"
+    },
+    {
+      "id": "pza_loara",
+      "name": "PZA Loara",
+      "detail": "Poland · 35 mm",
+      "image": "/icons/pza_loara_angle.webp",
+      "icon": "/icons/pza_loara_side_silhouette.png"
+    },
+    {
+      "id": "m163_vads",
+      "name": "M163 VADS",
+      "detail": "USA · 20 mm",
+      "image": "/icons/m163_vads_angle.webp",
+      "icon": "/icons/m163_vads_side_silhouette.png"
     }
   ],
   "maps": [
@@ -1320,7 +2335,7 @@
     },
     {
       "id": "blackglass",
-      "name": "Blackglass District",
+      "name": "Suzhou Creek",
       "detail": "Solo trial · Standard battle",
       "image": "/maps/blackglass.webp",
       "icon": "/maps/thumbs/blackglass.webp"
@@ -1408,6 +2423,27 @@
       "detail": "Solo trial · Standard battle",
       "image": "/maps/reservoir.webp",
       "icon": "/maps/thumbs/reservoir.webp"
+    },
+    {
+      "id": "mars",
+      "name": "Olympus Basin",
+      "detail": "Solo trial · Standard battle",
+      "image": "/maps/mars.webp",
+      "icon": "/maps/thumbs/mars.webp"
+    },
+    {
+      "id": "moon",
+      "name": "Earthrise Basin",
+      "detail": "Solo trial · Standard battle",
+      "image": "/maps/moon.webp",
+      "icon": "/maps/thumbs/moon.webp"
+    },
+    {
+      "id": "cliffbridge",
+      "name": "Aegis Crossing",
+      "detail": "Solo trial · Standard battle",
+      "image": "/maps/cliffbridge.webp",
+      "icon": "/maps/thumbs/cliffbridge.webp"
     }
   ]
 }

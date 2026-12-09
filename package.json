@@ -1,8 +1,8 @@
 {
-  "name": "claude-of-tanks",
+  "name": "cotfly",
   "private": true,
   "version": "281.0.0",
-  "description": "A browser-native Three.js armored combat simulator with plate-level armor, first-party procedural vehicles, destructible battlefields, and persistent multiplayer.",
+  "description": "A neural fruit fly pilots Claude of Tanks from a miniature armored cockpit, with live connectome activity.",
   "scripts": {
     "agent-docs": "node scripts/run-agent-docs.ts",
     "fx:textures:bake": "node tools/bake-fx-textures.mjs",
@@ -50,9 +50,9 @@
     "jev:dev": "node server/jev/main.ts",
     "test:jev": "node server/jev.selftest.mjs && node src/game/jevCommander.selftest.mjs",
     "prebuild": "node tools/timing-gate.mjs && npm run i18n:validate",
-    "build": "VITE_PUBLIC_BUILD=1 vite build && node tools/generate-localized-pages.mjs && node tools/blob-media.mjs rewrite --dir=dist && node tools/strip-nc-assets.mjs && node tools/asset-provenance.mjs --write=dist/asset-provenance.json",
+    "build": "VITE_PUBLIC_BUILD=1 vite build && node tools/generate-localized-pages.mjs && node tools/blob-media.mjs rewrite --dir=dist && node tools/strip-nc-assets.mjs && node tools/asset-provenance.mjs --write=dist/asset-provenance.json && node tools/cotfly-entrypoints.mjs",
     "prebuild:private": "node tools/timing-gate.mjs && npm run i18n:validate",
-    "build:private": "vite build && node tools/generate-localized-pages.mjs && node tools/blob-media.mjs rewrite --dir=dist",
+    "build:private": "vite build && node tools/generate-localized-pages.mjs && node tools/blob-media.mjs rewrite --dir=dist && node tools/cotfly-entrypoints.mjs",
     "gen:model-audit": "node tools/model-quality-audit.mjs --check",
     "model:rig": "node tools/model-rig-probe.mjs",
     "gen:fidelity": "node tools/procedural-fidelity.mjs",
@@ -157,7 +157,10 @@
     "media:cinema": "node tools/media-production/cinema.mjs",
     "media:publish": "node tools/media-production/publish.mjs",
     "media:check": "node tools/media-production/pipeline.selftest.mjs",
-    "tank:caps:check": "node tools/circular-cap-audit.mjs"
+    "tank:caps:check": "node tools/circular-cap-audit.mjs",
+    "dev": "vite --host 127.0.0.1",
+    "preview": "vite preview --host 127.0.0.1",
+    "test:fly": "node tools/cotfly-catalog.mjs --check && node src/fly/embedded.selftest.mjs && node src/fly/controller.selftest.mjs && node src/fly/connectome.selftest.mjs && node src/fly/runtime.selftest.mjs"
   },
   "keywords": [
     "threejs",
@@ -198,5 +201,10 @@
     "typescript": "npm:@typescript/typescript6@6.0.2",
     "typescript-compiler-api": "npm:typescript@^5.9.3",
     "vite": "^8.1.5"
+  },
+  "homepage": "https://fly.kevinliu.studio/",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Kevin-Liu-01/CoTFly.git"
   }
 }

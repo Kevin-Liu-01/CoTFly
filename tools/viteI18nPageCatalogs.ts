@@ -264,7 +264,8 @@ export function i18nPageCatalogs(): Plugin & { api: { gameCatalogKeys(): readonl
     configResolved(config) {
       root = config.root;
       build = config.command === 'build';
-      pages = htmlInputs(config, { root });
+      // CoTFly: the fly console (index.html) loads no catalog
+      pages = htmlInputs(config, { root }).filter((page) => page !== 'index.html');
     },
     buildStart() {
       if (!build) return;

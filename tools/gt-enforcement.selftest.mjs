@@ -8,7 +8,7 @@ import { PREFIXED_LOCALES } from '../src/ui/localePrefix.ts';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const config = JSON.parse(readFileSync(join(ROOT, 'gt.config.json'), 'utf8'));
 const pkg = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
-const workflow = readFileSync(join(ROOT, '.github/workflows/localization.yml'), 'utf8');
+const deployment = JSON.parse(readFileSync(join(ROOT, 'vercel.json'), 'utf8')); // CoTFly gates on the Vercel build
 
 assert.equal(config.projectId, 'prj_pcdp8m3iftnnkr59wwep6e7k', 'GT project binding drifted');
 assert.equal(config.defaultLocale, 'en-US');
@@ -31,6 +31,7 @@ for (const script of ['prebuild', 'prebuild:private']) {
   // 277: the timing gate (tools/timing-gate.mjs) may run first; `&&` keeps the build failing closed on drift
   assert.match(pkg.scripts?.[script] ?? '', /^(?:node tools\/timing-gate\.mjs && )?npm run i18n:validate$/, `${script} must fail closed on GT/catalog drift`);
 }
-assert.match(workflow, /npm run i18n:check/, 'pull requests must run the GT-backed localization gate');
+assert.equal(deployment.git?.deploymentEnabled, true, 'Git pushes must run the Vercel validation build');
+assert.match(deployment.buildCommand, /npm run build/, 'deployment must run the localization prebuild gate');
 
 console.log('gt-enforcement.selftest: config, secrets boundary, builds, and CI gate verified');

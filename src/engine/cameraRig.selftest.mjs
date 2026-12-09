@@ -546,3 +546,33 @@ console.log('cameraRig.selftest: close-wall and rear-obstruction aim stability p
   assert.ok(binoRig.mode === 'SNIPER' && binoRig.zoom === scoped, 'down, the scope keeps the zoom the crew had');
 }
 console.log('cameraRig.selftest: chase framing from the HUD bands, lens shift, reticle on the aim, sniper/external/suspend, preview and the binoculars passed');
+
+// CoTFly: the fly's autonomous scope (trackSniperTarget) uses the normal live scope rig.
+{
+  const scopeCamera = new PerspectiveCamera(60, 16 / 9, 0.1, 2000);
+  const scopeRoot = new Object3D();
+  const scopePlayer = {
+    state: { pos: new Vector3(), yaw: 0, turretYaw: 0 },
+    input: { aimPoint: new Vector3() },
+    visual: { root: scopeRoot, turretTopWorld: out => out.set(0, 2, 0), gunPivotWorld: out => out.set(0, 1.7, 0.2) },
+  };
+  const scopeRig = createCameraRig(scopeCamera, {
+    heightField: { getHeightAt: () => 0 }, raycast: () => null, getPlayer: () => scopePlayer,
+  });
+  const target = new Vector3(8, 14, 110), aimDirection = new Vector3();
+  scopeRig.snapArcade(1, 0, -0.15);
+  const orbitFov = scopeCamera.fov;
+  scopeRig.trackSniperTarget(target, 1 / 30);
+  scopeRig.update(1 / 60, idle);
+  assert.equal(scopeRig.mode, 'SNIPER');
+  assert.ok(scopeCamera.fov < orbitFov, 'live scope applies actual optical zoom');
+  target.set(-12, 22, 90);
+  for (let i = 0; i < 60; i++) { scopeRig.trackSniperTarget(target, 1 / 30); scopeRig.update(1 / 30, idle); }
+  scopeCamera.getWorldDirection(aimDirection);
+  assert.ok(aimDirection.angleTo(target.clone().sub(scopeCamera.position)) < 0.02,
+    'live scope tracks a moving target without an external camera pose');
+  scopeRig.exitSniper(true);
+  scopeRig.update(1 / 60, idle);
+  assert.equal(scopeRig.mode, 'ARCADE');
+}
+console.log('cameraRig.selftest: CoTFly autonomous scope optics and live target tracking passed');

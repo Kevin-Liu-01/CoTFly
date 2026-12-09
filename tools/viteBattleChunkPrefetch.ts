@@ -102,7 +102,7 @@ export function withBattleChunks(html: string, hrefs: readonly string[]): string
 }
 
 export function battleChunkPrefetch(root = process.cwd()): Plugin {
-  const entryHtml = resolve(root, 'index.html');
+  const entryHtml = resolve(root, 'game.html'); // CoTFly: the battle runtime document
   let base = '/';
   return {
     name: 'cot-battle-chunk-prefetch',

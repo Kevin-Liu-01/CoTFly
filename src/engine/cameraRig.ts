@@ -279,6 +279,8 @@ export interface CameraRig {
   spectateZoom(notches: number): void;
   stopSpectate(): void;
   enterSniper(): void;
+  /** CoTFly: follow an autonomous firing solution with the normal live scope. */
+  trackSniperTarget(point: THREE.Vector3, dt: number): void;
   exitSniper(restorePreviousOrbit?: boolean): void;
   getAimRay(outOrigin: THREE.Vector3, outDirection: THREE.Vector3): void;
   setExternalPose(position: THREE.Vector3, target: THREE.Vector3, fovDeg?: number): void;
@@ -1544,6 +1546,19 @@ export function createCameraRig(
 
     /** Leave spectate (battle end / garage). The next owner sets the pose. */
     stopSpectate(): void { if (owner === 'spectate') enterOwner('player'); },
+
+    /** CoTFly: follow an autonomous firing solution with the normal live scope rig. */
+    trackSniperTarget(point: THREE.Vector3, dt: number): void {
+      const player = getPlayer();
+      if (!player) return;
+      if (rig.mode !== 'SNIPER') {
+        rig.aimPoint.copy(point);
+        aimTouched = true;
+        rig.enterSniper();
+      }
+      // The gun's actual anchor sets elevation and parallax; normal updates keep recoil, scope effects and smoothing.
+      updateAutoAim(player, dt, point);
+    },
 
     /**
      * Enter sniper mode. Keeps the shared aim angles (no view snap); the own

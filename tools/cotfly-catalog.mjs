@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import '../src/vehicles/fleetFactory.ts';
-import { PRODUCTION_TANK_IDS, getSpec } from '../src/vehicles/specs.ts';
+import { PRODUCTION_TANK_IDS, VISIBLE_TANK_IDS, getSpec } from '../src/vehicles/specs.ts';
 import { MAP_IDS, getMapName } from '../src/world/maps/catalog.ts';
 const catalog = {
   tanks: PRODUCTION_TANK_IDS.map(id => {
@@ -9,6 +9,9 @@ const catalog = {
   }),
   maps: MAP_IDS.map(id => ({id, name:getMapName(id), detail:'Solo trial · Standard battle', image:`/maps/${id}.webp`, icon:`/maps/thumbs/${id}.webp`})),
 };
+// The embedded battle refuses any tank outside its visible fleet (src/main.ts fly start port).
+const refused = catalog.tanks.filter(tank => !VISIBLE_TANK_IDS.includes(tank.id)).map(tank => tank.id);
+if (refused.length) throw new Error(`Trial catalog lists tanks the battle refuses: ${refused.join(', ')}`);
 for (const item of [...catalog.tanks, ...catalog.maps]) for (const asset of [item.image, item.icon]) {
   if (!existsSync(new URL(`../public${asset}`, import.meta.url))) throw new Error(`Missing trial preview: ${asset}`);
 }

@@ -995,6 +995,11 @@ export const SELFTEST_SUITES = Object.freeze({
     'src/vehicles/profiles/udes03Fidelity.selftest.mjs',
   ]),
   core: Object.freeze([
+    // CoTFly's pilot, circuit and embedded-battle checks (npm run test:fly runs them first, with the catalog check).
+    'src/fly/embedded.selftest.mjs',
+    'src/fly/controller.selftest.mjs',
+    'src/fly/connectome.selftest.mjs',
+    'src/fly/runtime.selftest.mjs',
     // Group independent full-fleet builders to fill the four CPU slots before
     // the 45-second FIFO drain. The default-build pass hosts combatAnatomy, mudguardFenderSeating,
     // vehicleMarkings and tankAssets (2026-10-02).

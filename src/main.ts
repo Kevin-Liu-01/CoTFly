@@ -1,4 +1,6 @@
 import './ui/richTooltip.css';
+// CoTFly: the embedded fly trial replaces the boot screen, Garage, Garage stage and battle loader with console ports.
+import { flyEmbedded as flyEmbedRequested, createFlyBootScreen, createFlyBattleLoader, createFlyGarage, createFlyGarageStage } from './fly/embedded.ts';
 import { onField } from './sim/hullField.ts';
 import { armourTipDue, readArmourDefaultMarker, writeArmourDefaultMarker } from './game/armourOverlayDefault.ts';
 import { attachLifeScopeEdges, onLifeStart } from './game/lifeScope.ts';
@@ -426,7 +428,7 @@ const selectedVehicle = createSelectedVehicleSelection({
   visibleIds: VISIBLE_TANK_IDS,
   defaultId: 'm1a3',
 });
-const bootSelectedBuilderP = STUDIO_BOOT_INTENT
+const bootSelectedBuilderP = (STUDIO_BOOT_INTENT || flyEmbedRequested)
   ? Promise.resolve()
   : ensureTankBuilder(selectedVehicle.id);
 
@@ -449,7 +451,7 @@ const _nightCameraForward = new THREE.Vector3();
 // registers its listeners mid-module and must never fire tick() while later
 // top-level consts are still in their temporal dead zone.
 // ---------------------------------------------------------------------------
-const boot = createBootScreen({ mode: STUDIO_BOOT_INTENT ? 'studio' : 'garage' });
+const boot = flyEmbedRequested ? createFlyBootScreen() : createBootScreen({ mode: STUDIO_BOOT_INTENT ? 'studio' : 'garage' });
 // The beacon shares the inline watchdog's session id and reports the first
 // uncaught errors against the stage they interrupted (opt-outs: telemetry.ts).
 const entryTelemetry = getEntryTelemetry();
@@ -617,9 +619,9 @@ const lighting: MainLightingRuntime = await bootStage(
 // dormancy now; lighting deliberately renders every native CSM depth map once
 // before honoring it because all PCF samplers remain active in the shader.
 // Subsequent garage frames skip the invisible 100-700 m shadow redraws.
-if (!STUDIO_BOOT_INTENT) lighting.setFarCascadeDormant(true);
+if (!STUDIO_BOOT_INTENT && !flyEmbedRequested) lighting.setFarCascadeDormant(true);
 // (garage-env-276) the boot's light is its pack's enclosure (a Verdant boot never calls activate: the hall stays sealed)
-if (!STUDIO_BOOT_INTENT) lighting.setEnclosedPresentation(getGarageVariant(loadGarageVariantId()).enclosure === 'sealed');
+if (!STUDIO_BOOT_INTENT && !flyEmbedRequested) lighting.setEnclosedPresentation(getGarageVariant(loadGarageVariantId()).enclosure === 'sealed');
 // (2026-10-16, the engine-cs lane) every flip out of the Garage's sealed bay lights the open ground with the grounded
 // model's environment, never the bay's full-dome bake (sky.ts syncEnvironmentEnclosure)
 lighting.onEnclosureChange((enclosed) => { if (!enclosed) sky.syncEnvironmentEnclosure(); });
@@ -1127,7 +1129,8 @@ const { stage: garageStage, dressing: garageDressing } = await bootStage('garage
   );
   const stageYield = createOpaqueLoadingYielder(12, 80);
   let gs: ReturnType<typeof createGarageStage>;
-  for (;;) {
+  if (flyEmbedRequested) gs = createFlyGarageStage();
+  else for (;;) {
     const step = stageSteps.next();
     if (step.done) { gs = step.value; break; }
     await stageYield();
@@ -1317,7 +1320,7 @@ const garageEnvironmentBakes = createGarageEnvironmentBakes({
   isShowing: () => garageLightsUp && game.phase === 'garage',
   capacity: GARAGE_ENVIRONMENT_CAP[resolveDeviceTier(renderer) === 'mobile' ? 'mobile' : 'desktop'],
 });
-if (!STUDIO_BOOT_INTENT) garageEnvironmentBakes.enter();
+if (!STUDIO_BOOT_INTENT && !flyEmbedRequested) garageEnvironmentBakes.enter();
 const setGarageSpots = (active: boolean): void => {
   if (active) {
     battleAtmosphere.reset(); nightLighting.reset(); frontline.reset(); mapAmbience.reset(); missionBrief.hide();
@@ -1545,7 +1548,7 @@ const sniperFill = createSniperFillRuntime(scene, camera, {
 // at boot, 2.1 MB of shader source (perf-boot 10-17).
 sky.applyFog(scene);
 const bootLightCount = (): number => { let n = 0; scene.traverseVisible((object) => { if ((object as THREE.Light).isLight) n++; }); return n; };
-if (!STUDIO_BOOT_INTENT && !/[?&]bootprecompile=0(&|$)/.test(location.search)) {
+if (!STUDIO_BOOT_INTENT && !flyEmbedRequested && !/[?&]bootprecompile=0(&|$)/.test(location.search)) {
   const probeTarget = new THREE.WebGLRenderTarget(1, 1);
   const previousTarget = renderer.getRenderTarget();
   const startedAt = performance.now();
@@ -1560,7 +1563,7 @@ if (!STUDIO_BOOT_INTENT && !/[?&]bootprecompile=0(&|$)/.test(location.search)) {
   BOOT_TIMINGS.earlyCompileLights = bootLightCount();
 }
 await bootStage('vehicle', async () => {
-  if (STUDIO_BOOT_INTENT) return;
+  if (STUDIO_BOOT_INTENT || flyEmbedRequested) return;
   // The branded boot screen is opaque. Keep its animation painting at a
   // bounded cadence, but do not charge one entire display frame for every
   // procedural texture checkpoint in the selected hero's cold bake.
@@ -1799,7 +1802,7 @@ const garagePreviewAnimated = () => garagePreviewMode === 'juggernaut' || garage
 // The Garage's Studio button: the Studio access boundary's own open once it is wired below (a press before then does
 // nothing, as an F8 then did)
 let openStudio = (): void => {};
-const garage: MainGarageRuntime = await bootStage('ui', () => createGarage({
+const garage: MainGarageRuntime = await bootStage('ui', () => flyEmbedRequested ? createFlyGarage() : createGarage({
   specs: VISIBLE_TANK_IDS.map(getSpec),
   bus,
   onGameModeSelect: mode => {
@@ -1978,7 +1981,7 @@ window.__GARAGE_WORKSHOP = createGarageWorkshopDiagnostics({
 // PRE-BATTLE LOADING SCREEN (src/ui/battleLoad.ts): map art + both rosters +
 // real build progress + countdown. Created here so its stylesheet/DOM is warm
 // before the first BATTLE press.
-const battleLoad = createBattleLoadScreen();
+const battleLoad = flyEmbedRequested ? createFlyBattleLoader() : createBattleLoadScreen();
 // 2026-10-13 (the perf stream): the Garage's decorative work (the camo picker's cold swatches) holds under the battle
 // loader, so a battle's entry keeps the main thread for its world build
 garage.setDecorativeWorkGate(() => battleLoad.covering);
@@ -2521,12 +2524,14 @@ async function ensureBattleVisualStreamer() {
   battleVisuals = await battleVisualStreamerAccess.preload();
   return battleVisuals;
 }
+let flyRuntime: import('./fly/runtime.ts').FlyRuntime | null = null;
 const settings = createSettingsAccess({
   input,
   bus,
   // A dead player is spectating even though the team battle continues. This
   // keeps pointer-unlock from opening settings over the death camera.
-  isBattleActive: battlePhase.canOpenBattleSettings,
+  // CoTFly: an autonomous fly never opens the battle's settings on pointer-unlock.
+  isBattleActive: () => !flyRuntime?.autonomous && battlePhase.canOpenBattleSettings(),
   isSpectating: () => !!killcam.spectate?.active,
   // perf-246: a Garage prepared behind the battle report is still the battle's end to the player: its Esc menu
   // leaves (the handoff) and the Garage gear stays hidden until the handoff. (audit F1) Both read the screen's phase,
@@ -3156,7 +3161,7 @@ const soloBattleLoading = createSoloBattleLoadingAccess({
     ensureTouchControls,
     preloadSettings: () => settings.preload(),
     preloadArmorAim: () => armorAimOverlay.preload(),
-    preloadGarageReturn: () => garageReturn.preload(),
+    preloadGarageReturn: () => flyEmbedRequested ? Promise.resolve() : garageReturn.preload(),
     // campaign: the plan follows the operation's formation so the right profiles transfer early
     // team arrangement (2026-09-15): the plan sizes the field and leads with the arranged nation like setupBattle
     planRoster: (specId: string, randomRoster: boolean, campaignOperationId: string | null = null, gameMode: string | null = null) => {
@@ -3186,8 +3191,8 @@ const soloBattleLoading = createSoloBattleLoadingAccess({
     getCamoSweep: () => camoSweepP,
     prepareRevealCamera: prepareBattleRevealCamera,
     resolveVisiblePreBattleSeconds,
-    preBattleHoldSeconds: PRE_BATTLE_HOLD_S,
-    minimumVisiblePreBattleSeconds: MIN_VISIBLE_PRE_BATTLE_S,
+    preBattleHoldSeconds: flyEmbedRequested ? 0 : PRE_BATTLE_HOLD_S,
+    minimumVisiblePreBattleSeconds: flyEmbedRequested ? 0 : MIN_VISIBLE_PRE_BATTLE_S,
     openBattle: (seconds: number) => openBattleRound(seconds),
     ensureWatch: () => watchOwner.preload(),
     scheduleDeferredWarm: scheduleDeferredCombatWarm,
@@ -4102,6 +4107,11 @@ bus.on('ui:battleStart', loadBattleEndGarageWarm);
 // (audit F1: the Studio and stills announce their phase now; only a battle needs the battle-end warm)
 bus.on('phase:change', (payload) => { if (Reflect.get(Object(payload), 'phase') === 'battle') loadBattleEndGarageWarm(); });
 const leaveBattleToGarage = (): Promise<void> => {
+  // CoTFly: the console owns the trial's end; the embedded battle never returns to a Garage.
+  if (flyEmbedRequested) {
+    window.parent.postMessage({ source: 'fly-arena', type: 'return', trialId: new URLSearchParams(location.search).get('trial') ?? '' }, location.origin);
+    return Promise.resolve();
+  }
   battlePhoto.current?.close();
   const v2 = onlineMatch.current;
   if (v2?.active && battleEntryLifecycle.pending) {
@@ -4140,7 +4150,10 @@ const soloBattleEntry = createSoloBattleEntryRuntime({
   loading: soloBattleLoading,
   battleLoad,
   audio,
-  enterGarage,
+  enterGarage: () => {
+    if (flyEmbedRequested) throw new Error('Trial preparation failed. Please retry from the console.');
+    return enterGarage();
+  },
   // (2026-11-02 audit F2) the Play menu's and the campaign ladder's starts announce their battle like the Garage button
   announce: (payload) => bus.emit('ui:battleStart', payload),
   // (audit F3) a start accepted while a Garage return is in flight waits for it instead of racing its restore
@@ -4699,12 +4712,16 @@ const battleFrame = createBattleFrameRuntime({
   },
   getRigMode: () => rig.mode,
   stepSimulation: () => {
+    // CoTFly: the fly's pause holds the step; its controller writes the seat's controls before the recorder reads them.
+    if (flyRuntime?.paused) return;
+    flyRuntime?.beforeStep();
     // a couch battle's seats: each phone's controls onto its tank, once per fixed step (docs/COUCH-MODE.md)
     couchOwner.current?.beforeStep();
     // the recorder stages the seat as the replay will (sim/seatControl.ts) and keeps the step (docs/REPLAY.md §2)
     replayRecorder.beforeStep();
     const stepped = simStep(game, bus, currentWorld(), rig, worldRuntime.collider);
     replayRecorder.afterStep();
+    flyRuntime?.afterStep();
     return stepped;
   },
   // (who paused: a tutorial card's hold, or the pause menu; the tutorial's own card stays up under its own hold)
@@ -4815,7 +4832,10 @@ const mainFrame = createMainFrameRuntime({
 //     registration order), so the pumped tick samples the fresh press.
 // rAF re-arming is latched (rafQueued) so fallback ticks can never stack
 // extra rAF callbacks for a speed burst when frames come back.
+const flyFrameDocument = flyEmbedRequested
+  ? (await import('./fly/frameFocus.ts')).createFlyFrameDocument(window) : null;
 const frameLoop = createFrameLoopScheduler({
+  ...(flyFrameDocument ? { documentState: flyFrameDocument, inputTarget: flyFrameDocument.inputTarget } : {}),
   // (replay-fixes-277) a replay film ticks the page itself, one fixed step per film frame: the live loop waits
   tick: (nowMs) => { if (!replayFilmHeld) mainFrame.tick(nowMs); },
   isBootComplete: () => bootComplete,
@@ -4974,7 +4994,7 @@ playerBattleActions.setTank(getSpec(selectedVehicle.id));
 // the profile) and started the showroom, and the Garage frames that woke linked the Garage's programs (5.4 s) before the
 // Studio's chunk could run. The Studio's exit enters the Garage the canonical way (garageReturn); the hero builds in the
 // idle after boot (below).
-if (!STUDIO_BOOT_INTENT) {
+if (!STUDIO_BOOT_INTENT && !flyEmbedRequested) {
   garage.show(selectedVehicle.id);
   garageEnvironmentPresentation.poseCamera(); // fallback pose until the orbit measures the hero
   showroom.start();
@@ -5004,7 +5024,7 @@ await bootStage('post', async () => {
   await post.ready;
   // Direct Studio boot has no garage hero or dressing to present. Its own
   // covered entry renders the real world/camera before the boot veil lifts.
-  if (STUDIO_BOOT_INTENT) return;
+  if (STUDIO_BOOT_INTENT || flyEmbedRequested) return;
   // (2026-10-26) the cloud decks are real before the warm uploads them: a worker past its deadline leaves them baking in
   // slices, and the Garage's sky preset no longer bakes them in one task meanwhile (sky.ts applyPresentationPreset).
   // The decks only: the volumetric layer's noise was never awaited here, and still shows when it arrives.
@@ -5186,7 +5206,7 @@ openStudio = () => studioAccess.open();
 function preloadStudioIntent() { studioAccess.preloadIntent(); }
 function loadStudioRuntime() { return studioAccess.loadRuntime(); }
 
-if (!STUDIO_BOOT_INTENT) {
+if (!STUDIO_BOOT_INTENT && !flyEmbedRequested) {
   // Capture owns the first F8/navigation click until the Studio chunk exists;
   // createStudio installs the permanent toggle listener after import.
   studioAccess.installKeyboard();
@@ -5220,7 +5240,7 @@ for (const work of afterBootComplete.splice(0)) work();
 // (boot-261) the gamepad service starts once the Garage has settled, not inside its build (input.ts watchGamepads)
 if (window.requestIdleCallback) window.requestIdleCallback(() => input.watchGamepads(), { timeout: 5000 });
 else setTimeout(() => input.watchGamepads(), 1500);
-if (!STUDIO_BOOT_INTENT && selectedGarageVariantId !== 'verdant_motor_pool') {
+if (!STUDIO_BOOT_INTENT && !flyEmbedRequested && selectedGarageVariantId !== 'verdant_motor_pool') {
   // Keep the normal Verdant boot fast. A persisted outdoor choice hydrates
   // after readiness and never presents the removed synthetic map diorama.
   void garageEnvironmentPresentation.activate(selectedGarageVariantId);
@@ -5500,6 +5520,7 @@ bus.on('battle:rollout', () => {
 });
 void entryReady.then(() => {
   tutorialEntryPassed = true;
+  if (flyEmbedRequested) return; // CoTFly: the fly's trial has no tutorial
   if (testDriveSpecId || pendingRoomInvitePromise) {
     if (tutorialMayRun()) withTutorial(() => { /* resident for the Garage's next showing */ });
     return;
@@ -5519,6 +5540,45 @@ if (typeof window !== 'undefined') {
       value: (spec: import('./ui/tutorial/tutorialSteps.ts').TutorialGuideSpec | null) => tutorialAccess.load().then((access) => access.debugGuide(spec)) });
   }
 }
+// CoTFly: the embedded fly trial's ports onto this battle (src/fly/runtime.ts). Same-origin, solo only.
+if (flyEmbedRequested) {
+  const { installFlyRuntime } = await import('./fly/runtime.ts');
+  flyRuntime = installFlyRuntime({
+    game,
+    start: async (tankId, mapId) => {
+      if (!VISIBLE_TANK_IDS.includes(tankId)) throw new Error('Choose a supported tank.');
+      if (!MAP_IDS.some(id => id === mapId)) throw new Error('Choose a supported battlefield.');
+      await ensureTankBuilder(tankId);
+      return beginLocalBattle({ specId: tankId, mapId, randomRoster: true });
+    },
+    onShot: (listener) => { bus.on('shell:fired', (event) => {
+      if (event && typeof event === 'object' && 'shooterId' in event && event.shooterId === game.player?.id) listener();
+    }); },
+    setFire: (pressed) => pressed ? input.pressVirtual('fire') : input.releaseVirtual('fire'),
+    action: (action) => {
+      if (action === 'repair') input.tapVirtual('consumable1');
+      else if (action === 'firstAid') input.tapVirtual('consumable2');
+      else if (action === 'extinguish') input.tapVirtual('consumable3');
+      else if (action === 'missile') {
+        const slot = game.player?.spec.gun.shells.findIndex(shell => shell.guided);
+        if (slot !== undefined && slot >= 0) bus.emit('ui:shellSelect', { slot });
+      } else input.tapVirtual('shell1');
+    },
+    onConsumableUsed: (listener) => { bus.on('ui:consumableUsed', (event) => {
+      if (!event || typeof event !== 'object') return;
+      const value = event as { slot?: unknown; readyAt?: unknown };
+      if (Number.isInteger(value.slot) && Number.isFinite(value.readyAt)) listener(Number(value.slot), Number(value.readyAt));
+    }); },
+    isSpotted: (id) => !game.spotting || game.spotting.isSpotted(id, game.player?.team ?? 'player', game.player),
+    raycast: (origin, direction, distance) => currentWorld()?.raycast(origin, direction, distance) ?? null,
+    follow: (yaw, scopeTarget) => {
+      if (scopeTarget) rig.trackSniperTarget(scopeTarget, 1 / 30);
+      else rig.snapArcade(1, yaw, -0.15);
+    },
+    releaseScope: () => rig.exitSniper(true),
+    releaseHumanControls: () => { settings.close({ noRelock: true }); input.releaseLock('presentation'); },
+  });
+}
 garageBootDone = true;
 // (2026-11-02 audit S3) the product's boot latch (src/app/bootReadiness.ts); it writes window.__GAME_READY, the harness
 // mirror the tools wait on, which product code never reads
@@ -5537,6 +5597,7 @@ if (!STUDIO_BOOT_INTENT) startBattleChunkPrefetch({ document });
 // schedules the dressing itself (garageReturnRuntime), and a tab the invite leaves in the Garage gets both after
 // INVITE_GARAGE_IDLE_DELAY_MS unless a battle entry holds the lifecycle then.
 const runGarageIdleWork = () => {
+  if (flyEmbedRequested) return;
   pedestal.queueNeighbors();
   if (!STUDIO_BOOT_INTENT) scheduleGarageDressingBuild();
 };
@@ -5576,7 +5637,7 @@ if (STUDIO_BOOT_INTENT) {
 // garage frame shortly after ready; if the lit band reads black, shadows-off
 // rescue + recompile (deviceDiag.ts). Skipped on the harness path so harness
 // captures stay deterministic; a second check runs at battle start.
-if (!harnessPath() || new URLSearchParams(location.search).has('diagforce')) {
+if (!flyEmbedRequested && (!harnessPath() || new URLSearchParams(location.search).has('diagforce'))) {
   const garageWatchdogGeneration = sceneWatchdogEntryGeneration;
   const garageWatchdogWorld = currentWorld();
   const isCurrentGarage = () => game.phase === 'garage' && !studio.active && !battleEntryLifecycle.pending

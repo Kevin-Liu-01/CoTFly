@@ -56,7 +56,7 @@ export const config = {
   // Asset requests bypass middleware and inherit the cookie set on the HTML
   // response before the browser begins parsing modulepreload links.
   matcher: [
-    '/', '/index.html', '/studio', '/studio/', '/gallery', '/gallery/', '/gallery.html',
+    '/', '/index.html', '/fly', '/fly/', '/fly.html', '/game.html', '/gallery', '/gallery/', '/gallery.html',
     '/cn', '/cn/:path*', '/es', '/es/:path*', '/ja', '/ja/:path*', '/de', '/de/:path*', '/pt', '/pt/:path*',
     '/ru', '/ru/:path*',
   ],
@@ -89,6 +89,8 @@ function galleryTankId(url: URL): string | null {
   return GALLERY_PATHS.has(url.pathname) ? url.searchParams.get('id') || null : null;
 }
 
+const COTFLY_ENTRIES = new Set(['/', '/index.html', '/fly', '/fly/', '/fly.html', '/game.html']);
+
 /** @param {Request} request */
 export default async function middleware(request: Request): Promise<Response> {
   const resetLocation = deploymentResetLocation(request.url);
@@ -105,12 +107,15 @@ export default async function middleware(request: Request): Promise<Response> {
       },
     });
   }
+  const requestUrl = new URL(request.url);
+  // CoTFly's static console and battle must load assets from the current deployment together. The inherited game pin
+  // outlives a console refresh and otherwise routes its new hashed script to an older deployment.
+  if (COTFLY_ENTRIES.has(requestUrl.pathname)) return next({ headers: { 'set-cookie': deploymentResetCookie() } });
   const cookie = deploymentPinCookie(
     request.headers.get('cookie'),
     process.env.VERCEL_DEPLOYMENT_ID,
   );
 
-  const requestUrl = new URL(request.url);
   if (!requestUrl.searchParams.has(METADATA_SHELL_PARAM) && needsDocumentRewrite(requestUrl)) {
     const response = await documentResponse(request, requestUrl, cookie);
     if (response) return response;

@@ -27,7 +27,7 @@ export function withGameEntryMeta(html: string, href: string): string {
 }
 
 export function gameEntryMeta(root = process.cwd()): Plugin {
-  const entryHtml = resolve(root, 'index.html');
+  const entryHtml = resolve(root, 'game.html'); // CoTFly: the battle runtime document
   return {
     name: 'cot-game-entry-meta',
     apply: 'build',
