@@ -52,6 +52,8 @@ export interface FlyPorts {
   /** The battle's hit and kill receipts, for the fly's own score (shell:hit and tank:destroyed). */
   onHit?(listener: (attackerId: string, targetId: string, hpRemoved: number) => void): void;
   onKill?(listener: (killerId: string, victimId: string) => void): void;
+  /** The game's own bot route planner over the battle's navigation grid: waypoints from one ground point to another. */
+  planRoute?(from: { x: number; z: number }, to: { x: number; z: number }): Array<[number, number]>;
   raycast(
     origin: Vector3,
     direction: Vector3,
@@ -101,6 +103,26 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
   // knowing which side the enemy deploys on). The fly still sees only spotted tanks with a clear sightline.
   const lastSeen = new Vector3(), enemyStart = new Vector3();
   let lastSeenAt = -Infinity, enemyStartKnown = false, enemyStartReached = false;
+  // The cue is followed along the game's planned route (around water and obstacles), not as a straight bearing.
+  let route: Array<[number, number]> = [], routeIndex = 0, routePlannedAt = -Infinity;
+  const routeGoal = new Vector3(), cuePoint = new Vector3();
+  const cueBearing = (x: number, z: number, time: number) => {
+    const pos = ports.game.player!.state!.pos;
+    cuePoint.set(x, 0, z);
+    if (ports.planRoute) {
+      const moved = Math.hypot(routeGoal.x - x, routeGoal.z - z) > 25;
+      if (moved || time - routePlannedAt > 10 || (controller.stuckFor > 1.5 && time - routePlannedAt > 3)) {
+        try { route = ports.planRoute({ x: pos.x, z: pos.z }, { x, z }); } catch { route = []; }
+        routeIndex = 0;
+        routePlannedAt = time;
+        routeGoal.set(x, 0, z);
+      }
+      while (routeIndex < route.length - 1 && Math.hypot(route[routeIndex]![0] - pos.x, route[routeIndex]![1] - pos.z) < 12) routeIndex++;
+      const next = route[routeIndex];
+      if (next) cuePoint.set(next[0], 0, next[1]);
+    }
+    return Math.atan2(cuePoint.x - pos.x, cuePoint.z - pos.z);
+  };
   const controller = createFlyController();
   const station = createStation();
   const kitReadyAt = [0, 0, 0];
@@ -213,14 +235,14 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
       if (!nextTarget) {
         const sightingDistance = Math.hypot(lastSeen.x - state.pos.x, lastSeen.z - state.pos.z);
         if (game.timeS - lastSeenAt < 30 && sightingDistance > 20) {
-          sense.goalBearing = Math.atan2(lastSeen.x - state.pos.x, lastSeen.z - state.pos.z);
+          sense.goalBearing = cueBearing(lastSeen.x, lastSeen.z, game.timeS);
           sense.goalKind = "sighting";
         } else {
           lastSeenAt = -Infinity;
           const frontDistance = Math.hypot(enemyStart.x - state.pos.x, enemyStart.z - state.pos.z);
           if (frontDistance < 60) enemyStartReached = true;
           if (enemyStartKnown && !enemyStartReached) {
-            sense.goalBearing = Math.atan2(enemyStart.x - state.pos.x, enemyStart.z - state.pos.z);
+            sense.goalBearing = cueBearing(enemyStart.x, enemyStart.z, game.timeS);
             sense.goalKind = "front";
           }
         }

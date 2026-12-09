@@ -5542,9 +5542,19 @@ if (typeof window !== 'undefined') {
 }
 // CoTFly: the embedded fly trial's ports onto this battle (src/fly/runtime.ts). Same-origin, solo only.
 if (flyEmbedRequested) {
-  const { installFlyRuntime } = await import('./fly/runtime.ts');
+  const [{ installFlyRuntime }, { planBotRoute }, { roleOf, mulberry32 }] = await Promise.all([
+    import('./fly/runtime.ts'), import('./sim/botRoutePlanner.ts'), import('./game/ai.ts'),
+  ]);
+  const flyRouteRng = mulberry32(0xf17);
   flyRuntime = installFlyRuntime({
     game,
+    planRoute: (from, to) => {
+      const spec = game.player?.spec;
+      // the battle's navigation grid, as setupBattle builds it for the bots (game/state.ts)
+      const navigation = (game as { _botNavigation?: import('./sim/botRoutePlanner.ts').BotNavigationGrid | null })._botNavigation;
+      if (!spec || !navigation) return [];
+      return planBotRoute({ start: from, goal: to, navigation, rng: flyRouteRng, role: roleOf(spec), spec, useRoleDetour: false });
+    },
     start: async (tankId, mapId) => {
       if (!VISIBLE_TANK_IDS.includes(tankId)) throw new Error('Choose a supported tank.');
       if (!MAP_IDS.some(id => id === mapId)) throw new Error('Choose a supported battlefield.');

@@ -41,7 +41,7 @@ CoTFly combines measured fly anatomy with an authored controller for tank combat
 - **1,106 measured anatomical connections:** original cell identities and synapse counts are retained.
 - **Leaky integrate-and-fire dynamics:** voltage integration, thresholds, resets, refractory periods, and inhibitory signaling advance in deterministic **1 ms substeps**.
 - **An authored 24-channel recurrent motor network:** converts spotted targets, obstacle sensing, and sugar state into steering, throttle, and firing intent.
-- **An authored search cue:** with no enemy in sight, the pilot heads for where it last saw one (for 30 seconds), else toward the enemy team's starting area, the way a player knows which side the enemy deploys on. It still sees only spotted tanks with a clear sightline.
+- **An authored search cue:** with no enemy in sight, the pilot heads for where it last saw one (for 30 seconds), else toward the enemy team's starting area, the way a player knows which side the enemy deploys on. It follows that cue along the game's own route planner, around water and obstacles. It still sees only spotted tanks with a clear sightline.
 - **Embodied controls:** foreleg contact, physical turret alignment, ammunition, and the game's normal action rules determine what actually happens.
 
 ```mermaid
