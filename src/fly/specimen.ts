@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { CONTROL_POSITIONS } from "./actuators.ts";
-import { createFlyModel } from "./flyModel.ts";
+import { createFlyModel, flyVariantFromUrl } from "./flyModel.ts";
 import type { FlyStation } from "./actuators.ts";
 
 export interface SpecimenSignals {
@@ -154,7 +154,7 @@ export function createSpecimen(
     dots.setMatrixAt(i, matrix);
   }
   ball.add(dots);
-  const { root: fly, wings, legs, helmet } = createFlyModel();
+  const { root: fly, wings, legs, helmet } = createFlyModel({ variant: flyVariantFromUrl() });
   fly.position.set(0, 0.72, 0);
   scene.add(fly);
   // The console and its actual actuator destinations share one coordinate table.

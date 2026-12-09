@@ -10,4 +10,4 @@ Derived from Fruitless assets/circuit.json and assets/context.json. We retain th
 
 Our live leaky integrate-and-fire rules, sensory encoding, output gain, and tank controls are authored game adaptations, not measured physiology or a reproduction of Fruitless's courtship experiment. The inhibitory sign is a modeling assumption; anatomical counts are measured. No upstream endorsement is implied.
 
-The fly, helmet and cockpit geometry (src/fly/flyModel.ts, src/fly/specimen.ts) are original procedural models; no upstream fly mesh is used. The dev card scene (tools/cotfly-card) renders only that fly and Claude of Tanks' own procedural tanks.
+The flies, their headgear and the cockpit geometry (src/fly/flyModel.ts, src/fly/specimen.ts) are original procedural models; no upstream fly mesh, texture or scan is used. The six variants (fruit, house, green bottle, blue bottle, horse and hover fly) are authored stylisations of each species' general colouring and proportions, not measured anatomy. The dev card scene (tools/cotfly-card) renders only those flies and Claude of Tanks' own procedural tanks.
