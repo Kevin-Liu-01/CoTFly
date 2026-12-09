@@ -99,7 +99,7 @@ The selector catalog is generated from game registries with `node tools/cotfly-c
 
 ### Deploy
 
-The included [Vercel configuration](vercel.json) runs the fly tests and the production build, then serves `dist`. Run `npm run typecheck` before pushing: its coverage census lists files with git, and Vercel builds without a git checkout. The build publishes the console at `/` and the embedded battle at `/game.html`. Large game media is served from Claude of Tanks' public media store, as in its own build. The autonomous solo experience needs no environment variables. Inherited multiplayer services have separate configuration and are optional.
+The included [Vercel configuration](vercel.json) runs the fly tests, type checks, and the production build, then serves `dist`. Vercel clones without a `.git` folder, and the typecheck census and asset provenance list files with git, so the build command first stages the clone in a throwaway index (`.gitignore` keeps it to the tracked set). The build publishes the console at `/` and the embedded battle at `/game.html`. Large game media is served from Claude of Tanks' public media store, as in its own build. The autonomous solo experience needs no environment variables. Inherited multiplayer services have separate configuration and are optional.
 
 ## Credits and provenance
 
