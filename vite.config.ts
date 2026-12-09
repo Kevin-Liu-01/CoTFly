@@ -122,6 +122,13 @@ const rewriteRoutes = (documentRoot: string): Connect.NextHandleFunction => (req
     res.end();
     return;
   }
+  // CoTFly: the console is the root; legacy /fly links land on it.
+  if (path === '/fly' || path === '/fly/' || path === '/fly.html') {
+    res.statusCode = 308;
+    res.setHeader('Location', '/' + query);
+    res.end();
+    return;
+  }
   if (path === '/404.html') {
     forceNotFoundStatus(res);
     req.url = '/404.html' + query;
@@ -315,6 +322,8 @@ export default defineConfig({
       enforce: 'post',
       // the request's route on the dev server, the entry's own in the build (it has no request URL)
       transformIndexHtml(html, ctx) {
+        // CoTFly: the console (index.html) is not a Claude of Tanks page and carries its own metadata.
+        if (resolve(ctx?.filename || '') === resolve(process.cwd(), 'index.html')) return html;
         return localizeEntryDocument(html, ctx?.filename || '', ctx?.originalUrl);
       },
     },
@@ -370,7 +379,7 @@ export default defineConfig({
       // invokes HTML transforms for every multi-page input; injecting the
       // game graph into /home, /docs or /gallery makes a presentation visit
         // visit download the complete simulation and fleet source tree.
-        if (resolve(ctx?.filename || '') !== resolve(process.cwd(), 'index.html')) return [];
+        if (resolve(ctx?.filename || '') !== resolve(process.cwd(), 'game.html')) return [];
         return reachableSrcModules(process.cwd()).map((href) => ({
           tag: 'link',
           attrs: { rel: 'modulepreload', href },
@@ -401,6 +410,7 @@ export default defineConfig({
       // surfaces. Presentation routes never inherit the playable boot graph.
       input: {
         main: resolve(process.cwd(), 'index.html'),
+        game: resolve(process.cwd(), 'game.html'),
         notFound: resolve(process.cwd(), '404.html'),
         home: resolve(process.cwd(), 'site/home.html'),
         hudPreview: resolve(process.cwd(), 'site/hud-preview.html'),
@@ -640,7 +650,7 @@ export default defineConfig({
   },
   optimizeDeps: {
     entries: [
-      'index.html', '404.html', 'site/home.html', 'site/docs.html', 'site/docs-topic.html', 'site/gallery.html', 'site/brand.html',
+      'index.html', 'game.html', '404.html', 'site/home.html', 'site/docs.html', 'site/docs-topic.html', 'site/gallery.html', 'site/brand.html',
       'site/docs-build.html', 'site/docs-models.html',
       'site/docs-simulation.html', 'site/docs-rendering.html',
       'site/docs-ai.html',
