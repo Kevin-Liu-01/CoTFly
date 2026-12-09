@@ -30,11 +30,13 @@ Data from [Fruitless](https://github.com/nicodunks/fruitless) and [MaleCNS](http
 
 ## Release 281 port — 2026-12-09
 
-The game source is Claude of Tanks release 281 (`17521871a4`), imported whole, with the fly added through narrow guards in `src/main.ts` (the `flyEmbedded` boot path skips the garage, tutorial and studio surfaces) and two engine additions: `cameraRig.trackSniperTarget` and the runtime's `beforeStep`/`afterStep` hooks around `simStep`. `game.html` carries no inline script, matching 281's `script-src 'self'` policy; `public/fly-arena-guard.js` reports errors to the console and sends direct visits to `/`.
+The game source is Claude of Tanks release 281 (`17521871a4`), imported whole, with the fly added through narrow guards in `src/main.ts` (the `flyEmbedded` boot path skips the garage, tutorial and studio surfaces) and two engine additions: `cameraRig.trackSniperTarget` and the runtime's `beforeStep`/`afterStep` hooks around `simStep`. `game.html` carries no inline script, matching 281's `script-src 'self'` policy; `public/fly-arena-guard.js` reports load failures to the console until the fly runtime installs (after that the runtime reports its own start failures; 281 raises a non-fatal error while loading that the guard used to show as a failed load) and sends direct visits to `/`. While the fly drives, `game.html` hides the game's key-hint strip and first-use tips, since no one is at the keyboard.
 
 `tools/cotfly-card/` is a dev-only scene (never built) that renders the fly from `flyModel.ts` on a modern tank from `createTank`, ringed by other tanks: `npx vite --host 127.0.0.1 --port 5193`, then `/tools/cotfly-card/index.html?hero=m1a2_abrams_sepv3`. Its parameters are listed at the top of `scene.ts`.
 
 `tools/cotfly-headless.mjs` drives the player seat with the fly in seeded headless solo battles on the real simulation and bots (no browser), scoring from the battle's own events, and `--fly=DIR` runs another revision's `src/fly`. On seeds 1–8 (M1A1, Standard, 240 s cap), against the fly before the cue: battles with a sighting 7 → 8, mean first sighting 61 s → 37 s, time with an enemy in sight 47% → 74%, closest approach 59 m → 32 m, mean damage dealt 873 → 983; kills 4 → 1 and battles survived to the cap 4 → 0, because the fly now reaches the fight instead of weaving or sitting against an obstacle.
+
+Browser receipt, 2026-12-09 (agent-browser, M1A1 on Sirocco Wadi, 1440 × 900 then 390 × 844; one run each, so single-battle numbers): the live site (pre-281) saw a target 64% of the time and was destroyed at 70 s; the plain 281 port saw no target in 83 s and showed the guard's false load error; the improved build saw its first target at 35 s, scored 3 hits from 4 shots (516 damage) and was destroyed at 56 s, with no load error. Phone Battle, Pilot and Neural tabs fit without scrolling in all three. Shots and metrics are in `.qa-fly/` of the working tree (not committed).
 
 ## Boundaries and verification
 
