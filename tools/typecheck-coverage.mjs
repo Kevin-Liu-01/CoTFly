@@ -34,6 +34,11 @@ export const TYPECHECK_EXCLUDED = Object.freeze([
     reason: 'the telemetry Worker is its own package (own install, wrangler-generated worker types): '
       + '`npm run typecheck:telemetry:cloudflare` compiles it',
   },
+  {
+    pattern: 'public/fly-arena-guard.js',
+    reason: 'CoTFly: the battle runtime\'s classic pre-module guard (a CSP-safe external script that must run before the '
+      + 'module graph loads); src/fly/embedded.selftest.mjs covers its iframe error and redirect contract',
+  },
 ]);
 
 // A file-wide opt-out: tsc skips a file that says so, and a block disable with no rule list (or one naming no-undef)
