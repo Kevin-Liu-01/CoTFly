@@ -32,7 +32,6 @@ try {
 }
 const game = $<HTMLIFrameElement>("game");
 let running = false,
-  human = false,
   generation = 1,
   hasTelemetry = false,
   errorTimer = 0;
@@ -77,7 +76,7 @@ function status(text: string) {
   $("session-state").textContent = text;
 }
 function buttons(disabled: boolean) {
-  for (const id of ["pause", "sugar", "takeover", "restart"])
+  for (const id of ["pause", "sugar", "restart"])
     $<HTMLButtonElement>(id).disabled = disabled;
 }
 function resetTelemetry() {
@@ -113,7 +112,7 @@ function resetTelemetry() {
   delete $("reload").dataset.state;
   delete $("target-state").dataset.lock;
   delete $("health-bar").dataset.low;
-  for (const id of ["pause", "takeover"]) $(id).setAttribute("aria-pressed", "false");
+  $("pause").setAttribute("aria-pressed", "false");
   $("pause").querySelector("use")!.setAttribute("href", "#i-pause");
   $("sugar-pop").classList.remove("show");
   for (const key of document.querySelectorAll(".station-readout .pressed")) key.classList.remove("pressed");
@@ -131,17 +130,14 @@ function launch() {
   $<HTMLButtonElement>("configure-trial").disabled = true;
   showPanel("battle");
   running = false;
-  human = false;
   hasTelemetry = false;
   resetTelemetry();
-  label("takeover", "Take control");
   label("pause", "Pause");
   $("arena-idle").hidden = true;
   $("loading").hidden = false;
   $("retry").hidden = true;
   game.hidden = false;
   game.style.visibility = "hidden";
-  $("arena-tag").hidden = true;
   $("loading-text").textContent = "Connecting battle systems…";
   for (const id of ["arena-status", "brain-status", "specimen-status"]) $(id).classList.remove("live");
   $("arena-status").textContent = "LOADING";
@@ -171,7 +167,6 @@ function cancelTrial() {
   game.src = "about:blank";
   game.hidden = true;
   $("loading").hidden = true;
-  $("arena-tag").hidden = true;
   $("arena-idle").hidden = false;
   $<HTMLButtonElement>("configure-trial").disabled = false;
   for (const id of ["arena-status", "brain-status", "specimen-status"]) {
@@ -193,35 +188,12 @@ $("pause").addEventListener("click", () => {
   $("pause")
     .querySelector("use")!
     .setAttribute("href", signals.paused ? "#i-play" : "#i-pause");
-  status(signals.paused ? "PAUSED" : human ? "HUMAN CONTROL" : "FLY CONTROL");
+  status(signals.paused ? "PAUSED" : "FLY CONTROL");
   for (const id of ["specimen-status", "arena-status", "brain-status"])
-    $(id).textContent = signals.paused ? "PAUSED" : human ? "HUMAN" : "LIVE";
+    $(id).textContent = signals.paused ? "PAUSED" : "LIVE";
 });
 $("sugar").addEventListener("click", () => {
   command("sugar");
-});
-$("takeover").addEventListener("click", () => {
-  human = !human;
-  signals.paused = false;
-  command("pilot", { enabled: !human });
-  label("takeover", human ? "Fly control" : "Take control");
-  label("pause", "Pause");
-  $("takeover").setAttribute("aria-pressed", String(human));
-  $("pause").setAttribute("aria-pressed", "false");
-  $("pause").querySelector("use")!.setAttribute("href", "#i-pause");
-  status(human ? "HUMAN CONTROL" : "FLY CONTROL");
-  $("brain-status").textContent = human ? "BYPASSED" : "LIVE";
-  $("specimen-status").textContent = human ? "OBSERVER" : "ACTIVE";
-  $("arena-status").textContent = "LIVE";
-  $("arena-tag").lastChild!.textContent = human
-    ? " HUMAN CONTROL"
-    : " FLY CONTROL";
-  $<HTMLButtonElement>("sugar").disabled = human;
-  if (human) {
-    showPanel("battle");
-    $("intent").textContent = "WASD move · Mouse aim · Click fire";
-    game.focus();
-  }
 });
 $("vision").addEventListener("click", () => {
   $("eye-grid").hidden = !$("eye-grid").hidden;
@@ -300,7 +272,6 @@ window.addEventListener("message", (event) => {
     running = true;
     signals.active = true;
     $("loading").hidden = true;
-    $("arena-tag").hidden = false;
     buttons(false);
     status("FLY CONTROL");
     for (const id of ["arena-status", "brain-status", "specimen-status"]) {
@@ -317,14 +288,14 @@ window.addEventListener("message", (event) => {
   signals.bearing = d.bearing;
   signals.gaitLeft = d.gaitLeft;
   signals.gaitRight = d.gaitRight;
-  signals.arms = human ? createStation() : (d.arms ?? createStation());
-  signals.active = !human && !d.ended;
+  signals.arms = d.arms ?? createStation();
+  signals.active = !d.ended;
   signals.look = d.look ?? 0;
   signals.speed = d.speed;
   signals.hp = d.maxHp ? d.hp / d.maxHp : 1;
   signals.range = d.range;
   signals.reload = d.reload;
-  if (d.connectome && !human && !d.ended) brain.update(d.connectome, d.time);
+  if (d.connectome && !d.ended) brain.update(d.connectome, d.time);
   $("timer").textContent =
     `${String(Math.floor(d.time / 60)).padStart(2, "0")}:${String(Math.floor(d.time % 60)).padStart(2, "0")}`;
   $("speed").textContent = Math.abs(d.speed).toFixed(1);
@@ -359,7 +330,7 @@ window.addEventListener("message", (event) => {
       ? "Selected"
       : "Available"
     : "Not equipped";
-  if (!human) $("intent").textContent = d.intent;
+  $("intent").textContent = d.intent;
   $("sugar-pop").classList.toggle("show", d.sugarRemaining > 0);
   $("sugar-pop").textContent = `SUGAR · ${Math.ceil(d.sugarRemaining)}s`;
   for (const key of ["aim", "look", "fire", "repair", "missile"]) {
@@ -381,7 +352,7 @@ window.addEventListener("message", (event) => {
       $(id).textContent = "COMPLETE";
       $(id).classList.remove("live");
     }
-    for (const id of ["pause", "sugar", "takeover"])
+    for (const id of ["pause", "sugar"])
       $<HTMLButtonElement>(id).disabled = true;
     $("pulse").classList.remove("active");
   }

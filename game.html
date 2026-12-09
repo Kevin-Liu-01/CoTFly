@@ -33,8 +33,8 @@
     body, button, input, select, textarea {font-weight:500;font-family:var(--font-ui)}
     :root {--font-display:var(--font-ui)}
     #app {position:fixed;inset:0} #app canvas {display:block;width:100%;height:100%;touch-action:none}
-    /* No one is at the keyboard while the fly drives: the game's key-hint strip and first-use tips stay hidden. */
-    html[data-fly-control='auto'] .cot-hints, html[data-fly-control='auto'] .cot-first-hint { display: none !important; }
+    /* No one is at the keyboard while the fly drives: the key-hint strip, first-use tips and the settings gear stay hidden. */
+    html[data-fly-control='auto'] .cot-hints, html[data-fly-control='auto'] .cot-first-hint, html[data-fly-control='auto'] .cot-hud-gear { display: none !important; }
   </style>
 </head>
 <body>

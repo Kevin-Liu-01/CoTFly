@@ -61,10 +61,8 @@ export interface FlyPorts {
   ): { dist: number } | null;
   follow(yaw: number, scopeTarget: Vector3 | null): void;
   releaseScope?(): void;
-  releaseHumanControls?(): void;
 }
 export interface FlyRuntime {
-  readonly autonomous: boolean;
   paused: boolean;
   beforeStep(): void;
   afterStep(): void;
@@ -72,8 +70,7 @@ export interface FlyRuntime {
 
 /** Same-origin, opt-in solo integration. No debug surface or multiplayer access. */
 export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
-  let enabled = true,
-    started = false,
+  let started = false,
     deploymentReady = false,
     sugarUntil = 0,
     lastReport = -1,
@@ -90,14 +87,14 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
     const other = ports.game.tanks.find((t) => t.id === id);
     return !!player && !!other && other.team !== player.team;
   };
-  ports.onShot?.(() => { if (enabled) { lastShotAt = ports.game.timeS; score.shots++; } });
+  ports.onShot?.(() => { lastShotAt = ports.game.timeS; score.shots++; });
   ports.onHit?.((attackerId, targetId, hpRemoved) => {
-    if (!enabled || attackerId !== ports.game.player?.id || !isEnemy(targetId)) return;
+    if (attackerId !== ports.game.player?.id || !isEnemy(targetId)) return;
     score.hits++;
     score.damage += Math.max(0, hpRemoved);
   });
   ports.onKill?.((killerId, victimId) => {
-    if (enabled && killerId === ports.game.player?.id && isEnemy(victimId)) score.kills++;
+    if (killerId === ports.game.player?.id && isEnemy(victimId)) score.kills++;
   });
   // Search cue: where an enemy was last seen, else the enemy's starting area (an authored map cue, like a player
   // knowing which side the enemy deploys on). The fly still sees only spotted tanks with a clear sightline.
@@ -157,15 +154,11 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
       location.origin,
     );
   const runtime: FlyRuntime = {
-    get autonomous() {
-      return enabled;
-    },
     paused: false,
     beforeStep() {
       const { game } = ports,
         player = game.player;
       if (
-        !enabled ||
         !player?.state ||
         !player.combat ||
         player.combat.destroyed ||
@@ -381,11 +374,11 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
         maxHp: player.spec.hp,
         reload: player.combat.reload.t,
         tank: player.spec.name,
-        throttle: enabled ? motor.throttle : player.input.throttle,
-        steer: enabled ? motor.steer : player.input.steer,
+        throttle: motor.throttle,
+        steer: motor.steer,
         fire: player.input.fire,
         scoped,
-        shotFlash: enabled ? Math.max(0, 1 - (game.timeS - lastShotAt) / 0.18) : 0,
+        shotFlash: Math.max(0, 1 - (game.timeS - lastShotAt) / 0.18),
         arms: { left: { ...station.left }, right: { ...station.right } },
         missileAvailable: !!player.spec.gun?.shells.some(
           (shell) => shell.guided,
@@ -398,14 +391,11 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
         repairRemaining: Math.max(0, kitReadyAt[0]! - game.timeS),
         target: sense.targetBearing !== null,
         sugar: sense.sugar,
-        enabled,
         intent: game.result
           ? `Battle ${game.result}`
           : player.combat.destroyed
             ? "Fly tank destroyed. New specimen?"
-            : enabled
-              ? motor.intent
-              : "Human at the controls",
+            : motor.intent,
         ended: !!game.result || player.combat.destroyed,
         enemies: game.tanks.filter(
           (t) => t.team !== player.team && t.combat && !t.combat.destroyed,
@@ -450,15 +440,6 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
         break;
       case "sugar":
         sugarUntil = ports.game.timeS + 15;
-        break;
-      case "pilot":
-        if (scoped) ports.releaseScope?.();
-        scoped = false;
-        enabled = event.data.enabled === true;
-        document.documentElement.dataset.flyControl = enabled ? "auto" : "human";
-        runtime.paused = false;
-        ports.setFire?.(false);
-        if (enabled) ports.releaseHumanControls?.();
         break;
     }
   });

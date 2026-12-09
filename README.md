@@ -29,7 +29,7 @@ Everything runs in your browser. No account, API key, or model server is needed 
 | **Fly cockpit** | Orbit an original 3D fly with a tanker helmet, steering wheel, guarded controls, and moving legs. Physical contact gates aiming, firing, ammo changes, and repairs. |
 | **Battle monitor** | Watch the actual Claude of Tanks simulation with its team lists, armor, modules, equipment, ammunition, speedometer, and minimap. The fly scopes in to aim and releases the fire button during reloads. |
 | **Neural link** | Rotate the anatomical cluster, follow active cells, and inspect membrane voltage, firing rate, spike counts, and a six-second population raster. |
-| **Pilot controls** | Pause the trial, give the fly a 15-second sugar boost, take control yourself, or repeat with a fresh pilot and brain state. |
+| **Pilot controls** | Pause the trial, give the fly a 15-second sugar boost, or repeat with a fresh pilot and brain state. The battle view is watch-only: the fly drives. |
 
 The console fills the desktop viewport. On phones, **Battle / Pilot / Neural** tabs keep each display usable within the same compact dashboard.
 
@@ -83,7 +83,7 @@ npm run preview    # Serve the built app locally
 
 | Path | Responsibility |
 | --- | --- |
-| [`src/fly/main.ts`](src/fly/main.ts) | Console state, trial lifecycle, telemetry, and human takeover |
+| [`src/fly/main.ts`](src/fly/main.ts) | Console state, trial lifecycle and telemetry |
 | [`src/fly/runtime.ts`](src/fly/runtime.ts) | Pilot integration, visible-target selection, search cue, score, scope decisions, and canonical game actions |
 | [`src/fly/connectome.ts`](src/fly/connectome.ts) | Deterministic spiking circuit and population output |
 | [`src/fly/controller.ts`](src/fly/controller.ts) | Sensing, recurrent motor control, obstacle recovery, and firing interlocks |

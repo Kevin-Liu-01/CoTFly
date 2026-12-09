@@ -56,12 +56,6 @@ svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;strok
 .button.square {width:34px;padding:0;flex-shrink:0}
 .button[aria-pressed='true'],.switch-new:not(:disabled) {color:var(--amber);text-shadow:0 0 6px var(--amber-glow);background:radial-gradient(ellipse at 50% 30%,#4a3715,#231a0a 80%)}
 .button[aria-pressed='true'] svg,.switch-new:not(:disabled) svg {color:var(--amber)}
-/* Take control sits under a red flip guard, the way a fire or override switch does. */
-.guarded {margin-inline:4px}
-.guarded::before {content:'';position:absolute;inset:-10px -10px 3px;padding:4px 4px 0;border-radius:5px 5px 1px 1px;background:linear-gradient(90deg,#7c1a10,#c43a24 18%,#e2563b 30%,#a62a19 55%,#c43a24 82%,#6d160d);-webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask:linear-gradient(#000 0 0) content-box exclude,linear-gradient(#000 0 0);filter:drop-shadow(0 2px 1px #000a);pointer-events:none;transform-origin:50% 0;transition:transform 160ms cubic-bezier(.2,.8,.2,1)}
-.guarded[aria-pressed='true']::before {transform:perspective(80px) rotateX(62deg)}
-.guarded[aria-pressed='true'] {color:var(--red);text-shadow:0 0 6px var(--red-glow);background:radial-gradient(ellipse at 50% 30%,#4c1a12,#230b07 80%)}
-.guarded[aria-pressed='true'] svg {color:var(--red)}
 .button.primary {height:44px;min-width:180px;padding:0 18px;font-size:11px;color:#2a1a04;text-shadow:none;background:radial-gradient(ellipse at 50% 35%,#ffd791,#f0a63a 62%,#bf7a1e);box-shadow:inset 0 1px #fff4d2,inset 0 -2px #8a5512,0 0 14px #ffb34044,0 0 0 1px #040503,0 0 0 5px #3b3e2b,0 0 0 6px #0b0c08}
 .button.primary:hover {background:radial-gradient(ellipse at 50% 35%,#ffe2a8,#f6b04a 62%,#c8842a)}
 .button.primary svg {fill:currentColor;color:inherit;width:12px}
@@ -128,8 +122,9 @@ main {min-width:0;min-height:0;display:grid;grid-template-columns:minmax(390px,3
 /* The battlefield is seen through the gunner's primary sight. */
 .arena-tools {display:flex;align-items:center;gap:12px;padding-right:2px}
 .arena .icon-button {width:26px;height:26px}
-.monitor {position:relative;flex:1;min-height:0;overflow:hidden;container-type:inline-size;border:9px solid #0d0e0a;border-radius:20px;background:#050705;box-shadow:0 0 0 1px #000,0 0 0 3px #26281b,0 1px 0 4px #9a9d7144}
-.monitor iframe {position:absolute;inset:0;width:100%;height:100%;border:0;display:block}
+.monitor {position:relative;flex:1;min-height:0;overflow:hidden;border:9px solid #0d0e0a;border-radius:20px;background:#050705;box-shadow:0 0 0 1px #000,0 0 0 3px #26281b,0 1px 0 4px #9a9d7144}
+/* The fly drives; the viewer watches. No pointer, wheel or key reaches the battle. */
+.monitor iframe {position:absolute;inset:0;width:100%;height:100%;border:0;display:block;pointer-events:none}
 .sight {position:absolute;inset:0;z-index:4;pointer-events:none;--c:#ebe6cf8c;border-radius:11px;box-shadow:inset 0 0 0 1px #000,inset 0 0 46px 6px #000b;background:
   linear-gradient(var(--c),var(--c)) top 12px left 12px/20px 2px no-repeat,linear-gradient(var(--c),var(--c)) top 12px left 12px/2px 20px no-repeat,
   linear-gradient(var(--c),var(--c)) top 12px right 12px/20px 2px no-repeat,linear-gradient(var(--c),var(--c)) top 12px right 12px/2px 20px no-repeat,
@@ -141,11 +136,6 @@ main {min-width:0;min-height:0;display:grid;grid-template-columns:minmax(390px,3
 .load-note {font-size:11px;color:var(--legend-dim)}
 .loading-veil {position:absolute;inset:0;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;padding:20px;text-align:center}
 .loading-veil h3 {font-size:20px;font-weight:700;margin:0}
-.arena-tag {position:absolute;top:22px;left:42px;z-index:5;display:flex;align-items:center;gap:7px;padding:5px 9px;border-radius:2px;background:#070907d9;color:var(--green);font:600 9px var(--legend-font);letter-spacing:.08em;text-shadow:0 0 6px var(--green-glow);box-shadow:0 0 0 1px #000,0 0 0 3px #33362acc;pointer-events:none}
-.arena-tag .dot {background:var(--green);box-shadow:0 0 6px var(--green-glow)}
-/* The game centres its score bar, which grows with the HUD scale. In a sight narrower than 740 px the tag would sit on
-   it, so the tag gives way there. The Take control switch still shows who drives. */
-@container (max-width:740px) {.arena-tag {display:none}}
 .eye-grid {position:absolute;inset:0;pointer-events:none;z-index:3;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='84'%3E%3Cpath d='M0 14L24 0L48 14V42L24 56L0 42ZM0 70L24 56L48 70V98L24 112L0 98Z' fill='none' stroke='%23d9cf9b' stroke-opacity='.32'/%3E%3C/svg%3E")}
 
 /* Recessed gauges */
@@ -257,7 +247,7 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 @media (max-width:900px) {
   body {padding:8px}.lab {padding:12px;gap:10px;grid-template-rows:auto 36px minmax(0,1fr) 40px;border-radius:8px}
   .masthead {grid-template-columns:1fr auto 30px;gap:10px 12px}.wordmark {font-size:16px;height:36px;padding:0 14px 0 16px;justify-self:start}.wordmark svg {width:19px;height:19px}.header-status {grid-column:2;grid-row:1}.annunciator {display:none}.mission-clock {height:36px;min-width:76px}.header-status time {font-size:18px}.masthead > #about-open {grid-column:3;grid-row:1}
-  .controls {grid-column:1/-1;grid-row:2;justify-self:stretch;justify-content:space-between;gap:12px;padding:8px 10px}.controls .button {flex:1;min-width:0;height:38px;padding:0}.controls .button > span {display:none}.controls .button svg {width:16px;height:16px}.guarded {margin-inline:6px}
+  .controls {grid-column:1/-1;grid-row:2;justify-self:stretch;justify-content:space-between;gap:12px;padding:8px 10px}.controls .button {flex:1;min-width:0;height:38px;padding:0}.controls .button > span {display:none}.controls .button svg {width:16px;height:16px}
   .panel-switch {display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:3px 4px}.panel-switch button {display:flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:2px;background:linear-gradient(#272a1d,#14160f);color:var(--legend-off);font-size:10px;box-shadow:inset 0 1px #ffffff14,0 0 0 1px #040503,0 0 0 3px #3b3e2b,0 0 0 4px #0b0c08}.panel-switch button[aria-pressed='true'] {color:var(--amber);text-shadow:0 0 6px var(--amber-glow);background:radial-gradient(ellipse at 50% 30%,#4a3715,#231a0a 80%)}.panel-switch svg {width:13px;height:13px}
   main,.expanded main {grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 118px;grid-template-areas:'active' 'stats';gap:12px}.specimen,.arena,.brain-panel {grid-area:active;display:none}.arena,body[data-panel='battle'] .arena {display:flex}body[data-panel='fly'] .specimen,body[data-panel='brain'] .brain-panel {display:flex}body[data-panel='fly'] .arena,body[data-panel='brain'] .arena {display:none}#expand {display:none}
   .panel-top {height:30px;min-height:30px;font-size:9px}.model-tag {font-size:8px}.monitor {border-width:7px;border-radius:16px}
@@ -269,7 +259,7 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
   .lab {padding:10px;gap:9px}.masthead {gap:9px 10px}.wordmark {font-size:15px;gap:6px}.controls {gap:11px;padding:7px 9px}.panel-top {padding:0 13px}.status {font-size:8px}.load-note {font-size:9px}
   .brain-layout {grid-template-columns:1fr;grid-template-rows:minmax(100px,1fr) 132px 70px}.neuron-detail {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr);grid-template-rows:39px 16px 19px 4px;gap:5px 14px;padding:9px 10px;border-left:0;border-top:2px solid var(--face)}.cell-picker {grid-column:1;grid-row:1}.cell-picker select {margin-top:3px;height:24px}.detail-top {grid-column:1;grid-row:2;align-items:center}#neuron-index {display:none}.neuron-detail h2 {grid-column:1;grid-row:3;font-size:14px}.activation {grid-column:2;grid-row:1;align-self:end}.activation > b {font-size:27px}.activation small {display:none}.neuron-detail > .bar {grid-column:1;grid-row:4}.neuron-metrics {grid-column:2;grid-row:2/5;gap:3px;margin:0;font-size:9px}.neural-history {grid-row:3}#brain-network {inset:25px 0 45px;height:calc(100% - 70px)}.brain-tools {bottom:23px}.circuit-footer > span:first-child {font-size:8px;gap:4px}.stats article {padding-inline:9px;gap:7px}.stat-label {font-size:7px}
 }
-@media (prefers-reduced-motion:reduce) {button {transition:none}.button:active:not(:disabled) {transform:none}.guarded::before,.dial-needle {transition:none}}
+@media (prefers-reduced-motion:reduce) {button {transition:none}.button:active:not(:disabled) {transform:none}.dial-needle {transition:none}}
 
 @media (min-width:600px) and (max-width:900px) and (max-height:600px) {
   .lab {grid-template-rows:46px 30px minmax(0,1fr) 40px;gap:8px;padding:9px}

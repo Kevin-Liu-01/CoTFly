@@ -2530,8 +2530,8 @@ const settings = createSettingsAccess({
   bus,
   // A dead player is spectating even though the team battle continues. This
   // keeps pointer-unlock from opening settings over the death camera.
-  // CoTFly: an autonomous fly never opens the battle's settings on pointer-unlock.
-  isBattleActive: () => !flyRuntime?.autonomous && battlePhase.canOpenBattleSettings(),
+  // CoTFly: the fly's battle never opens the settings on pointer-unlock; no one sits at its keyboard.
+  isBattleActive: () => !flyRuntime && battlePhase.canOpenBattleSettings(),
   isSpectating: () => !!killcam.spectate?.active,
   // perf-246: a Garage prepared behind the battle report is still the battle's end to the player: its Esc menu
   // leaves (the handoff) and the Garage gear stays hidden until the handoff. (audit F1) Both read the screen's phase,
@@ -5594,7 +5594,6 @@ if (flyEmbedRequested) {
       else rig.snapArcade(1, yaw, -0.15);
     },
     releaseScope: () => rig.exitSniper(true),
-    releaseHumanControls: () => { settings.close({ noRelock: true }); input.releaseLock('presentation'); },
   });
 }
 garageBootDone = true;

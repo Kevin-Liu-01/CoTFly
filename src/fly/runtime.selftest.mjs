@@ -95,20 +95,14 @@ assert.equal(player.input.throttle, 0, "sugar expires in simulation time");
 await request("pause", { paused: true });
 assert.equal(runtime.paused, true);
 await request("pilot", { enabled: false });
+assert.equal(runtime.paused, true, "the arena has no human handoff: a pilot message changes nothing");
+await request("pause", { paused: false });
 assert.equal(runtime.paused, false);
-player.input.throttle = 0.35;
-for (let i = 0; i < 60; i++) runtime.beforeStep();
-assert.equal(
-  player.input.throttle,
-  0.35,
-  "human input remains owned by normal controls",
-);
 runtime.afterStep();
 const telemetry = messages.at(-1).m;
 assert.equal(telemetry.type, "telemetry");
 assert.equal(telemetry.hp, 100);
-assert.equal(telemetry.throttle, 0.35);
-assert.equal(telemetry.enabled, false);
+assert.equal("enabled" in telemetry, false, "telemetry carries no human-control flag");
 const owner = {
   hidden: false,
   hasFocus: () => true,
@@ -120,7 +114,7 @@ assert.equal(focus.hasFocus(), true);
 owner.hidden = true;
 assert.equal(focus.hasFocus(), false, "hidden lab suspends arena");
 console.log(
-  "fly runtime: origin isolation, start latch, spotting, turret alignment, sugar expiry, pause, human takeover and parent focus passed",
+  "fly runtime: origin isolation, start latch, spotting, turret alignment, sugar expiry, pause, no human handoff and parent focus passed",
 );
 
 // Normal actions happen only after a physical press, and respect kit receipts.
@@ -305,17 +299,9 @@ assert.equal(cameraTarget,null,'blocked line of fire exits scope');
 scopeBlocked=false;
 scopeTicks(180);
 assert.ok(cameraTarget);
-await request('pilot',{enabled:false});
-assert.equal(scopeReleases,1,'human handoff releases the fly scope once');
-const handoffCalls=cameraCalls;
-scopeTicks(20);
-assert.equal(cameraCalls,handoffCalls,'fly cannot overwrite human camera control');
-await request('pilot',{enabled:true});
-scopeTicks(10);
-assert.ok(cameraTarget);
 scopeGame.result='victory';
 scopeTicks(1);
-assert.equal(scopeReleases,2,'battle completion releases scope');
+assert.equal(scopeReleases,1,'battle completion releases scope');
 console.log('fly scope: physical aim, elevation, reload hold, hysteresis, visibility and camera ownership PASS');
 
 // With nothing in sight the fly follows an authored search cue: the enemy's starting area, then its last sighting.
@@ -360,10 +346,4 @@ cueTicks(3);
 cueRuntime.afterStep();
 cue = messages.at(-1).m;
 assert.deepEqual([cue.shots, cue.hits, cue.damageDealt, cue.kills], [2, 1, 240, 1], 'only the fly\'s hits and kills on enemies score');
-await request('pilot', {enabled:false});
-cueShot();
-cueHit('cue-player', 'cue-enemy', 100);
-cueTicks(3);
-cueRuntime.afterStep();
-assert.deepEqual([messages.at(-1).m.shots, messages.at(-1).m.hits], [2, 1], 'human driving does not add to the fly\'s score');
 console.log('fly search cue and score: enemy start, last sighting, expiry, own hits and kills only PASS');
