@@ -462,6 +462,8 @@ export function installFlyRuntime(ports: FlyPorts): FlyRuntime {
         break;
     }
   });
+  (window as Window & { __flyRuntimeReady?: boolean }).__flyRuntimeReady = true; // public/fly-arena-guard.js goes quiet
+  document.documentElement.dataset.flyControl = "auto"; // game.html hides keyboard hints while the fly drives
   send("ready");
   return runtime;
 }

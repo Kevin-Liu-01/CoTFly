@@ -45,9 +45,12 @@ console.log('fly embedded runtime: parent progress, no splash, covered reveal an
   assert.equal(posted[0].origin, 'https://fly.test');
   assert.deepEqual([posted[0].message.source, posted[0].message.type, posted[0].message.trialId], ['fly-arena', 'error', '7']);
   assert.deepEqual(replaced, [], 'a framed battle stays put');
+  framed.__flyRuntimeReady = true;
+  listeners.unhandledrejection();
+  assert.equal(posted.length, 1, 'after the fly runtime installs, a game error is not a failed load');
   const top = { addEventListener() {} };
   top.parent = top;
   runInNewContext(guard, { window: top, URLSearchParams, location: { origin: 'https://fly.test', search: '', replace: (url) => replaced.push(url) }, addEventListener() {} });
   assert.deepEqual(replaced, ['/'], 'a direct visit goes to the console');
-  console.log('fly arena guard: framed error report, direct-visit redirect, no inline script PASS');
+  console.log('fly arena guard: framed error report until the runtime installs, direct-visit redirect, no inline script PASS');
 }
