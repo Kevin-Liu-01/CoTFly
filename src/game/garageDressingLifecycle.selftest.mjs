@@ -116,10 +116,21 @@ assert.match(main,
   /onGarageVariantMenuIntent:[\s\S]{0,900}previewWarmVariant[\s\S]{0,900}garageStage\.prepareVariant\(previewWarmVariant\.id\)/,
   'selector intent must warm one bounded outdoor scene before its first reveal');
 
-const readyAt = main.indexOf('window.__GAME_READY = true;');
-assert(readyAt >= 0);
-assert.match(main.slice(readyAt, readyAt + 500), /scheduleGarageDressingBuild\(\)/,
+// The post-ready block runs from GAME_READY to the boot_ready report (__BOOT_TIMINGS). The dressing scheduler is armed
+// inside it, in order, not within a character distance: 2026-10-13 (integ/222) the battle loader's idle preloads (the
+// pending map's loading art, 77c55d021, and its blurred placeholders, 03b3001d6) moved the call past the old 500-char
+// window while the block itself was unchanged.
+const readyAt = main.indexOf('bootReadiness.markReady();'); // (2026-11-02 audit S3) the boot latch
+const bootReportAt = main.indexOf('window.__BOOT_TIMINGS = BOOT_TIMINGS;', readyAt);
+assert(readyAt >= 0 && bootReportAt > readyAt, 'the post-ready block ends at the boot_ready report');
+const armAt = main.indexOf('scheduleGarageDressingBuild()', readyAt);
+assert(armAt > readyAt && armAt < bootReportAt,
   'the post-ready garage path must arm the dressing scheduler');
+// 2026-10-15 (the MP stream): a tab opened on a room invite holds the Garage's idle work (neighbour heroes, dressing)
+// while it joins and enters; the invite that leaves it in the Garage runs both after the delay, a plain boot at once
+assert.match(main.slice(readyAt, bootReportAt),
+  /if \(pendingRoomInvitePromise\) \{[\s\S]{0,400}INVITE_GARAGE_IDLE_DELAY_MS[\s\S]{0,200}\} else runGarageIdleWork\(\);/,
+  'an invite boot defers the Garage idle work; a plain boot runs it at ready');
 
 assert.match(garageReturn,
   /work\.noteActivity\(\);[\s\S]{0,180}work\.scheduleDressing\(\);/,
@@ -256,9 +267,8 @@ const factoryJs = ts.transpileModule(`
     const console = { warn() { events.push('warn'); } };
     let battleScreenGeneration = 0, battleScreenTimer = null, battleScreenFrame = null;
     let battleScreenLoading = false, battleScreenCurrentTexture = null;
-    let battleScreenNextTexture = null, battleScreenSecondaryTexture = null, battleScreenFallbackTexture = null;
-    let battleScreenMesh = null, battleScreenSecondaryMesh = null;
-    let battleScreenMaterial = null, battleScreenSecondaryMaterial = null;
+    let battleScreenNextTexture = null, battleScreenFallbackTexture = null;
+    let battleScreenMesh = null, battleScreenMaterial = null;
     const setVariant = (id) => id;
     ${['WORKSHOP_PRESENTATION_OPTIONS', 'WORKSHOP_CHUNK_VEHICLE_IDS', 'WORKSHOP_CHUNK_LABELS']
       .map((name) => declaration(name, syntax.statements)).join('\n')}
@@ -304,7 +314,7 @@ for (let bay = 1; bay <= 5; bay++) {
   await f.runtime.pump(() => valid);
   assert.equal(creates, 1, 'return reuses the exact completed transfer');
   assert.equal(resets, 1, 'retained visuals are not reset twice');
-  assert.equal(f.group.children[0], visual.root);
+  assert.ok(f.group.children[0] === visual.root);
   assert.equal(visual.root.visible, false, 'assembly still precedes its separate quiet reveal');
   valid = false; await f.runtime.pump(() => valid);
   assert.equal(visual.root.visible, false);
@@ -349,11 +359,11 @@ for (let bay = 1; bay <= 5; bay++) {
   await f.runtime.pump(); // first builder
   const scheduled = f.runtime.pump(() => true);
   await Promise.resolve();
-  assert.equal(requests.get('t90a_burlak'), 1);
+  assert.equal(requests.get('t90a_burlak_proto'), 1);
   const captureA = f.runtime.ensureBuilt(), captureB = f.runtime.ensureBuilt();
   assert.equal(f.runtime.pump(), scheduled);
   await Promise.resolve();
-  assert.equal(requests.get('t90a_burlak'), 1, 'capture overlap cannot duplicate a transfer');
+  assert.equal(requests.get('t90a_burlak_proto'), 1, 'capture overlap cannot duplicate a transfer');
   firstTransfer.resolve();
   await Promise.all([scheduled, captureA, captureB]);
   assert.equal(f.runtime.isBuilt(), true);

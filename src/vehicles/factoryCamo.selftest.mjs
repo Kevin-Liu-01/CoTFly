@@ -1,174 +1,233 @@
 import assert from 'node:assert/strict';
 import './tankFactory.ts';
-import { ALL_TANK_IDS, getSpec } from './specs.ts';
+import { ALL_TANK_IDS, SAVED_TANK_IDS, DEVELOPMENT_TANK_IDS, PRODUCTION_TANK_IDS, getSpec } from './specs.ts';
 import {
   CAMO_CATALOG_PATTERN_IDS,
+  CAMO_PATTERN_IDS,
   FACTORY_CAMO_PATTERN_BY_NATION,
+  NATIONAL_CAMO_PATTERN_IDS,
   SHARED_CAMO_PRESETS,
   SIGNATURE_CAMO_TANK_IDS,
   camoMatchesTag,
+  camoNationTag,
+  CAMO_PATTERN_LABEL,
+  OWNER_OWN_PAINT_TANK_IDS,
+  camoPatternTags,
   defaultCamoPatternId,
   factoryCamoPatternIdFor,
+  stockCamoPatternIdFor,
   hasSignatureCamo,
   sharedCamoPreset,
   signatureCamoPatternId,
 } from './camoPolicy.ts';
-import { getCamoSelection, resolveCamoVisual } from './materials.ts';
+import { getCamoSelection, resolveCamoVisual, hasCamoPaint, setCamoBiome } from './materials.ts';
+import { tankDisplayName } from './tankLabels.ts';
+import { tankSeedId } from './tankIdAliases.ts'; // signature camo ids keep their schema-1 spelling
 
-const standards = {
-  USA: ['desert', '#b09466', '#c4ad7d', ['#7a5f43', '#947c52', '#cbb489']],
-  Germany: ['stripes', '#48503f', '#626956', ['#293128', '#605640', '#746d58']],
-  UK: ['stripes', '#414c38', '#4a5540', ['#1e201d']],
-  France: ['nato', '#3e4d3a', '#48573f', ['#5b4a38', '#1d1f1c']],
-  China: ['digital', '#4d573f', '#57614a', ['#6f684c', '#39412f', '#23261e']],
-  Italy: ['stripes', '#48533e', '#53604a', ['#384431', '#2c3529']],
-  Japan: ['stripes', '#39463a', '#445144', ['#63523c', '#2e392f']],
-  Poland: ['digital', '#313b38', '#47504a', ['#202725', '#4e5750', '#67685e']],
-  'South Korea': ['digital', '#465341', '#5e6753', ['#2d352c', '#69604b', '#81765b']],
-  Sweden: ['splinter', '#34493c', '#4b5b4c', ['#202b26', '#5c644c', '#81745a']],
-  Israel: ['solid', '#6f7566', '#7b8172', []],
-  Ukraine: ['digital', '#4c5142', '#666956', ['#30352d', '#625b46', '#77705a']],
-};
+// Factory is the stock recipe, including the fleet’s named and era-specific defaults.
+// a plain coat carries no pattern knobs, so solids compare by colour alone (the generator normalises them the same way)
+const paletteKey = (visual) => JSON.stringify(visual.scheme === 'solid'
+  ? ['solid', visual.base, visual.weather]
+  : [visual.scheme, visual.base, visual.weather, visual.patches || [], visual.camoScale]);
+// the generator folds coats within one shade (14/255 per channel) into one paint
+const COLOUR_TOLERANCE = 14;
+const rgb = (hex) => { const n = parseInt(String(hex).slice(1), 16); return [(n >> 16) & 255, (n >> 8) & 255, n & 255]; };
+const sameShade = (a, b) => rgb(a).every((c, i) => Math.abs(c - rgb(b)[i]) <= COLOUR_TOLERANCE);
+const coloursOf = (v) => [v.base, v.weather, ...((v.scheme || 'solid') === 'solid' ? [] : (v.patches || []))].map((c) => String(c).toLowerCase());
+const nearRecipe = (a, b) => (a.scheme || 'solid') === (b.scheme || 'solid') && coloursOf(a).length === coloursOf(b).length
+  && coloursOf(a).every((c, i) => sameShade(c, coloursOf(b)[i]));
 
-const nationKey = (nation) => (
-  nation === 'USSR' || nation === 'USSR/Russia' || nation === 'Russia' ? 'Russia' : nation
-);
-const paletteKey = (visual) => JSON.stringify([
-  visual.scheme, visual.base, visual.weather, visual.patches || [], visual.camoScale,
-]);
-
-let standardized = 0;
+// --- Every Factory restores stock paint, including the historical exceptions.
+let checked = 0;
 for (const id of ALL_TANK_IDS) {
   const spec = getSpec(id);
-  const normalizedNation = nationKey(spec.nation);
-  const russianFactory = normalizedNation === 'Russia'
-    ? sharedCamoPreset(factoryCamoPatternIdFor(spec.nation, spec.era))?.visual
-    : null;
-  const standard = russianFactory
-    ? [russianFactory.scheme, russianFactory.base, russianFactory.weather, russianFactory.patches]
-    : standards[normalizedNation];
+  if (!spec.visual?.base) continue;
+  const stockId = stockCamoPatternIdFor(id, spec.nation, spec.era);
   const resolved = resolveCamoVisual(spec, 'factory');
-  if (!standard) continue;
-  standardized += 1;
-  assert.deepEqual(
-    [resolved.scheme, resolved.base, resolved.weather, resolved.patches || []],
-    standard,
-    `${id} must use the ${normalizedNation} period-correct Factory recipe`,
-  );
+  assert.equal(defaultCamoPatternId(id), 'factory', id);
+  if (stockId) {
+    assert.equal(paletteKey(resolved), paletteKey(resolveCamoVisual(spec, stockId)), `${id}: Factory preserves its stock recipe`);
+    assert.equal(resolved.patternSeedId, stockId, `${id}: Factory aliases the reusable recipe's exact layout`);
+  } else assert.equal(paletteKey(resolved), paletteKey(spec.visual), `${id}: unknown nation retains authored paint`);
+  checked += 1;
+}
+assert.ok(checked >= 190, `the whole fleet resolves Factory (${checked})`);
+// 280: every production tank names its stock paint. The Leopard 1A3 DK and 1A5 DK had none (Denmark has no national
+// Factory row and their coats folded into named presets), so they filmed and played in a nameless coat; Kevin
+// (2026-12-01): "keep todays camo as a unique camo". Their stock paints are their specs' own recipes, by value.
+const stocklessProduction = PRODUCTION_TANK_IDS.filter((id) => {
+  const spec = getSpec(id);
+  return spec.visual?.base && !stockCamoPatternIdFor(id, spec.nation, spec.era);
+});
+assert.deepEqual(stocklessProduction, [], 'every production tank names a stock paint');
+const recipeOfVisual = (v) => ({ scheme: v.scheme, base: v.base, weather: v.weather, patches: [...(v.patches || [])], camoScale: v.camoScale, patchK: v.patchK });
+for (const [id, paint] of [['leo1a3dk', 'paint_leo1a3dk'], ['leo1a5dk', 'paint_leo1a5dk']]) {
+  const spec = getSpec(id);
+  assert.equal(stockCamoPatternIdFor(id, spec.nation, spec.era), paint, `${id}: its own coat is its stock`);
+  assert.deepEqual(recipeOfVisual(sharedCamoPreset(paint).visual), recipeOfVisual(spec.visual), `${id}: ${paint} is its spec's recipe`);
+}
+for (const [nation, era, expected] of [
+  ['USSR', 'ww2', 'service_soviet_ww2'], ['USSR', 'interwar', 'service_soviet_ww2'], ['USSR/Russia', 'cold-war', 'service_soviet_coldwar'],
+  ['Russia', 'modern', 'service_t90m'], ['USA', 'modern', 'service_usa_desert'], ['USA', 'ww2', 'service_usa_desert'],
+  ['Germany', 'ww2', 'service_leo2a6m'], ['Israel', 'modern', 'service_merkava2d'],
+]) assert.equal(factoryCamoPatternIdFor(nation, era), expected, `${nation}/${era} Factory routing`);
+assert.equal(factoryCamoPatternIdFor(null, 'modern'), null);
+assert.equal(factoryCamoPatternIdFor('Atlantis', 'modern'), null);
+assert.deepEqual(Object.values(FACTORY_CAMO_PATTERN_BY_NATION).filter((id) => !id.startsWith('service_')), [],
+  'every national Factory routing is a Service pattern');
+
+// --- national colour schemes: one plain colour per nation, selectable on any hull, filed under the nation (not Factory)
+assert.equal(NATIONAL_CAMO_PATTERN_IDS.length, 13);
+const ENVIRONMENT_TAGS = ['woodland', 'desert', 'winter', 'urban', 'tropical'];
+for (const patternId of NATIONAL_CAMO_PATTERN_IDS) {
+  const preset = sharedCamoPreset(patternId);
+  assert.ok(preset, `${patternId}: the national colour is a shared preset`);
+  assert.equal(preset.visual.scheme, 'solid', `${patternId}: the national colour is monocolor`);
+  assert.equal(preset.visual.patches.length, 0);
+  assert.ok(preset.tags.some((tag) => tag !== 'geometric' && !ENVIRONMENT_TAGS.includes(tag)), `${patternId}: filed under its nation`);
+  assert.ok(!preset.tags.includes('factory'), `${patternId}: the plain colour is a selectable scheme, not the Factory coat`);
+  assert.ok(CAMO_CATALOG_PATTERN_IDS.includes(patternId), `${patternId}: the national colour is in the player catalog`);
+  const onAbrams = resolveCamoVisual(getSpec('m1a1_abrams_hc'), patternId);
+  assert.equal(onAbrams.scheme, 'solid'); assert.equal(onAbrams.base, preset.visual.base, `${patternId}: any hull wears the national colour`);
+}
+{
+  const nationals = SHARED_CAMO_PRESETS.filter((preset) => preset.id.startsWith('national_'));
+  assert.equal(new Set(nationals.map((preset) => preset.visual.base)).size, nationals.length, 'every nation has its own colour');
+}
+// the patterned national service coats stay selectable in the catalog as well as standing in for Factory
+for (const id of ['service_usa_desert', 'service_t90m', 'service_soviet_ww2', 'service_soviet_coldwar', 'service_merkava2d']) {
+  assert.ok(CAMO_CATALOG_PATTERN_IDS.includes(id), `${id} stays in the catalog`);
 }
 
-assert.ok(standardized >= 120, 'nearly the whole playable fleet must have a national Factory owner');
+// --- every authored recipe is selectable on every hull, exactly once, under a nation + pattern name
+const presetRecipes = SHARED_CAMO_PRESETS.map((preset) => preset.visual);
+let paints = 0;
+for (const id of ALL_TANK_IDS) {
+  const spec = getSpec(id); const authored = spec.visual;
+  if (!authored?.base) continue;
+  assert.ok(presetRecipes.some((visual) => nearRecipe(visual, authored)), `${id}: the authored paint is a selectable preset (within one shade)`);
+}
+// 263 (christian2-262): the Christian II's Danish Army tri-tone names its nation too
+const NATION_WORDS = /^(US Army|Bundeswehr|Russian|Soviet|British|French|PLA|Italian|JGSDF|Polish|ROK|Swedish|Danish|IDF|Ukrainian|Atlantean|Wehrmacht|SANDF|RAAC|Brazilian) /;
+for (const patternId of CAMO_PATTERN_IDS) {
+  if (!patternId.startsWith('paint_')) continue;
+  paints += 1;
+  const preset = sharedCamoPreset(patternId);
+  assert.ok(preset && preset.sourceTankId && ALL_TANK_IDS.includes(preset.sourceTankId), `${patternId}: led by a fleet vehicle`);
+  assert.ok(preset.tags.includes('signature'), `${patternId}: filed under Signature`);
+  assert.ok(camoPatternTags(patternId).length >= 3, `${patternId}: nation, environment and construction tags`);
+  const label = CAMO_PATTERN_LABEL[patternId];
+  assert.match(label, NATION_WORDS, `${patternId}: named for its nation and pattern (${label})`);
+  assert.ok(!label.includes(tankDisplayName(getSpec(preset.sourceTankId))), `${patternId}: never named after a vehicle (${label})`);
+  const sourceVisual = getSpec(preset.sourceTankId).visual;
+  assert.equal(paletteKey(preset.visual), paletteKey(sourceVisual), `${patternId}: carries its lead vehicle's exact recipe`);
+  assert.equal(paletteKey(resolveCamoVisual(getSpec('m1a1_abrams_hc'), patternId)), paletteKey(resolveCamoVisual(getSpec('t90am'), patternId)),
+    `${patternId}: renders identically on hulls from different nations`);
+}
+// the catalog grows with the fleet's own coats (owner 2026-11-03: every tank wears a proper camo), so its ceiling is
+// structural, never a hand count raised each release: each paint is led by a fleet vehicle, and the no-duplicates block
+// below keeps it curated
+assert.ok(paints >= 10 && paints <= ALL_TANK_IDS.length, `the authored paint catalog holds 10 to one paint per tank (${paints} entries)`);
+// no duplicates: no paint_* repeats (or shades) any other preset's recipe, and paint labels are unique and never
+// reuse another catalog label
+{
+  const paintPresets = SHARED_CAMO_PRESETS.filter((preset) => preset.id.startsWith('paint_'));
+  for (const paint of paintPresets) {
+    // the owner's own-paint calls may shade a preset (Kevin 2026-12-01 on the Leopard 1 DKs), no other paint
+    if (OWNER_OWN_PAINT_TANK_IDS.includes(paint.sourceTankId)) continue;
+    for (const other of SHARED_CAMO_PRESETS) {
+      if (other === paint || OWNER_OWN_PAINT_TANK_IDS.includes(other.sourceTankId)) continue;
+      assert.ok(!nearRecipe(paint.visual, other.visual), `${paint.id} duplicates ${other.id}`);
+    }
+  }
+  const paintLabels = paintPresets.map((preset) => CAMO_PATTERN_LABEL[preset.id]);
+  assert.equal(new Set(paintLabels).size, paintLabels.length, 'every authored paint label is unique');
+  const otherLabels = new Set(Object.entries(CAMO_PATTERN_LABEL).filter(([id]) => !id.startsWith('paint_')).map(([, label]) => label));
+  for (const label of paintLabels) assert.ok(!otherLabels.has(label), `paint label "${label}" is not another catalog label`);
+}
 
+// --- Signature defaults are unchanged
+assert.deepEqual(SIGNATURE_CAMO_TANK_IDS.filter(id => !ALL_TANK_IDS.includes(id)), [],
+  'every Signature owner is a release tank (the saved Mk4 donor retired 2026-09-23)');
 for (const id of SIGNATURE_CAMO_TANK_IDS) {
-  assert.ok(ALL_TANK_IDS.includes(id), `${id} Signature entry must name a playable tank`);
+  assert.ok(ALL_TANK_IDS.includes(id), `${id} Signature entry must name a release tank`);
   assert.equal(hasSignatureCamo(id), true);
   const signaturePatternId = signatureCamoPatternId(id);
   assert.ok(signaturePatternId, `${id} must own a named reusable Signature finish`);
-  assert.equal(defaultCamoPatternId(id), signaturePatternId,
-    `${id} must initially wear its named Signature finish`);
-  assert.notEqual(
-    paletteKey(resolveCamoVisual(getSpec(id), signaturePatternId)),
-    paletteKey(resolveCamoVisual(getSpec(id), 'factory')),
-    `${id} Signature must remain visibly differentiated from national Factory`,
-  );
+  assert.equal(defaultCamoPatternId(id), 'factory');
+  assert.equal(stockCamoPatternIdFor(id), signaturePatternId, `${id}: named stock paint is preserved`);
   const signature = resolveCamoVisual(getSpec(id), signaturePatternId);
-  assert.notEqual(signature.scheme, 'solid',
-    `${id} Signature must be a real patterned finish, not renamed solid paint`);
-  assert.ok((signature.patches || []).length >= 2,
-    `${id} Signature must retain a multi-tone pattern palette`);
+  assert.notEqual(signature.scheme, 'solid', `${id} Signature must be a real patterned finish`);
+  assert.ok((signature.patches || []).length >= 2, `${id} Signature must retain a multi-tone pattern palette`);
 }
-
-const russianDigitalSignatures = [
-  'bmpt_t90', 't90sm', 't90a_burlak', 't90m', 't90m_proryv', 't90a', 't90a_vladimir',
+const requestedIsraeliDefaults = [
+  'merkava2d', 'merkava3d', 'merkava4', 'merkava4_trophy', 'merkava4_barak', 'namer_ifv', 'sabra_mk2',
 ];
+for (const id of requestedIsraeliDefaults) {
+  assert.ok(SIGNATURE_CAMO_TANK_IDS.includes(id), `${id} must retain its requested Signature entry`);
+  assert.equal(stockCamoPatternIdFor(id), `sig_${tankSeedId(id)}`, `${id} owns its distinct requested default`);
+  assert.equal(getCamoSelection(id), 'factory', `${id} initially presents Factory when unset`);
+}
+const russianDigitalSignatures = ['bmpt_t90', 't90sm_2013', 't90a_burlak_proto', 't90am', 't90m_proryv', 't90a_2004', 't90a_2006'];
 for (const id of russianDigitalSignatures) {
   const patternId = signatureCamoPatternId(id);
-  assert.ok(patternId, `${id} must own a named Russian Signature finish`);
-  assert.equal(resolveCamoVisual(getSpec(id), patternId).scheme, 'digital',
-    `${id} must retain the requested Russian digital camouflage identity`);
+  assert.equal(resolveCamoVisual(getSpec(id), patternId).scheme, 'digital', `${id} keeps its Russian digital Signature`);
 }
+assert.equal(resolveCamoVisual(getSpec('t90_1992'), defaultCamoPatternId('t90_1992')).scheme, 'stripes');
+assert.equal(resolveCamoVisual(getSpec('t90ms_2011'), defaultCamoPatternId('t90ms_2011')).scheme, 'desert');
 
-assert.equal(resolveCamoVisual(getSpec('t90'), defaultCamoPatternId('t90')).scheme, 'stripes',
-  'the base T-90 restores its broad field-stripe identity');
-assert.equal(resolveCamoVisual(getSpec('t90ms'), defaultCamoPatternId('t90ms')).scheme, 'desert',
-  'T-90MS Tagil restores its sand demonstrator identity as a real pattern');
-
-const russianTankIds = ALL_TANK_IDS.filter((id) => nationKey(getSpec(id).nation) === 'Russia');
-for (const id of russianTankIds) {
-  const spec = getSpec(id);
-  const factory = resolveCamoVisual(spec, 'factory');
-  const initial = resolveCamoVisual(spec, defaultCamoPatternId(id));
-  assert.notEqual(factory.scheme, 'solid', `${id} Russian Factory paint must not collapse to plain green`);
-  assert.ok((factory.patches || []).length >= 2, `${id} Russian Factory paint must remain multi-tone`);
-  assert.notEqual(initial.scheme, 'solid', `${id} Russian initial paint must not collapse to plain green`);
-  assert.ok((initial.patches || []).length >= 2, `${id} Russian initial paint must remain multi-tone`);
-}
-
-for (const id of russianTankIds.filter((tankId) => getSpec(tankId).era === 'cold-war')) {
-  assert.equal(factoryCamoPatternIdFor(getSpec(id).nation, getSpec(id).era), 'service_soviet_coldwar',
-    `${id} must use the distinct Soviet Cold War camouflage family`);
-  assert.equal(resolveCamoVisual(getSpec(id), 'factory').scheme, 'amoeba',
-    `${id} Cold War Factory paint must retain its broad amoeba field pattern`);
-}
-for (const id of russianTankIds.filter((tankId) => getSpec(tankId).era === 'modern')) {
-  assert.equal(resolveCamoVisual(getSpec(id), 'factory').scheme, 'digital',
-    `${id} modern Russian Factory paint must use the modern digital family`);
-}
-
-const specialPatternIds = CAMO_CATALOG_PATTERN_IDS.filter((patternId) => (
-  camoMatchesTag(patternId, 'USA', 'special')
-));
-assert.ok(specialPatternIds.length >= 59,
-  'the complete named Signature and novelty Special catalog is audited');
+// --- the Special catalog audit: every special pattern is multi-tone (national colours and authored paints are not special)
+const specialPatternIds = CAMO_CATALOG_PATTERN_IDS.filter((patternId) => camoMatchesTag(patternId, 'USA', 'special'));
+assert.ok(specialPatternIds.length >= 59, 'the complete named Signature and novelty Special catalog is audited');
 for (const patternId of specialPatternIds) {
-  const visual = resolveCamoVisual(getSpec('m1a2'), patternId);
-  assert.notEqual(visual.scheme, 'solid',
-    `${patternId} Special camo must not resolve to a flat one-color finish`);
-  assert.ok((visual.patches || []).length >= 2,
-    `${patternId} Special camo must expose a multi-tone pattern palette`);
+  const visual = resolveCamoVisual(getSpec('m1a1_abrams_hc'), patternId);
+  assert.notEqual(visual.scheme, 'solid', `${patternId} Special camo must not resolve to a flat one-color finish`);
+  assert.ok((visual.patches || []).length >= 2, `${patternId} Special camo must expose a multi-tone pattern palette`);
 }
+for (const patternId of NATIONAL_CAMO_PATTERN_IDS) assert.ok(!specialPatternIds.includes(patternId), `${patternId} is a national colour, not a novelty`);
 
-for (const [nation, patternId] of Object.entries(FACTORY_CAMO_PATTERN_BY_NATION)) {
-  assert.ok(SHARED_CAMO_PRESETS.some((preset) => preset.id === patternId),
-    `${nation} Factory owns a reusable named service preset`);
+const abramsXOnAbrams = resolveCamoVisual(getSpec('m1a1_abrams_hc'), 'sig_abramsx');
+const abramsXOnT90 = resolveCamoVisual(getSpec('t90am'), 'sig_abramsx');
+assert.equal(paletteKey(abramsXOnAbrams), paletteKey(abramsXOnT90), 'a named vehicle colorway renders identically on tanks from different nations');
+
+// --- selection defaults and persistence
+assert.equal(defaultCamoPatternId('m1a1_abrams_hc'), 'factory');
+for (const id of ['m46_patton', 'm47_patton', 'm48a5_patton', 'm2a2_bradley']) {
+  assert.equal(defaultCamoPatternId(id), 'factory');
+  assert.equal(stockCamoPatternIdFor(id), 'summer', `${id} preserves its temperate stock finish`);
+  assert.equal(getCamoSelection(id), 'factory');
+  assert.equal(resolveCamoVisual(getSpec(id), 'summer').scheme, 'nato');
 }
-
-const abramsXOnAbrams = resolveCamoVisual(getSpec('m1a2'), 'sig_abramsx');
-const abramsXOnT90 = resolveCamoVisual(getSpec('t90m'), 'sig_abramsx');
-assert.equal(paletteKey(abramsXOnAbrams), paletteKey(abramsXOnT90),
-  'a named vehicle colorway renders identically on tanks from different nations');
-
-assert.equal(defaultCamoPatternId('m1a2'), 'factory');
-for (const id of ['m46_patton', 'm47_patton', 'm48', 'm2a2_bradley']) {
-  assert.equal(defaultCamoPatternId(id), 'summer', `${id} must initially select Summer`);
-  assert.equal(getCamoSelection(id), 'summer', `${id} must present in Summer when no player choice exists`);
-  assert.equal(resolveCamoVisual(getSpec(id), 'summer').scheme, 'nato',
-    `${id} Summer default must use the temperate NATO pattern`);
-  assert.equal(resolveCamoVisual(getSpec(id), 'factory').scheme, 'desert',
-    `${id} must keep US Desert available as its Factory finish`);
-}
-assert.equal(getCamoSelection('abramsx'), 'sig_abramsx',
-  'an unset personality vehicle must select its named Signature preset without browser storage');
-assert.equal(getCamoSelection('m1a2'), 'factory',
-  'an unset standard vehicle must select national Factory');
-
+assert.equal(getCamoSelection('abramsx'), 'factory');
+assert.equal(getCamoSelection('m1a1_abrams_hc'), 'factory');
+setCamoBiome('verdant');
+assert.equal(hasCamoPaint('m48a5_patton'), true, 'Factory preserves the temperate stock recipe’s seasonal bonus');
+assert.equal(hasCamoPaint('m1a1_abrams_hc'), false, 'reorganizing paint does not add a bonus to desert stock on woodland');
+setCamoBiome('desert');
+assert.equal(hasCamoPaint('m48a5_patton'), false, 'temperate Factory paint still mismatches desert');
 const previousLocalStorage = globalThis.localStorage;
 globalThis.localStorage = {
   getItem: (key) => {
     if (key === 'cot.camo.abramsx') return 'factory';
     if (key === 'cot.camo.m551_sheridan') return 'signature';
+    if (requestedIsraeliDefaults.some(id => key === `cot.camo.${id}`)) return 'factory';
     return null;
   },
   setItem: () => {},
 };
 try {
-  assert.equal(getCamoSelection('abramsx'), 'factory',
-    'an explicit player Factory selection must override the Signature default');
-  assert.equal(getCamoSelection('m551_sheridan'), 'sig_m551_sheridan',
-    'the legacy tank-relative Signature id migrates to its named reusable preset');
+  assert.equal(getCamoSelection('abramsx'), 'factory', 'an explicit player Factory selection must override the Signature default');
+  assert.equal(getCamoSelection('m551_sheridan'), 'sig_m551_sheridan', 'the legacy tank-relative Signature id migrates to its named reusable preset');
+  for (const id of requestedIsraeliDefaults) assert.equal(getCamoSelection(id), 'factory');
+  for (const pattern of ['factory', 'winter', 'suits', 'openai', 'xai', 'gemini', 'mono', 'carbon', 'prism', 'national_il', 'paint_kv2']) {
+    globalThis.localStorage.getItem = key => key === 'cot.camo.sabra_mk2' ? pattern : null;
+    assert.equal(getCamoSelection('sabra_mk2'), pattern, `Sabra's default does not replace an explicit saved ${pattern} choice`);
+  }
+  globalThis.localStorage.getItem = key => key === 'cot.camo.sabra_mk2' ? 'custom' : key === 'cot.camoCustom.v1.sabra_mk2' ? '{}' : null;
+  assert.equal(getCamoSelection('sabra_mk2'), 'custom', 'Sabra preserves device-local custom paint');
 } finally {
   if (previousLocalStorage === undefined) delete globalThis.localStorage;
   else globalThis.localStorage = previousLocalStorage;
 }
 
-console.log(`factoryCamo.selftest: ${standardized} donor-owned Factory coats and ${SIGNATURE_CAMO_TANK_IDS.length} reusable Signature defaults passed`);
+console.log(`factoryCamo.selftest: Factory restores stock paint on ${checked} hulls, ${NATIONAL_CAMO_PATTERN_IDS.length} national colours, ${paints} authored paints, ${SIGNATURE_CAMO_TANK_IDS.length} named stock recipes`);

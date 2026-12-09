@@ -1,6 +1,9 @@
 // Exact canvas painters shared by synchronous vehicle materials and optional
 // off-thread prebakes. No Three.js, fleet, DOM creation, or quality policy at import.
+import { paintBrandCamo } from './brandCamoPainter.ts';
 import { paintCustomCamoStrokes } from './customCamoCanvas.ts';
+import { createCatalogCamoPainter, type CatalogCamoArtId } from './catalogCamoPainter.ts';
+import { camoPatchWorldScale } from './camoWorldScale.ts';
 import type { CustomCamoStroke } from './camoPolicy.ts';
 
 export type MaterialCanvas = HTMLCanvasElement | OffscreenCanvas;
@@ -10,9 +13,16 @@ type Rgb = [number, number, number];
 
 export interface MaterialVisual {
   scheme?: string;
+  /** Baked art family; palette and morphology remain owned by the selected recipe. */
+  catalogPattern?: CatalogCamoArtId;
+  /** Factory aliases its stock recipe so its swatch and reusable colorway match. */
+  patternSeedId?: string;
   base: string;
   weather?: string;
   patches?: string[];
+  /** Pattern density the recipe was authored at (repeats per metre). Round 35: a PATTERN knob — above the fleet
+   * reference (CAMO_UV_REPEATS_PER_M) it paints proportionally smaller patches on the fixed 2 m tile; it never
+   * changes how a hull projects the tile. */
   camoScale?: number;
   plateLines?: boolean;
   zimmerit?: boolean;
@@ -73,9 +83,12 @@ export interface MaterialBasePaintRequest {
   seed: number;
   dimensions: { albedo: number; map: number };
   plateLines: boolean;
+  /** Round 35: the hull-independent stream the camo pattern paints from (materials.camoPatternStreamSeed), so the
+   * first bake of a pattern is byte-identical to every later repaint of it on any hull. Absent: legacy hull stream. */
+  camoStreamSeed?: number;
 }
 
-export interface MaterialBasePaintEntry<C extends MaterialCanvas> {
+interface MaterialBasePaintEntry<C extends MaterialCanvas> {
   camoCanvas: C;
   normalCanvas: C;
   roughCanvas: C;
@@ -228,6 +241,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
 
 
   const makeCanvas = createCanvas;
+  const paintCatalogCamo = createCatalogCamoPainter(makeCanvas);
 
   function hexToRgb(hex: string): Rgb {
     const n = parseInt(hex.slice(1), 16);
@@ -281,7 +295,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
   // OFF) subdivides each facet with normal-displaced midpoints — the
   // camoPatchPath2D spray-boundary treatment — so SPRAYED consumers (desert
   // patches, fleck dapples) stop reading as razor-cut vector stickers once a
-  // GLB atlas island magnifies the canvas (tank_models r7 lineage). MASKED
+  // UV atlas island magnifies the canvas (tank_models r7 lineage). MASKED
   // hard-edge schemes (splinter, caunter, blocks, dazzle) keep the default 0:
   // their ruler edges are the authentic language, and the rng draw order of
   // every existing caller is untouched at 0.
@@ -351,7 +365,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       }
       // tank_models r7 ("razor-edged geometric triangles that read as vector
       // shapes rather than sprayed paint" — T-80U/T-90A skirts): the straight
-      // lineTo polygon sides survive every downstream blur once a GLB atlas
+      // lineTo polygon sides survive every downstream blur once a UV atlas
       // island magnifies the canvas. Each side is subdivided with normal-
       // displaced midpoints (~2-4 px noise at reference scale, scales with the
       // patch) so boundaries wander like spray, never ruler lines.
@@ -427,7 +441,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
     _grainTiles.set(key, cnv);
     return cnv;
   }
-  function applyGrain(ctx: MaterialCanvasContext, S: number, seed: number, amp: number): void {
+  function applyGrain(ctx: MaterialCanvasContext, S: number, _seed: number, amp: number): void {
     // `seed` is intentionally unused now — see grainTile note above.
     const prevOp = ctx.globalCompositeOperation;
     ctx.globalCompositeOperation = 'hard-light';
@@ -462,10 +476,13 @@ export function createMaterialPainter<C extends MaterialCanvas>(
     for (let i = 0; i < nV; i++) {
       f.vLines.push({ p: (i + 0.12 + rng() * 0.76) / nV, weld: rng() < 0.42, bolts: rng() < 0.35, gaps: mkGaps() });
     }
-    // bolt rings (hatch / plate access circles)
+    // bolt rings (hatch / plate access circles). Fleet lane round 1 (2026-10-08; the fleet audit's T-90M X skirts): the
+    // tile placed two to four of these at random in every 2 m repeat, so they landed on skirts, glacis plates and gun
+    // shields alike and repeated down a hull side like stamped decals. Access plates and hatches are modelled where they
+    // are; the tile keeps its seams, welds and bolt lines. The draws stay (every later feature keeps its place).
     const nR = 2 + ((rng() * 3) | 0);
     for (let i = 0; i < nR; i++) {
-      f.rings.push({ x: 0.1 + rng() * 0.8, y: 0.1 + rng() * 0.8, r: 0.022 + rng() * 0.03, n: 8 + ((rng() * 6) | 0) });
+      void [rng(), rng(), rng(), rng()];
     }
     // chips clustered near lines and edges
     // r8: 260 chips with bright glints read as white speckle noise at
@@ -518,15 +535,14 @@ export function createMaterialPainter<C extends MaterialCanvas>(
     const weather = hexToRgb(visual.weather || visual.base);
     const patches = (visual.patches || []).map(hexToRgb);
 
-    // World-size normalization (r7): camoScale is UV repeats per meter (boxUV
-    // in tankFactory), so a tank at the 0.34 default spreads one tile over ~3 m
-    // and reference-size patches balloon past the hull flank height — desert /
-    // summer mushed into a near-uniform tint wash on the T-34. `wk` rescales
-    // patch geometry so patches cover the SAME world meters everywhere
-    // (authored against the 0.5 repeats/m reference; capped at 1 so the
-    // hand-tuned 0.55/0.6 tanks keep their look), and `nK` adds patches back as
-    // they shrink so coverage density stays constant.
-    const wk = Math.min(1, (visual.camoScale != null ? visual.camoScale : 0.34) / 0.5);
+    // World-size normalization. Round 35 (owner 2026-09-21: "the look of identical camos looks completely
+    // different if you switch between tanks"): every hull projects this tile at the fleet density
+    // (CAMO_UV_REPEATS_PER_M), so one tile always spans CAMO_TILE_SPAN_M (2 m) of armour and every `S * k` shape
+    // below is a fixed world size on every vehicle. camoScale is now the RECIPE's density: `wk` shrinks patch
+    // geometry for recipes authored denser than the reference (0.55-0.72 fleet paints keep the look they had when
+    // their hulls projected them denser; at or below the reference wk = 1), and `nK` adds patches back as they
+    // shrink so coverage density stays constant.
+    const wk = camoPatchWorldScale(visual.camoScale);
     const nK = Math.min(2.2, 1 / (wk * wk));
 
     ctx.fillStyle = rgb(base);
@@ -584,13 +600,19 @@ export function createMaterialPainter<C extends MaterialCanvas>(
     };
     paintSolidBasePatina();
 
-    const scheme = visual.scheme || 'solid';
+    // Brand artwork stays intact on a restrained enamel substrate. This is a
+    // bake-only finish, shared by the worker, synchronous path and swatches.
+    if (['claude', 'spark', 'openai', 'xai', 'gemini', 'gt'].includes(visual.scheme || '')) {
+      paintCatalogCamo(ctx, S, { ...visual, catalogPattern: 'enamel' }, rng);
+    }
+
+    const scheme = visual.catalogPattern ? 'catalog' : visual.scheme || 'solid';
     // camo_spotting r2 (close-orbit edge critique): the r8 wide feather made
     // sprayed patches read hand-painted at ~5 m. Real spray has a HARD core
     // edge (1-2 px feather) with a separate faint overspray halo plus droplet
     // specks riding the border — shared by the 'stripes' and 'nato' schemes.
     // camo_spotting r3: `specks` optional — the 2px droplet dash blew up into
-    // confetti-scale chips on GLB skirt UV islands (NATO topology critique);
+    // confetti-scale chips on skirt UV islands (NATO topology critique);
     // the NATO/masked schemes now skip it while WW2 sprayed schemes keep it.
     const sprayEdge = (p: Path2D, col: Rgb, coreA: number, specks = true): void => {
       ctx.filter = `blur(${(S * 0.0028).toFixed(1)}px)`;
@@ -786,9 +808,9 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       // boundaries as elongated shadow bars (never free confetti chips), and
       // the droplet-speck dash is off for both (confetti on skirt UV islands).
       // camo_spotting r6: `pk`/`blackK` (visual.patchK / visual.blackK, both
-      // default 1 — rng draw order untouched at 1) let the GLB atlas path
+      // default 1 — rng draw order untouched at 1) let an atlas-UV consumer
       // rescale the scheme where its UV world density differs from the boxUV
-      // reference: the m1a2's summer patches grow ~14% and the black shadow
+      // reference: the m1a1_abrams_hc's summer patches grow ~14% and the black shadow
       // bars gain weight ("two greens read monotone olive at mid distance,
       // black underweighted" critique) while the Tiger's boxUV summer — which
       // already reads — stays byte-identical.
@@ -839,8 +861,8 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       // thin dark streaks. Replaces the r1 same-size-ellipse "cheetah print".
       // camo_spotting r6: `pk` (visual.patchK, default 1 — rng draw order is
       // untouched at 1) rescales the patch geometry for consumers whose UV
-      // world density differs from the boxUV reference: the GLB atlas path
-      // shrinks the big modern hulls' blobs ~30% (m1a2 "dazzle/giraffe patches
+      // world density differs from the boxUV reference: the atlas-UV path
+      // shrinks the big modern hulls' blobs ~30% (m1a1_abrams_hc "dazzle/giraffe patches
       // at large scale" critique) while counts scale 1/pk so overall coverage
       // eases down with the size rather than ballooning.
       const pk = visual.patchK || 1;
@@ -861,18 +883,18 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       // Large patches near-opaque at three scales. History: r6 pushed contrast
       // here (darkHC 0.74x, paleHC white lift) so the geometry survived mipping
       // at garage distance — but stacked on the widened r9 palette that became
-      // the m1a2 "near-white cream blobs vs mid-brown dazzle" (camo_spotting r6
+      // the m1a1_abrams_hc "near-white cream blobs vs mid-brown dazzle" (camo_spotting r6
       // critique). The authored palette now carries the whole ladder: darkHC/
       // paleHC are the palette stops themselves, and the low-contrast read is
       // the point (real Sinai-family schemes are subtle).
       const darkHC = dark;
       const paleHC = pale;
       // patch geometry rides wk/nK so the 3-tone shapes stay hull-scale on
-      // every tank (r7: on the T-34 the tile spans ~3 m and single patches
+      // every tank (r7, before the fixed 2 m tile: on the T-34 the tile spanned ~3 m and single patches
       // swallowed the whole flank -> flat tan wash)
       // camo r2 edge treatment: the large/mid desert patches are SPRAYED, not
       // masked — polyPath2D edgeNoise wanders their facets ~2-4 px like the
-      // camoPatchPath2D boundaries, so magnified GLB atlas islands stop
+      // camoPatchPath2D boundaries, so magnified UV atlas islands stop
       // rendering them as razor-cut vector shards (tank_models r7 lineage).
       const nBig = Math.round(4 * nK / pk);
       const paintLargeDesertPatches = (): void => {
@@ -1139,8 +1161,9 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       //      keeps the field from reading as clean vector blobs.
       // Pixel pitch is ~2x the old cell (48/64 vs 96/128 cells per tile) so
       // the steps survive mipping at pedestal distance. Cell math: one repeat
-      // tile spans 1/camoScale meters; cells scale with wk to hold world size
-      // across tanks, and digitalCellK (palette knob) still scales the pitch.
+      // tile spans CAMO_TILE_SPAN_M metres on every hull (round 35); cells scale
+      // with wk so a denser recipe keeps its finer pitch, and digitalCellK
+      // (palette knob) still scales the pitch.
       const cellK = Math.max(1, visual.digitalCellK || 1);
       const cells = Math.max(Math.round(48 / cellK),
         Math.round(64 / (Math.max(wk, 0.5) * cellK)));
@@ -1219,7 +1242,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         const run = rng() < 0.5 ? 1 : 2 + ((rng() * 3) | 0);
         const horiz = rng() < 0.5;
         let consumed = 0;
-        for (let k2 = 0; k2 < run && consumed < remaining; k2++, consumed++) {
+        for (let xk2_black_panther = 0; xk2_black_panther < run && consumed < remaining; xk2_black_panther++, consumed++) {
           const qx = (((gx % cells) + cells) % cells) * cell;
           const qy = (((gy % cells) + cells) % cells) * cell;
           ctx.fillRect(qx, qy, cell + 0.5, cell + 0.5);
@@ -1339,7 +1362,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
           }
           sprayEdge(p, col, 0.93, false);
           const nSat = 2 + ((rng() * 2) | 0);        // dapple trail off the rim
-          for (let k2 = 0; k2 < nSat; k2++) {
+          for (let xk2_black_panther = 0; xk2_black_panther < nSat; xk2_black_panther++) {
             const a2 = dirB + (rng() - 0.5) * 1.5;
             const sp = blobPath2D(rng, x + Math.cos(a2) * r * (1.3 + rng() * 0.7),
               y + Math.sin(a2) * r * (1.0 + rng() * 0.6), r * (0.22 + rng() * 0.22), 7, 0.55);
@@ -1600,10 +1623,10 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         p.closePath();
         // claw spur: a short tapered branch off a random spine point
         if (rng() < 0.55) {
-          const k2 = 1 + ((rng() * (segs - 2)) | 0);
+          const xk2_black_panther = 1 + ((rng() * (segs - 2)) | 0);
           const sa2 = dirA + (rng() < 0.5 ? 1 : -1) * (0.9 + rng() * 0.5);
           const sl = len * (0.10 + rng() * 0.10);
-          const [bx, by] = spine[k2];
+          const [bx, by] = spine[xk2_black_panther];
           p.moveTo(bx + nx * w0 * 0.2, by + ny * w0 * 0.2);
           p.lineTo(bx + Math.cos(sa2) * sl, by + Math.sin(sa2) * sl);
           p.lineTo(bx - nx * w0 * 0.2, by - ny * w0 * 0.2);
@@ -1660,7 +1683,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       for (let i = 0; i < nCl; i++) {
         const ccx = rng() * S, ccy = rng() * S;
         const n = 1 + ((rng() * 3) | 0);
-        for (let k2 = 0; k2 < n; k2++) {
+        for (let xk2_black_panther = 0; xk2_black_panther < n; xk2_black_panther++) {
           const x = ccx + (rng() - 0.5) * S * wk * 0.11;
           const y = ccy + (rng() - 0.5) * S * wk * 0.08;
           const r = S * wk * (0.019 + rng() * 0.019);
@@ -1815,13 +1838,212 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       // ===================== END CAMO PATTERN SECTION =================
         }
       };
+      const paintMonoScheme = (): void => {
+        if (scheme === 'mono' && patches.length) {
+      // ===================== CAMO PATTERN SECTION =====================
+      // MONO: an original unbranded monochrome print. Chains of
+      // hollow rings from hero to sprinkle scale in porcelain on graphite, one
+      // silver link per cluster, soft lighter washes for depth.
+      // patches = [porcelain, silver]. Style-only, no biome bonus.
+      const ink = patches[0];
+      const teal = patches[1] || patches[0];
+      for (let i = 0; i < Math.max(2, Math.round(3 * nK)); i++) {
+        const x = rng() * S, y = rng() * S;
+        const r = S * wk * (0.15 + rng() * 0.08);
+        ctx.filter = `blur(${Math.max(2, S * 0.004).toFixed(1)}px)`;
+        fillWrapped(ctx, S, blobPath2D(rng, x, y, r, 8, 0.3), rgb(mix(ink, base, 0.86), 0.5));
+        ctx.filter = 'none';
+      }
+      const ring = (x: number, y: number, r: number, w: number, col: Rgb, a: number): void => {
+        const p = new Path2D();
+        p.arc(x, y, r, 0, Math.PI * 2);
+        strokeWrapped(ctx, S, p, rgb(col, a), w);
+      };
+      // the hero: three interlocked rings on a small triangle, one silver
+      const hx = S * (0.3 + rng() * 0.4), hy = S * (0.3 + rng() * 0.4);
+      const hr = S * wk * (0.13 + rng() * 0.03), hw = hr * 0.24;
+      const ha = rng() * Math.PI * 2;
+      for (let k = 0; k < 3; k++) {
+        const a = ha + (k / 3) * Math.PI * 2;
+        ring(hx + Math.cos(a) * hr * 0.58, hy + Math.sin(a) * hr * 0.58, hr, hw, k === 2 ? teal : ink, 0.94);
+      }
+      const cell = S / 2;
+      for (let gy = 0; gy < 2; gy++) {   // mediums: a linked pair per quadrant
+        for (let gx = 0; gx < 2; gx++) {
+          const x = (gx + 0.5 + (rng() - 0.5) * 0.6) * cell;
+          const y = (gy + 0.5 + (rng() - 0.5) * 0.6) * cell;
+          const r = cell * (0.16 + rng() * 0.06), w = r * 0.26;
+          const a = rng() * Math.PI * 2;
+          ring(x, y, r, w, ink, 0.9);
+          ring(x + Math.cos(a) * r * 1.1, y + Math.sin(a) * r * 1.1, r * 0.8, w * 0.9,
+            (gx + gy) % 2 ? teal : ink, 0.88);
+        }
+      }
+      for (let i = 0; i < Math.round(9 * nK); i++) {  // sprinkle rings and dots
+        const r = S * (0.012 + rng() * 0.02);
+        const col = rng() < 0.3 ? teal : ink;
+        if (rng() < 0.35) {
+          const p = new Path2D();
+          p.arc(rng() * S, rng() * S, r * 0.45, 0, Math.PI * 2);
+          fillWrapped(ctx, S, p, rgb(col, 0.7));
+        } else {
+          ring(rng() * S, rng() * S, r, r * 0.3, col, 0.66);
+        }
+      }
+      // ===================== END CAMO PATTERN SECTION =================
+        }
+      };
+      const paintCarbonScheme = (): void => {
+        if (scheme === 'carbon' && patches.length) {
+      // ===================== CAMO PATTERN SECTION =====================
+      // CARBON: an original unbranded print.
+      // Tapered meteor streaks all flying on one diagonal heading, bone white
+      // over cool-grey shadow trails on carbon, plus hairline trails and dust.
+      // patches = [bone, cool grey]. Style-only, no biome bonus.
+      const bone = patches[0];
+      const cool = patches[1] || patches[0];
+      const dir = -0.62 + (rng() - 0.5) * 0.2;  // ~ -35 deg, shared heading
+      const streak = (x: number, y: number, len: number, w: number, col: Rgb, a: number, rot = dir): void => {
+        const c = Math.cos(rot), s = Math.sin(rot);
+        const pt = (u: number, v: number): [number, number] => [x + c * u - s * v, y + s * u + c * v];
+        const tail = pt(-len * 0.5, 0);
+        const p = new Path2D();
+        p.moveTo(tail[0], tail[1]);
+        let q = pt(len * 0.15, -w * 0.55), e = pt(len * 0.5 - w * 0.5, -w * 0.5);
+        p.quadraticCurveTo(q[0], q[1], e[0], e[1]);
+        q = pt(len * 0.5 + w * 0.3, 0); e = pt(len * 0.5 - w * 0.5, w * 0.5);
+        p.quadraticCurveTo(q[0], q[1], e[0], e[1]);
+        q = pt(len * 0.15, w * 0.55);
+        p.quadraticCurveTo(q[0], q[1], tail[0], tail[1]);
+        p.closePath();
+        fillWrapped(ctx, S, p, rgb(col, a));
+      };
+      for (let i = 0; i < Math.max(2, Math.round(3 * nK)); i++) {  // long faint shadow trails
+        streak(rng() * S, rng() * S, S * wk * (0.5 + rng() * 0.3), S * wk * 0.07, mix(cool, base, 0.55), 0.55);
+      }
+      streak(S * (0.3 + rng() * 0.4), S * (0.3 + rng() * 0.4),
+        S * wk * (0.6 + rng() * 0.15), S * wk * 0.075, bone, 0.95);  // the hero
+      const cell = S / 2;
+      for (let gy = 0; gy < 2; gy++) {
+        for (let gx = 0; gx < 2; gx++) {
+          const x = (gx + 0.5 + (rng() - 0.5) * 0.6) * cell;
+          const y = (gy + 0.5 + (rng() - 0.5) * 0.6) * cell;
+          streak(x, y, cell * (0.55 + rng() * 0.2), cell * 0.075,
+            (gx + gy) % 2 ? cool : bone, 0.9, dir + (rng() - 0.5) * 0.12);
+        }
+      }
+      for (let i = 0; i < Math.round(8 * nK); i++) {  // sprinkle streaks
+        streak(rng() * S, rng() * S, S * (0.06 + rng() * 0.07), S * 0.012,
+          rng() < 0.35 ? cool : bone, 0.7, dir + (rng() - 0.5) * 0.2);
+      }
+      for (let i = 0; i < Math.round(14 * nK); i++) {  // dust
+        const p = new Path2D();
+        p.arc(rng() * S, rng() * S, S * (0.003 + rng() * 0.005), 0, Math.PI * 2);
+        fillWrapped(ctx, S, p, rgb(bone, 0.5 + rng() * 0.4));
+      }
+      for (let i = 0; i < Math.round(3 * nK); i++) {  // hairline trails
+        const x = rng() * S, y = rng() * S, len = S * (0.25 + rng() * 0.3);
+        const p = new Path2D();
+        p.moveTo(x - Math.cos(dir) * len * 0.5, y - Math.sin(dir) * len * 0.5);
+        p.lineTo(x + Math.cos(dir) * len * 0.5, y + Math.sin(dir) * len * 0.5);
+        strokeWrapped(ctx, S, p, rgb(bone, 0.35), Math.max(1, S * 0.003));
+      }
+      // ===================== END CAMO PATTERN SECTION =================
+        }
+      };
+      const paintPrismScheme = (): void => {
+        if (scheme === 'prism' && patches.length) {
+      // ===================== CAMO PATTERN SECTION =====================
+      // PRISM: an original unbranded print. The
+      // twins' constellation (two star chains joined by two rungs, a white
+      // Castor and a warm Pollux at the heads) over blue -> violet -> pink
+      // prism washes on indigo, with four-point twinkles and star dust.
+      // patches = [blue, violet, pink, starlight]. Style-only, no biome bonus.
+      const blue = patches[0];
+      const violet = patches[1] || patches[0];
+      const pink = patches[2] || violet;
+      const star = patches[3] || hexToRgb('#eef0ff');
+      const washes: Rgb[] = [blue, violet, pink];
+      for (let i = 0; i < Math.max(3, Math.round(4 * nK)); i++) {
+        const x = rng() * S, y = rng() * S;
+        const r = S * wk * (0.17 + rng() * 0.1);
+        ctx.filter = `blur(${Math.max(3, S * 0.008).toFixed(1)}px)`;
+        fillWrapped(ctx, S, blobPath2D(rng, x, y, r, 8, 0.3), rgb(mix(washes[i % 3], base, 0.35), 0.55));
+        ctx.filter = 'none';
+      }
+      const dot = (x: number, y: number, r: number, col: Rgb, a: number): void => {
+        const p = new Path2D();
+        p.arc(x, y, r, 0, Math.PI * 2);
+        fillWrapped(ctx, S, p, rgb(col, a));
+      };
+      const twinkle = (x: number, y: number, s: number, col: Rgb, a: number): void => {
+        const p = new Path2D();
+        const k = s * 0.18;
+        p.moveTo(x, y - s); p.quadraticCurveTo(x + k, y - k, x + s, y);
+        p.quadraticCurveTo(x + k, y + k, x, y + s); p.quadraticCurveTo(x - k, y + k, x - s, y);
+        p.quadraticCurveTo(x - k, y - k, x, y - s); p.closePath();
+        fillWrapped(ctx, S, p, rgb(col, a));
+      };
+      const CHAIN_A: Array<[number, number]> = [[0.15, 0.10], [0.30, 0.24], [0.42, 0.42], [0.50, 0.62], [0.58, 0.84]];
+      const CHAIN_B: Array<[number, number]> = [[0.36, 0.02], [0.49, 0.17], [0.63, 0.35], [0.73, 0.56], [0.84, 0.80]];
+      const twins = (cx: number, cy: number, size: number, rot: number, a: number): void => {
+        const c = Math.cos(rot), s = Math.sin(rot);
+        const at = (n: [number, number]): [number, number] => {
+          const u = (n[0] - 0.5) * size, v = (n[1] - 0.45) * size;
+          return [cx + c * u - s * v, cy + s * u + c * v];
+        };
+        const lines = new Path2D();
+        for (const chain of [CHAIN_A, CHAIN_B]) {
+          const p0 = at(chain[0]);
+          lines.moveTo(p0[0], p0[1]);
+          for (let i = 1; i < chain.length; i++) { const p = at(chain[i]); lines.lineTo(p[0], p[1]); }
+        }
+        for (const i of [1, 3]) {
+          const p = at(CHAIN_A[i]), q = at(CHAIN_B[i]);
+          lines.moveTo(p[0], p[1]); lines.lineTo(q[0], q[1]);
+        }
+        strokeWrapped(ctx, S, lines, rgb(star, a * 0.55), Math.max(1, size * 0.012));
+        for (const chain of [CHAIN_A, CHAIN_B]) {
+          for (let i = 0; i < chain.length; i++) {
+            const p = at(chain[i]);
+            const head = i === 0;
+            const col = head && chain === CHAIN_B ? pink : star;
+            if (head) dot(p[0], p[1], size * 0.07, mix(col, base, 0.5), a * 0.5);  // glow
+            dot(p[0], p[1], size * (head ? 0.038 : 0.02), col, a);
+          }
+        }
+      };
+      twins(S * (0.3 + rng() * 0.4), S * (0.3 + rng() * 0.4),
+        S * wk * (0.62 + rng() * 0.1), (rng() - 0.5) * 0.6, 0.95);  // the hero
+      const cell = S / 2;
+      for (let gy = 0; gy < 2; gy++) {
+        for (let gx = 0; gx < 2; gx++) {
+          const x = (gx + 0.5 + (rng() - 0.5) * 0.6) * cell;
+          const y = (gy + 0.5 + (rng() - 0.5) * 0.6) * cell;
+          if ((gx + gy) % 2) twins(x, y, cell * (0.5 + rng() * 0.12), rng() * Math.PI * 2, 0.8);
+          else twinkle(x, y, cell * (0.12 + rng() * 0.05), rng() < 0.5 ? star : pink, 0.9);
+        }
+      }
+      for (let i = 0; i < Math.round(8 * nK); i++) {  // sprinkle twinkles
+        twinkle(rng() * S, rng() * S, S * (0.018 + rng() * 0.02), [star, pink, blue][i % 3], 0.75);
+      }
+      for (let i = 0; i < Math.round(16 * nK); i++) {  // star dust
+        dot(rng() * S, rng() * S, S * (0.002 + rng() * 0.004), star, 0.45 + rng() * 0.4);
+      }
+      // ===================== END CAMO PATTERN SECTION =================
+        }
+      };
       paintTigerStripeScheme();
       paintChipSixScheme();
       paintBrushScheme();
       paintClaudeScheme();
       paintSparkScheme();
+      paintMonoScheme();
+      paintCarbonScheme();
+      paintPrismScheme();
     };
     paintIdentitySchemes();
+    paintBrandCamo(ctx, S, scheme, rng);
 
     const paintNoveltySchemes = (): void => {
       const paintDuckyScheme = (): void => {
@@ -1953,8 +2175,8 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         for (const L of licks) {
           const p = new Path2D();
           const steps = 4;
-          for (let k2 = 0; k2 < steps; k2++) {
-            const t = k2 / steps;
+          for (let xk2_black_panther = 0; xk2_black_panther < steps; xk2_black_panther++) {
+            const t = xk2_black_panther / steps;
             const wob = Math.sin(L.j + t * 7) * L.w * 0.5;
             p.addPath(blobPath2D(mulberry32((L.j * 1e4) | 0), 0, 0,
               L.w * kScale * (1 - t * 0.72), 7, 0.3),
@@ -1997,8 +2219,8 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         ctx.filter = 'none';
         const n = 3 + ((rng() * 3) | 0);
         const a0 = rng() * Math.PI * 2;
-        for (let k2 = 0; k2 < n; k2++) {
-          const a1 = a0 + (k2 / n) * Math.PI * 2 + (rng() - 0.5) * 0.35;
+        for (let xk2_black_panther = 0; xk2_black_panther < n; xk2_black_panther++) {
+          const a1 = a0 + (xk2_black_panther / n) * Math.PI * 2 + (rng() - 0.5) * 0.35;
           const chip = new Path2D();
           chip.arc(x, y, r * (0.95 + rng() * 0.2), a1, a1 + 0.5 + rng() * 0.5);
           strokeWrapped(ctx, S, chip, rgb(blk, 0.92), r * (0.4 + rng() * 0.2));
@@ -2072,11 +2294,11 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       const gold = patches[1] || patches[0];
       const star = (x: number, y: number, s: number, rot: number, col: Rgb, a: number): void => {
         const q = new Path2D();
-        for (let k2 = 0; k2 < 10; k2++) {
-          const rr = k2 % 2 ? 0.21 : 0.5;
-          const aa = -Math.PI / 2 + (k2 * Math.PI) / 5;
+        for (let xk2_black_panther = 0; xk2_black_panther < 10; xk2_black_panther++) {
+          const rr = xk2_black_panther % 2 ? 0.21 : 0.5;
+          const aa = -Math.PI / 2 + (xk2_black_panther * Math.PI) / 5;
           const px = Math.cos(aa) * rr, py = Math.sin(aa) * rr;
-          if (k2) q.lineTo(px, py); else q.moveTo(px, py);
+          if (xk2_black_panther) q.lineTo(px, py); else q.moveTo(px, py);
         }
         q.closePath();
         const p = new Path2D();
@@ -2111,8 +2333,8 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       const cream = patches[0];
       const button = patches[1] || '#c96a3a';
       const daisy = (x: number, y: number, s: number, rot: number, a: number): void => {
-        for (let k2 = 0; k2 < 6; k2++) {
-          const aa = rot + (k2 * Math.PI) / 3;
+        for (let xk2_black_panther = 0; xk2_black_panther < 6; xk2_black_panther++) {
+          const aa = rot + (xk2_black_panther * Math.PI) / 3;
           const q = new Path2D();
           q.ellipse(x + Math.cos(aa) * s * 0.3, y + Math.sin(aa) * s * 0.3,
             s * 0.21, s * 0.115, aa, 0, Math.PI * 2);
@@ -2159,7 +2381,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         via(x, y, S * 0.011);
         let dir = ((rng() * 4) | 0) * (Math.PI / 2);
         const segs = 2 + ((rng() * 3) | 0);
-        for (let k2 = 0; k2 < segs; k2++) {
+        for (let xk2_black_panther = 0; xk2_black_panther < segs; xk2_black_panther++) {
           const len = S * (0.07 + rng() * 0.13);
           x += Math.cos(dir) * len; y += Math.sin(dir) * len;
           p.lineTo(x, y);
@@ -2174,9 +2396,9 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         const q = new Path2D();
         q.rect(x - w / 2, y - h / 2, w, h);
         fillWrapped(ctx, S, q, rgb(mix(base, [0, 0, 0], 0.45), 0.95));
-        for (let k2 = 0; k2 < 4; k2++) {               // legs
-          via(x - w / 2 - S * 0.008, y - h / 2 + (k2 + 0.5) * (h / 4), S * 0.006);
-          via(x + w / 2 + S * 0.008, y - h / 2 + (k2 + 0.5) * (h / 4), S * 0.006);
+        for (let xk2_black_panther = 0; xk2_black_panther < 4; xk2_black_panther++) {               // legs
+          via(x - w / 2 - S * 0.008, y - h / 2 + (xk2_black_panther + 0.5) * (h / 4), S * 0.006);
+          via(x + w / 2 + S * 0.008, y - h / 2 + (xk2_black_panther + 0.5) * (h / 4), S * 0.006);
         }
       }
       for (let i = 0; i < Math.round(10 * nK); i++) via(rng() * S, rng() * S, S * 0.009);
@@ -2187,7 +2409,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         if (scheme === 'racing' && patches.length) {
       // ===================== CAMO PATTERN SECTION =====================
       // RACING TEAM (camo r6): twin rally stripes with a keyline down one
-      // shared diagonal, plus number roundels. patches = [red, black].
+      // shared diagonal, plus roundels. patches = [red, black].
       const red = patches[0];
       const blk = patches[1] || '#26282c';
       const ang = -0.35 + (rng() - 0.5) * 0.2;
@@ -2203,7 +2425,6 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       band(cx, cy, S * 0.11, red, 0.94);               // main stripe
       band(cx + nx * S * 0.095, cy + ny * S * 0.095, S * 0.035, red, 0.94);
       band(cx - nx * S * 0.075, cy - ny * S * 0.075, S * 0.012, blk, 0.9);
-      const num = String(1 + ((rng() * 98) | 0));
       const roundel = (x: number, y: number, r: number): void => {
         const disc = new Path2D();
         disc.arc(x, y, r, 0, Math.PI * 2);
@@ -2211,17 +2432,6 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         const ring = new Path2D();
         ring.arc(x, y, r * 0.94, 0, Math.PI * 2);
         strokeWrapped(ctx, S, ring, rgb(blk, 0.92), r * 0.09);
-        ctx.save();
-        ctx.font = `900 ${Math.round(r * 1.15)}px 'ABC Monument Grotesk', sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = rgb(blk, 0.94);
-        for (const dx of [-S, 0, S]) {
-          for (const dy of [-S, 0, S]) {
-            ctx.save(); ctx.translate(dx, dy); ctx.fillText(num, x, y * 1.02); ctx.restore();
-          }
-        }
-        ctx.restore();
       };
       roundel(cx + nx * S * (0.26 + rng() * 0.06), cy + ny * S * 0.26, S * (0.13 + rng() * 0.03));
       roundel(cx - nx * S * (0.3 + rng() * 0.06), cy - ny * S * 0.3, S * (0.09 + rng() * 0.03));
@@ -2248,7 +2458,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         fillWrapped(ctx, S, blobPath2D(rng, x, y, r, 11, 0.55), rgb(col, 0.9));
         ctx.filter = 'none';
         const nd = 4 + ((rng() * 6) | 0);
-        for (let k2 = 0; k2 < nd; k2++) {              // droplet spray
+        for (let xk2_black_panther = 0; xk2_black_panther < nd; xk2_black_panther++) {              // droplet spray
           const aa = rng() * Math.PI * 2;
           const d = r * (1.15 + rng() * 1.5);
           const q = new Path2D();
@@ -2279,15 +2489,15 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         if (scheme === 'star' && patches.length) {
       // ===================== CAMO PATTERN SECTION =====================
       // INVASION STAR (camo r7 loadout set): olive field with ONE hero circled
-      // white star + a plain satellite star + registration stencils — the
-      // Normandy air-recognition language. patches = [white].
+      // white star + a plain satellite star — the Normandy air-recognition
+      // language. patches = [white].
       const white = patches[0];
       const star = (x: number, y: number, s: number, rot: number, a: number, ring: boolean): void => {
         const q = new Path2D();
-        for (let k2 = 0; k2 < 10; k2++) {
-          const rr = k2 % 2 ? 0.19 : 0.5;
-          const aa = -Math.PI / 2 + (k2 * Math.PI) / 5;
-          if (k2) q.lineTo(Math.cos(aa) * rr, Math.sin(aa) * rr);
+        for (let xk2_black_panther = 0; xk2_black_panther < 10; xk2_black_panther++) {
+          const rr = xk2_black_panther % 2 ? 0.19 : 0.5;
+          const aa = -Math.PI / 2 + (xk2_black_panther * Math.PI) / 5;
+          if (xk2_black_panther) q.lineTo(Math.cos(aa) * rr, Math.sin(aa) * rr);
           else q.moveTo(Math.cos(aa) * rr, Math.sin(aa) * rr);
         }
         q.closePath();
@@ -2306,8 +2516,8 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       star(rng() * S, rng() * S, S * (0.12 + rng() * 0.04),
         (rng() - 0.5) * 0.5, 0.85, false);
       // camo r8 detailing: repainted-panel modulation (large soft tonal
-      // rects), hard-edged OD touch-up patches, and a real registration
-      // serial — the crafted-paint read, not decals on a flat coat.
+      // rects) and hard-edged OD touch-up patches — the crafted-paint read,
+      // not decals on a flat coat.
       for (let i = 0; i < Math.round(5 * nK); i++) {
         const q = new Path2D();
         q.rect(rng() * S, rng() * S, S * (0.14 + rng() * 0.2), S * (0.1 + rng() * 0.16));
@@ -2321,19 +2531,6 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         q.rect(rng() * S, rng() * S, w2, h2);
         fillWrapped(ctx, S, q, rgb(mix(base, [20, 26, 14], 0.35), 0.55));
       }
-      ctx.save();                                      // registration serial
-      ctx.font = `700 ${Math.round(S * 0.028)}px 'ABC Monument Grotesk', sans-serif`;
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = rgb(white, 0.8);
-      const serial = `U.S.A. 30${100000 + ((rng() * 899999) | 0)}`;
-      const sx = rng() * S, sy = rng() * S;
-      for (const dx of [-S, 0, S]) {
-        for (const dy of [-S, 0, S]) {
-          ctx.save(); ctx.translate(dx, dy); ctx.fillText(serial, sx, sy); ctx.restore();
-        }
-      }
-      ctx.restore();
       // ===================== END CAMO PATTERN SECTION =================
         }
       };
@@ -2341,8 +2538,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         if (scheme === 'idband' && patches.length) {
       // ===================== CAMO PATTERN SECTION =====================
       // BERLIN ID BAND (camo r7 loadout set): the white air-recognition band
-      // crossing the 4BO field, plus a big white tactical number stencil.
-      // patches = [white].
+      // crossing the 4BO field. patches = [white].
       const white = patches[0];
       const y0 = S * (0.25 + rng() * 0.5);
       const band = new Path2D();
@@ -2354,19 +2550,6 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       band2.moveTo(x1, -S * 0.1);
       band2.lineTo(x1, S * 1.1);
       strokeWrapped(ctx, S, band2, rgb(white, 0.82), S * 0.035);
-      const num = String(100 + ((rng() * 899) | 0));   // tactical number
-      ctx.save();
-      ctx.font = `900 ${Math.round(S * 0.17)}px 'ABC Monument Grotesk', sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = rgb(white, 0.9);
-      const nx = S * (0.25 + rng() * 0.5), ny = (y0 + S * 0.55) % S;
-      for (const dx of [-S, 0, S]) {
-        for (const dy of [-S, 0, S]) {
-          ctx.save(); ctx.translate(dx, dy); ctx.fillText(num, nx, ny); ctx.restore();
-        }
-      }
-      ctx.restore();
       // camo r8 detailing: the band is field paint, not a sticker — eat its
       // edges with base-tone dabs, add the diagonal assault slash and a
       // Guards star outline.
@@ -2384,10 +2567,10 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       strokeWrapped(ctx, S, slash, rgb(white, 0.85), S * 0.02);
       const gs = new Path2D();                         // Guards star outline
       const gx2 = rng() * S, gy2 = rng() * S, gr = S * (0.05 + rng() * 0.02);
-      for (let k2 = 0; k2 < 10; k2++) {
-        const rr = (k2 % 2 ? 0.42 : 1) * gr;
-        const aa = -Math.PI / 2 + (k2 * Math.PI) / 5;
-        if (k2) gs.lineTo(gx2 + Math.cos(aa) * rr, gy2 + Math.sin(aa) * rr);
+      for (let xk2_black_panther = 0; xk2_black_panther < 10; xk2_black_panther++) {
+        const rr = (xk2_black_panther % 2 ? 0.42 : 1) * gr;
+        const aa = -Math.PI / 2 + (xk2_black_panther * Math.PI) / 5;
+        if (xk2_black_panther) gs.lineTo(gx2 + Math.cos(aa) * rr, gy2 + Math.sin(aa) * rr);
         else gs.moveTo(gx2 + Math.cos(aa) * rr, gy2 + Math.sin(aa) * rr);
       }
       gs.closePath();
@@ -2436,11 +2619,10 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         if (scheme === 'usmc' && patches.length) {
       // ===================== CAMO PATTERN SECTION =====================
       // PACIFIC '45 (camo r8): USMC forest green under HARD-EDGED black wave
-      // bands, a white hull number and coral-dust stipple — sharp painted
-      // shapes, not blobs. patches = [black, coral dust, stencil white].
+      // bands and coral-dust stipple — sharp painted shapes, not blobs.
+      // patches = [black, coral dust, stencil white].
       const blk = patches[0];
       const dust = patches[1] || patches[0];
-      const white = patches[2] || '#e3ded1';
       const flow = -0.4 + rng() * 0.25;
       const paintUsmcBands = (): void => {
         for (let i = 0; i < Math.round(5 * nK); i++) {
@@ -2450,11 +2632,11 @@ export function createMaterialPainter<C extends MaterialCanvas>(
           const path = new Path2D();
           path.moveTo(x0, y0b);
           const seg = 4;
-          for (let k2 = 1; k2 <= seg; k2++) {
-            const t = k2 / seg;
+          for (let xk2_black_panther = 1; xk2_black_panther <= seg; xk2_black_panther++) {
+            const t = xk2_black_panther / seg;
             path.quadraticCurveTo(
-              x0 + Math.cos(flow) * len * (t - 0.5 / seg) - Math.sin(flow) * w * (k2 % 2 ? 1.4 : -1.4),
-              y0b + Math.sin(flow) * len * (t - 0.5 / seg) + Math.cos(flow) * w * (k2 % 2 ? 1.4 : -1.4),
+              x0 + Math.cos(flow) * len * (t - 0.5 / seg) - Math.sin(flow) * w * (xk2_black_panther % 2 ? 1.4 : -1.4),
+              y0b + Math.sin(flow) * len * (t - 0.5 / seg) + Math.cos(flow) * w * (xk2_black_panther % 2 ? 1.4 : -1.4),
               x0 + Math.cos(flow) * len * t, y0b + Math.sin(flow) * len * t);
           }
           strokeWrapped(ctx, S, path, rgb(blk, 0.92), w);
@@ -2465,7 +2647,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         for (let i = 0; i < Math.round(6 * nK); i++) {
           const cx2 = rng() * S, cy2 = rng() * S, cr = S * (0.05 + rng() * 0.09);
           const nd = 16 + ((rng() * 22) | 0);
-          for (let k2 = 0; k2 < nd; k2++) {
+          for (let xk2_black_panther = 0; xk2_black_panther < nd; xk2_black_panther++) {
             const aa = rng() * Math.PI * 2, d = Math.sqrt(rng()) * cr;
             const q = new Path2D();
             q.arc(cx2 + Math.cos(aa) * d, cy2 + Math.sin(aa) * d * 0.8,
@@ -2475,22 +2657,6 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         }
       };
       paintUsmcDust();
-      const paintUsmcNumber = (): void => {
-        ctx.save();
-        const num2 = String(10 + ((rng() * 89) | 0));
-        ctx.font = `900 ${Math.round(S * 0.13)}px 'ABC Monument Grotesk', sans-serif`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillStyle = rgb(white, 0.88);
-        const hx = rng() * S, hy = rng() * S;
-        for (const dx of [-S, 0, S]) {
-          for (const dy of [-S, 0, S]) {
-            ctx.save(); ctx.translate(dx, dy); ctx.fillText(num2, hx, hy); ctx.restore();
-          }
-        }
-        ctx.restore();
-      };
-      paintUsmcNumber();
       // ===================== END CAMO PATTERN SECTION =================
         }
       };
@@ -2507,7 +2673,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       const bk = patches[2] || '#262a24';
       const leafIsland = (x: number, y: number, r: number, lobes: number): Path2D => {
         const p = blobPath2D(rng, x, y, r, 11, 0.62);
-        for (let k2 = 0; k2 < lobes; k2++) {
+        for (let xk2_black_panther = 0; xk2_black_panther < lobes; xk2_black_panther++) {
           const aa = rng() * Math.PI * 2;
           p.addPath(blobPath2D(rng, x + Math.cos(aa) * r * (0.8 + rng() * 0.5),
             y + Math.sin(aa) * r * (0.7 + rng() * 0.4),
@@ -2536,7 +2702,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         const path = new Path2D();
         path.moveTo(x, y);
         const seg = 2 + ((rng() * 2) | 0);
-        for (let k2 = 0; k2 < seg; k2++) {
+        for (let xk2_black_panther = 0; xk2_black_panther < seg; xk2_black_panther++) {
           const len = S * (0.03 + rng() * 0.05);
           const mx = x + Math.cos(a) * len * 0.5 - Math.sin(a) * len * (rng() - 0.5) * 0.8;
           const my = y + Math.sin(a) * len * 0.5 + Math.cos(a) * len * (rng() - 0.5) * 0.8;
@@ -2610,7 +2776,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
           const cx2 = rng() * S, cy2 = rng() * S;
           const cr = S * (0.03 + rng() * 0.07);
           const nd = 14 + ((rng() * 20) | 0);
-          for (let k2 = 0; k2 < nd; k2++) {
+          for (let xk2_black_panther = 0; xk2_black_panther < nd; xk2_black_panther++) {
             const aa = rng() * Math.PI * 2, d = Math.sqrt(rng()) * cr;
             const q = new Path2D();
             q.arc(cx2 + Math.cos(aa) * d, cy2 + Math.sin(aa) * d * 0.85,
@@ -2720,11 +2886,11 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         const y = gy * rh + (gx % 2 ? hw : 0);
         const col = value < 0.75 ? tones[0] : tones[1];
         const path = new Path2D();
-        for (let k2 = 0; k2 < 6; k2++) {
-          const angle = (k2 / 6) * Math.PI * 2;
+        for (let xk2_black_panther = 0; xk2_black_panther < 6; xk2_black_panther++) {
+          const angle = (xk2_black_panther / 6) * Math.PI * 2;
           const px2 = x + Math.cos(angle) * hexRx * 0.94;
           const py2 = y + Math.sin(angle) * hw * 1.085;
-          if (k2 === 0) path.moveTo(px2, py2); else path.lineTo(px2, py2);
+          if (xk2_black_panther === 0) path.moveTo(px2, py2); else path.lineTo(px2, py2);
         }
         path.closePath();
         fillWrapped(ctx, S, path, rgb(col, 0.9));
@@ -2743,7 +2909,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       const paintSolidScheme = (): void => {
         if (scheme === 'solid') {
       // ===================== CAMO PATTERN SECTION =====================
-      // camo_spotting r3 (critic: t90m factory "single flat parade green ...
+      // camo_spotting r3 (critic: t90am factory "single flat parade green ...
       // reads as clay render"): monotone factory coats get an explicit
       // weathered-panel pass — patterned schemes carry tonal variety in their
       // patches, but a solid coat only had the (weather-tone-dependent) soft
@@ -2783,6 +2949,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       paintSolidScheme();
     };
     paintExperimentalSchemes();
+    paintCatalogCamo(ctx, S, visual, rng);
 
     // Zimmerit is a common post-pattern pass; it is independent of the scheme.
     const paintZimmeritAlbedo = (): void => {
@@ -2829,7 +2996,6 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         }
       }
     };
-    paintPanelLines();
     // weld beads: dashed light/dark stitch straddling the line
     const weldDash = (horiz: boolean, l: PlateLine): void => {
       const p = l.p;
@@ -2852,7 +3018,6 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       for (const line of feats.hLines) if (line.weld) weldDash(true, line);
       for (const line of feats.vLines) if (line.weld) weldDash(false, line);
     };
-    paintWelds();
     // bolts along lines: dome highlight + drop shadow
     const bolt = (x: number, y: number, r: number): void => {
       ctx.fillStyle = 'rgba(8,8,6,0.5)';
@@ -2893,9 +3058,6 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         }
       }
     };
-    paintHorizontalLineBolts();
-    paintVerticalLineBolts();
-    paintRingBolts();
 
     const paintGrimeBlotches = (): void => {
       for (let i = 0; i < 16; i++) {
@@ -2907,21 +3069,20 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         ctx.fillRect(x - r, y - r, r * 2, r * 2);
       }
     };
-    paintGrimeBlotches();
     // dust + dark oil streaks (canvas +y == world down on side plates).
     // Light dust streaks stay near the base hue and low alpha: 240 strokes of
     // brightened weather tone at 0.13 glazed a pastel film over the pattern —
     // desert/summer flanks bleached toward one flat tint (r7 wash critique).
     const dustCol = rgb(scale3(mix(weather, base, 0.4), 1.14), 0.09);
     const paintDustAndOilStreaks = (): void => {
-      for (let i = 0; i < 240; i++) {
-        const x = rng() * S, y = rng() * S, len = S * (0.03 + rng() * 0.12);
-        ctx.strokeStyle = rng() < 0.45 ? 'rgba(30,26,20,0.13)' : dustCol;
-        ctx.lineWidth = 1 + rng() * 3;
-        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rng() - 0.5) * 8, y + len); ctx.stroke();
+      const finishedPaint = visual.catalogPattern || ['claude', 'spark', 'openai', 'xai', 'gemini', 'gt'].includes(scheme);
+      for (let i = 0; i < (finishedPaint ? 70 : 240); i++) {
+        const x = rng() * S, y = rng() * S, len = S * (finishedPaint ? .015 + rng() * .06 : .03 + rng() * .12);
+        ctx.strokeStyle = rng() < .45 ? (finishedPaint ? 'rgba(30,26,20,0.065)' : 'rgba(30,26,20,0.13)') : dustCol;
+        ctx.lineWidth = finishedPaint ? S / 512 * (.6 + rng() * .7) : 1 + rng() * 3;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (rng() - .5) * (finishedPaint ? S * .006 : 8), y + len); ctx.stroke();
       }
     };
-    paintDustAndOilStreaks();
     // paint chips — dark pit with a worn-metal glint above (from plan).
     // r10 ("flour dust" critique): glints tinted toward dust ochre keyed to the
     // base color and cut ~50% — the old cool near-white pips read as a uniform
@@ -2938,14 +3099,27 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         }
       }
     };
-    paintChips();
-    // rust weeps from plan sources + below some bolts.
+    // rust weeps from plan sources + below some bolts. 2026-10-06 (wave 165, Challenger 1: "a bright vertical
+    // orange sliver splits the dark mantlet cheek like an unresolved texture seam"). The old weep was a 1.4-3 px
+    // orange stroke laid OVER the paint. On a black camo band it lit up as a one-texel line that repeated with
+    // the 2 m tile. A weep is a stain in the paint, so it now MULTIPLIES a warm rust-brown: it darkens and warms
+    // whatever it runs over, nearly vanishing on black and showing as a brown run on green or sand. Nested
+    // passes around a core of at least 2.5 mm fall off softly to each side and fade in from the source, so the
+    // weep never reads as a seam line or a hard-edged bar at close range.
     const weep = (x: number, y: number, len: number, w: number): void => {
-      const g = ctx.createLinearGradient(x, y, x, y + len);
-      g.addColorStop(0, 'rgba(122,64,28,0.42)');
-      g.addColorStop(1, 'rgba(122,64,28,0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(x, y, Math.max(1.4, w), len);
+      const core = Math.max(S / 820, w * 1.6);
+      const prevOp = ctx.globalCompositeOperation;
+      ctx.globalCompositeOperation = 'multiply';
+      for (const [spread, alpha] of [[3.0, 0.08], [2.2, 0.1], [1.5, 0.13], [1.0, 0.2]] as const) {
+        const width = core * spread;
+        const g = ctx.createLinearGradient(x, y, x, y + len);
+        g.addColorStop(0, `rgba(150,112,82,${alpha * 0.5})`);
+        g.addColorStop(0.12, `rgba(150,112,82,${alpha})`);
+        g.addColorStop(1, 'rgba(150,112,82,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(x - width / 2, y, width, len);
+      }
+      ctx.globalCompositeOperation = prevOp;
     };
     const paintRustWeeps = (): void => {
       for (const streak of feats.streaks) {
@@ -2962,6 +3136,15 @@ export function createMaterialPainter<C extends MaterialCanvas>(
         }
       }
     };
+    // The overlay in its original order (each painter above draws in turn from the plan and the stream).
+    paintPanelLines();
+    paintWelds();
+    paintHorizontalLineBolts();
+    paintVerticalLineBolts();
+    paintRingBolts();
+    paintGrimeBlotches();
+    paintDustAndOilStreaks();
+    paintChips();
     paintRustWeeps();
     return canvas;
   }
@@ -3238,7 +3421,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
   // camo_spotting r4: base 0.78 -> 0.84 — the multiplying map put effective
   // hull GGX at ~0.61 mean, and up-tilted plates at the sun↔camera mirror
   // angle rendered a pale specular film that washed the camo (t34 glacis /
-  // m1a2 chamfer cream). Field paint over dust is duller than 0.78.
+  // m1a1_abrams_hc chamfer cream). Field paint over dust is duller than 0.78.
   function paintRoughness(canvas: C, rng: Rng, feats: PlateFeatures, base = 0.84): C {
     const ctx = canvas2d(canvas);
     const S = canvas.width;
@@ -3293,7 +3476,7 @@ export function createMaterialPainter<C extends MaterialCanvas>(
   // ALBEDO-only repaint — one constant-response roughness field under all
   // patches, so at garage range camo read as printed vinyl, and big flat plates
   // at the sun↔camera mirror angle fired ONE uniform specular sheet that washed
-  // the pattern to cream (m1a2 turret chamfer; t34 glacis — proven by live
+  // the pattern to cream (m1a1_abrams_hc turret chamfer; t34 glacis — proven by live
   // spec-kill A/B: with roughness 1 / env 0 the "cream rectangle" is fully
   // patterned paint). Field-applied paint batches differ: each pattern TONE now
   // carries a deterministic roughness offset (±0.045), patch BOUNDARIES get a
@@ -3365,7 +3548,10 @@ export function createMaterialPainter<C extends MaterialCanvas>(
       entry.feats.vLines = [];
     }
     entry.camoCanvas.width = entry.camoCanvas.height = sz.albedo;
-    paintCamo(entry.camoCanvas, vis, rng, entry.feats, seed);
+    // Round 35: the pattern paints from its own hull-independent stream (the one every repaint uses); the hull
+    // stream keeps owning the feature plan, height and roughness maps.
+    const camoRng = request.camoStreamSeed != null ? mulberry32(request.camoStreamSeed) : rng;
+    paintCamo(entry.camoCanvas, vis, camoRng, entry.feats, seed);
     yield;
     exposureTrim(entry.camoCanvas);
     yield;

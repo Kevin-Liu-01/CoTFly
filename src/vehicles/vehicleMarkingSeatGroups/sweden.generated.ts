@@ -14,44 +14,44 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "turret",
         "size": 0.25,
         "pos": [
-          -1.471,
-          0.3169,
-          -0.393
+          -1.1279769,
+          0.18105,
+          -0.3938339
         ],
         "quaternion": [
           0,
-          -0.7071068,
+          -0.7546484,
           0,
-          0.7071068
+          0.6561294
         ],
         "surfaceMesh": "turret",
         "anchorProfile": "strv81",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0025954
+        "maximumSurfaceErrorM": 0
       },
       {
         "kind": "designation",
         "parent": "turret",
         "size": 0.25,
         "pos": [
-          -1.5401204,
-          0.1014072,
-          -0.0245
+          -1.1796961,
+          0.1554,
+          -0.0253339
         ],
         "quaternion": [
-          -0.0744942,
-          -0.7031718,
-          -0.0744942,
-          0.7031718
+          0,
+          -0.7546484,
+          0,
+          0.6561294
         ],
         "surfaceMesh": "turret",
         "anchorProfile": "strv81",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0040096
+        "maximumSurfaceErrorM": 0.0048729
       }
     ]
   },
@@ -61,68 +61,68 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
       {
         "kind": "designation",
         "parent": "hull",
-        "size": 0.25,
+        "size": 0.26,
         "pos": [
-          1.339804,
-          1.4978605,
-          -0.7199759
+          1.6634536,
+          1.6607442,
+          -0.98
         ],
         "quaternion": [
-          0.1279401,
-          0.6939925,
-          -0.1284544,
-          0.6967821
+          -0.0439378,
+          0.7057404,
+          0.0439378,
+          0.7057404
         ],
         "surfaceMesh": "hull",
         "anchorProfile": "authored-surface-seat",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 6,
-        "visibilityRatio": 0.6666667,
-        "maximumSurfaceErrorM": 0.0888677
-      },
-      {
-        "kind": "designation",
-        "parent": "hull",
-        "size": 0.25,
-        "pos": [
-          -1.3398032,
-          1.4978608,
-          -0.720104
-        ],
-        "quaternion": [
-          0.1293037,
-          -0.7013889,
-          0.1270817,
-          0.6893362
-        ],
-        "surfaceMesh": "hull",
-        "anchorProfile": "authored-surface-seat",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 6,
-        "visibilityRatio": 0.6666667,
-        "maximumSurfaceErrorM": 0.0898129
-      },
-      {
-        "kind": "insignia",
-        "parent": "hull",
-        "size": 0.22,
-        "pos": [
-          1.1647973,
-          1.0205348,
-          0.8702093
-        ],
-        "quaternion": [
-          0.1337101,
-          0.6816688,
-          -0.1384607,
-          0.705888
-        ],
-        "surfaceMesh": "hull",
-        "anchorProfile": "udes03",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
         "maximumSurfaceErrorM": 0
+      },
+      {
+        "kind": "designation",
+        "parent": "hull",
+        "size": 0.26,
+        "pos": [
+          -1.6634536,
+          1.6607442,
+          -0.98
+        ],
+        "quaternion": [
+          -0.0439378,
+          -0.7057404,
+          -0.0439378,
+          0.7057404
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "authored-surface-seat",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0
+      },
+      {
+        "kind": "insignia",
+        "parent": "hull",
+        "size": 0.2,
+        "pos": [
+          0.946,
+          0.9260343,
+          0.8698341
+        ],
+        "quaternion": [
+          0,
+          0.7071068,
+          0,
+          0.7071068
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "udes03",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 8,
+        "visibilityRatio": 0.8888889,
+        "maximumSurfaceErrorM": 0.1009517
       }
     ]
   },
@@ -134,9 +134,31 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "hull",
         "size": 0.27,
         "pos": [
+          -1.766,
+          1.7123546,
+          -0.0140223
+        ],
+        "quaternion": [
+          0,
+          -0.7071068,
+          0,
+          0.7071068
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "strv103a",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0
+      },
+      {
+        "kind": "designation",
+        "parent": "hull",
+        "size": 0.27,
+        "pos": [
           -0.946,
           1.2504251,
-          2.8628999
+          3.0426999
         ],
         "quaternion": [
           0,
@@ -150,32 +172,10 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
         "maximumSurfaceErrorM": 0
-      },
-      {
-        "kind": "designation",
-        "parent": "hull",
-        "size": 0.27,
-        "pos": [
-          -1.5384746,
-          1.4612791,
-          3.0432381
-        ],
-        "quaternion": [
-          0.4436485,
-          -0.5082518,
-          0.4854064,
-          0.5560905
-        ],
-        "surfaceMesh": "hull",
-        "anchorProfile": "strv103a",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0144963
       }
     ]
   },
-  "strv103": {
+  "strv103b": {
     "schemaVersion": 1,
     "seats": [
       {
@@ -183,18 +183,18 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "hull",
         "size": 0.27,
         "pos": [
-          0.7602415,
+          0.946,
           1.26015,
-          2.7164924
+          2.7675925
         ],
         "quaternion": [
           0,
-          0.5483037,
+          0.7071068,
           0,
-          0.8362793
+          0.7071068
         ],
         "surfaceMesh": "hull",
-        "anchorProfile": "strv103",
+        "anchorProfile": "strv103b",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
@@ -205,36 +205,36 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "hull",
         "size": 0.27,
         "pos": [
-          1.2571393,
-          1.483121,
-          -3.2455685
+          1.5517245,
+          1.5964334,
+          -2.684502
         ],
         "quaternion": [
-          0.3313208,
-          0.5665081,
-          -0.3809145,
-          0.6513057
+          -0.057525,
+          0.8094395,
+          0.041426,
+          0.5829086
         ],
         "surfaceMesh": "hull",
-        "anchorProfile": "strv103",
+        "anchorProfile": "strv103b",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0024838
+        "maximumSurfaceErrorM": 0.003168
       }
     ]
   },
-  "cv90": {
+  "strv103b_net": {
     "schemaVersion": 1,
     "seats": [
       {
         "kind": "insignia",
         "parent": "hull",
-        "size": 0.24,
+        "size": 0.2376,
         "pos": [
-          -1.689,
-          1.053,
-          -1.01178
+          -1.8210001,
+          0.9763,
+          -1.5358401
         ],
         "quaternion": [
           0,
@@ -243,7 +243,56 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
           0.7071068
         ],
         "surfaceMesh": "hull",
-        "anchorProfile": "cv90",
+        "anchorProfile": "strv103b_net",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 6,
+        "visibilityRatio": 0.6666667,
+        "maximumSurfaceErrorM": null
+      },
+      {
+        "kind": "designation",
+        "parent": "hull",
+        "size": 0.27,
+        "pos": [
+          1.4590083,
+          1.6214436,
+          -2.9424519
+        ],
+        "quaternion": [
+          -0.0777369,
+          0.8235737,
+          0.0527989,
+          0.5593707
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "strv103b_net",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0060142
+      }
+    ]
+  },
+  "strv103e": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "designation",
+        "parent": "hull",
+        "size": 0.26,
+        "pos": [
+          1.839233,
+          1.6610925,
+          -0.48
+        ],
+        "quaternion": [
+          -0.064649,
+          0.7041452,
+          0.064649,
+          0.7041452
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "authored-surface-seat",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
@@ -252,20 +301,42 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
       {
         "kind": "designation",
         "parent": "hull",
-        "size": 0.24,
+        "size": 0.26,
         "pos": [
-          -1.689,
-          1.053,
-          -0.2970001
+          -1.839233,
+          1.6610925,
+          -0.48
         ],
         "quaternion": [
-          0,
-          -0.7071068,
-          0,
-          0.7071068
+          -0.064649,
+          -0.7041452,
+          -0.064649,
+          0.7041452
         ],
         "surfaceMesh": "hull",
-        "anchorProfile": "cv90",
+        "anchorProfile": "authored-surface-seat",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0
+      },
+      {
+        "kind": "insignia",
+        "parent": "hull",
+        "size": 0.27,
+        "pos": [
+          1.8870862,
+          1.4026851,
+          -0.2134
+        ],
+        "quaternion": [
+          -0.064649,
+          0.7041452,
+          0.064649,
+          0.7041452
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "strv103e",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
@@ -273,25 +344,96 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
       }
     ]
   },
-  "strv122": {
+  "strv152": {
     "schemaVersion": 1,
     "seats": [
       {
         "kind": "designation",
-        "parent": "turret",
-        "size": 0.25,
+        "parent": "hull",
+        "size": 0.26,
         "pos": [
-          -1.5703876,
-          0.4304795,
-          -0.82
+          1.839233,
+          1.6610925,
+          -0.48
         ],
         "quaternion": [
-          -0.0282767,
-          -0.7065412,
-          -0.0282767,
-          0.7065412
+          -0.064649,
+          0.7041452,
+          0.064649,
+          0.7041452
         ],
-        "surfaceMesh": "turret",
+        "surfaceMesh": "hull",
+        "anchorProfile": "authored-surface-seat",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0
+      },
+      {
+        "kind": "insignia",
+        "parent": "hull",
+        "size": 0.27,
+        "pos": [
+          1.6306355,
+          1.5622857,
+          -2.647349
+        ],
+        "quaternion": [
+          -0.0454839,
+          0.7758926,
+          0.0368227,
+          0.6281448
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "strv152",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0070717
+      }
+    ]
+  },
+  "strv105": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "designation",
+        "parent": "hull",
+        "size": 0.3,
+        "pos": [
+          1.681,
+          1.08,
+          1.4
+        ],
+        "quaternion": [
+          0,
+          0.7071068,
+          0,
+          0.7071068
+        ],
+        "surfaceMesh": "hullTrackGuardR",
+        "anchorProfile": "authored-surface-seat",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0
+      },
+      {
+        "kind": "designation",
+        "parent": "hull",
+        "size": 0.3,
+        "pos": [
+          -1.681,
+          1.08,
+          1.4
+        ],
+        "quaternion": [
+          0,
+          -0.7071068,
+          0,
+          0.7071068
+        ],
+        "surfaceMesh": "hullTrackGuardL",
         "anchorProfile": "authored-surface-seat",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
@@ -303,36 +445,36 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "turret",
         "size": 0.25,
         "pos": [
-          1.5779718,
-          0.3608795,
-          -1.1511
+          0.806694,
+          0.8803918,
+          -1.2544335
         ],
         "quaternion": [
-          -0.0282767,
-          0.7065412,
-          0.0282767,
-          0.7065412
+          -0.2205951,
+          0.7454475,
+          0.1784857,
+          0.6031489
         ],
         "surfaceMesh": "turret",
-        "anchorProfile": "strv122",
+        "anchorProfile": "strv105",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0
+        "maximumSurfaceErrorM": 0.0166836
       }
     ]
   },
-  "cv90_mkiv": {
+  "cv90": {
     "schemaVersion": 1,
     "seats": [
       {
-        "kind": "insignia",
+        "kind": "designation",
         "parent": "hull",
-        "size": 0.23,
+        "size": 0.24,
         "pos": [
-          -1.8852001,
-          1.11456,
-          -1.13868
+          -0.906,
+          0.66708,
+          1.6002899
         ],
         "quaternion": [
           0,
@@ -341,20 +483,47 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
           0.7071068
         ],
         "surfaceMesh": "hull",
-        "anchorProfile": "cv90_mkiv",
+        "anchorProfile": "cv90",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 6,
+        "visibilityRatio": 0.6666667,
+        "maximumSurfaceErrorM": 0.6300001
+      },
+      {
+        "kind": "insignia",
+        "parent": "turret",
+        "size": 0.24,
+        "pos": [
+          -0.7381762,
+          0.625314,
+          0.520946
+        ],
+        "quaternion": [
+          -0.1231357,
+          -0.576777,
+          -0.1686075,
+          0.7897705
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "cv90",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0
-      },
+        "maximumSurfaceErrorM": 0.0058916
+      }
+    ]
+  },
+  "cv90_mk4_concept": {
+    "schemaVersion": 1,
+    "seats": [
       {
         "kind": "designation",
         "parent": "hull",
         "size": 0.23,
         "pos": [
-          -1.8852001,
-          1.11456,
-          -0.40311
+          -0.924,
+          0.673785,
+          0.9881999
         ],
         "quaternion": [
           0,
@@ -363,7 +532,29 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
           0.7071068
         ],
         "surfaceMesh": "hull",
-        "anchorProfile": "cv90_mkiv",
+        "anchorProfile": "cv90_mk4_concept",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 6,
+        "visibilityRatio": 0.6666667,
+        "maximumSurfaceErrorM": 0.675185
+      },
+      {
+        "kind": "insignia",
+        "parent": "turret",
+        "size": 0.225,
+        "pos": [
+          -1.0616269,
+          0.4185077,
+          -0.7922077
+        ],
+        "quaternion": [
+          -0.0837788,
+          -0.7041356,
+          -0.0833066,
+          0.7001673
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "cv90_mk4_concept",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,

@@ -10,6 +10,7 @@
 // TaskDuration over a quiet window. taskCoreEquivalent=1 means one CPU core
 // was occupied continuously for the complete window; unlike FPS this exposes
 // expensive work on a static Garage frame.
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -20,6 +21,7 @@ import { readPhaseEnvironment } from './phase-environment-receipt.mjs';
 import {resourceOwnershipInventory} from './resource-ownership-inventory.mjs';
 import { installPhaseResourceFrameAccounting, beginPhaseResourceFrameSample,
   hasFreshPhaseResourceFrame } from './phase-resource-frame-accounting.mjs';
+import { BOOT_LOADED_EXPRESSION, readinessExpression } from './game-readiness.mjs';
 
 const argv = process.argv.slice(2);
 const option = (name, fallback) => {
@@ -57,7 +59,7 @@ const viewport = {
 // swing enough to hide real regressions behind vehicle-selection variance.
 const RESOURCE_PLAYER = 'm1a1';
 const RESOURCE_ROSTER = Object.freeze([
-  'fv510_milan', 'bwp1', 'amx40', 'strv103a', 't80b', 't80bv', 'type90',
+  'fv510_milan', 'bwp1', 'amx40_proto', 'strv103a', 't80b', 't80bv', 'type90',
   'm60a2', 'type90a', 'm1a1ha', 'carro45t', 'ztz85_iii', 'm2a2_bradley',
 ]);
 
@@ -163,7 +165,7 @@ const port = typeof address === 'object' && address
   ? address.port
   : server.config.server.port;
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   protocolTimeout: 600_000,
   args: [
@@ -792,7 +794,7 @@ if (production && trace) url.searchParams.set('debug', '1');
 let report;
 try {
   await page.goto(url.href, { waitUntil: 'domcontentloaded', timeout: 360_000 });
-  await page.waitForFunction('window.__GAME_READY === true && window.__DEBUG?.renderer', {
+  await page.waitForFunction(`${BOOT_LOADED_EXPRESSION} && !!window.__DEBUG?.renderer`, {
     timeout: 360_000,
   });
   await page.evaluate(installPhaseResourceFrameAccounting);
@@ -810,7 +812,7 @@ try {
     });
   }, { player: RESOURCE_PLAYER, roster: RESOURCE_ROSTER });
   await page.waitForFunction(
-    'window.__DEBUG.game.phase === "battle" && window.__DEBUG.game.preBattleS <= 0',
+    readinessExpression('controlsReleased'),
     { timeout: 180_000 },
   );
   await page.waitForFunction(
@@ -830,7 +832,7 @@ try {
   }
 
   await page.evaluate(() => window.__DEBUG.enterGarage());
-  await page.waitForFunction('window.__DEBUG.game.phase === "garage"', {
+  await page.waitForFunction(readinessExpression('garage'), {
     timeout: 30_000,
   });
   await sleep(3000);

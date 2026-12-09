@@ -177,3 +177,41 @@ returned: casemate buildStrv103(P) + addStrv103BOraclePackage (the
 - §5.254 pairs: shots/sweden-undo/{before,after}/strv103/ (14 sheets each,
   captured at their respective trees, 0/14 byte-identical).
 The NEXT list above is suspended while the pre-wave build stands.
+
+## 259: gun port, nose screen, travel lock, flotation screen and the 103B's own field kit (2026-10-26)
+
+Owner: "dont allow the strv 103 bs gun to like glitch through the front of its gate. fix for the A and B! make all its
+deocrations specialized and customized heheh for both a and b". The builder is casemate.ts `buildStrv103` (id strv103b).
+
+- **Before (live 258):** the nose protection screen's centre bar (the "gate", x 0, z 2.58) ran 8.8 cm through the tube
+  (bore 1.56); the glacis louvre banks' inner edges ran 4-7 cm under it; the nose shelf tip and root stood 1-3 cm into its
+  belly; the glacis cut it from z 1.0 forward; a tilted exit sleeve sat beside it at z 1.15; the travel clamp lay buried in
+  the shelf.
+- **After:** the tube leaves through the glacis gun housing (z 0.92-2.50, level top 1.70) by a thin seal ring, and passes
+  the nose screen's opening (no centre bar; the bars at x +-0.25 stand 16 cm clear). The shelf tip and root drop to 1.445
+  and 1.43 (2.2 cm under the belly). The louvre banks narrow to stand outboard of the housing (x +-0.53, 0.66 wide). The
+  travel lock is the 103B's own A-frame yoke on the shelf at z 3.10: arms 5 cm outboard, head bar 1.8 cm over the tube,
+  saddle 1.2 cm under it. Receipt: `strv103GunPort.selftest.mjs` (hull pitch -13/0/+12).
+- **B-only fittings:** the flotation screen lies folded in its deck-edge trough: a canvas bellows roll along each run
+  (sides, front and rear) with clipped strut stations (sources: Wikipedia, hhogman.se "fitted flotation equipment"); the
+  103B keeps plain headlamps (the IR lamps went with the A).
+- **B field kit (decorations.ts `STRV103_DECOR`):** a rolled camouflage net, a water-can pair on the Nordic rack, a steel
+  ammunition box and three crew packs at the Gallery-markup roof points; no fleet cargo pools.
+
+## 274: one family casemate (owner 2026-11-20: "redesign the strv 103s")
+
+The 103A and 103B were two unrelated builds on two prints (deck 1.80 against 1.88, different wheel stations and noses); the
+real tanks share one hull. Both now build from `src/vehicles/profiles/strv103Family.ts`: the 103A's measured loft, one
+running gear (four 0.38 m wheels, front sprocket, raised rear idler, two return rollers), one fixed-gun port, the shared
+crew roof (one cupola cluster: the 103B's doubled cupola, antenna pair and stowage went), lidded fender bins, the rear
+plate's two autoloader loading doors, and each mark's kit: the 103A's bare beak, infrared lamps and glacis spare links;
+the 103B's folded dozer blade with its rams, the flotation screen boxed round the deck edge (3.63 m over its trough) and
+the 30 mm anti-HEAT rod fence on the beak (hhogman.se). `profiles/casemate.ts` and the separate 103A build are deleted.
+Reference: the local lamonekeli "strv 103b" print (CC-BY-4.0, docs/ATTRIBUTION.md; layout and kit only, it is one fused
+mesh and short) and the BFJFFK print for the 103A, with the photo class above. The concept tier X mark is
+`strv103e` (docs/references/tanks/strv103e.md).
+Owner 2026-11-20 (second pass): the 103B builds as two variants, `strv103b` (plain) and its netted twin `strv103b_net` (the
+field net and garnish, ghillieFleetSuits.ts), on one tree node; the boxed flotation trough became a low canvas roll on the
+bins' outer edge ("not a fan of this square rim on top of the hulls").
+Owner 2026-11-20: "make the 103 b have 2 crew machine guns": the radio operator's Ksp 58 on a pintle at his hatch beside the
+commander's (both 103B builds).

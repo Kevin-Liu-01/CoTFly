@@ -2,18 +2,22 @@
 // Usage: node tools/garage-variants-probe.mjs --url=http://127.0.0.1:4178 --cpu-rate=4
 // Optional --profile-workshop=/absolute/new.cpuprofile records ONLY initial
 // workshop streaming. Profiled timings are attribution, not acceptance results.
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import puppeteer from 'puppeteer';
-import { scoreGarageQuality } from '../src/ui/garageQualityRubric.ts';
+import { GARAGE_PACK_BUDGET, scoreGarageQuality } from '../src/ui/garageQualityRubric.ts';
 import { withGarageWorkshopProfile } from './garage-workshop-profile.mjs';
+import { BOOT_LOADED_EXPRESSION } from './game-readiness.mjs';
+import { awaitPickerImages } from './garage-picker-images.mjs';
+import { measureGarageHeroLuma } from './garage-hero-luma.mjs';
 
 const argv = process.argv.slice(2);
 const option = (name, fallback = '') => {
   const direct = argv.find((arg) => arg.startsWith(`--${name}=`));
   return direct ? direct.slice(name.length + 3) : fallback;
 };
-const baseUrl = option('url', 'http://127.0.0.1:4178').replace(/\/$/, '');
+const baseUrl = option('url', process.env.COT_PREVIEW_URL || 'http://127.0.0.1:4178').replace(/\/$/, '');
 const shotsDir = option('shots', '');
 const orbitShots = option('orbit-shots', '') === '1';
 const cpuRate = Math.max(1, Number(option('cpu-rate', '1')) || 1);
@@ -24,7 +28,7 @@ if (workshopProfilePath && !path.isAbsolute(workshopProfilePath)) {
 }
 const measurementMode = workshopProfilePath ? 'cpu-profile-attribution-only' : 'unprofiled-functional';
 let workshopProfile = null;
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -73,7 +77,7 @@ const stopFrameProbe = async (name) => page.evaluate(async (key) => {
 
 try {
   await page.goto(`${baseUrl}/?nosplash=1&qa=1`, { waitUntil: 'networkidle0', timeout: 60_000 });
-  await page.waitForFunction(() => window.__GAME_READY === true && window.__GARAGE_WORKSHOP,
+  await page.waitForFunction(`${BOOT_LOADED_EXPRESSION} && !!window.__GARAGE_WORKSHOP`,
     { timeout: 60_000 });
   await page.waitForFunction(() => {
     const architecture = window.__GARAGE_WORKSHOP.stats().architecture;
@@ -84,16 +88,12 @@ try {
   if (shotsDir) await mkdir(shotsDir, { recursive: true });
 
   // Preview images are a selector-demand asset, never an entry dependency.
-  await page.click('.cot-garage-variant-trigger');
-  await page.evaluate(async () => {
-    const images = [...document.querySelectorAll('.cot-garage-variant-card img')];
-    await Promise.all(images.map((image) => image.complete ? Promise.resolve()
-      : new Promise((resolve) => {
-        image.addEventListener('load', resolve, { once: true });
-        image.addEventListener('error', resolve, { once: true });
-      })));
-  });
-  await page.click('.cot-garage-variant-trigger');
+  await page.click('[data-picker-menu="garage-staging"]');
+  // (garage-env-276) every thumbnail made eager and settled, or a named failure at 15 s (garage-picker-images.mjs): the
+  // lazy ones past the popover's fold never loaded, and this step hung to the 180 s protocol timeout with no stills
+  await page.evaluate(`(${awaitPickerImages.toString()})(document.querySelectorAll(
+    '.cot-c-menu__pop:popover-open .cot-c-picker__opt img'), { timeoutMs: 15000 })`);
+  await page.click('[data-picker-menu="garage-staging"]');
 
   // Reproduce the real selector race: hover starts one pack's offscreen
   // preparation, then a different card becomes selected while the first is
@@ -101,10 +101,10 @@ try {
   // reveal instead of being evicted into an empty clear-color frame.
   const intentRaceTarget = variants[1].id;
   const intentRaceDecoy = variants[2].id;
-  await page.click('.cot-garage-variant-trigger');
-  await page.hover(`[data-variant-id="${intentRaceDecoy}"]`);
+  await page.click('[data-picker-menu="garage-staging"]');
+  await page.hover(`.cot-c-menu__pop:popover-open .cot-c-picker__opt[data-id="${intentRaceDecoy}"]`);
   await new Promise((resolve) => setTimeout(resolve, 8));
-  await page.click(`[data-variant-id="${intentRaceTarget}"]`);
+  await page.click(`.cot-c-menu__pop:popover-open .cot-c-picker__opt[data-id="${intentRaceTarget}"]`);
   await page.waitForFunction((id) => {
     const stats = window.__GARAGE_WORKSHOP.stats();
     return stats.selected === id && stats.architecture?.ready === true
@@ -148,8 +148,8 @@ try {
   const results = [];
   for (const variant of variants) {
     await startFrameProbe('__GARAGE_SWITCH_PROBE');
-    await page.click('.cot-garage-variant-trigger');
-    await page.click(`[data-variant-id="${variant.id}"]`);
+    await page.click('[data-picker-menu="garage-staging"]');
+    await page.click(`.cot-c-menu__pop:popover-open .cot-c-picker__opt[data-id="${variant.id}"]`);
     await page.waitForFunction((id) => {
       const stats = window.__GARAGE_WORKSHOP.stats();
       return stats.selected === id && stats.architecture?.ready === true
@@ -159,7 +159,7 @@ try {
     const frames = await stopFrameProbe('__GARAGE_SWITCH_PROBE');
     const state = await page.evaluate((id) => {
       const stats = window.__GARAGE_WORKSHOP.stats();
-      const card = document.querySelector(`[data-variant-id="${id}"]`);
+      const card = document.querySelector(`.cot-c-menu__pop:popover-open .cot-c-picker__opt[data-id="${id}"]`);
       const preview = card?.querySelector('img');
       return {
         id,
@@ -171,6 +171,8 @@ try {
     }, variant.id);
     results.push({ ...state, frames });
     if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `${variant.id}.png`) });
+    // (garage-env-276) the hero's brightness at the default pose in photo mode: the rubric's readable floor reads it
+    results.at(-1).heroLuma = await measureGarageHeroLuma(page);
     if (shotsDir && orbitShots) {
       const stage = await page.evaluate(() => window.__DEBUG.showroom.debugState().stage);
       const viewport = page.viewport();
@@ -270,12 +272,12 @@ try {
   await page.evaluate((id) => localStorage.setItem('cot.garage.variant', id), persistedOutdoorId);
   const persistedReloadStartedAt = Date.now();
   await page.reload({ waitUntil: 'domcontentloaded', timeout: 60_000 });
-  await page.waitForFunction((id) => {
+  await page.waitForFunction(`${BOOT_LOADED_EXPRESSION} && (() => {
     const stats = window.__GARAGE_WORKSHOP?.stats();
-    return window.__GAME_READY === true && stats?.selected === id
+    return stats?.selected === ${JSON.stringify(persistedOutdoorId)}
       && stats?.architecture?.ready === true
       && stats.architecture.presented === true;
-  }, { timeout: 60_000 }, persistedOutdoorId);
+  })()`, { timeout: 60_000 });
   const persistedReload = await page.evaluate((id, elapsedMs) => {
     const stats = window.__GARAGE_WORKSHOP.stats();
     return {
@@ -319,17 +321,17 @@ try {
     await page.click('.cot-mobile-nav-trigger');
     await page.click('[data-mobile-nav="environment"]');
     const selector = await page.evaluate(() => {
-      const menu = document.querySelector('.cot-garage-variant-menu');
+      const menu = document.querySelector('.cot-c-menu__pop:popover-open');
       const bounds = menu?.getBoundingClientRect();
       return {
-        open: menu?.hidden === false,
-        cards: menu?.querySelectorAll('.cot-garage-variant-card').length || 0,
+        open: !!menu,
+        cards: menu?.querySelectorAll('.cot-c-picker__opt').length || 0,
         inside: !!bounds && bounds.left >= 0 && bounds.right <= innerWidth,
       };
     });
     responsive[viewport.name] = { ...layout, selector };
     if (shotsDir) await page.screenshot({ path: path.join(shotsDir, `${viewport.name}.png`) });
-    await page.click('[data-variant-id="verdant_motor_pool"]');
+    await page.click('.cot-c-menu__pop:popover-open .cot-c-picker__opt[data-id="verdant_motor_pool"]');
   }
 
   const failures = [];
@@ -365,13 +367,15 @@ try {
           !== 'service_t90m|service_usa_desert|service_leo2a6m|service_bmp3_rok') {
       failures.push(`${result.id}: fixed service-finish optimization is missing`);
     }
-    if (!result.stats.battleScreenVisible
-        || result.stats.battleScreenMode !== 'crt-scroll-slideshow'
-        || result.stats.battleScreenWallBay !== 'dual-freestanding-shared'
-        || result.stats.battleScreenDisplayCount !== 2
+    // the one slideshow stands where the Garage places it: Verdant's west wall, or the yard pose its pack builds the
+    // frame at (garageSlideshowPlacement.ts, receipted by the pack's kit stats)
+    if (result.stats.battleScreenVisible !== (isVerdant || Boolean(architecture?.kit?.slideshow))
+        || result.stats.battleScreenMode !== 'crt-crossfade-slideshow'
+        || result.stats.battleScreenWallBay !== 'west-freestanding'
+        || result.stats.battleScreenDisplayCount !== 1
         || result.stats.battleScreenImageCount < 2
-        || result.stats.battleScreenResidentImageLimit !== 3) {
-      failures.push(`${result.id}: dual field-record displays are missing`);
+        || result.stats.battleScreenResidentImageLimit !== 2) {
+      failures.push(`${result.id}: the slideshow display is missing`);
     }
     if (result.stats.sceneMode !== (isVerdant ? 'verdant-workshop' : 'authentic-scene-pack')
         || result.stats.roofMode !== (isVerdant ? 'enclosed-original' : 'open-environment')
@@ -388,15 +392,16 @@ try {
         failures.push(`${result.id}: restored workshop receipt failed`);
       }
     } else if (architecture.source !== 'authentic-garage-scene-pack'
-        || architecture.drawCalls < 8 || architecture.drawCalls > 25
-        || architecture.triangles <= 0 || architecture.triangles > 50_000
+        || architecture.drawCalls < 8 || architecture.drawCalls > GARAGE_PACK_BUDGET.drawCalls
+        || architecture.triangles <= 0 || architecture.triangles > GARAGE_PACK_BUDGET.triangles // the one budget
         || architecture.terrainVertices !== 1517
         || architecture.distinctiveElements?.length < 4
         || architecture.facilityProps < 100 || architecture.facilityStations !== 2
         || architecture.operationalMachines < 3
         || architecture.openingViewFrames !== 2
         || architecture.treeDetailTier !== 'battlefield-near'
-        || architecture.horizonStyle === 'none' || architecture.horizonMaxHeightM > 13.2
+        || architecture.horizonStyle === 'none'
+        || (architecture.skylineLandmarks ? architecture.horizonMaxElevationDeg > 13 : architecture.horizonMaxHeightM > 13.2)
         || architecture.looseParts < 40
         || architecture.placementZones < 7 || architecture.placementOverlaps !== 0
         || architecture.maxGroundContactErrorM > 0.1
@@ -417,6 +422,7 @@ try {
     architecture: result.stats.architecture,
     workshop: result.stats,
     transitionMaxGapMs: result.frames.maxGapMs,
+    heroLuma: result.heroLuma.median,
   }));
   for (const score of qualityScores) {
     if (score.total < 90 || score.failures.length) {
@@ -461,12 +467,13 @@ try {
       presented: intentRace.architecture?.presented === true,
       drawCalls: intentRace.architecture?.drawCalls || 0,
     },
-    variants: results.map(({ id, frames, stats }) => ({
+    variants: results.map(({ id, frames, stats, heroLuma }) => ({
       id,
       frames,
       buildMs: stats.architecture.lastBuildMs,
       drawCalls: stats.architecture.drawCalls,
       triangles: stats.architecture.triangles,
+      heroLuma,
     })),
     qualityScores,
     dressingFrames,

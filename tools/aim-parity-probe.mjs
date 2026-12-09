@@ -7,7 +7,7 @@
 // camera/turret/reticle traces, so local behavior can be diffed against the
 // deployment empirically instead of by description.
 //
-// Sequences (all under pointer lock, m1a2, easy bots):
+// Sequences (all under pointer lock, m1a1_abrams_hc, easy bots):
 //   A mouse-look +400 px right      -> camera yaw response + gun convergence
 //   B mouse-look 200 px up          -> camera pitch response
 //   C W drive 1.2 s                 -> chase anchor (camera follows hull, yaw stays)
@@ -21,9 +21,11 @@
 //
 // The JSON dump holds the raw frame traces + per-sequence summaries; the
 // summaries are also printed. Exits non-zero on harness failure only.
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
 import { writeFileSync } from 'node:fs';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 const args = process.argv.slice(2);
 const opt = (n, f) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : f; };
@@ -55,7 +57,7 @@ if (useLocal) {
 if (!url) { console.error('need --url or --local'); process.exit(2); }
 console.log(`[parity:${label}] target ${url}`);
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
   protocolTimeout: 600000,
@@ -68,11 +70,11 @@ await page.evaluateOnNewDocument(() => {
   try { localStorage.setItem('cot.settings.v1', JSON.stringify({ aiDifficulty: 'easy' })); } catch (_) { /* private */ }
 });
 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180000 });
-await page.waitForFunction('window.__GAME_READY === true', { timeout: 180000 });
+await waitForBootLoaded(page, { timeout: 180000 });
 await sleep(1500);
 
 // battle + lock
-await page.evaluate(() => window.__DEBUG.startBattle('m1a2'));
+await page.evaluate(() => window.__DEBUG.startBattle('m1a1_abrams_hc'));
 await sleep(600);
 await page.evaluate(() => window.__DEBUG.fastForward(2));
 await page.mouse.click(800, 450);

@@ -1,19 +1,21 @@
-// Polish armored-family gameplay/spec registration. The owner-supplied GLBs
-// remain external visual and metric oracles; all playable geometry is the
-// first-party procedural work in profiles/poland.ts.
+import {applyEscortFieldKitArmor} from './escortFieldKitArmor.ts';
+import {ESCORT_FIELD_KITS} from './escortFieldKitLayout.ts';
+// Polish armored-family gameplay/spec registration. All playable geometry is
+// the first-party procedural work in profiles/poland.ts.
 
 import { TANK_SPECS, MODEL_SOURCE, ALL_TANK_IDS } from './specs.ts';
 import type { ArmorEnvelope, ShellSpec, Vec3Tuple } from './specHelpers.ts';
 import type { FleetDimensions, FleetTankSpec } from './specContracts.ts';
 import {
   bindFleetRegistries,
-  cloneFleetVariant,
+  cloneFleetVariantFrom,
   registerFleetSpecs,
   scaleNonExternalArmor,
 } from './fleetSpecRegistry.ts';
+import { donorSpec } from './donorSpecs.ts';
 
 const registries = bindFleetRegistries(TANK_SPECS, MODEL_SOURCE, ALL_TANK_IDS);
-const POLAND_IDS = Object.freeze(['t72m1_jaguar', 'pt91_twardy', 'pl01', 'pl01_105'] as const);
+const POLAND_IDS = Object.freeze(['t72m1_jaguar', 'pt91a_twardy', 'pl01', 'pl01_105'] as const);
 
 type PolishStatOverrides = Partial<Pick<FleetTankSpec,
   | 'hp'
@@ -48,6 +50,7 @@ interface PolishVariantOptions {
   gunPivot?: Vec3Tuple;
   gunBarrel?: Partial<ArmorEnvelope['gunBarrel']>;
   armorFactor?: number;
+  armor?: ArmorEnvelope;
 }
 
 function variant(
@@ -55,7 +58,8 @@ function variant(
   donorId: string,
   options: PolishVariantOptions,
 ): FleetTankSpec {
-  const spec = cloneFleetVariant(registries.tankSpecs, id, donorId, {
+  // t72b_1987 is an unregistered donor template since 2026-09-23.
+  const spec = cloneFleetVariantFrom(donorSpec(registries.tankSpecs, donorId), id, donorId, {
     name: options.name,
     nation: 'Poland',
   });
@@ -66,6 +70,7 @@ function variant(
   if (options.autoloader) spec.gun.autoloader = { ...options.autoloader };
   if (options.shellName && spec.gun.shells[0]) spec.gun.shells[0].name = options.shellName;
   if (options.dims) spec.dims = { ...spec.dims, ...options.dims };
+  if (options.armor) spec.armor = structuredClone(options.armor);
   // Ground-up builds own their rigs: measured turret ring / gun trunnion
   // seats and published-overall muzzle lengths also size shadow proxies.
   if (options.turretPivot) spec.armor.turretPivot = [...options.turretPivot];
@@ -105,21 +110,26 @@ const t72m1Jaguar = variant('t72m1_jaguar', 't72b_1987', {
   reloadS: 6.7, shellName: 'Pronit APFSDS', armorFactor: 1.06,
 });
 
-const pt91Twardy = variant('pt91_twardy', 'pt91m', {
-  name: 'PT-91A Twardy', number: 'PT-91', scheme: 'stripes',
-  base: '#34453a', weather: '#4b5747', patches: ['#222b24', '#5b5843', '#77664a'],
+// 262 (owner 2026-10-28: "update the twardy to be beter and based off an actual tnak"): the serial PT-91 Twardy,
+// built on the T-72B3 study under its ERAWA tiles (profiles/pt91Twardy.ts). Its dims, rig, track and protection frame
+// are the study's (fleetRenewalSpecs.ts FLEET_RENEWAL_DONORS); the PT-91A's S-1000 (1,000 hp) stays its own, at the
+// published 45.9 t, in the Polish Army's green, sand and black.
+const pt91Twardy = variant('pt91a_twardy', 'pt91m', {
+  name: 'PT-91A Twardy', number: 'PT-91', scheme: 'nato',
+  base: '#4b5a3c', weather: '#66694f', patches: ['#8a7653', '#202420'],
   camoScale: 0.46,
-  dims: { hullLengthM: 6.95, overallLengthM: 9.67, widthM: 3.59, heightM: 2.19 },
-  // Measured gun axis 1.70 m; the muzzle remains on the published 9.67 m
-  // overall line with the turret fixed to its authored ring.
-  turretPivot: [0, 1.38, 0.02], gunPivot: [0, 0.32, 0.50],
-  gunBarrel: { lengthM: 5.73, radiusM: 0.115 },
-  stats: { hp: 2250, enginePowerHp: 1000, weightTons: 47.5, topSpeedKmh: 60,
+  stats: { hp: 2250, enginePowerHp: 1000, weightTons: 45.9, topSpeedKmh: 60,
     reverseSpeedKmh: 20, turretTraverseDegS: 36, gunPitchDegS: 29 },
-  reloadS: 6.4, shellName: 'Pronit 125 APFSDS', armorFactor: 1.08,
+  reloadS: 6.4, shellName: 'Pronit 125 APFSDS',
 });
+// 262: the gun's depression by turret yaw over the rebuilt hull (tools/gun-depression-sweep.mjs, 26 mm): the full -6 over
+// the glacis tiles; the bow ends of the steel screens and their tiles hold the front quarters to -3.8 at 27-33 degrees;
+// behind, the study's engine deck and fittings as on the T-72B3.
+pt91Twardy.gunPitchByYawDeg = [[0, -6], [25, -6], [26, -5.5], [27, -4.1], [28, -3.8], [30, -3.8], [32, -4], [33, -4.2],
+  [40, -6], [139, -6], [147, -4.2], [150, -4.1], [153, -4.1], [158, -5.4], [159, -1.3], [160, 1.4], [161, 2.5], [162, 2.9],
+  [167, 3.6], [168, 4], [169, 4.2], [172, 4.2], [175, 3.6], [179, 3.1], [180, 2.8]];
 
-const pl01 = variant('pl01', 'k2', {
+const pl01 = variant('pl01', 'xk2_black_panther', {
   name: 'PL-01', number: 'PL-01', scheme: 'digital',
   base: '#313b38', weather: '#47504a', patches: ['#202725', '#4e5750', '#67685e'],
   camoScale: 0.36,
@@ -134,6 +144,13 @@ const pl01 = variant('pl01', 'k2', {
   autoloader: { magazineSize: 3, intraClipS: 2.2, fullReloadS: 15.0 },
   shellName: 'DM63A1 APFSDS', armorFactor: 1.10,
 });
+// 261 (the owner's PL-01 gun fits, 2026-10-27): the gun's depression by turret yaw, measured over its own hull
+// (tools/gun-depression-sweep.mjs, 26 mm; pl01GunHousing.selftest.mjs). Over the glacis it keeps its full -10. The tall
+// skirt shoulders hold the front quarters to about -5 and the engine deck the rear to about -4.2; until 261 the gun ran
+// into both at its bare -10. The 120's onset at yaw 9-10 is ramped at 2 deg per degree of yaw (the low stop is a clamp).
+pl01.gunPitchByYawDeg = [[0, -10], [8.4, -10], [10, -6.9], [11, -5.8], [12, -5.1], [23, -4.7], [29, -4.7], [30, -4.9],
+  [31, -5.8], [33, -8], [34, -8], [41, -9.2], [44, -10], [117, -10], [128, -9.2], [131, -8], [141, -5], [146, -4.2],
+  [155, -4.3], [180, -5.2]];
 Object.assign(pl01.gun.shells[0], {
   pen100Mm: 891, pen1000Mm: 830, pen2000Mm: 730, dmg: 550,
 });
@@ -171,11 +188,17 @@ pl01_105.gun = {
   ] satisfies ShellSpec[],
 };
 pl01_105.armor.gunBarrel.radiusM = 0.086;
+// its own fit's curve (the shield and sleeve sweep lower ahead than the 120's shroud; same hull)
+pl01_105.gunPitchByYawDeg = [[0, -10], [3, -10], [5, -9.7], [12, -9.6], [14, -6.6], [15, -6.5], [25, -5.9], [27, -5.9],
+  [28, -6.2], [30, -9], [32, -9], [35, -10], [119, -10], [125, -7.9], [126, -7.6], [133, -7], [140, -6.7], [142, -5.8],
+  [145, -4.8], [146, -4.7], [157, -4.7], [167, -5.4], [168, -5.1], [169, -5], [180, -5]];
 pl01_105.visual = { ...pl01_105.visual, number: 'PL-105' };
+
+applyEscortFieldKitArmor(pl01_105,ESCORT_FIELD_KITS.pl01_105);
 
 const POLAND_SPECS = {
   t72m1_jaguar: t72m1Jaguar,
-  pt91_twardy: pt91Twardy,
+  pt91a_twardy: pt91Twardy,
   pl01,
   pl01_105,
 } satisfies Record<string, FleetTankSpec>;

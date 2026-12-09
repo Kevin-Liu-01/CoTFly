@@ -1,16 +1,19 @@
 // Original first-party reconstruction of the supplied fictional vehicle.
 // The private comparison GLB is never a playable asset or vertex source.
 import * as THREE from 'three';
+import {withSeatRole} from '../spareTrackSeat.ts';
+import {markFixedPaintedPanel} from './fixedPaintedPanel.ts';
 import { markVehicleNightLens } from '../vehicleNightLighting.ts';
 import { KIT, FITTINGS } from './kit.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
 import { beamBetween, blindTube } from './measuredPrimitives.ts';
 import { jagdpanzerBell, jagdpanzerFixedCollar, jagdpanzerBearingDome } from './jagdpanzerE100XGun.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
+import { stationFromDrawnGun } from './auxiliaryStation.ts';
 
 const { box, cylX, cylY, cylZ, torus } = KIT;
 const PITCH = [-.0007, 2.33805, .20] as const;
-export const JPZE100_X_DATUMS = Object.freeze({
+const JPZE100_X_DATUMS = Object.freeze({
   dims: {hullLengthM:8.7475677,overallLengthM:11.4206558,widthM:4.4788417,heightM:3.16101265},
   turretPivot: PITCH, trunnion: PITCH, muzzleZ:7.04687214, roofEquipmentTopM:3.400795,
   // Internal virtual traverse axis, not a claimed bearing in the reference.
@@ -108,8 +111,9 @@ function casemate(P:TankBuilderPort):void {
       place(P,'hullDetail',beamBetween([side*tip,y+.137,z],[side*(tip-.027),y+.137,z],.012),0,0,0);
     }
   }
-  P.add('hullDetail',jagdpanzerFixedCollar());
-  P.add('hullDetail',jagdpanzerBearingDome());
+  // The fixed collar and bearing dome are painted hull structure.
+  P.add('hullPaintedDetail',markFixedPaintedPanel(jagdpanzerFixedCollar(),'jpz-e100-x-collar','hullDetail'));
+  P.add('hullPaintedDetail',markFixedPaintedPanel(jagdpanzerBearingDome(),'jpz-e100-x-bearing-dome','hullDetail'));
   for(let i=0;i<14;i++) {
     const a=i*Math.PI*2/14,y=2.402+Math.cos(a)*.544;
     const z=(1.212762-.506720064*y)/.862110652;
@@ -117,16 +121,17 @@ function casemate(P:TankBuilderPort):void {
   }
 }
 
-function hatches(P:TankBuilderPort):void {
-  // Separate measured roof/deck lids; gaps around optic lips are actual air.
-  for(const[x,y,z,r]of[[-.495,3.161,-1.80,.4665],[-.677,3.090,-1.023,.322],
+function hatches(P0:TankBuilderPort):void {
+  // Separate measured roof/deck lids; gaps around optic lips are actual air. VEH-13: tagged hatches (no spare-link seat).
+  withSeatRole(P0,'hatch',(P)=>{for(const[x,y,z,r]of[[-.495,3.161,-1.80,.4665],[-.677,3.090,-1.023,.322],
     [-.91,1.770,1.245,.335],[.91,1.770,1.245,.335]]) {
     place(P,'hullDetail',cylY(r,r,.034,36),x,y+.015,z);
     place(P,'hullDetail',cylY(r*.84,r*.87,.026,32),x,y+.045,z);
     place(P,'hullDetail',beamBetween([x-.12,y+.062,z],[x-.12,y+.104,z],.013),0,0,0);
     place(P,'hullDetail',beamBetween([x-.12,y+.104,z],[x+.12,y+.104,z],.013),0,0,0);
     place(P,'hullDetail',beamBetween([x+.12,y+.104,z],[x+.12,y+.062,z],.013),0,0,0);
-  }
+  }});
+  const P=P0;
   const sight=(x:number,y:number,z:number,w:number):void=>{
     for(const side of[-1,1])optic(P,'hullDetail',box(.026,.105,.11),x+side*(w-.026)/2,y+.052,z);
     optic(P,'hullDetail',box(w,.021,.11),x,y+.109,z);
@@ -197,6 +202,9 @@ function cupolaWeapon(P:TankBuilderPort):void {
   station.userData.supportAssembly='enclosed-cupola';
   station.userData.sourceGeometryBasis='measured receiver/jacket; inferred8mm blind muzzle recess';
   P.hullG.add(station);
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): a working station: the cupola's MG 42 turns with the cupola
+  // and fires (a hull-owned station, auxiliaryStation.ts)
+  stationFromDrawnGun(station,{name:'jpze100XCupolaStation',caliberMm:7.92});
 }
 
 function rearEquipment(P:TankBuilderPort):void {
@@ -261,10 +269,15 @@ function bowTowingEyes(P:TankBuilderPort):void {
 
 function cannon(P:TankBuilderPort):void {
   P.add('gunMount',jagdpanzerBell());
+  // Owner 2026-09-22 ("the point of adding holes instead of carving them into
+  // the barrel is that we save on triangles"): the tube is closed at the source
+  // tip. Until then it turned into the 170 mm bore (radius .085) down to the
+  // blind floor at 5.705, a 1.3419 m recess that sat entirely behind the
+  // factory's dark mouth disc; the depth stays recorded here and in
+  // jagdpanzerE100X.selftest.mjs.
   const tubeRows=[[1.545,.203],[2.396,.191],[2.43,.165],[3,.1595],[4,.1497],
     [6.15,.1283],[6.32,.153],[6.41,.1948],[7.028,.1948],
-    [7.028,.1354],[7.046872,.1354],[7.046872,.085],
-    [5.705,.085],[5.705,0],[1.545,0]];
+    [7.028,.1354],[7.046872,.1354],[7.046872,0],[1.545,0]];
   P.add('gun',new THREE.LatheGeometry(tubeRows.map(([z,r])=>new THREE.Vector2(r,z-PITCH[2])),40).rotateX(Math.PI/2));
   for(let i=0;i<6;i++) {
     const a=i*Math.PI/3;
@@ -277,15 +290,18 @@ function cannon(P:TankBuilderPort):void {
   P.muzzleZ=JPZE100_X_DATUMS.muzzleZ-PITCH[2];
 }
 
-export function buildJagdpanzerE100X(P:TankBuilderPort):void {
+function buildJagdpanzerE100X(P:TankBuilderPort):void {
   P.hullG.position.set(0,0,0);
   P.turretG.position.set(...PITCH);
   P.gunG.position.set(0,0,0);
   hullTub(P);casemate(P);hatches(P);rearEquipment(P);cannon(P);
+  // Round 32 (owner 2026-09-21, "make it reuse a wheel primitive"): the interleaved stations wear the family's
+  // dished pressed-steel wheel (the Tiger / E 100 primitive the base hull uses) instead of the generic flat
+  // steel star; stations, radius, interleave layers and the measured course are unchanged.
   P.gear=KIT.buildRunningGear(P,{
-    style:'steel',wheelR:.450,wheelW:.28,wheelY:.51965,
+    style:'dished',wheelR:.450,wheelW:.28,wheelY:.51965,
     wheelZs:[...JPZE100_X_DATUMS.wheelZs],xc:1.546796,trackW:1.000952,
-    layers:[[-.184,.060],[-.070]],wheelFaceDepthScale:.84,
+    layers:[[-.184,.060],[-.070]],bayShadow:false,
     // A pin-span-wide smooth ribbon wrongly fills the chamfered shoulder
     // between real link webs. The full metre-wide moving shoes remain intact;
     // their continuous inner web follows the narrower source cross section.
@@ -296,6 +312,6 @@ export function buildJagdpanzerE100X(P:TankBuilderPort):void {
     topY:1.299,botY:.0465,rollers:[],paintedEnds:true,arms:true,coveredTop:true,
   });
   P.topY=JPZE100_X_DATUMS.roofEquipmentTopM-PITCH[1];
-  P.hullG.userData.xRebuild={candidate:'jpz_e100_x',independent:true,datumVersion:1,sourceLocalOnly:true,fixedCasemate:true};
+  P.hullG.userData.xRebuild={candidate:'jpz_e100',independent:true,datumVersion:1,sourceLocalOnly:true,fixedCasemate:true};
 }
-export const JPZE100_X_PROFILES={jpz_e100_x:{build:buildJagdpanzerE100X}} as const;
+export const JPZE100_X_PROFILES={jpz_e100:{build:buildJagdpanzerE100X}} as const;

@@ -1,9 +1,10 @@
 // Pure terrain-LOD policy. Kept free of Three.js/DOM so the opening-region
 // streaming contract can be verified in Node without constructing WebGL.
+import * as detMath from '../sim/detMath.ts';
 
 export type TerrainLodLevel = 0 | 1 | 2;
 
-export interface TerrainLodChunk {
+interface TerrainLodChunk {
   cx: number;
   cz: number;
   level: TerrainLodLevel;
@@ -18,9 +19,9 @@ export interface TerrainLodBuild {
   urgent: boolean;
 }
 
-export type TerrainLodBuilder = (job: TerrainLodBuild) => void;
+type TerrainLodBuilder = (job: TerrainLodBuild) => void;
 
-export const TERRAIN_LOD_DIST = Object.freeze([200, 430] as const);
+const TERRAIN_LOD_DIST = Object.freeze([200, 430] as const);
 
 export function terrainLodForDistance(
   distanceM: number,
@@ -103,7 +104,7 @@ export function chooseTerrainLodBuild(
   };
   for (let index = 0; index < chunks.length; index++) {
     const chunk = chunks[index];
-    const distanceM = Math.hypot(camX - chunk.cx, camZ - chunk.cz);
+    const distanceM = detMath.hypot(camX - chunk.cx, camZ - chunk.cz);
     const want = terrainLodForDistance(distanceM, chunk.level);
     const present = chunk.present || chunk.lods;
     if (!present) continue;

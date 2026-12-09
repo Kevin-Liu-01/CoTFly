@@ -10,19 +10,22 @@
 // Optional 9-shot desktop fixture suite, separate from the default 31-shot matrix:
 // --world-fixtures-only --expected-build-index-hash=<sha256> --out=/absolute/fresh --gate
 // Or 3 shots per explicitly requested repair variant (maximum 4):
-// --vehicle-fixtures=m1a3,mbt70,t90m,t90m_proryv --expected-build-index-hash=<sha256>
+// --vehicle-fixtures=m1a3,mbt70,t90am,t90m_proryv --expected-build-index-hash=<sha256>
 // Or one FIRST battle selected as night before entry (3 desktop Urban/m1a3 shots):
 // --cold-night-entry --expected-build-index-hash=<sha256> --out=/absolute/fresh --gate
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, readFileSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { preview } from 'vite';
+import { bindFirstFree } from './capture-ports.mjs';
 import puppeteer from 'puppeteer';
 import { selectBattleWeather } from '../src/engine/battleWeatherPolicy.ts';
 import { collectNightWindowCensus } from './night-window-census.mjs';
 import { collectNightFixtureCensus } from './night-fixture-census.mjs';
+import { BOOT_LOADED_EXPRESSION, readinessExpression } from './game-readiness.mjs';
 
 const outputArgument = process.argv.find(x => x.startsWith('--out='))?.slice(6);
 assert(outputArgument, 'An explicit unique --out= directory is required');
@@ -72,9 +75,10 @@ function requestedVehicleFixtures(args) {
   const argument = args.find(value => value.startsWith('--vehicle-fixtures='));
   if (argument === undefined) return [];
   const ids = argument.slice('--vehicle-fixtures='.length).split(',');
-  const supported = ['m1a3', 'mbt70', 't90m', 't90m_proryv'];
+  const supported = ['m1a3', 'mbt70', 't90am', 't90m_proryv',
+    'namer_ifv', 'leo2_revolution_proto', 'cv9040c', 'm1a2_abrams'];
   assert(ids.length <= 4 && new Set(ids).size === ids.length && ids.every(id => supported.includes(id)),
-    'Vehicle fixture suite requires unique canonical repair IDs: m1a3, mbt70, t90m, t90m_proryv');
+    `Vehicle fixture suite requires up to four unique canonical repair IDs: ${supported.join(', ')}`);
   return ids;
 }
 
@@ -289,7 +293,7 @@ async function stage(mapId, specId = 'm1a1') {
     if(d.game.phase !== 'battle' || !d.game.player)
       throw new Error(`Battle entry ${mapId}/${specId} returned in ${d.game.phase} without an active player; inspect the recorded battle-entry error`);
   }, { mapId, specId }, 180_000, `Battle entry ${mapId}/${specId}`);
-  await page.waitForFunction('window.__DEBUG.game.phase === "battle" && window.__DEBUG.game.player?.visual && window.__DEBUG.game.preBattleS <= 0 && window.__DEBUG.game.tanks.every(x => x.visual)', { timeout: 180_000 });
+  await page.waitForFunction(`${readinessExpression('controlsReleased')} && window.__DEBUG.game.player?.visual && window.__DEBUG.game.tanks.every(x => x.visual)`, { timeout: 180_000 });
   await evaluateWithin(() => {
     const d = window.__DEBUG;
     d.shotMode = true;
@@ -454,7 +458,7 @@ async function coldNightEntryPictures(garageBaseline) {
     report.coldNight.observerCleanup = await evaluateWithin(() => window.__equipmentDamageProbe.coldEntry.dispose()); save();
   }
   assertColdNightEntry(report.coldNight.entry, expected);
-  await page.waitForFunction('window.__DEBUG.game.preBattleS <= 0 && window.__DEBUG.game.tanks.every(x => x.visual)', { timeout: 180_000 });
+  await page.waitForFunction(`${readinessExpression('controlsReleased')} && window.__DEBUG.game.tanks.every(x => x.visual)`, { timeout: 180_000 });
   await evaluateWithin(() => {
     const d = window.__DEBUG, p = d.game.player.state.pos;
     d.shotMode = true; d.post.setAdaptiveSuspended(true);
@@ -633,7 +637,7 @@ function lightingReceipt(state) {
 }
 
 function clearWeatherState(state) {
-  return state.weather?.version === 2 && state.weather.condition === 'clear'
+  return state.weather?.version === 4 && state.weather.condition === 'clear'
     && state.weather.precipitationIntensity === 0 && state.weather.cloudOpacityMultiplier === 1
     && state.weather.fogDensityMultiplier === 1 && !state.precipitationAttached;
 }
@@ -652,17 +656,23 @@ function requestedScenarios(row, states) {
 
 function validNightLightState(state, requirePlayerHeadlights = true) {
   const pool = state.nightLighting;
-  if (!pool?.ownerAvailable || pool.lights.length > 3 || pool.lights.some(light => light.castShadow || light.shadowMap
-    || !Number.isFinite(light.intensity) || light.intensity < 0)) return false;
-  if (state.weather?.timeOfDay !== 'night') {
-    return !pool.attached && pool.emitterCount === 0 && pool.lights.every(light => light.intensity === 0);
-  }
-  return pool.attached && pool.emitterCount > 0
-    && pool.lights.filter(light => light.kind === 'spot').length === 2
-    && pool.lights.filter(light => light.kind === 'point').length === 1
-    && (!requirePlayerHeadlights || pool.playerCoverage?.headlights > 0
-      && pool.lights.some(light => light.kind === 'spot' && light.intensity > 0)
-      && pool.materials.some(material => material.masked && material.intensity >= 3));
+  if (state.phase === 'garage') return !!pool?.ownerAvailable && !pool.attached && pool.emitterCount === 0
+    && pool.lights.every(light => light.intensity === 0);
+  // (local-fps-266) A battle's lit set is decided under cover at its map load and holds for the battle, so toggling
+  // lamps never compiles a lighting shader mid-frame: a night battle's fixed pool joins the scene; a day battle's stays
+  // prepared but out of it (a daylight headlight lights its lenses only, no light).
+  const spots = state.preset === 'mobile' ? 2 : 4, points = state.preset === 'mobile' ? 1 : 2;
+  if (!pool?.ownerAvailable || pool.emitterCount <= 0
+    || pool.lights.length !== spots + points
+    || pool.lights.filter(light => light.kind === 'spot').length !== spots
+    || pool.lights.filter(light => light.kind === 'point').length !== points
+    || pool.lights.some(light => light.castShadow || light.shadowMap
+      || !Number.isFinite(light.intensity) || light.intensity < 0)) return false;
+  if (state.weather?.timeOfDay !== 'night') return !pool.attached && pool.lights.every(light => light.intensity === 0);
+  if (!pool.attached) return false;
+  return !requirePlayerHeadlights || pool.playerCoverage?.headlights > 0
+    && pool.lights.some(light => light.kind === 'spot' && light.intensity > 0)
+    && pool.materials.some(material => material.masked && material.intensity >= 3);
 }
 
 function checkNightLightingCycle(row, states, requirePlayerHeadlights = true) {
@@ -903,7 +913,7 @@ async function completeOptionalFixtureSuite(garageBaseline) {
 async function focusedNightFixturePictures() {
   for (const [mapId, specId, kind, label] of [
     ['urban', 'm1a1', 'streetlamp', 'high-urban-streetlamp'],
-    ['verdant', 't90a_vladimir', 'shtora', 'high-t90a-vladimir-shtora'],
+    ['verdant', 't90a_2006', 'shtora', 'high-t90a-vladimir-shtora'],
   ]) {
     const row = { label, mapId, specId, kind, visualAcceptance: 'requires-human-screenshot-review', checks: { completed: false } };
     report.focusedFixtures.push(row); save();
@@ -989,7 +999,7 @@ function checkEquipmentGeometry(before, after, reset) {
 
 async function equipmentPictures() {
   report.equipmentProgress = 'staging'; save();
-  await stage('verdant', 'leo2a6');
+  await stage('verdant', 'leo2a4');
   report.atmosphere = await evaluateWithin(async () => {
     const d = window.__DEBUG;
     await d.battleAtmosphere.prepare(1, 'verdant');
@@ -1088,12 +1098,14 @@ try {
   report.build = createHash('sha256').update(entry).digest('hex');
   if (optionalFixtureSuite || coldNightEntry) assert.equal(report.build, expectedBuildHash, 'Exact approved production index required');
   assert(!entry.toString().includes('/@vite/client'), 'Production build required');
-  server = await preview({ logLevel: 'error', preview: { host: '127.0.0.1', port: 5852, strictPort: true } });
+  // the capture slot's first free preview port (capture-ports.mjs), or an OS-assigned one outside a hold; never a fixed one
+  ({ server } = await bindFirstFree((port) => preview({ logLevel: 'error', preview: { host: '127.0.0.1', port, strictPort: true } })));
+  const previewOrigin = `http://127.0.0.1:${server.httpServer.address().port}`;
   server.httpServer.on('connection', socket => {
     previewSockets.add(socket);
     socket.once('close', () => previewSockets.delete(socket));
   });
-  browser = await puppeteer.launch({ headless: true, protocolTimeout: 360_000,
+  browser = await launchGuardedBrowser(puppeteer, { headless: true, protocolTimeout: 360_000,
     args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox'] });
   report.chromePid = browser.process()?.pid ?? null; save();
   report.browserVersion = await within(browser.version(), 10_000, 'Browser version');
@@ -1103,8 +1115,8 @@ try {
   ]) {
     page = await within(browser.newPage(), 30_000, 'Browser page creation');
     await configurePage(tier);
-    await page.goto(`http://127.0.0.1:5852/?debug=1&tier=${tier.query}`, { waitUntil: 'domcontentloaded', timeout: 360_000 });
-    await page.waitForFunction('window.__GAME_READY && window.__DEBUG?.battleAtmosphere && window.__DEBUG?.nightLighting', { timeout: 360_000 });
+    await page.goto(`${previewOrigin}/?debug=1&tier=${tier.query}`, { waitUntil: 'domcontentloaded', timeout: 360_000 });
+    await page.waitForFunction(`${BOOT_LOADED_EXPRESSION} && window.__DEBUG?.battleAtmosphere && window.__DEBUG?.nightLighting`, { timeout: 360_000 });
     await evaluateWithin(() => window.__equipmentDamageProbe.install(window.__DEBUG.post));
     await evaluateWithin(installNightLightProbe);
     await settle(2);

@@ -24,13 +24,31 @@ interface GroundCoverPlacement {
 const profileData = new WeakMap<GroundCoverSolidProfile, Float64Array>();
 const placementData = new WeakMap<CollisionRecord, GroundCoverPlacement>();
 
+/**
+ * A footprint's winding from its signed area: 1 counter-clockwise (inside on the left of every edge), -1 clockwise —
+ * the law collision.ts reads (convexWinding). The connected-solid extraction hands footprints over in either winding
+ * (26,968 clockwise convex parts over the 33 maps' shards, most of them the roof and wall strips of the structures'
+ * bands), and this module read every one as counter-clockwise: a clockwise base held no upper solid (so a solid house
+ * took a cosmetic profile it does not need) and a clockwise solid's packed planes faced outward (so it cleared no
+ * ground cover under itself, and its edges' strips outside it instead).
+ */
+function polygonWinding(points: readonly number[]): number {
+  let area2 = 0;
+  for (let index = 0; index < points.length; index += 2) {
+    const next = index + 2 < points.length ? index + 2 : 0;
+    area2 += points[index] * points[next + 1] - points[next] * points[index + 1];
+  }
+  return area2 < 0 ? -1 : 1;
+}
+
 function polygonContains(outer: readonly number[], inner: readonly number[]): boolean {
+  const winding = polygonWinding(outer);
   for (let corner = 0; corner < inner.length; corner += 2) {
     for (let edge = 0; edge < outer.length; edge += 2) {
       const next = (edge + 2) % outer.length;
       const ex = outer[next] - outer[edge], ez = outer[next + 1] - outer[edge + 1];
-      if (ex * (inner[corner + 1] - outer[edge + 1])
-        - ez * (inner[corner] - outer[edge]) < -1e-8) return false;
+      if (winding * (ex * (inner[corner + 1] - outer[edge + 1])
+        - ez * (inner[corner] - outer[edge])) < -1e-8) return false;
     }
   }
   return true;
@@ -41,7 +59,8 @@ function needsVerticalDetail(solids: readonly StructureSourceSolid[], contactTop
   for (const solid of solids) floor = Math.min(floor, solid.minY);
   const grounded = solids.filter(solid => solid.minY <= floor + 0.06);
   for (const solid of solids) {
-    if (solid.bucket === 'roof' || solid.minY <= floor + 0.06 || solid.minY > contactTop) continue;
+    // a regional kit's weathered roof (maps/regional/weather.ts) is a roof too
+    if (solid.bucket === 'roof' || solid.bucket === 'regionalRoof' || solid.minY <= floor + 0.06 || solid.minY > contactTop) continue;
     if (!grounded.some(base => polygonContains(base.points, solid.points))) return true;
   }
   return false;
@@ -60,11 +79,13 @@ export function createGroundCoverSolidProfile(
     packed[offset++] = solid.minY;
     packed[offset++] = solid.maxY;
     packed[offset++] = solid.points.length / 2;
+    // every edge's plane faces inward whichever way the footprint winds
+    const winding = polygonWinding(solid.points);
     for (let edge = 0; edge < solid.points.length; edge += 2) {
       const next = (edge + 2) % solid.points.length;
       const ex = solid.points[next] - solid.points[edge];
       const ez = solid.points[next + 1] - solid.points[edge + 1];
-      const inverseLength = 1 / Math.hypot(ex, ez);
+      const inverseLength = winding / Math.hypot(ex, ez);
       const nx = -ez * inverseLength, nz = ex * inverseLength;
       packed[offset++] = nx;
       packed[offset++] = nz;
@@ -131,6 +152,17 @@ function detailedSolidIntersects(
 }
 
 /** Reuse the world's solid-footprint index; never scan the scene or add a grid. */
+/**
+ * The scenery lane (b14; gauntlet wave 97 on the boulders: "sitting on a clean lawn … no burial, soil lip, or grass and
+ * moss creeping up its skirt"): records the ground cover may lap — a boulder's. A tuft is cleared only when its own
+ * root lies in the footprint, so the tufts round a stone's foot stand against it and lean on it, where the whole disc
+ * test cleared a ring of bare ground a tuft wide round every stone. Cosmetic ownership only: the record is unchanged.
+ */
+const lappedRecords = new WeakSet<CollisionRecord>();
+export function letGroundCoverLap(record: CollisionRecord): void {
+  lappedRecords.add(record);
+}
+
 export function createGroundCoverClearance(query: ObstacleQuery): GroundCoverBlocked {
   const candidates: CollisionRecord[] = [];
   return (x, y, z, height, radius) => {
@@ -139,7 +171,7 @@ export function createGroundCoverClearance(query: ObstacleQuery): GroundCoverBlo
       // Keep natural ground beneath elevated decks. Dead/crushed flags are
       // deliberately ignored: streamed grass must not depend on battle state.
       if (record.max[1] < y + 0.06 || record.min[1] > y + height) continue;
-      if (!collisionFootprintContainsPoint(record, x, z, radius)) continue;
+      if (!collisionFootprintContainsPoint(record, x, z, lappedRecords.has(record) ? 0 : radius)) continue;
       const detail = placementData.get(record);
       if (!detail || detailedSolidIntersects(detail, x, y, z, height, radius)) return true;
     }

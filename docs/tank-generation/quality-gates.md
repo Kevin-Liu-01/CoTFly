@@ -4,10 +4,18 @@ The bar is recognizable, measured, coherent geometry at the AbramsX,
 Challenger 2 and Leclerc exemplar level—not decoration count or a flattering
 average. The [build standard](../BUILD-STANDARD.md),
 [geometry gate](../GEOMETRY-GATE.md), and newer
-[source-X contract](../research/source-x-second-wave.md) remain the detailed
+[source-X contract](history/source-x-second-wave.md) remain the detailed
 owners. Use the [tool map](tool-map.md) to check actual current coverage.
 
 ## Acceptance matrix
+
+The "Registered source fidelity" and "Geometric fidelity" rows are a lane's own
+bar while it builds against an outside comparison model. They are build
+references, run by hand (`npm run gen:fidelity`, `node tools/geometry-gate.mjs`,
+`npm run gen:checks`), never release gates: no receipt, `test:heavy` suite or
+`tank:release:check` step reads an outside model (owner, 2026-11-12). The
+release row's composed stages check the build against itself and the game's
+rules.
 
 | Gate | Required evidence / failure condition |
 | --- | --- |
@@ -26,7 +34,7 @@ owners. Use the [tool map](tool-map.md) to check actual current coverage.
 | Weapon assemblies | Mantlet seated, barrel/coax/receiver frames coherent, circular or source-correct sections, real muzzle bore and correctly directed taper. Roof weapon is an actual weapon, not a marker-only census escape. |
 | Damage and combat anatomy | Live/spent/reset ERA, permanent backing, fitted main and auxiliary armor, gun-owner armor, real plate-edge/gap shot tests, modules/crew and regenerated anatomy freshness. |
 | Presentation and preservation | Exact lazy ID, no external mesh load, correct asset images/centering, markings/paint ownership, originals' high/low hashes and unrelated records unchanged. |
-| Release | Composed release stages pass, plus typecheck, public build and attribution. Record all commands, exits, tree identity and artifacts; do not collapse partial runs into a clean full test claim. |
+| Release | Composed release stages pass, plus typecheck, public build and attribution. Record all commands, exits, tree identity and artifacts; do not collapse partial runs into a clean full test claim. A lane-mode run (`--lane`) has NOT RUN `npm test` or the private build; the integrator mode runs both, and the release gate runs every receipt and `npm run build`. |
 
 Historical preservation is a separate contract. The allowlisted Revolution
 Proto comparison requires **99** per component/view against its hash-pinned
@@ -92,7 +100,28 @@ source-real evidence and seek a reviewed checker/target decision. “Source has
 251 holes too” did not turn T-72B3M's 268-hole result into a pass. Never add a
 broad hidden belly slab to appease the census.
 
+Once the owner approves a specific source-real target, encode that decision
+against its exact original source hash and retain the raw failures separately
+from their disposition. The supplied-fleet Warrior/AFT-10 policy requires a
+complete-source/native ray pair for every raw cell, physical raster coordinates,
+and the complete registered manifest of finite stock and air guards. Every
+unexpected opening still fails. This reviewed classification does not waive
+silhouette, physical attachment, material, or performance checks, and does not
+apply to unregistered vehicles. See the dated decision in
+[BUILD-STANDARD](../BUILD-STANDARD.md#supplied-fleet-target-decision-2026-09-18).
+
 ## Physical and gameplay adversarial checks
+
+The track audit's 2 cm voxel overlap is conservative. In strict exact mode a
+reported overlap may be classified as separated only with a complete generic
+closed-solid proof: valid oriented manifold components, no candidate triangle
+intersecting any conservatively expanded band-triangle box, and a vertex
+outside the opposing component's bounds in both directions for every component
+pair. The latter rejects either solid containing the other. Keep raw counts
+and proof metadata; unsupported or ambiguous geometry retains the failure.
+Do not shrink a correctly measured part merely to change voxel rounding.
+Touching, intrusion, containment and malformed-stock negatives are mandatory
+for this refinement. The moving-shoe check remains independent.
 
 - Rotate equipment and turret through non-neutral poses. Check front/rear
   contact at the local roof height, not a global peak datum.
@@ -117,13 +146,13 @@ reach a desired score. They inspect each image, mark missing views NOT RUN,
 report the weakest view and identify exact failed features. Do not award a
 9+ score because the model looks more detailed than an earlier poor draft.
 
-The repository currently has a separate legacy visual-evaluator registration
-table and no committed `tmp-tank-critic.mjs` at the handbook baseline. Verify
-coverage for each X ID before promising an official 14-view comparison.
-Missing registration/capture support requires a tested tooling change or an
-honest blocked certification; diagnostic crops can guide fixes but are not
-retroactively official evidence. The numeric visual evaluator itself is not
-the independent critic.
+The evaluator supports registered X sources through certified source-world
+cameras; unregistered entries retain the legacy comparison path. Require the
+exact source hash, shared source camera, loaded fill record and passing rig
+receipt for each official 14-view comparison. Missing registration or capture
+support requires a tested tooling change or an honest blocked certification;
+diagnostic crops are not retroactively official evidence. The numeric
+visual evaluator itself is not the independent critic.
 
 ## Evidence record and invalidation
 

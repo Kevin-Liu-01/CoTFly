@@ -1,4 +1,5 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
+import { worldKeyFor } from '../sim/matchRuleset.ts';
 type MaybePromise<T = RuntimeValue> = T | PromiseLike<T>;
 type BudgetYield = (force?: boolean) => Promise<void> | undefined;
 
@@ -10,12 +11,14 @@ interface BattleIntentFxRuntime {
   preloadTextures?(): MaybePromise;
 }
 
-export interface BattleIntentOptions {
+interface BattleIntentOptions {
   specId?: string | null;
   mapId?: string | null;
+  /** The selected rules: a mode that plays a terrain variant prefetches that variant's world (none: the bare map). */
+  gameMode?: string | null;
 }
 
-export interface BattleRosterPreparation {
+interface BattleRosterPreparation {
   specId: string;
   mapId: string;
   rosterIds: readonly string[];
@@ -25,7 +28,7 @@ export interface BattleRosterPreparation {
 
 interface BattleIntentRuntimeOptions {
   getBattleCount(): number;
-  resolveMapId(mapId: string): string;
+  resolveMapId(mapId: string, previousMapId?: string): string;
   loadWorldModule(): MaybePromise;
   prefetchWorld(mapId: string, options?: { intent?: boolean }): MaybePromise;
   ensureTankBuilders(specIds: readonly string[]): Promise<RuntimeValue>;
@@ -41,7 +44,7 @@ interface BattleIntentRuntimeOptions {
   anisotropy: number;
   setCamoBiome(mapId: string): void;
   clearCamoOverrides(): void;
-  setCamoOverride(specId: string, patternId: 'auto'): void;
+  setCamoOverride(specId: string, patternId: 'auto' | 'factory'): void;
   applyCamoPatterns(options: {
     priorityIds: readonly string[];
     onlySpecIds: readonly string[];
@@ -64,6 +67,9 @@ export interface BattleIntentRuntime {
   preload(options?: BattleIntentOptions): void;
   invalidateMapPlan(): void;
   consumeMap(specId: string, requestedMapId: string): string;
+  /** The map consumeMap will return for this request, without consuming it: a Random pick is planned (and kept for
+   * consumeMap) now; a named map is itself. */
+  peekMap(specId: string, requestedMapId: string): string;
   prepareRoster(options: BattleRosterPreparation): Promise<void>;
   dispose(): void;
 }
@@ -123,6 +129,8 @@ export function createBattleIntentRuntime({
   let textureGeneration = 0;
   let texturePromise: Promise<void> | null = null;
   let mapPlan: MapPlan | null = null;
+  // Only consumed battle choices enter history; speculative hover work does not.
+  let lastConsumedMapId: string | undefined;
   let disposed = false;
 
   const ignoreFailure = (task: () => MaybePromise) => {
@@ -144,7 +152,7 @@ export function createBattleIntentRuntime({
     if (mapPlan?.specId === specId && mapPlan.battleCount === battleCount) {
       return mapPlan.resolved;
     }
-    const resolved = resolveMapId('random');
+    const resolved = resolveMapId('random', lastConsumedMapId);
     mapPlan = { specId, battleCount, resolved };
     return resolved;
   };
@@ -193,7 +201,7 @@ export function createBattleIntentRuntime({
     return pending;
   };
 
-  const preload = ({ specId, mapId }: BattleIntentOptions = {}) => {
+  const preload = ({ specId, mapId, gameMode }: BattleIntentOptions = {}) => {
     if (disposed) return;
     ignoreFailure(preloadBattleVisuals);
     ignoreFailure(preloadAudio);
@@ -219,7 +227,8 @@ export function createBattleIntentRuntime({
 
     const plannedMapId = specId && mapId ? planMap(specId, mapId) : mapId;
     if (!plannedMapId) return;
-    ignoreFailure(() => prefetchWorld(plannedMapId, { intent: true }));
+    // (improve-271 plan 036) the world the battle plays (a variant mode's own key); the minimap is the bare map's
+    ignoreFailure(() => prefetchWorld(worldKeyFor(plannedMapId, gameMode), { intent: true }));
     ignoreFailure(() => preloadMinimap(plannedMapId));
   };
 
@@ -230,8 +239,14 @@ export function createBattleIntentRuntime({
       ? mapPlan.resolved
       : null;
     invalidateMapPlan();
-    return planned ?? resolveMapId(requestedMapId);
+    const resolved = planned ?? resolveMapId(requestedMapId, lastConsumedMapId);
+    lastConsumedMapId = resolved;
+    return resolved;
   };
+
+  const peekMap = (specId: string, requestedMapId: string) => (
+    requestedMapId === 'random' ? planMap(specId, requestedMapId) : requestedMapId
+  );
 
   const prepareRoster = async ({
     specId,
@@ -247,7 +262,9 @@ export function createBattleIntentRuntime({
     await cancelTextureWarm();
     setCamoBiome(mapId);
     clearCamoOverrides();
-    for (const id of autoCamoIds) setCamoOverride(id, 'auto');
+    // (268, item 6) as setupBattle paints them: the rolled bots AUTO, every other bot its stock scheme, the player its own
+    const auto = new Set(autoCamoIds);
+    for (const id of rosterIds) if (id !== specId) setCamoOverride(id, auto.has(id) ? 'auto' : 'factory');
     await applyCamoPatterns({ priorityIds: [specId], onlySpecIds: rosterIds });
     await warmRosterTextures(specId, rosterIds, yieldForBudget);
   };
@@ -262,6 +279,7 @@ export function createBattleIntentRuntime({
     preload,
     invalidateMapPlan,
     consumeMap,
+    peekMap,
     prepareRoster,
     dispose,
   };

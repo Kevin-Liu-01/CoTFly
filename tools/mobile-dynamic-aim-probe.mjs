@@ -2,8 +2,10 @@
 // input path (not direct input API calls) and proves quick release firing,
 // sustained hold-to-auto-fire, fire-button aim deltas, deadzone, cancellation,
 // both fire buttons, an autocannon IFV, and a conventional MBT.
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 const shotArg = process.argv.indexOf('--screenshot');
 const SCREENSHOT = shotArg >= 0 ? process.argv[shotArg + 1] : '';
@@ -13,7 +15,7 @@ const server = await createServer({
   optimizeDeps: { entries: ['index.html'], include: ['three'] },
 });
 await server.listen();
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new', protocolTimeout: 360000,
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -139,7 +141,7 @@ try {
   await page.goto(`http://localhost:${server.config.server.port}/?nosplash`, {
     waitUntil: 'domcontentloaded', timeout: 360000,
   });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 360000 });
+  await waitForBootLoaded(page, { timeout: 360000 });
   await page.evaluate(() => {
     const input = window.__DEBUG.input;
     const original = input.addVirtualAim.bind(input);
@@ -206,7 +208,7 @@ try {
 
   // Universal behavior: the alternate fire button on a conventional MBT
   // follows the exact same drag/release contract.
-  await readyTank('m1a2');
+  await readyTank('m1a1_abrams_hc');
   await page.evaluate(() => { window.__DA.aim.length = 0; });
   const mbt = await armDragRelease('.cot-touch .fire.alt', 51, 28, -16);
 

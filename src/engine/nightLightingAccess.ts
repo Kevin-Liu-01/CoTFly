@@ -1,26 +1,30 @@
 import type { Object3D, Scene, Vector3Like } from 'three';
-import { createLazyRuntimeOwner } from '../app/lazyRuntimeOwner.ts';
+import { createLazyRuntimeOwner } from '../lazy/lazyRuntimeOwner.ts';
 import type { NightLightingBudget, NightLightingRoot, NightLightingRuntime } from './nightLightingRuntime.ts';
 
-export interface NightLightingEntity {
+interface NightLightingEntity {
   readonly id: string;
   readonly team?: string;
   readonly isPlayer?: boolean;
   readonly visual?: { readonly root?: Object3D | null } | null;
-  readonly combat?: { readonly destroyed?: boolean } | null;
+  readonly combat?: { readonly destroyed?: boolean; readonly auxiliary?: {readonly lights: number} } | null;
   readonly networkVisible?: boolean;
 }
 
-export interface NightLightingAccessOptions {
+interface NightLightingAccessOptions {
   scene: Scene;
   getWorldRoot(): Object3D | null;
   getEntities(): Iterable<NightLightingEntity>;
   getCameraPosition(): Vector3Like;
+  /** The camera's view direction: a town's lamps light the street ahead of it (nightLightingRuntime BUILDING_FOCUS_AHEAD_M). */
+  getCameraForward?(): Vector3Like;
   isNight(): boolean;
   isBattlePresentation(): boolean;
   /** Strict spotting admission, not the retained visual's fade threshold. */
   isEntityVisible(entity: NightLightingEntity): boolean;
   getBudget?(): NightLightingBudget;
+  /** The rest of the battle's lit set, fixed with the pool's (main.ts: the zero hemisphere and fill leave it). */
+  fixLitSet?(): void;
 }
 
 type NightModule = Pick<typeof import('./nightLightingRuntime.ts'), 'createNightLightingRuntime'>;
@@ -42,13 +46,14 @@ export function createNightLightingAccess(
     return {
       root, priority: entity.isPlayer ? 1 : 0,
       isActive: () => entity.visual?.root === root && !!entity.combat && !entity.combat.destroyed
+        && (entity.combat?.auxiliary?.lights === 1 || (entity.combat?.auxiliary?.lights !== 0 && options.isNight()))
         && entity.networkVisible !== false && options.isEntityVisible(entity),
     };
   }
   function collectSources(): NightLightingRoot[] {
     const sources: NightLightingRoot[] = [];
     const world = options.getWorldRoot();
-    if (world) sources.push({ root: world });
+    if (world) sources.push({ root: world, isActive: options.isNight });
     for (const entity of options.getEntities()) {
       const source = sourceFor(entity);
       if (source) sources.push(source);
@@ -60,23 +65,27 @@ export function createNightLightingAccess(
     const requested = ++generation;
     nightPrepared = false;
     owner.current?.reset();
-    if (!options.isNight()) return;
+
     const runtime = await owner.preload();
     if (disposed) { runtime.dispose(); return; }
-    if (requested !== generation || !options.isNight()) return;
-    runtime.prepare(collectSources(), true);
+    if (requested !== generation) return;
+    // (local-fps-266, Main's ruling on the 266 ranking) the battle's lit set is decided here, once, under cover: a night
+    // battle's pool lights join it, a day battle's stay out (its headlights light their lenses), the rig's zero lights
+    // leave it (fixLitSet), and nothing changes it until the next prepare or the Garage's reset
+    options.fixLitSet?.();
+    runtime.prepare(collectSources(), true, { lightPool: options.isNight() });
     nightPrepared = true;
     // First night uniforms/light signature are warm while input is covered.
-    runtime.update(options.getCameraPosition());
+    runtime.update(options.getCameraPosition(), true, options.getCameraForward?.());
   }
   function appendEntity(entity: NightLightingEntity): void {
-    if (!nightPrepared || disposed || !options.isNight()) return;
+    if (!nightPrepared || disposed) return;
     const source = sourceFor(entity);
     if (source) owner.current?.appendRoot(source);
   }
   function update(): void {
     if (!nightPrepared || disposed) return;
-    owner.current?.update(options.getCameraPosition(), options.isNight() && options.isBattlePresentation());
+    owner.current?.update(options.getCameraPosition(), options.isBattlePresentation(), options.getCameraForward?.());
   }
   function reset(): void {
     generation++; nightPrepared = false; owner.current?.reset();

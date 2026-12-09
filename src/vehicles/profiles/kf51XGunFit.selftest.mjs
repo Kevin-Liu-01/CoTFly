@@ -1,14 +1,13 @@
+import {assertHollowMuzzle} from '../../../tools/physical-muzzle.test-support.mjs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
+import { nearStrict as near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Independent canonical Gun_Msh measurements, not builder metadata: source
 // collar Z [5.452418073,5.655017121], radius [.107723912,.107725538].
 // Its centerline is Y1.85491175. The complete source muzzle ends Z6.899749978.
-const near=(actual,target,tolerance,label)=>assert.ok(
-  Number.isFinite(actual)&&Math.abs(actual-target)<tolerance,
-  `${label}: ${actual} vs ${target} ± ${tolerance}`,
-);
 function top(object,z) {
   return new THREE.Raycaster(new THREE.Vector3(0,3,z),new THREE.Vector3(0,-1,0),0,2)
     .intersectObject(object,false)[0]?.point.y;
@@ -23,12 +22,13 @@ function collarVertices(gun) {
   return new THREE.Box3().setFromPoints(points);
 }
 for(const quality of ['high','low']) {
-  const tank=createTank('kf51_x',null,{proceduralOnly:true,geometryReceipt:true,quality,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('kf51_panther',null,{proceduralOnly:true,geometryReceipt:true,quality,batchStatic:false});
   try {
     tank.root.updateMatrixWorld(true);
     const gun=tank.root.getObjectByName('gun'),recoil=tank.root.getObjectByName('rig_recoil');
     assert.ok(gun?.isMesh&&recoil,`${quality}: actual native barrel exists`);
-    assert.equal(gun.parent,recoil,`${quality}: complete collar shares barrel recoil ownership`);
+    assert.ok(gun.parent === recoil,`${quality}: complete collar shares barrel recoil ownership`);
     const collar=collarVertices(gun);
     near(collar.min.z,5.452418073,.000003,`${quality}: source collar aft edge`);
     near(collar.max.z,5.655017121,.000003,`${quality}: source collar forward edge`);
@@ -41,32 +41,18 @@ for(const quality of ['high','low']) {
     near(top(gun,6.86),1.944111335,.000002,`${quality}: retained reduced neck radius`);
 
     const bore=tank.root.getObjectByName('muzzleBoreShadowFallback');
-    const rim=tank.root.getObjectByName('muzzleBoreShadowFallbackRim')
-      ??bore.children.find(part=>part.userData.mobileStaticBatch);
-    const annulus=tank.root.getObjectByName('muzzleBoreShadowFallbackAnnulus');
-    assert.ok(rim?.isMesh,`${quality}: real assembled muzzle parts exist`);
-    assert.equal(bore.userData.cannonBore,true,`${quality}: actual bore owner is retained`);
-    // Low quality physically merges the rim+annulus into one bore-owned dark
-    // mesh. Inspect that actual buffer instead of demanding high-LOD names.
-    assert.equal(rim.parent,bore,`${quality}: full physical lip stays recoil-owned through its bore frame`);
-    assert.equal(Boolean(annulus),quality==='high',`${quality}: existing low-LOD lip batching remains intact`);
-    for(const part of [rim,annulus].filter(Boolean)) {
-      assert.equal(part.visible,true,`${quality}: native muzzle is visibly rendered`);
-      assert.ok(part.userData.cannonBorePrimaryPart||part.userData.mobileStaticBatch,
-        `${quality}: primary bore furniture or its actual merged low-LOD geometry`);
-      assert.notEqual(part.userData.shadowOnly,true,`${quality}: name does not make a real rim shadow-only`);
-      assert.equal(part.material.colorWrite,true,`${quality}: muzzle contributes real color/depth`);
-    }
+    // 2026-10-11: the tube reaches the measured source muzzle (Z6.89975 within 0.05 mm). It stopped 20 mm short for
+    // the factory's old seated bore lip, which the carved cannon bores (a28e4d8e6) no longer add.
+    assertHollowMuzzle(tank.root,6.89969993);
+    const rim=bore.getObjectByName('muzzleBoreInnerWallAndBackstop');
+    assert.ok(rim.parent === bore,'recess stays recoil-owned');
     const seat=bore.userData.muzzleSeatReceipt;
-    near(seat.supportOuterRadiusM,.0892,.000002,`${quality}: rim seats on source neck radius`);
-    assert.equal(seat.supportSource,'terminal-cap',`${quality}: native bore uses real physical neck face`);
+    near(seat.supportOuterRadiusM,.0892,.000002,'native neck radius');
     const tubeEnd=new THREE.Box3().setFromObject(gun).max.z;
     const rimBox=new THREE.Box3().setFromObject(rim);
-    near(tubeEnd,6.87969993,.000002,`${quality}: intentional final native lip allowance retained`);
-    near(rimBox.max.z,6.899749978,.003,`${quality}: complete assembled source endpoint within 3 mm`);
-    assert.ok(rimBox.min.z-tubeEnd>0&&rimBox.min.z-tubeEnd<.003,
-      `${quality}: native rim seats within 3 mm of the neck, without a detached extension`);
-    near(rim.getWorldPosition(new THREE.Vector3()).y,1.85491175,.000001,`${quality}: centered bore`);
+    near(tubeEnd,6.89969993,.000002,'native barrel endpoint');
+    near(rimBox.max.z,tubeEnd,.000002,'recess wall joins the native face');
+    near(bore.getWorldPosition(new THREE.Vector3()).y,1.85491175,.000001,'centered bore');
     recoil.position.z-=.10;tank.root.updateMatrixWorld(true);
     near(top(gun,5.40),1.962635992,.000003,`${quality}: physical collar follows 100 mm recoil`);
     near(new THREE.Box3().setFromObject(rim).max.z,rimBox.max.z-.10,.000001,

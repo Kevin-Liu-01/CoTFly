@@ -3,14 +3,18 @@
 // topology or new visual geometry. Nominal protection remains donor balance.
 import type {FleetTankSpec} from './specContracts.ts';
 import type {ArmorPlate, Vec3Tuple} from './specHelpers.ts';
+import {rubberSkirtSheets,type RubberSkirtStation} from './profiles/rubberSkirtSheets.ts';
+import {t80uXSkirtRuns} from './profiles/t80uXApron.ts';
 
 type Point = Vec3Tuple;
 type Course = readonly [z: number, low: number, top: number];
 type Hem = readonly [z: number, low: number, outer: number];
 type Rail = readonly [low: number, high: number];
 type Emit = (points: readonly Point[], group: string) => void;
-export const SOVIET_AUX_IDS = ['t62mv1_x', 't72b_1987_x', 't80u_x', 't72b3_x',
-  't72b3m_x', 't72bu_x', 't90_x', 't90a_burlak_x', 't90ms_x'] as const;
+// 2026-10-01: t62mv1 left with its source build (owner's rebuild on the
+// skirtless T-62 obr. 1975 chassis, 4c34b3e8b/cdbfe54dc).
+export const SOVIET_AUX_IDS = ['t72b_1987', 't80u', 't72b3',
+  't72b3m_2016', 't72bu', 't90', 't90a_burlak', 't90ms_tagil'] as const;
 
 function sub(a: Point, b: Point): Point { return [a[0]-b[0], a[1]-b[1], a[2]-b[2]]; }
 function cross(a: Point, b: Point): Point {
@@ -53,28 +57,28 @@ function straightCourse(emit: Emit, side: number, x: number,
   }
 }
 
-function t62(emit: Emit, side: number): void {
-  for(let i=0;i<10;i++) {
-    const a=-1.52442+i*.284,b=a+.281;
-    sideQuad(emit,side,[side*1.650,.492,a],[side*1.548,1.25229,a],
-      [side*1.650,.492,b],[side*1.548,1.25229,b],`t62-skirt-${side}-${i}`);
-  }
-}
-
 function t72b1987(emit: Emit, side: number): void {
   straightCourse(emit,side,side*1.7185,[[-3.36854,.992,1.112],[-3.05,.904,1.229],
     [-2.80,.848,1.229],[-1.38,.655,1.231],[2.55,.655,1.216],
     [3.01,.874,1.195],[3.36,.899,.946]],`t72b1987-skirt-${side}`);
 }
 
+// 274 (t80-skirts-274; Kevin, 2026-11-21: "fix these rubber sideskirts they look so bad"): the apron hangs as separate
+// leaning sheets with open joints (profiles/t80uXApron.ts), so the protection follows each sheet: per sheet and loft bay,
+// its bead face, the bead's shoulder and its outer face, from the same rings the builder lofts. The joints between the
+// sheets stay open air. Every bay is the builder's own two triangles (sectionSolid's split), never a quad judged flat:
+// a small bead-shoulder bay can pass the emitter's planarity test and still sit microns off one plane.
 function t80(emit: Emit, side: number): void {
-  const rows: readonly Course[]=[[-2.882,.886,1.414],[-2.45,.815,1.458],
-    [-1.22,.782,1.504],[1.75,.762,1.449],[2.886,.782,1.418]];
-  for(let i=1;i<rows.length;i++) {
-    const [a,al,at]=rows[i-1],[b,bl,bt]=rows[i];
-    sideQuad(emit,side,[side*1.8,al,a],[side*1.685,at,a],
-      [side*1.8,bl,b],[side*1.685,bt,b],`t80-skirt-${side}`);
-  }
+  for (const run of t80uXSkirtRuns(side)) rubberSkirtSheets(run,run.label).forEach((sheet,i)=>{
+    const group=`t80-skirt-${side}-${run.label}-${i}`,at=(s: number,k: number): Point=>{
+      const {z,ring}=sheet.stations[s];return [side*ring[k][0],ring[k][1],z];
+    };
+    for (let s=1;s<sheet.stations.length;s++) for (const k of [1,2,3]) {
+      const lowA=at(s-1,k),topA=at(s-1,k+1),lowB=at(s,k),topB=at(s,k+1);
+      if (side>0) { emit([lowA,topA,topB],group); emit([lowA,topB,lowB],group); }
+      else { emit([lowB,topB,topA],group); emit([lowB,topA,lowA],group); }
+    }
+  });
 }
 
 function t72b3(emit: Emit, side: number): void {
@@ -90,18 +94,31 @@ const B3M_PANELS: readonly (readonly [number,number,number,number])[]=[
   [-1.389,-.795,1.53164,.79919],[-.785,-.19,1.53164,.79919],[-.18,.415,1.53164,.79919],
   [.423,1.018,1.53164,.79919],[1.029,1.624,1.53164,.79919],[1.637,2.232,1.52077,.79884],
   [2.242,3.182,1.47615,.7984]];
-function t72b3m(emit: Emit, side: number): void {
-  const lane=side<0?-1.962:1.958;
-  B3M_PANELS.forEach(([a,b,top,low],i)=>{
-    flatPanel(emit,side,lane-side*.0095,a,b,low,top,`b3m-fixed-backing-${side}-${i}`);
-    if(a>-1.4 && b<2.24)flatPanel(emit,side,lane-side*.0075,a+.003,b-.003,
-      .5206,.7976,`b3m-lower-curtain-${side}-${i}`);
+// 266 (shared B3M base, t72b3mX.ts skirtFlapsAndHangers): the flat lower, front and rear curtains became toothed rubber
+// flaps hung 6 deg outboard from hinge bars (y .812), alternate flaps 10 mm further out. Each flap's outer face is two
+// real facets: the sheet above its chamfered lower corners and the trapezoid tooth below them.
+const B3M_FLAPS: readonly (readonly [a: number,b: number,bottom: number,group: string])[]=[
+  ...B3M_PANELS.map(([a,b],i)=>[a,b,.50,`b3m-lower-curtain-%s-${i}`] as const).filter(([a,b])=>a>-1.4 && b<2.24),
+  [2.245,2.712,.62,'b3m-front-curtain-%s-0'],[2.712,3.180,.62,'b3m-front-curtain-%s-1'],
+  [-2.556,-2.143,.65,'b3m-rear-curtain-%s-0'],[-2.143,-1.731,.65,'b3m-rear-curtain-%s-1']];
+function b3mFlaps(emit: Emit, side: number, lane: number): void {
+  const hinge=.812,lean=.105,t=.014,c=Math.cos(lean),s=Math.sin(lean);
+  B3M_FLAPS.forEach(([a,b,bottom,name],i)=>{
+    const h=hinge-bottom,w=b-a-.012,cx=w*.30,cy=h*.55,z=(a+b)/2,x0=Math.abs(lane)-.009+t/2+(i%2?.010:0);
+    const at=(u: number,v: number): Point=>[side*(x0+t/2*c-s*v),hinge+t/2*s+c*v,z+u];
+    const group=name.replace('%s',String(side));
+    sideQuad(emit,side,at(-w/2,cy-h),at(-w/2,0),at(w/2,cy-h),at(w/2,0),group);
+    sideQuad(emit,side,at(cx-w/2,-h),at(-w/2,cy-h),at(w/2-cx,-h),at(w/2,cy-h),group);
   });
-  flatPanel(emit,side,lane-side*.007,2.2445,3.1795,.6296,.7996,`b3m-front-curtain-${side}`);
-  flatPanel(emit,side,lane-side*.007,-2.5555,-1.7305,.660,.800,`b3m-rear-curtain-${side}`);
+}
+function t72b3m_2022(emit: Emit, side: number): void {
+  const lane=side<0?-1.962:1.958;
+  B3M_PANELS.forEach(([a,b,top,low],i)=>
+    flatPanel(emit,side,lane-side*.0095,a,b,low,top,`b3m-fixed-backing-${side}-${i}`));
+  b3mFlaps(emit,side,lane);
 }
 
-function t72bu(emit: Emit, side: number): void {
+function t72bu_1989(emit: Emit, side: number): void {
   const x=side<0?-1.7605:1.7475;
   const rows: readonly (readonly [number,number,number])[]=[[-2.85,-1.90,.736],
     [-1.89,-.91,.741],[-.90,.10,.745],[.11,1.09,.751],[1.10,2.1,.757],[2.11,3.18,.764]];
@@ -193,9 +210,31 @@ function msRearRails(emit: Emit, side: number): void {
 }
 
 const authors: Readonly<Record<string,(emit: Emit,side: number)=>void>>={
-  t62mv1_x:t62,t72b_1987_x:t72b1987,t80u_x:t80,t72b3_x:t72b3,t72b3m_x:t72b3m,
-  t72bu_x:t72bu,t90_x:t90aw,t90a_burlak_x:burlak,t90ms_x:msCurtains,
+  t72b_1987:t72b1987,t80u:t80,t72b3:t72b3,t72b3m_2016:t72b3m_2022,
+  t72bu:t72bu_1989,t90:t90aw,t90a_burlak:burlak,t90ms_tagil:msCurtains,
 };
+
+/** The national concepts on the T-80U hull (nationalModernizationSpecs.ts) build no donor skirt: each country's kit
+ * hangs its own skirt modules there (profiles/nationalModernization.ts). Their hulls take each donor skirt run's coarse
+ * outline (its outer face, foot to bead top, at the run's two ends), which the anatomy generator fits onto those modules,
+ * never the donor's per-sheet facets, which pin to rubber sheets those hulls do not draw and are held off the build
+ * (t80-274-fix3; hitbox-fit-274). Other donors' plates are returned as they are. */
+export function sourceXSovietSkirtOutline(donor: string,plates: readonly ArmorPlate[]): ArmorPlate[] {
+  if (donor!=='t80u') return [...plates];
+  const facet=(p: ArmorPlate): boolean=>/^skirt_[LR]$/.test(p.name) && !!p.surfaceGroup?.startsWith('t80-skirt-');
+  const outline: ArmorPlate[]=[];
+  for (const side of [-1,1]) {
+    const seed=plates.find(p=>facet(p)&&p.name.endsWith(side<0?'_L':'_R'));
+    if (!seed) throw new Error(`${donor}: segmented skirt facets missing`);
+    const emit=emitter(outline,seed);
+    for (const run of t80uXSkirtRuns(side)) {
+      const sheets=rubberSkirtSheets(run,run.label),first=sheets[0].stations[0],last=sheets.at(-1)!.stations.at(-1)!;
+      const at=({z,ring}: RubberSkirtStation,k: number): Point=>[side*ring[k][0],ring[k][1],z];
+      sideQuad(emit,side,at(first,1),at(first,4),at(last,1),at(last,4),`t80-skirt-outline-${side}-${run.label}`);
+    }
+  }
+  return [...plates.filter(p=>!facet(p)),...outline];
+}
 
 /** Called after source dimensions/pivots and authored ERA setup, before the
  * anatomy pass. Unknown/original IDs are untouched. Non-target plates retain
@@ -211,9 +250,9 @@ export function applySourceXSovietAuxArmor(spec: FleetTankSpec,id: string): void
     if(!seed)throw new Error(`${id}: explicit donor skirt balance missing`);
     author(emitter(replacements,seed),side);
   }
-  if(id==='t90ms_x') {
+  if(id==='t90ms_tagil') {
     const cage=old.find(p=>p.name==='slat_cage'&&removable(p));
-    if(!cage)throw new Error('t90ms_x: explicit donor cage balance missing');
+    if(!cage)throw new Error('t90ms_tagil: explicit donor cage balance missing');
     const emit=emitter(replacements,cage);
     for(const side of [-1,1]){msFrontRails(emit,side);msRearRails(emit,side);}
   }

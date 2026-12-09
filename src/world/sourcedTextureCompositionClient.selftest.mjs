@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
 import { createSourcedCompositionClient } from './sourcedTextureCompositionClient.ts';
 import { SOURCED_TEXTURE_COMPOSITION_PROTOCOL as protocol } from './sourcedTextureCompositionProtocol.ts';
 
@@ -93,6 +95,22 @@ function harness(options = {}, yieldPreparation = null) {
   h.client.dispose(); assert.equal(h.timers.size, 0);
 }
 
+// (260) A job's deadline runs from its turn at the serial worker: a set queued behind a slow one is never failed for
+// its wait (on the loaded rooms census the last of a map's sets timed out in the queue, the client failed for the
+// session, and every later set composed on the main thread).
+{
+  const h = harness();
+  const a = h.client.compose(input()), b = h.client.compose(input({ key: 'waits' }));
+  h.workers[0].ready(); await flush();
+  h.advance(90); h.workers[0].complete(); assert.ok(await a);
+  await flush(); assert.equal(h.workers[0].posts.length, 2, 'the queued job took its turn');
+  h.advance(90);
+  assert.equal(h.client.available(), true, '180 ms after its request, 90 ms into its turn: not late');
+  h.workers[0].complete(); assert.ok(await b);
+  h.advance(100); assert.equal(h.client.available(), true, 'no deadline left behind once settled');
+  h.client.dispose();
+}
+
 // Every pixel/output/source owner participates in pending identity, including
 // unused option values. Cached separate surfaces need only the color bitmap.
 {
@@ -164,13 +182,21 @@ for (const end of ['deadline', 'dispose']) {
   if (end === 'deadline') h.advance(100); else h.client.dispose();
   assert.equal(await a, null); assert.equal(await b, null);
   assert.equal(h.workers[0].terminated, 1);
-  assert.equal(h.client.available(), false);
+  // (2026-11-02 audit R6) a deadline is one failure, not the session's (src/workerClientHealth.ts); a dispose is the end
+  assert.equal(h.client.available(), end === 'deadline');
   assert.equal(h.timers.size, 0);
   for (const item of pending) item.resolve(h.bitmap(item.image));
   await flush(); assert.ok(h.bitmaps.every(value => value.closes === 1));
   assert.equal(h.conversions.length, 1, 'late completion never starts the remaining images');
   assert.equal(h.workers[0].posts.length, 0);
-  assert.equal(await h.client.compose(input()), null);
+  if (end === 'dispose') assert.equal(await h.client.compose(input()), null);
+  else {
+    h.state.convert = null;
+    const later = h.client.compose(input());
+    assert.equal(h.workers.length, 2, 'the next set starts a fresh worker');
+    h.workers[1].ready(); await flush(); h.workers[1].complete(); assert.ok(await later);
+    h.client.dispose();
+  }
 }
 
 // Each image owns its own native conversion interval, even when a preparation
@@ -220,7 +246,7 @@ for (const boundary of ['before-first', 'after-first']) {
       next = h.client.compose(input({ key: 'queued' }));
       if (end === 'dispose') h.client.dispose(); else h.advance(100);
       assert.equal(await first, null); assert.equal(await next, null);
-      assert.equal(h.client.available(), false);
+      assert.equal(h.client.available(), end === 'deadline', 'a deadline is one failure (audit R6), a dispose the end');
       assert.equal(h.workers[0].terminated, 1); assert.equal(h.timers.size, 0);
     }
     assert.equal(turns.length, turnCount, 'no replacement preparation while the old boundary is held');
@@ -239,7 +265,8 @@ for (const boundary of ['before-first', 'after-first']) {
       assert.equal(h.client.available(), true);
     } else {
       assert.equal(turns.length, turnCount, 'disposed/deadline turns cannot reacquire the worker');
-      assert.equal(await h.client.compose(input()), null);
+      if (end === 'dispose') assert.equal(await h.client.compose(input()), null);
+      else assert.equal(h.workers.length, 1, 'and the abandoned turn started no worker of its own');
     }
     h.client.dispose();
     assert.equal(h.timers.size, 0); assert.ok(h.bitmaps.every(value => value.closes === 1));
@@ -277,7 +304,7 @@ for (const failure of ['throw-before-first', 'reject-after-first']) {
     turns[1].reject(new Error('paint deadline')); await flush();
   }
   assert.equal(await first, null); assert.equal(await queued, null);
-  assert.equal(h.client.available(), false); assert.equal(h.workers[0].terminated, 1);
+  assert.equal(h.client.available(), true, 'one failure (audit R6)'); assert.equal(h.workers[0].terminated, 1);
   assert.equal(h.workers[0].posts.length, 0); assert.equal(h.timers.size, 0);
   assert.equal(h.conversions.length, Number(failure === 'reject-after-first'));
   assert.ok(h.bitmaps.every(value => value.closes === 1));
@@ -317,9 +344,31 @@ for (const failure of ['post', 'protocol', 'duplicate-ready', 'worker-error', 'm
     if (failure === 'message-error') h.workers[0].onmessageerror();
   }
   assert.equal(await a, null, failure); assert.equal(await b, null, failure);
-  assert.equal(h.client.available(), false); assert.equal(h.workers[0].terminated, 1);
+  assert.equal(h.client.available(), true, `${failure}: one failure, not the session's (audit R6)`); assert.equal(h.workers[0].terminated, 1);
   assert.equal(h.timers.size, 0);
   if (failure === 'post') assert.ok(h.bitmaps.every(value => value.closes === 1));
+}
+// (2026-11-02 audit R6) three failures in a row leave the client unavailable (every set composes on the main thread);
+// one completed set starts the count again
+{
+  const h = harness();
+  const start = (key) => {
+    const before = h.workers.length, job = h.client.compose(input({ key }));
+    if (h.workers.length > before) h.workers.at(-1).ready();
+    return job;
+  };
+  const fails = async () => {
+    const job = start(`k${h.workers.length}`); await flush(); h.workers.at(-1).onerror(); assert.equal(await job, null);
+  };
+  await fails(); await fails();
+  const good = start('good'); await flush(); h.workers.at(-1).complete(); assert.ok(await good);
+  await fails(); await fails();
+  assert.equal(h.client.available(), true, 'two since the completed set');
+  const timed = h.client.compose(input({ key: 'timed' })); h.advance(100); assert.equal(await timed, null);
+  assert.equal(h.client.available(), false, 'the third in a row');
+  const count = h.workers.length;
+  assert.equal(await h.client.compose(input({ key: 'after' })), null); assert.equal(h.workers.length, count);
+  assert.equal(h.timers.size, 0);
 }
 for (const create of [() => null, () => { throw new Error('CSP'); }]) {
   const h = harness(); h.state.create = create;
@@ -339,5 +388,30 @@ for (const create of [() => null, () => { throw new Error('CSP'); }]) {
   assert.equal(h.workers.length, 0); assert.equal(h.timers.size, 0);
   assert.equal(await h.client.compose(input({ images: null })), null);
   h.client.dispose();
+}
+{
+  // the browser port decodes a source image's bitmap from its cached file (a Blob decodes off the main thread; an <img>
+  // decodes in createImageBitmap's native front half), and takes the element on any failure
+  const source = await readFile(new URL('./sourcedTextureCompositionClient.ts', import.meta.url), 'utf8');
+  const begin = source.indexOf('async function sourceFileBitmap(');
+  const end = source.indexOf('\nexport function canComposeSourcedTextureInWorker(', begin);
+  assert.ok(begin >= 0 && end > begin, 'the browser bitmap port remains discoverable');
+  assert.match(source, /createBitmap: sourceFileBitmap,/, 'the shared client uses the file bitmap port');
+  const fetches = [], decoded = [];
+  let reply = null;
+  const sourceFileBitmap = new Function('fetch', 'createImageBitmap', `${stripTypeScriptTypes(source.slice(begin, end))}\nreturn sourceFileBitmap;`)(
+    async (url, init) => { fetches.push([url, init]); return reply(url); },
+    async (from) => { decoded.push(from); return { from }; });
+  const image = { currentSrc: '/textures/terrain/a.jpg?v=2', src: '/textures/terrain/a.jpg' };
+  const blob = { blob: true };
+  reply = () => ({ ok: true, blob: async () => blob });
+  assert.deepEqual(await sourceFileBitmap(image), { from: blob }, 'the bitmap decodes from the file\'s Blob');
+  assert.deepEqual(fetches[0], ['/textures/terrain/a.jpg?v=2', { cache: 'force-cache' }], 'the element\'s current file, from the cache');
+  reply = () => ({ ok: false, blob: async () => assert.fail('a failed response is not decoded') });
+  assert.deepEqual(await sourceFileBitmap(image), { from: image }, 'a failed response takes the element');
+  reply = () => { throw new TypeError('offline'); };
+  assert.deepEqual(await sourceFileBitmap({ currentSrc: '', src: '/b.jpg' }), { from: { currentSrc: '', src: '/b.jpg' } },
+    'a failed fetch takes the element');
+  assert.equal(fetches.at(-1)[0], '/b.jpg', 'an element without a current source fetches its src');
 }
 console.log('sourcedTextureCompositionClient.selftest: serial persistent ownership, full identity, cancellation, deadlines, fallback, and cleanup passed');

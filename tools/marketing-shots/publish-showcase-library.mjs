@@ -1,3 +1,4 @@
+// Big output (every film, any other file of 256 KB or more) belongs on Vercel Blob: after this tool, run `node tools/blob-media.mjs adopt --sweep` and `families --write` (media-blob-279; tools/blob-media-cutover.selftest.mjs fails while a big file is in public/media).
 // Publish the canonical, owner-approved Claude of Tanks showcase library.
 //
 // The 4K campaign masters remain under shots/ (gitignored). This command
@@ -321,12 +322,12 @@ const presentationManifest = {
   generatedAt: '2026-08-19',
   renderer: manifest.renderer,
   firstPartyRuntimeOnly: true,
-  review: 'Compatibility subset of the authoritative showcase-r1 library',
+  review: 'Compatibility subset kept for the manual\'s interface figures; the site fifty (site50-r14) is the authoritative library since showcase-r1 retired',
   battleShotCount: ownerPicks.length,
   studioShotCount: studio.shots.length,
   interfaceShotCount: interfaces.length,
   totalShotCount: presentationShots.length,
-  authoritativeManifest: '/media/showcase-r1/manifest.json',
+  authoritativeManifest: '/media/site50-r14/manifest.json',
   shots: presentationShots,
 };
 writeFileSync(join(PRESENTATION_OUT, 'manifest.json'), `${JSON.stringify(presentationManifest, null, 2)}\n`);

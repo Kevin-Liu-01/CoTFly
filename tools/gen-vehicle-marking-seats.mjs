@@ -2,33 +2,57 @@
 // First-party procedural vehicle artwork and engineering: Kevin Liu.
 
 import fs from 'node:fs';
+import { uniqueIds } from './id-list.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createTank } from '../src/vehicles/tankFactory.ts';
 import { ALL_TANK_IDS } from '../src/vehicles/specs.ts';
 import { FLEET_GROUP_BY_ID } from '../src/vehicles/fleetManifest.ts';
+import { measureSeatedMarkingVisibility } from '../src/vehicles/vehicleMarkingSeating.ts';
+import { preBakeLocalMatrix } from '../src/vehicles/turretRigScale.ts';
+import { betweenBuilds } from './build-loop-yield.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outputPath = path.join(root, 'src/vehicles/vehicleMarkingSeats.generated.ts');
 const groupOutputDir = path.join(root, 'src/vehicles/vehicleMarkingSeatGroups');
 const loaderOutputPath = path.join(root, 'src/vehicles/vehicleMarkingSeatLoaders.generated.ts');
 const check = process.argv.includes('--check');
+// --ids=a,b re-solves only those tanks and keeps every other record as generated (a targeted lane update).
+const onlyIds = (() => {
+  const arg = process.argv.find((a) => a.startsWith('--ids='));
+  return arg ? new Set(uniqueIds(arg.slice(6).split(',').filter(Boolean), 'gen-vehicle-marking-seats --ids')) : null;
+})();
+const previous = onlyIds ? (await import('../src/vehicles/vehicleMarkingSeats.generated.ts')).VEHICLE_MARKING_SEATS : {};
+for (const id of onlyIds ?? []) if (!ALL_TANK_IDS.includes(id)) throw new Error(`[marking-seats] unknown id ${id}`);
 const round = (value) => Number(Number(value).toFixed(7));
 const vector = (values) => values.map(round);
 const records = {};
+// 2026-10-21 (the M1A1 Abrams FEP): every solved seat re-measured on the finished visual, as the vehicleMarkings audit
+// re-measures it on the game's build; a seat whose receipt the shipped vehicle does not read is never written
+const unmatched = [];
 
 for (const id of ALL_TANK_IDS) {
-  const visual = createTank(id, null, { proceduralOnly: true, geometryReceipt: true });
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  if (onlyIds && !onlyIds.has(id) && previous[id]) { records[id] = previous[id]; continue; }
+  // the one caller of the live surface solver: every other build applies the seats this file writes
+  const visual = createTank(id, null, { proceduralOnly: true, geometryReceipt: true, solveMarkingSeats: true });
   const seats = [];
   visual.root.traverse((object) => {
     if (!object.userData?.vehicleMarking) return;
     const kind = object.userData.markingKind;
     if (kind !== 'insignia' && kind !== 'designation') return;
+    const finished = measureSeatedMarkingVisibility(visual.root, object);
+    if (finished.visibilityClearSamples !== object.userData.visibilityClearSamples) {
+      unmatched.push(`${id}/${kind}: solved ${object.userData.visibilityClearSamples}/${object.userData.visibilitySamples}, `
+        + `the finished build reads ${finished.visibilityClearSamples}/${finished.visibilitySamples}`);
+    }
+    // 235: a turret decal is seated before the turret squash moves onto it (turretRigScale.ts): written in that frame
+    const preBake = preBakeLocalMatrix(object)?.elements;
     seats.push({
       kind,
       parent: object.userData.surfaceOwner,
-      size: round(object.scale.x),
-      pos: vector(object.position.toArray()),
+      size: round(preBake ? Math.hypot(preBake[0], preBake[1], preBake[2]) : object.scale.x),
+      pos: vector(preBake ? [preBake[12], preBake[13], preBake[14]] : object.position.toArray()),
       quaternion: vector(object.quaternion.toArray()),
       surfaceMesh: object.userData.surfaceMesh,
       anchorProfile: object.userData.markingAnchorProfile,
@@ -88,6 +112,11 @@ const staleGroupPaths = fs.existsSync(groupOutputDir)
     .filter((filePath) => !(filePath in outputs))
   : [];
 process.stdout.write('\n');
+if (unmatched.length) {
+  console.error('[marking-seats] the solver measured another build than the one it seats the markings on:');
+  for (const line of unmatched) console.error(`  ${line}`);
+  process.exit(1);
+}
 if (check) {
   const staleOutputs = Object.entries(outputs)
     .filter(([filePath, expected]) => !fs.existsSync(filePath) || fs.readFileSync(filePath, 'utf8') !== expected)

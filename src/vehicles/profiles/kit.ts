@@ -1,3 +1,4 @@
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
 // Shared profile-building machinery for the per-family procedural modules in
 // this directory. Family modules own their PROFILE DATA and any family-only
 // kit/build functions; everything generic (hull styles, turret styles, the
@@ -8,10 +9,23 @@
 // reference renders and real vehicle dimensions. They intentionally do not
 // contain, decode, or reproduce source mesh topology.
 import * as THREE from 'three';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 import { KIT } from '../tankFactoryCore.ts';
+import { emitSpareLink } from '../spareLinkGeometry.ts';
 import { ownFittingGeometry } from '../ownedFittingGeometry.ts';
+import {
+  addPintleAmmo, addPintleBarrel, addPintleMount, addPintleReceiver, addPintleRidingCradle, addPintleRing, addPintleShield, addPintleShieldPort,
+  createPintleLayout, isMgClass, machinedRing, MG_AMMO_CAN_SLOT, MG_CARTRIDGE_SLOT, MG_CLASSES, RIDING_CRADLE_RECOIL_M,
+  type PintleLayout,
+} from '../machineGunGeometry.ts';
+import {
+  barkLog, block, fabricBody, fabricStrap, latheY, moldedBox, place, rolledEndSpiral, sweptTube, type FabricSpec,
+} from '../accessoryPrimitives.ts';
+import { jerrycanParts, whipAntennaParts } from '../accessoryKits.ts';
 import { markVehicleNightLens, prepareVehicleNightLensParts, registerVehicleNightLensMesh, type VehicleLampKind } from '../vehicleNightLighting.ts';
 import type { RuntimeValue } from '../../runtimeTypes.ts';
+import { paintAmmoVertexColours, prepareWeaponFinishGeometry, weaponFinishFor } from '../weaponFinish.ts';
+import { RIDING_CRADLE_PARTS, RIDING_STATION_PARTS } from '../ridingPartsCache.ts';
 
 type Vec3Tuple = readonly [number, number, number];
 type GeometryScale = number | readonly number[];
@@ -51,9 +65,10 @@ interface MudguardBuilderPort {
   readonly hullG: THREE.Group;
   add(slot: string, geometry: THREE.BufferGeometry, ...transform: number[]): void;
   addMudguard(label: string, slot: string, geometry: THREE.BufferGeometry, ...transform: number[]): void;
+  hangMudguard?(label: string, slot: string, geometry: THREE.BufferGeometry, ...transform: number[]): void;
 }
 
-export interface ShapedMudguardOptions {
+interface ShapedMudguardOptions {
   readonly label: string;
   readonly x: number;
   readonly y: number;
@@ -80,6 +95,11 @@ export interface ShapedMudguardOptions {
   readonly profile?: readonly (readonly [number, number])[];
   readonly rotation?: Vec3Tuple;
   readonly support?: boolean;
+  /** Hang the guard from the hull stock above its top edge once the profile is done (P.hangMudguard). */
+  readonly hang?: boolean;
+  /** (270, default 'hull') the slot the painted hanger joins: a guard hung ahead of the armour (the Type 87's at its
+   *  fenders' tips) takes 'hullEquipment', out of the armoured hull's measured box. */
+  readonly supportSlot?: string;
 }
 
 interface SharedMudguardReceipt {
@@ -190,6 +210,24 @@ interface MuzzleTipOptions {
 }
 
 interface FittingOptions {
+  remoteControlled?: boolean;
+  /**
+   * VH.14 (coordinator ruling 2026-10-14, "roof weapons match the real vehicle and every drawn gun works"): a crew-served
+   * roof gun the auxiliary roof-gun control drives. It keeps its crew construction (grips, sights, the class's feed side
+   * and crew barrel) and gains the working station's rig: the mount and shield turn on the pintle, the gun, its feed and
+   * can pitch on the trunnion (`auxiliaryWeaponPitch`), and the station publishes its pivot and muzzle.
+   */
+  working?: boolean;
+  /**
+   * Release 227, round 3 (critic D4): a working pintle whose cradle, trunnion pin and shield pitch with the gun on a
+   * low yoke with one side arm (machineGunGeometry.ts addPintleRidingCradle). Round 4 (critic CN3-D1): the gun itself
+   * (receiver, barrel, can) recoils inside the cradle in its own group (`auxiliaryWeaponRecoil` under the pitch group,
+   * travel `userData.auxiliaryRecoilM`), so neither pitch nor recoil carries a moving part through a fixed one. Release
+   * 229: every working or remote FITTINGS.pintleMG station rides its cradle (the classic cupola emplacements first,
+   * nationalRoofWeapon.ts nationalCupolaPintle; the cradle is fitted round each class's gun, addPintleRidingCradle), held
+   * by workingPintleCradle.selftest and fleetPassDefault's audit; a host-built external cradle cannot. Working rigs only.
+   */
+  ridingCradle?: boolean;
   mats?: RuntimeValue;
   shadows?: boolean;
   rotation?: Vec3Tuple;
@@ -202,6 +240,8 @@ interface FittingOptions {
   // the complete weapon/trunnion assembly, never on barrel vertices alone.
   elev?: number;
   ring?: boolean | { r?: number; stubs?: number };
+  /** The American M2's mount ring and its brackets: 'detail' paints them with the vehicle (default 'dark'). */
+  ringSlot?: 'dark' | 'detail';
   ammo?: boolean;
   ammoSlot?: string;
   ammoSide?: number;
@@ -213,6 +253,27 @@ interface FittingOptions {
   barrelBridge?: boolean;
   /** Use the host's authored cradle instead of stacking a second pintle. */
   mount?: 'pintle' | 'external-cradle';
+  /**
+   * Machine gun (2026-10-07, tank-accessories round 4; machineGunGeometry.ts PintleOptions): the side the belt enters
+   * ('left' = the gunner's left, +X), an extra pintle column height that stands the gun clear of roof furniture, and
+   * the NSVT mount's collimator sight.
+   */
+  feed?: 'left' | 'right';
+  riser?: number;
+  reflexSight?: boolean;
+  /**
+   * A fixed copy of a remote station's weapon (2026-10-07, round 4): the crewless form (solenoid, the station's feed,
+   * no crew sights) without the auxiliary-weapon rig, so a decorative copy matches its donor station's stock exactly
+   * and is never counted as a roof gun.
+   */
+  remoteWeapon?: boolean;
+  /**
+   * Round 5 (machineGunGeometry.ts PintleOptions): true draws the class's station-datum barrel, false the true crew
+   * length; default: the datum on remote stations and crewless copies.
+   */
+  datumBarrel?: boolean;
+  /** Round 5: a source-measured station keeps its authored gun scale (machineGunGeometry.ts PintleOptions). */
+  sourceScale?: boolean;
   barrelLength?: number;
   machineGunFinish?: string;
   installationVariant?: string;
@@ -255,6 +316,15 @@ interface FittingOptions {
   base?: boolean;
   straps?: number;
   axis?: string;
+  /** roofSight: the column's head and foot radii and height, the head box and the window band (267). */
+  colR?: number;
+  colR2?: number;
+  colH?: number;
+  head?: readonly [number, number, number];
+  window?: readonly [number, number];
+  roundHead?: boolean;
+  /** roofSight: a sight housing of the vehicle's own shape, drawn in place of the column and head (270, the BMP-3). */
+  housing?: (parts: FittingParts) => void;
 }
 
 interface FittingParts {
@@ -418,21 +488,6 @@ function addSovietHullShell(P: ProfileBuilderPort, p: ProfileConfig, d: HullBuil
   if (p.era) addEra(P,width,halfL*0.48,roofY,p.eraRows || 2);
 }
 
-function addType90HullShell(P: ProfileBuilderPort, d: HullBuildDimensions): void {
-  const { box,frustum }=KIT;
-  const {width,length,halfL,roofY,trackTop}=d;
-  // Type 90: low two-level engine deck, very shallow glacis and broad
-  // fender shoulders.  The old generic western hull was almost a metre too
-  // tall at the nose and read as a rectangular troop carrier in profile.
-  P.add('hull',box(width*0.82,roofY-trackTop,length*0.52),0,trackTop+(roofY-trackTop)/2,-halfL*0.23);
-  P.add('hull',frustum(width*0.47,halfL*0.98,halfL*0.02,width*0.38,halfL*0.48,halfL*0.02,
-    trackTop*0.78,roofY));
-  P.add('hull',frustum(width*0.40,halfL*0.81,halfL*0.98,width*0.47,halfL*0.98,halfL*0.98,
-    0.31,trackTop*0.80));
-  P.add('hull',box(width*0.94,0.11,length*0.43),0,trackTop+0.17,-halfL*0.22);
-  P.add('hullDetail',box(width*0.32,0.035,length*0.26),-width*0.18,roofY+0.025,halfL*0.15);
-}
-
 function addWarriorHullShell(P: ProfileBuilderPort, d: HullBuildDimensions): void {
   const { box,frustum }=KIT;
   const {width,length,halfL,roofY,trackTop}=d;
@@ -496,7 +551,6 @@ function addWesternHullShell(P: ProfileBuilderPort, d: HullBuildDimensions): voi
 function addHullShell(P: ProfileBuilderPort, p: ProfileConfig, d: HullBuildDimensions): void {
   if (d.style === 'merkava') addMerkavaHullShell(P,d);
   else if (d.style === 'soviet') addSovietHullShell(P,p,d);
-  else if (d.style === 'type90') addType90HullShell(P,d);
   else if (d.style === 'warrior') addWarriorHullShell(P,d);
   else if (d.style === 'ifv') addIfvHullShell(P,d);
   else if (d.style === 'classic') addClassicHullShell(P,d);
@@ -526,24 +580,6 @@ function addSovietDeckFurniture(P: ProfileBuilderPort, d: HullBuildDimensions): 
   for (let i=0;i<6;i++) P.add('hullDetail',box(width*0.42,0.028,0.045),0,roofY+0.05,-halfL*(0.40+i*0.07));
   P.add('hull',box(0.34,0.18,length*0.30),width*0.40,roofY-0.07,-halfL*0.20);
   P.add('hullDark',cylZ(0.075,length*0.23,10),-width*0.39,roofY+0.09,-halfL*0.28,Math.PI/2,0,0);
-}
-
-function addType90DeckFurniture(P: ProfileBuilderPort, d: HullBuildDimensions): void {
-  const { box,cylY }=KIT;
-  const {width,length,halfL,roofY,trackTop}=d;
-  // The Japanese tank's rear deck is dominated by two rectangular cooling
-  // banks and a transverse louvre row; the driver sits front-left beneath a
-  // flush, polygonal hatch.  These are important in top and rear views.
-  for (const side of [-1,1]) {
-    P.add('hullDark',box(width*0.29,0.024,length*0.21),side*width*0.19,roofY+0.035,-halfL*0.53);
-    for (let i=0;i<7;i++) P.add('hullDetail',box(width*0.26,0.026,0.030),side*width*0.19,roofY+0.055,-halfL*(0.40+i*0.055));
-    P.add('hullDark',box(0.035,0.13,0.62),side*width*0.43,roofY-0.04,-halfL*0.54);
-  }
-  P.add('hull',cylY(0.28,0.28,0.045,8),-width*0.18,roofY+0.03,halfL*0.22,0,0.18,0);
-  for (const x of [-0.76,-0.57,-0.38]) P.add('hullDark',box(0.13,0.035,0.038),x,roofY+0.08,halfL*0.36);
-  P.add('hullDark',box(width*0.57,0.34,0.025),0,trackTop+0.31,-halfL*0.995);
-  for(let i=0;i<8;i++) P.add('hullDetail',box(width*0.52,0.026,0.028),0,trackTop+0.18+i*0.035,-halfL*1.002);
-  P.add('hullDetail',box(0.22,0.28,0.04),width*0.36,trackTop+0.27,-halfL*1.01);
 }
 
 function addWarriorDeckFurniture(P: ProfileBuilderPort, d: HullBuildDimensions): void {
@@ -578,7 +614,6 @@ function addClassicDeckFurniture(P: ProfileBuilderPort, d: HullBuildDimensions):
 function addHullDeckFurniture(P: ProfileBuilderPort, d: HullBuildDimensions): void {
   if (d.style === 'merkava') addMerkavaDeckFurniture(P,d);
   else if (d.style === 'soviet') addSovietDeckFurniture(P,d);
-  else if (d.style === 'type90') addType90DeckFurniture(P,d);
   else if (d.style === 'warrior') addWarriorDeckFurniture(P,d);
   else if (d.style === 'western' || d.style === 'ifv') addWesternDeckFurniture(P,d);
   else addClassicDeckFurniture(P,d);
@@ -621,7 +656,7 @@ function addHullRunningGear(P: ProfileBuilderPort, p: ProfileConfig, d: HullBuil
 function buildHull(P: ProfileBuilderPort, p: ProfileConfig): HullBuildResult {
   const { box,fenders }=KIT;
   const d=resolveHullDimensions(P,p);
-  const {width,length,halfL,roofY,trackTop,trackW,innerW,lowerH}=d;
+  const {width,length,halfL,roofY,trackTop,innerW,lowerH}=d;
 
   P.add('hull',box(innerW,lowerH,length*0.91),0,0.22+lowerH/2,0);
   fenders(P,innerW/2,width/2+0.02,Math.min(roofY-0.16,trackTop+0.25),-halfL*0.96,halfL*0.94,0.025);
@@ -752,45 +787,6 @@ function ifvTurret(P: ProfileBuilderPort, p: ProfileConfig): void {
   for(let i=0;i<5;i++) P.add('turretDetail',box(0.025,h*0.30,0.025),-tw*0.55+i*(tw*1.10/4),h*0.30,r-0.16);
 }
 
-function type90Turret(P: ProfileBuilderPort, p: ProfileConfig): void {
-  const { box,cylY,polyTurret,slab }=KIT;
-  const tw=p.turretWidth/2,h=p.turretHeight,f=p.turretFront,r=p.turretRear;
-  // Ten-sided welded shell derived from the Type 90 top view: narrow gun
-  // throat, swept cheeks, almost parallel autoloader bustle and clipped rear
-  // corners.  Keep the roof nearly full-width; a heavily inset generic
-  // polyTurret is what produced the old tiered-pyramid silhouette.
-  const plan=[
-    [-tw*0.18,f],[tw*0.18,f],[tw*0.73,f*0.62],[tw,f*0.16],
-    [tw*0.96,r*0.72],[tw*0.72,r],[-tw*0.72,r],[-tw*0.96,r*0.72],
-    [-tw,f*0.16],[-tw*0.73,f*0.62],
-  ];
-  P.add('turret',polyTurret(plan,h,1.02,0.91));
-
-  // Separate lower cheek wedges create the characteristic arrow nose without
-  // turning the whole turret into a Leopard 2A5 pyramid.
-  const throat=tw*0.16;
-  for (const side of [-1,1]) {
-    const inner=side*throat,outer=side*tw;
-    P.add('turret',slab(
-      [inner,0.03,f],[outer,0.03,f*0.20],[outer,0.03,-0.22],[inner,0.03,f*0.63],
-      [inner,h*0.74,f*0.62],[outer*0.90,h*0.60,f*0.05],[outer*0.91,h*0.68,-0.34],[inner,h*0.86,f*0.38]));
-    // Long, shallow bustle stowage box and side rail.
-    P.add('turretDetail',box(tw*0.16,h*0.31,Math.abs(r)*0.62),side*tw*0.91,h*0.38,r*0.61);
-    P.add('turretDetail',box(0.035,0.035,Math.abs(r)*0.78),side*tw*1.01,h*0.30,r*0.55);
-  }
-  // Autoloader bustle, roof access panels and rear rack.
-  P.add('turret',box(tw*1.52,h*0.72,Math.abs(r)*0.63),0,h*0.41,r*0.70);
-  for (let i=0;i<3;i++) P.add('turretDark',box(tw*0.42,0.032,Math.abs(r)*0.28),(i-1)*tw*0.48,h+0.02,r*0.62);
-  P.add('turretDetail',box(tw*1.72,0.035,0.035),0,h*0.58,r-0.27);
-  P.add('turretDetail',box(tw*1.72,0.035,0.035),0,0.16,r-0.27);
-  for(let i=0;i<9;i++) P.add('turretDetail',box(0.024,h*0.40,0.024),-tw*0.76+i*(tw*1.52/8),h*0.36,r-0.27);
-  // Low mantlet aperture and prominent right-side gunner's primary sight.
-  P.add('turretDark',box(tw*0.34,h*0.48,0.14),0,h*0.45,f*0.76);
-  P.add('turretDetail',box(0.34,0.31,0.28),tw*0.40,h*0.70,f*0.23);
-  P.add('turretGlass',box(0.22,0.12,0.025),tw*0.40,h*0.73,f*0.39);
-  P.add('turret',cylY(0.24,0.24,0.045,14),-tw*0.38,h+0.025,-0.24);
-}
-
 function addTurretShell(P: ProfileBuilderPort, p: ProfileConfig): void {
   if (p.turret === 'casemate') {
     // The armor/simulation rig still supplies a gun pitch group, but there is
@@ -800,14 +796,13 @@ function addTurretShell(P: ProfileBuilderPort, p: ProfileConfig): void {
   else if (p.turret === 'merkava') merkavaTurret(P,p);
   else if (p.turret === 'cast') castTurret(P,p);
   else if (p.turret === 'ifv') ifvTurret(P,p);
-  else if (p.turret === 'type90') type90Turret(P,p);
   else westernWedge(P,p);
 }
 
 function addTurretCrewStations(P: ProfileBuilderPort, p: ProfileConfig): void {
   const { cylY,cupola,periscope }=KIT;
   const h=p.turretHeight;
-  if (p.turret !== 'ifv' && p.turret !== 'casemate' && p.turret !== 'type90') {
+  if (p.turret !== 'ifv' && p.turret !== 'casemate') {
     cupola(P,'turret',p.commanderX ?? p.turretWidth*0.20,h,p.commanderZ ?? -p.turretDepth*0.22,
       p.cupolaR ?? Math.min(0.24,p.turretWidth*0.09),p.cupolaH ?? 0.10,p.cupolaPeriscopes ?? 6);
     P.add('turret',cylY(0.19,0.19,0.035,14),p.loaderX ?? -p.turretWidth*0.20,h+0.02,-p.turretDepth*0.18);
@@ -884,12 +879,12 @@ function buildTurretAndGun(P: ProfileBuilderPort, p: ProfileConfig): void {
 }
 
 // §B3.1 addendum MUZZLE BORE (owner 2026-08-06, banked 32a6946; MANDATORY
-// MECHANISM per the leclerc landing, banked 3fca39b): no gun ends in a solid
+// MECHANISM per the leclerc_s2 landing, banked 3fca39b): no gun ends in a solid
 // capped tip — every muzzle face carries an annular rim + a near-black bore
 // disc recessed inside the rim mouth. MECHANISM = SHADOW-NAMED RENDER
 // FURNITURE (§C), the misc.ts muzzleBore() reference pattern: bucket-based
 // rims grow the gun AABB ~3cm and RE-FRAME the turret-row cameras (-6.2
-// measured on leclerc; also re-binned gate z-columns here — m46/m47 hull
+// measured on leclerc_s2; also re-binned gate z-columns here — m46/m47 hull
 // -0.5/-0.3 measured before the rework). /shadow/i-named meshes render in
 // every game/critic view but are excluded from every measurement mask AND
 // the visible-box framing recipes — mask/frame-neutral BY CONSTRUCTION, and
@@ -975,6 +970,26 @@ export function orientedSlab(
   return outward >= 3
     ? KIT.slab(b0, b1, b2, b3, t0, t1, t2, t3)
     : KIT.slab(b0, b3, b2, b1, t0, t3, t2, t1);
+}
+
+// sealed check 2026-09-13: a hexahedron whose two rings twist against each
+// other (the CV90 and Type 89 bow shoulders) is not a convex slab — some of
+// its six quads face inward whichever ring order is chosen, so orientedSlab's
+// mixed-ring rule leaves them and the camera looks into the shoulder. The
+// convex hull of the same eight corners is closed and outward by construction
+// (it fills the twist with a real edge instead of a warped quad).
+export function convexSlab(
+  ...points: readonly (readonly number[])[]
+): THREE.BufferGeometry {
+  if (points.length !== 8 || points.some((point) => point.length < 3)) {
+    throw new TypeError('convexSlab requires eight 3D corner points');
+  }
+  const geometry = new ConvexGeometry(points.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+  const position = geometry.getAttribute('position');
+  const uv: number[] = [];
+  for (let i = 0; i < position.count; i++) uv.push(position.getX(i), position.getZ(i));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return geometry;
 }
 
 // MG-scale companion (§B3.1: "M2/NSVT get pinhole-class dark tips, not
@@ -1143,7 +1158,8 @@ function addShapedMudguard(builder: RuntimeValue, options: ShapedMudguardOptions
     closedProfile: true,
     customFamilyGeometry: Boolean(options.geometry),
   };
-  P.addMudguard(options.label, bucket, geometry,
+  const register = options.hang && P.hangMudguard ? P.hangMudguard.bind(P) : P.addMudguard.bind(P);
+  register(options.label, bucket, geometry,
     options.x, options.y, options.z, rotation[0], rotation[1], rotation[2]);
 
   // A narrow painted hanger at the upper edge makes the support relationship
@@ -1152,7 +1168,7 @@ function addShapedMudguard(builder: RuntimeValue, options: ShapedMudguardOptions
   const attachedSupport = options.support ?? !options.geometry;
   if (attachedSupport) {
     const supportY = options.y + height / 2 - Math.max(0.012, height * 0.035);
-    P.add('hull', KIT.box(thickness * 1.45, Math.max(0.035, height * 0.08), length * 0.94),
+    P.add(options.supportSlot ?? 'hull', KIT.box(thickness * 1.45, Math.max(0.035, height * 0.08), length * 0.94),
       options.x, supportY, options.z, rotation[0], rotation[1], rotation[2]);
   }
 
@@ -1261,8 +1277,44 @@ function isMaterial(value: RuntimeValue): value is THREE.Material {
   return isRecord(value) && value.isMaterial === true;
 }
 
-function fitMat(mats: Record<string, RuntimeValue>, slot: string): THREE.Material {
+/** The material slots a fitting part may name: the vehicle material keys plus the machine gun's ammunition slots. */
+const FITTING_MATERIAL_SLOTS: ReadonlySet<string> = new Set([
+  'hull', 'barrel', 'detail', 'dark', 'shadow', 'glass', 'rubber', 'rubberCavity', 'wheels', 'wheelsRecessed',
+  'trackLink', 'spareTrack', 'spareLink', 'canvasCloth', 'canvasPale', 'wood', 'bark', 'burnt',
+  'gunmetalAmmo', MG_AMMO_CAN_SLOT, MG_CARTRIDGE_SLOT,
+]);
+
+/** Fittings that are weapons (fleet-weapons lane, 2026-10-09): their bare steel is weapon steel, their cans drab. */
+const WEAPON_FITTING_TYPES: ReadonlySet<string> = new Set(['pintleMG', 'auxiliaryWeapon', 'openYokeRws']);
+
+function fitMat(mats: Record<string, RuntimeValue>, slot: string, type = ''): THREE.Material {
+  // 2026-10-09 (fleet-weapons lane, weaponFinish.ts): a weapon fitting's steel is parkerized weapon steel and its
+  // ammunition the national drab (rendered builds; the non-rendering set keeps dark/detail below).
+  if (WEAPON_FITTING_TYPES.has(type)) {
+    if (slot === 'dark' && isMaterial(mats.weaponSteel)) return mats.weaponSteel;
+    // the station's small painted hardware (brackets, brows, cheeks, rings) is painted with the vehicle, not one flat tone
+    if (slot === 'detail' && isMaterial(mats.weaponSteel) && isMaterial(mats.hull)) return mats.hull;
+    if ((slot === MG_AMMO_CAN_SLOT || slot === MG_CARTRIDGE_SLOT) && isMaterial(mats.ammoDrab)) return mats.ammoDrab;
+  }
+  // 2026-10-10 (fleet-weapons lane, round 3: "ammo cans and jerrycans in olive drab or green-grey, not mint"): a fuel
+  // can rack's cans take the army's issue drab on rendered builds, never the scheme's canvas or fitting tint
+  if (type === 'jerryCans' && (slot === 'canvasCloth' || slot === 'canvasPale' || slot === 'detail')
+      && isMaterial(mats.ammoDrab)) return mats.ammoDrab;
   if (slot === 'gunmetalAmmo' && isMaterial(mats.dark)) return mats.dark;
+  // VEH-13: a material set without the spare links' weathered steel (older providers) keeps the track steel
+  if (slot === 'spareLink' && !isMaterial(mats.spareLink)) return fitMat(mats, 'spareTrack', type);
+  // 2026-10-06 (round 2): the shared machine gun's ammunition can and its belt's rounds must read against the gunmetal
+  // (the vehicle canvas renders near-black on several hulls), and neither ever takes the host camouflage.
+  // 2026-10-07 (round 3): they take the solid fitting paint, the FSP-06 role for small painted steel accessories. The
+  // pale issue canvas is the desert/IDF soft-kit role, and appearanceAudit keeps it off every non-desert kit.
+  if (slot === MG_AMMO_CAN_SLOT || slot === MG_CARTRIDGE_SLOT) {
+    return isMaterial(mats.detail) ? mats.detail : fitMat(mats, 'gunmetalAmmo');
+  }
+  // 2026-10-09 (fleet-weapons census): an unknown slot used to fall back to the gunmetal silently, so six RWS calls
+  // naming the bucket 'turret' as their body slot drew their armoured bodies flat dark instead of in the hull's paint.
+  if (!FITTING_MATERIAL_SLOTS.has(slot)) {
+    throw new Error(`KIT.fittings: unknown material slot '${slot}' (a material key such as hull/detail/dark/glass)`);
+  }
   const m = mats[slot] || mats.dark;
   if (isMaterial(m)) return m;
   for (const value of Object.values(mats)) if (isMaterial(value)) return value;
@@ -1277,6 +1329,8 @@ function requireMaterialMap(value: RuntimeValue, type: string): Record<string, R
 }
 
 // Merge one mesh per material slot, stamp markers + local AABB, return group.
+const SEATED_FITTINGS = new Set(['lightCluster', 'stowageRack', 'towCable', 'unditchingLog', 'jerryCans']);
+
 function fitAssemble(type: string, parts: FittingParts, opts: FittingOptions): THREE.Group {
   const mats = requireMaterialMap(opts.mats, type);
   const g = new THREE.Group();
@@ -1287,7 +1341,7 @@ function fitAssemble(type: string, parts: FittingParts, opts: FittingOptions): T
     prepareVehicleNightLensParts(geos);
     const merged = KIT.mergeAll(geos);
     ownFittingGeometry(merged);
-    const material = fitMat(mats, slot);
+    const material = fitMat(mats, slot, type);
     const camoUvScale = Number(material.userData?.camoUvScale);
     if (Number.isFinite(camoUvScale) && camoUvScale > 0) {
       // Project after all authored transforms have been merged. This keeps a
@@ -1297,8 +1351,24 @@ function fitAssemble(type: string, parts: FittingParts, opts: FittingOptions): T
     }
     // Camo slots (hull/barrel) sample vertexColors; a missing attribute reads
     // (0,0,0) in WebGL and renders BLACK — bake neutral white (ERA precedent).
-    merged.setAttribute('color', new THREE.BufferAttribute(
-      new Float32Array(merged.attributes.position.count * 3).fill(1), 3));
+    // Round 4 (2026-10-07): the log wood ('bark') carries its own baked wood colours; keep them.
+    if (slot !== 'bark' || !merged.getAttribute('color')) {
+      merged.setAttribute('color', new THREE.BufferAttribute(
+        new Float32Array(merged.attributes.position.count * 3).fill(1), 3));
+    }
+    // weapon steel and ammunition drab: the grain's own box projection, the crease-edge wear, and the can's drab or the
+    // rounds' brass in the vertex colours (weaponFinish.ts)
+    if (material.userData?.weaponUvScale) {
+      prepareWeaponFinishGeometry(merged, KIT.boxUV);
+      // a riding cradle's can mesh carries its belt's rounds (marked `ammoCartridge`), each run in the rounds' brass
+      const rounds: [number, number][] = [];
+      if (slot === MG_AMMO_CAN_SLOT) geos.reduce((first, geo) => {
+        const n = geo.index ? geo.index.count : geo.getAttribute('position').count;
+        if (geo.userData.ammoCartridge) rounds.push([first, n]);
+        return first + n;
+      }, 0);
+      if (material.userData.weaponFinish === 'ammoDrab') paintAmmoVertexColours(merged, material, slot === MG_CARTRIDGE_SLOT, rounds);
+    }
     const mesh = new THREE.Mesh(merged, material);
     registerVehicleNightLensMesh(mesh, geos);
     mesh.name = `fitting_${type}_${slot}`;
@@ -1315,6 +1385,10 @@ function fitAssemble(type: string, parts: FittingParts, opts: FittingOptions): T
   }
   g.userData.fitting = type;
   g.userData.fittingRoot = true;
+  // Bolt-on dressing seats itself on the plate it is mounted to: the factory moves it along its shortest gap when it
+  // hovers up to 6 cm off its rig's stock (fittingSnap.ts; owner 2026-10-19 sweep: lamp clusters, racks, cables and
+  // logs floated off their plates on a dozen tanks). Weapons and smoke banks keep their authored seats.
+  if (SEATED_FITTINGS.has(type)) g.userData.seatOnRig = { mode: 'nearest', reachM: 0.06 };
   g.userData.combatHitboxRole = 'equipment';
   g.userData.surfaceMarkupSelectable = true;
   if (opts.rotation) g.rotation.set(opts.rotation[0] || 0, opts.rotation[1] || 0, opts.rotation[2] || 0);
@@ -1323,26 +1397,9 @@ function fitAssemble(type: string, parts: FittingParts, opts: FittingOptions): T
   return g;
 }
 
-// Browning-derived MG family table. Every class keeps the same authored load
-// path and receiver grammar (bearing -> fork -> trunnion -> receiver ->
-// jacket/barrel) while caliber-specific dimensions, jackets and muzzle devices
-// preserve national identity. `pintleMG` is the fleet default; exact hero props
-// may add detail, but must not fall back to anonymous rods or floating boxes.
-// rec = [w,h,d] receiver mass.
-const MG_CLASSES = {
-  m2:    { s: 1.00, rec: [0.115, 0.095, 0.46], barrelR: 0.0165, barrelL: 0.52, jacket: 'sleeve', flashR: 0.021, flashL: 0.07, caliber: 12.7, name: 'Browning M2HB' },
-  heavy: { s: 1.00, rec: [0.115, 0.095, 0.46], barrelR: 0.0165, barrelL: 0.52, jacket: 'sleeve', flashR: 0.021, flashL: 0.07, caliber: 12.7, name: 'Browning-pattern HMG' },
-  dshk:  { s: 1.02, rec: [0.105, 0.105, 0.44], barrelR: 0.0155, barrelL: 0.50, jacket: 'fins',   flashR: 0.035, flashL: 0.10, caliber: 12.7, name: 'DShK-pattern HMG' },
-  nsvt:  { s: 0.98, rec: [0.095, 0.100, 0.42], barrelR: 0.0240, barrelL: 0.55, jacket: 'none',   flashR: 0.035, flashL: 0.10, caliber: 12.7, name: 'NSVT-pattern HMG' },
-  kord:  { s: 0.99, rec: [0.100, 0.105, 0.43], barrelR: 0.0220, barrelL: 0.57, jacket: 'ribbed', flashR: 0.033, flashL: 0.10, caliber: 12.7, name: 'Kord-pattern HMG' },
-  mag:   { s: 0.78, rec: [0.100, 0.050, 0.34], barrelR: 0.0120, barrelL: 0.46, jacket: 'none',   flashR: 0.017, flashL: 0.06, caliber: 7.62, name: 'Browning-derived GPMG' },
-  mag58: { s: 0.80, rec: [0.105, 0.052, 0.35], barrelR: 0.0125, barrelL: 0.47, jacket: 'ribbed', flashR: 0.018, flashL: 0.06, caliber: 7.62, name: 'MAG 58 GPMG' },
-};
-
-function isMgClass(value: string | undefined): value is keyof typeof MG_CLASSES {
-  return value !== undefined && Object.hasOwn(MG_CLASSES, value);
-}
-
+// Browning-derived MG family table and construction: src/vehicles/machineGunGeometry.ts (shared with the decor
+// layer's roof gun). `pintleMG` is the fleet default; exact hero props may add detail, but must not fall back to
+// anonymous rods or floating boxes.
 function fittingRing(options: FittingOptions): { r?: number; stubs?: number } | null {
   if (!options.ring) return null;
   return typeof options.ring === 'object' ? options.ring : {};
@@ -1381,233 +1438,22 @@ function placeMachineGunBarrelGeometry(
  * Envelope (m2/scale 1, no ring): x ±0.17, y 0..0.36, z -0.30..+0.93 —
  * authoritative per-build box in group.userData.aabb.
  */
-type MgClassKey = keyof typeof MG_CLASSES;
-type MgClassDefinition = (typeof MG_CLASSES)[MgClassKey];
 
-interface PintleMgBuildContext {
-  readonly opts: FittingOptions;
-  readonly classKey: MgClassKey;
-  readonly cls: MgClassDefinition;
-  readonly s: number;
-  readonly tone: string;
-  readonly weaponSlot: string;
-  readonly supportSlot: string;
-  readonly ammoSlot: string;
-  readonly parts: FittingParts;
-  readonly rw: number;
-  readonly rh: number;
-  readonly rd: number;
-  readonly colTop: number;
-  readonly recY: number;
-  readonly recZ: number;
-  readonly trunY: number;
-  readonly trunZ: number;
-  readonly shieldVariant: FittingOptions['shield'];
-  readonly aim: (geometry: THREE.BufferGeometry, dz: number, dy?: number) => THREE.BufferGeometry;
-}
+type PintleMgBuildContext = Omit<PintleLayout, 'parts'> & { readonly parts: FittingParts; readonly opts: FittingOptions };
 
 function createPintleMgBuildContext(opts: FittingOptions): PintleMgBuildContext {
-  const classKey = isMgClass(opts.cls) ? opts.cls : 'm2';
-  const cls = MG_CLASSES[classKey];
-  const s = (opts.scale || 1) * cls.s;
-  const tone = opts.tone || 'two-tone';
-  // Weapons and ammunition stay neutral gunmetal. Tone now controls only the
-  // support/shield finish; letting the host camouflage color receiver caps and
-  // ammo cans produced the miniature green/tan guns the fleet pass removes.
-  const weaponSlot = 'dark';
-  const supportSlot = tone === 'pale' ? 'detail' : 'dark';
-  const ammoSlot = opts.ammoSlot || 'gunmetalAmmo';
   const parts = fitParts();
-  const [rw, rh, rd] = cls.rec.map((v) => v * s);
-  const colH = 0.16 * s;
-  const colTop = 0.014 + colH;
-  const recY = opts.mount === 'external-cradle' ? rh / 2 : colTop + 0.080 * s + rh / 2;
-  const recZ = 0.06 * s;
-  const trunY = recY + 0.004;
-  const trunZ = recZ + rd / 2;
-  const shieldVariant = opts.shield === true ? 'standard' : opts.shield;
-  const aim = placeMachineGunBarrelGeometry;
-
-  return {
-    opts,
-    classKey,
-    cls,
-    s,
-    tone,
-    weaponSlot,
-    supportSlot,
-    ammoSlot,
-    parts,
-    rw,
-    rh,
-    rd,
-    colTop,
-    recY,
-    recZ,
-    trunY,
-    trunZ,
-    shieldVariant,
-    aim,
-  };
+  // FittingOptions.barrelLength is the American M2's legacy length in units of its scale, never the shared layout's metres
+  return { ...createPintleLayout({ ...opts, barrelLength: undefined, remote: Boolean(opts.remoteControlled || opts.remoteWeapon) }, parts),
+    parts, opts };
 }
 
-function addPintleMgMount(context: PintleMgBuildContext): void {
-  if (context.opts.mount === 'external-cradle') return;
-  const { box, cylX, cylY, torus } = KIT;
-  const { colTop, parts, s, supportSlot, weaponSlot } = context;
-  // Flanged bearing, spindle, bridge, fork and cross-shaft form one visible
-  // load path. The old single post made every gun look like a block on a rod.
-  const colH = 0.16 * s;
-  parts.add(supportSlot, cylY(0.030 * s, 0.038 * s, 0.014, 14), 0, 0.007, 0);
-  parts.add(weaponSlot, torus(0.031 * s, 0.006 * s, 18), 0, 0.015, 0);
-  parts.add(weaponSlot, cylY(0.018 * s, 0.023 * s, colH, 12), 0, 0.014 + colH / 2, 0);
-  parts.add(weaponSlot, box(0.115 * s, 0.045 * s, 0.15 * s), 0, colTop + 0.0225 * s, 0.01);
-  for (const side of [-1, 1]) {
-    parts.add(weaponSlot, box(0.020 * s, 0.095 * s, 0.105 * s),
-      side * 0.052 * s, colTop + 0.070 * s, 0.045 * s, side * 0.05, 0, 0);
-  }
-  parts.add(weaponSlot, cylX(0.025 * s, 0.130 * s, 12), 0, colTop + 0.105 * s, 0.065 * s);
-}
-
-function addPintleMgReceiver(context: PintleMgBuildContext): void {
-  const { box } = KIT;
-  const { parts, rd, recY, recZ, rh, rw, s, weaponSlot } = context;
-  // Browning-family receiver: service box, hinged top cover, side plate,
-  // buffer head, charging handle, rear sight and dual spade grips.
-  parts.add(weaponSlot, box(rw, rh, rd), 0, recY, recZ);
-  parts.add(weaponSlot, box(rw * 0.92, 0.018 * s, rd * 0.88),
-    0, recY + rh / 2 + 0.009 * s, recZ + 0.005 * s);
-  parts.add(weaponSlot, box(0.020 * s, rh * 0.70, rd * 0.54),
-    rw / 2 + 0.010 * s, recY, recZ - 0.025 * s);
-  parts.add(weaponSlot, box(rw * 0.72, rh * 0.58, 0.050 * s),
-    0, recY - 0.005 * s, recZ - rd / 2 - 0.025 * s);
-  parts.add(weaponSlot, box(0.052 * s, 0.017 * s, 0.075 * s),
-    -rw / 2 - 0.026 * s, recY + 0.018 * s, recZ - 0.015 * s);
-  parts.add(weaponSlot, box(0.044 * s, 0.045 * s, 0.018 * s),
-    0, recY + rh / 2 + 0.030 * s, recZ - rd * 0.22);
-  for (const side of [-1, 1]) {
-    parts.add(weaponSlot, box(0.018 * s, 0.026 * s, 0.095 * s),
-      side * 0.036 * s, recY - 0.012 * s, recZ - rd / 2 - 0.080 * s,
-      side * 0.08, 0, 0);
-    parts.add(weaponSlot, box(0.035 * s, 0.018 * s, 0.018 * s),
-      side * 0.045 * s, recY - 0.042 * s, recZ - rd / 2 - 0.122 * s);
-  }
-  parts.add(weaponSlot, box(0.012 * s, 0.020 * s, 0.020 * s),
-    0, recY + rh / 2 + 0.022 * s, recZ + rd * 0.28);
-}
-
-function addPintleMgBarrel(context: PintleMgBuildContext): void {
-  const { box, cylZ, torus } = KIT;
-  const { aim, cls, opts, parts, s, trunY, trunZ, weaponSlot } = context;
-  // Barrel group stays collinear with the receiver at the front trunnion.
-  if (cls.jacket === 'sleeve') {
-    parts.add(weaponSlot, aim(cylZ(cls.barrelR * s * 1.85, 0.15 * s, 14), 0.075 * s), 0, trunY, trunZ);
-    for (let k = 0; k < 4; k++) {
-      parts.add(weaponSlot, aim(torus(cls.barrelR * s * 1.88, 0.0035 * s, 12),
-        (0.030 + k * 0.034) * s), 0, trunY, trunZ);
-    }
-  } else if (cls.jacket === 'fins') {
-    for (let k = 0; k < 5; k++) {
-      parts.add(weaponSlot, aim(cylZ(cls.barrelR * s * 1.5, 0.020 * s, 12), (0.03 + k * 0.028) * s), 0, trunY, trunZ);
-    }
-  } else if (cls.jacket === 'ribbed') {
-    parts.add(weaponSlot, aim(cylZ(cls.barrelR * s * 1.32, 0.13 * s, 12), 0.065 * s), 0, trunY, trunZ);
-    for (let k = 0; k < 4; k++) {
-      parts.add(weaponSlot, aim(torus(cls.barrelR * s * 1.34, 0.003 * s, 12),
-        (0.026 + k * 0.030) * s), 0, trunY, trunZ);
-    }
-  } else if (opts.barrelBridge) {
-    // Some slim, unsleeved weapons otherwise begin their barrel 100 mm ahead
-    // of the receiver.  Let callers request the missing breech-to-barrel run
-    // without changing the certified silhouettes of existing fittings.
-    parts.add(weaponSlot, aim(cylZ(cls.barrelR * s * 1.12, 0.105 * s, 10), 0.0525 * s), 0, trunY, trunZ);
-  }
-  const bl = cls.barrelL * s;
-  parts.add(weaponSlot, aim(cylZ(cls.barrelR * s, bl, 10), 0.10 * s + bl / 2), 0, trunY, trunZ);
-  parts.add(weaponSlot, aim(cylZ(cls.flashR * s, cls.flashL * s, 12), 0.10 * s + bl + cls.flashL * s / 2), 0, trunY, trunZ);
-  parts.add(weaponSlot, aim(cylZ(cls.barrelR * s * 0.55, 0.010, 10), 0.10 * s + bl + cls.flashL * s + 0.006), 0, trunY, trunZ);
-  parts.add(weaponSlot, aim(box(0.012 * s, 0.026 * s, 0.015 * s), 0.18 * s,
-    cls.barrelR * s + 0.014 * s), 0, trunY, trunZ);
-}
-
-function addPintleMgAmmo(context: PintleMgBuildContext): void {
-  const { box } = KIT;
-  const { ammoSlot, opts, parts, recY, recZ, rw, s, weaponSlot } = context;
-  if (opts.ammo !== false) {
-    const ax = -(rw / 2 + 0.055 * s);
-    parts.add(ammoSlot, box(0.085 * s, 0.11 * s, 0.17 * s), ax, recY - 0.005, recZ - 0.02);
-    parts.add(weaponSlot, box(0.079 * s, 0.008 * s, 0.158 * s), ax, recY + 0.058 * s, recZ - 0.02);
-    parts.add(weaponSlot, box(0.018 * s, 0.060 * s, 0.020 * s),
-      ax - 0.050 * s, recY + 0.002 * s, recZ - 0.020 * s);
-    // Short visible feed run; links stay gunmetal and terminate at the
-    // receiver instead of floating between unrelated boxes.
-    for (let index = 0; index < 5; index++) {
-      const t = index / 4;
-      parts.add(weaponSlot, box(0.018 * s, 0.026 * s, 0.024 * s),
-        ax * (1 - t) - rw * 0.36 * t, recY + (0.020 + t * 0.012) * s,
-        recZ + (0.065 + t * 0.070) * s, 0, 0, -0.10 + t * 0.16);
-    }
-  }
-}
-
-function addPintleMgShield(context: PintleMgBuildContext): void {
-  const { box, cylZ } = KIT;
-  const { parts, recY, s, shieldVariant, tone, trunZ, weaponSlot } = context;
-  if (shieldVariant) {
-    const shieldSlot = tone === 'dark' ? 'dark' : 'detail';
-    const shieldZ = trunZ + 0.035 * s;
-    const sideW = shieldVariant === 'armored' ? 0.18 : 0.145;
-    const shieldH = shieldVariant === 'low' ? 0.14 : shieldVariant === 'armored' ? 0.27 : 0.22;
-    for (const side of [-1, 1]) {
-      parts.add(shieldSlot, box(sideW * s, shieldH * s, 0.022 * s),
-        side * (0.075 + sideW / 2) * s, recY + 0.018 * s, shieldZ,
-        0, -side * 0.055, side * 0.035);
-      parts.add(weaponSlot, box(0.018 * s, shieldH * 0.82 * s, 0.030 * s),
-        side * (0.148 + sideW * 0.45) * s, recY + 0.006 * s, shieldZ - 0.020 * s);
-      parts.add(weaponSlot, box(0.020 * s, 0.020 * s, 0.14 * s),
-        side * 0.115 * s, recY - shieldH * 0.30 * s, shieldZ - 0.060 * s,
-        -0.22, 0, side * 0.08);
-    }
-    parts.add(shieldSlot, box(0.19 * s, 0.032 * s, 0.026 * s),
-      0, recY + shieldH * 0.48 * s, shieldZ);
-    // Folded lips, sight slots and fastener heads keep the shield from
-    // reading as one featureless rectangle. They share the shield plane and
-    // remain part of the equipment fitting rather than turret armor.
-    for (const side of [-1, 1]) {
-      parts.add(shieldSlot, box(0.022 * s, shieldH * 0.92 * s, 0.045 * s),
-        side * (0.075 + sideW - 0.012) * s, recY + 0.018 * s, shieldZ - 0.010 * s,
-        0, -side * 0.10, 0);
-      parts.add('shadow', box(sideW * 0.43 * s, 0.032 * s, 0.012 * s),
-        side * 0.145 * s, recY + shieldH * 0.18 * s, shieldZ + 0.014 * s,
-        0, -side * 0.055, 0);
-      for (const sy of [-0.28, 0.30]) {
-        parts.add('dark', cylZ(0.009 * s, 0.012 * s, 8),
-          side * (0.075 + sideW * 0.70) * s,
-          recY + sy * shieldH * s, shieldZ + 0.018 * s);
-      }
-    }
-    if (shieldVariant === 'armored') {
-      parts.add(shieldSlot, box(0.34 * s, 0.035 * s, 0.18 * s),
-        0, recY + shieldH * 0.58 * s, shieldZ - 0.070 * s);
-    }
-  }
-}
-
-function addPintleMgRing(context: PintleMgBuildContext): void {
-  const { box, torus } = KIT;
-  const { opts, parts, s, tone } = context;
-  const ring = fittingRing(opts);
-  if (ring) {
-    const rr = (ring.r || 0.20) * s;
-    const rSlot = tone === 'dark' ? 'dark' : 'detail';
-    parts.add(rSlot, torus(rr, 0.011, 26), 0, 0.035, 0);
-    const stubs = ring.stubs || 3;
-    for (let k = 0; k < stubs; k++) {
-      const a = 0.6 + k * (Math.PI * 2 / stubs);
-      parts.add(rSlot, box(0.024, 0.032, 0.024), Math.cos(a) * rr * 0.98, 0.018, Math.sin(a) * rr * 0.98);
-    }
-  }
-}
+function addPintleMgMount(context: PintleMgBuildContext): void { addPintleMount(context); }
+function addPintleMgReceiver(context: PintleMgBuildContext): void { addPintleReceiver(context); }
+function addPintleMgBarrel(context: PintleMgBuildContext): void { addPintleBarrel(context); }
+function addPintleMgAmmo(context: PintleMgBuildContext): void { addPintleAmmo(context); }
+function addPintleMgShield(context: PintleMgBuildContext): void { addPintleShield(context); }
+function addPintleMgRing(context: PintleMgBuildContext): void { addPintleRing(context); }
 
 function assemblePintleMg(context: PintleMgBuildContext): THREE.Group {
   const { classKey, cls, opts, parts, shieldVariant } = context;
@@ -1619,6 +1465,7 @@ function assemblePintleMg(context: PintleMgBuildContext): THREE.Group {
   fitting.userData.weaponClass = classKey;
   fitting.userData.weaponName = cls.name;
   fitting.userData.caliberMm = cls.caliber;
+  fitting.userData.weaponScale = context.s;
   fitting.userData.shieldVariant = shieldVariant || 'open';
   fitting.userData.foldedShieldEdges = shieldVariant ? 2 : 0;
   fitting.userData.shieldVisionPorts = shieldVariant ? 2 : 0;
@@ -1636,9 +1483,100 @@ function assemblePintleMg(context: PintleMgBuildContext): THREE.Group {
   return fitting;
 }
 
+/**
+ * Release 227, round 4 (critic CN3-D2: the classic cupola emplacement's construction, about a tenth of its tank's build,
+ * ran on every build of the Qilin and the Kunlun): a riding-cradle emplacement's parts (yaw stage, cradle, gun) are built
+ * once per option set and each build takes copies (positions, indices and every attribute copied; geometry userData
+ * copied one level deep), so the emplacement is the same to the bit and nothing a build does reaches another's.
+ */
+/* (the stores live in ridingPartsCache.ts, which the Garage's prebuild seeds from a worker: UI-LOCKDOWN E) */
+/** Release 230: the riding remote stations (FITTINGS.americanRws, the armed FITTINGS.openYokeRws), built once per option
+ * set as the riding pintles are: their yaw stage, cradle and gun parts, before they are assembled (RIDING_STATION_PARTS). */
+function ridingCradleKey(opts: FittingOptions): string {
+  const { mats: _mats, ...geometric } = opts;
+  return JSON.stringify(geometric);
+}
+function copyFittingGeometry(g: THREE.BufferGeometry): THREE.BufferGeometry {
+  // a plain BufferGeometry (clone() would first run a primitive's own constructor, generating a default shape)
+  const c = new THREE.BufferGeometry().copy(g);
+  c.userData = Object.fromEntries(Object.entries(g.userData).map(([k, v]) => [k, Array.isArray(v) ? [...v] : v && typeof v === 'object' ? { ...v } : v]));
+  return c;
+}
+function storeFittingParts(sets: readonly FittingParts[]): readonly (readonly [string, readonly THREE.BufferGeometry[]])[][] {
+  return sets.map((set) => Object.entries(set.bySlot).map(([slot, geos]) => [slot, geos.map(copyFittingGeometry)] as const));
+}
+function restoreFittingParts(stored: readonly (readonly [string, readonly THREE.BufferGeometry[]])[][], sets: readonly FittingParts[]): void {
+  stored.forEach((slots, i) => { for (const [slot, geos] of slots) sets[i]!.bySlot[slot] = geos.map(copyFittingGeometry); });
+}
+
+/** A fitting's parts as one triangle soup in the fitting's frame (9 numbers a triangle). */
+function fittingTriangles(set: FittingParts): Float64Array {
+  const out: number[] = [];
+  for (const geos of Object.values(set.bySlot)) for (const geometry of geos) {
+    const p = geometry.getAttribute('position'), index = geometry.index, n = index ? index.count : p.count;
+    for (let i = 0; i < n; i++) { const k = index ? index.getX(i) : i; out.push(p.getX(k), p.getY(k), p.getZ(k)); }
+  }
+  return Float64Array.from(out);
+}
+
 function fittingPintleMG(opts: FittingOptions = {}): THREE.Group {
+  // Crew-operated pintles retain their authored assembly. Only remote stations
+  // get the powered yaw/pitch rig used by the auxiliary auto-gun control.
   const context = createPintleMgBuildContext(opts);
-  addPintleMgMount(context);
+  if (opts.ridingCradle && !(opts.remoteControlled || opts.working)) throw new Error('KIT.fittings.pintleMG: ridingCradle needs a working rig');
+  if (!opts.ridingCradle) addPintleMgMount(context);
+  if (opts.remoteControlled || opts.working) {
+    const weapon=fitParts(), weaponContext={...context,parts:weapon};
+    // a riding cradle's gun (receiver, barrel, can) recoils inside the cradle: its own parts, its own group
+    // (its can tray, strap and arm in the can's paint: critic CN-4)
+    const gun=opts.ridingCradle?fitParts():weapon, gunContext=opts.ridingCradle?{...context,parts:gun,canTrayPainted:true}:weaponContext;
+    // a stored riding cradle's cradle and gun parts are kept already moved into the pitch frame (attachAuxiliaryWeapon)
+    const key=opts.ridingCradle?ridingCradleKey(opts):'', stored=opts.ridingCradle?RIDING_CRADLE_PARTS.get(key):undefined;
+    // release 229 (the fleet's working pintles ride their cradles): the cradle and yaw stage take the mount's tone, painted
+    // with the vehicle, or the gun's steel on a dark-toned mount (the fleet mount's dark support and shield)
+    const cradleSlot=context.tone==='dark'?'dark':'detail';
+    let fit=stored?.fit;
+    if (stored) restoreFittingParts(stored.parts,[context.parts,weapon,gun]);
+    else {
+    addPintleMgReceiver(gunContext);addPintleMgBarrel(gunContext);addPintleMgAmmo(gunContext);
+    // release 229: the riding cradle is fitted round the gun it carries (machineGunGeometry.ts addPintleRidingCradle)
+    if (opts.ridingCradle) fit=addPintleRidingCradle(context,weapon,cradleSlot,fittingTriangles(gun));
+    // a riding cradle carries its shield on the pitch group (its vision recesses in the gun's steel, no extra material)
+    // and any race ring in the mount's paint (the yaw stage is one mesh, painted with the vehicle: land stage, critic
+    // CN-D1). It rides 12 mm lower than the fleet's yaw-stage
+    // shield: its top line comes level with the leaf sight's (the emplacement's height is the sight's), its top beam
+    // still 50 mm over the barrel's support collar.
+    if (opts.ridingCradle) {
+      // round 6 (visual critic CN-D3): the shield's window closed round a gun port (machineGunGeometry.ts addPintleShieldPort)
+      const shieldContext={...weaponContext,recY:weaponContext.recY-(fit?.shieldDrop??.012*context.s),trunZ:weaponContext.trunZ+(fit?.shieldDZ??0)};
+      addPintleShield(shieldContext,{braces:false,recessSlot:'dark'});addPintleShieldPort(shieldContext,fit);addPintleRing(context,cradleSlot,fit?.ringDrop,fit?.ringGap);
+      // release 229: the belt's rounds draw in the can's mesh (one ammunition material, their brass a vertex colour), so the
+      // recoiling gun is a draw fewer and the riding rig no more draws than the fleet's
+      const rounds=gun.bySlot[MG_CARTRIDGE_SLOT], can=gun.bySlot[MG_AMMO_CAN_SLOT];
+      if (rounds?.length&&can?.length) {for (const g of rounds) g.userData.ammoCartridge=true;can.push(...rounds);delete gun.bySlot[MG_CARTRIDGE_SLOT];}
+      pitchFrameParts([weapon,gun],context.recY,0,context.recZ);
+      RIDING_CRADLE_PARTS.set(key,{parts:storeFittingParts([context.parts,weapon,gun]),fit:fit!});
+    }
+    else {addPintleMgShield(context);addPintleMgRing(context);}
+    }
+    const fitting=assemblePintleMg(context);
+    fitting.userData.remoteControlled=true;
+    fitting.userData.barrelAxisLocalY=context.trunY;
+    // the muzzle device's front plus its 11 mm marker (machineGunGeometry.ts addPintleBarrel / muzzleMarker) on the drawn
+    // barrel: a remote station's datum barrel (its published expression, unchanged to the last bit), a crew-served gun's
+    // crew barrel, or a remote station drawing the crew barrel (datumBarrel false)
+    const datumBarrel=opts.remoteControlled&&opts.datumBarrel!==false;
+    fitting.userData.muzzleLocalZ=datumBarrel
+      ? context.trunZ+(.10+context.cls.barrelL+context.cls.flashL)*context.s+.011
+      : context.trunZ+.10*context.s+context.barrelLength+context.cls.flashL*context.s+.011;
+    attachAuxiliaryWeapon(fitting,weapon,opts,context.recY,0,context.recZ,opts.ridingCradle?gun:undefined,Boolean(opts.ridingCradle));
+    if (opts.ridingCradle) fitting.userData.auxiliaryRecoilM=fit?.stroke??RIDING_CRADLE_RECOIL_M;
+    if (!opts.remoteControlled) {
+      fitting.userData.crewServed=true;
+      nameWorkingStation(fitting,'browningDerivedMachineGunBody','browningDerivedMachineGunMount');
+    }
+    return fitting;
+  }
   addPintleMgReceiver(context);
   addPintleMgBarrel(context);
   addPintleMgAmmo(context);
@@ -1648,11 +1586,19 @@ function fittingPintleMG(opts: FittingOptions = {}): THREE.Group {
 }
 
 /**
- * Detailed US M2HB installation shared by the Sheridan, Patton and M60
- * families. The generic `pintleMG({ cls: 'm2' })` is the compact fleet
- * standard; this version is the American hero-prop installation with the
- * receiver, feed path, ammunition chest, cradle and perforated jacket all
- * reading as separate connected members.
+ * Detailed US M2HB installation shared by the Sheridan, Patton, M60 and Abrams families.
+ *
+ * 2026-10-08 (tank-accessories round 5; wave 255 on the M60A1: "a plain dark block with a bare tube barrel and a bulb
+ * tip, with no visible cooling-jacket perforations, feed tray, ammunition box, spade grips or sight"; wave 253 on the
+ * SEPv3 loader's gun: "two dark-grey boxes and a rod barrel with no feed tray, belt, ammo can, charging handle or
+ * sights, so its type cannot be identified and it reads as a toy"): the American hero mount was its own older
+ * construction (a 0.155 m box receiver, a ringed tube jacket, a gunmetal chest that merged with the receiver) drawn at
+ * 0.58-0.72 of an M2HB. It is now the fleet's one Browning construction (machineGunGeometry.ts) at true scale: the
+ * pintle, cradle and fork, the M2HB's true receiver section with its feed cover, trunnion lugs, retracting slide
+ * handle, back plate, spade grips and butterfly trigger, the leaf and post sights, the perforated barrel support and
+ * the true-length heavy barrel with its flash hider, and the can on its tray with the belt rising into the feed tray
+ * (the can in the solid fitting paint, so it reads against the gun). The American installation keeps its shields and
+ * ring, carried on the shared datum.
  *
  * Origin: mounting foot on the roof. +Z is the firing direction.
  */
@@ -1666,193 +1612,214 @@ interface AmericanM2BuildContext {
   readonly trunZ: number;
   readonly shieldVariant: FittingOptions['shield'];
   readonly aim: (geometry: THREE.BufferGeometry, dz: number, dy?: number) => THREE.BufferGeometry;
+  /**
+   * Release 230 (a working station's shield rides its cradle, americanM2RidingStation): the gun the cradle carries, its
+   * triangles in the fitting's frame. With it every shield plate is cut round the gun's port (americanShieldPlate), a
+   * strut or bolt the gun meets is left off, and the plates the cradle's carrier bears on are listed in `loadPlates`.
+   */
+  readonly gun?: ArrayLike<number>;
+  readonly loadPlates?: PlatePlacement[];
 }
 
-function createAmericanM2BuildContext(opts: FittingOptions): AmericanM2BuildContext {
-  const s = opts.scale || 1;
-  const ammoSide = Math.sign(opts.ammoSide || -1);
-  const parts = fitParts();
-  const aim = placeMachineGunBarrelGeometry;
-  const recY = 0.345 * s;
-  const recZ = 0.195 * s;
-  const trunZ = recZ + 0.250 * s;
-  const shieldVariant = opts.shield === true ? 'standard' : opts.shield;
+/** A shield plate's box (w, h, d) and its placement (KIT.xform's translation and XYZ turn). */
+type PlatePlacement = readonly [w: number, h: number, d: number, x: number, y: number, z: number, rx: number, ry: number, rz: number];
 
-  return { opts, s, ammoSide, parts, recY, recZ, trunZ, shieldVariant, aim };
+/** Release 230: the air a riding cradle's shield keeps from the gun it carries (m). */
+const SHIELD_PORT_AIR_M = 0.003;
+
+function plateMatrix([, , , x, y, z, rx, ry, rz]: PlatePlacement): THREE.Matrix4 {
+  return new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)),
+    new THREE.Vector3(1, 1, 1));
 }
 
-function addAmericanM2Mount(context: AmericanM2BuildContext): void {
-  const { box, cylX, cylY } = KIT;
-  const { parts, s } = context;
-  // Roof bearing -> spindle -> fork -> trunnion: one unbroken load path.
-  parts.add('dark', cylY(0.070 * s, 0.082 * s, 0.026 * s, 16), 0, 0.013 * s, 0);
-  parts.add('dark', cylY(0.032 * s, 0.045 * s, 0.180 * s, 14), 0, 0.116 * s, 0);
-  parts.add('dark', box(0.190 * s, 0.055 * s, 0.155 * s), 0, 0.220 * s, 0.035 * s);
-  for (const side of [-1, 1]) {
-    parts.add('dark', box(0.032 * s, 0.120 * s, 0.130 * s),
-      side * 0.073 * s, 0.278 * s, 0.070 * s, side * 0.08, 0, 0);
+/**
+ * Release 230: where a gun recoiling `stroke` back along -Z passes through a placed plate. At each millimetre of the
+ * stroke the gun's triangles are clipped to the plate's slab with SHIELD_PORT_AIR_M either side; the rectangle round every
+ * section that meets the plate's face (x0, y0, x1, y1 in the plate's own frame), widened by the same air and clipped to
+ * the face, or null where the gun misses the plate.
+ */
+function gunPortRect(gun: ArrayLike<number>, stroke: number, plate: PlatePlacement): [number, number, number, number] | null {
+  const [w, h, d] = plate, air = SHIELD_PORT_AIR_M;
+  const inv = plateMatrix(plate).invert(), back = new THREE.Vector3(0, 0, -1).transformDirection(inv), v = new THREE.Vector3();
+  const local = new Float64Array(gun.length);
+  for (let i = 0; i < gun.length; i += 3) {
+    v.set(gun[i]!, gun[i + 1]!, gun[i + 2]!).applyMatrix4(inv);
+    local[i] = v.x; local[i + 1] = v.y; local[i + 2] = v.z;
   }
-  parts.add('dark', cylX(0.046 * s, 0.205 * s, 14), 0, 0.330 * s, 0.105 * s);
-}
-
-function addAmericanM2Receiver(context: AmericanM2BuildContext): void {
-  const { box } = KIT;
-  const { parts, recY, recZ, s } = context;
-  // M2 receiver and recognizable top-cover/charging-handle grammar.
-  parts.add('dark', box(0.155 * s, 0.145 * s, 0.500 * s), 0, recY, recZ);
-  parts.add('dark', box(0.145 * s, 0.022 * s, 0.445 * s),
-    0, recY + 0.083 * s, recZ + 0.005 * s);
-  parts.add('dark', box(0.052 * s, 0.035 * s, 0.120 * s),
-    -0.105 * s, recY + 0.025 * s, recZ - 0.015 * s);
-  parts.add('dark', box(0.090 * s, 0.036 * s, 0.046 * s),
-    0, recY - 0.015 * s, recZ - 0.280 * s);
-  for (const side of [-1, 1]) {
-    parts.add('dark', box(0.027 * s, 0.032 * s, 0.125 * s),
-      side * 0.053 * s, recY - 0.005 * s, recZ - 0.315 * s,
-      side * 0.06, 0, 0);
-  }
-}
-
-function addAmericanM2Ammo(context: AmericanM2BuildContext): void {
-  const { box } = KIT;
-  const { ammoSide, opts, parts, recY, recZ, s } = context;
-  // Closed ammunition chest, proud lid, retaining rack and receiver bridge.
-  // This is part of the weapon installation rather than vehicle armor, so it
-  // stays in neutral gunmetal and never inherits the host camouflage.
-  if (opts.ammo !== false) {
-    const ax = ammoSide * 0.245 * s;
-    parts.add('gunmetalAmmo', box(0.270 * s, 0.205 * s, 0.260 * s),
-      ax, recY - 0.020 * s, recZ - 0.015 * s);
-    parts.add('gunmetalAmmo', box(0.286 * s, 0.020 * s, 0.276 * s),
-      ax, recY + 0.092 * s, recZ - 0.015 * s);
-    for (const side of [-1, 1]) {
-      parts.add('dark', box(0.020 * s, 0.230 * s, 0.295 * s),
-        ax + side * 0.152 * s, recY - 0.015 * s, recZ - 0.015 * s);
-    }
-    parts.add('dark', box(0.115 * s, 0.070 * s, 0.125 * s),
-      ammoSide * 0.115 * s, recY + 0.035 * s, recZ + 0.155 * s,
-      0, -ammoSide * 0.18, 0);
-    for (let index = 0; index < 7; index++) {
-      const t = index / 6;
-      parts.add(index % 2 ? 'shadow' : 'dark', box(0.030 * s, 0.040 * s, 0.027 * s),
-        ammoSide * (0.168 - t * 0.155) * s,
-        recY + (0.052 + t * 0.015) * s,
-        recZ + (0.120 + t * 0.095) * s,
-        0, 0, ammoSide * (0.10 - t * 0.16));
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  const steps = Math.max(1, Math.ceil(stroke / 0.001));
+  for (let k = 0; k <= steps; k++) {
+    const r = stroke * k / steps;
+    for (let t = 0; t < local.length; t += 9) {
+      // (lockdown-251) wholly before or behind the plate's slab at this stroke: its clips keep nothing (sweepMissesSlab)
+      const za = local[t + 2]! + back.z * r, zb = local[t + 5]! + back.z * r, zc = local[t + 8]! + back.z * r;
+      if ((za - (-d / 2 - air) < 0 && zb - (-d / 2 - air) < 0 && zc - (-d / 2 - air) < 0)
+        || (za - (d / 2 + air) > 0 && zb - (d / 2 + air) > 0 && zc - (d / 2 + air) > 0)) continue;
+      let poly = [0, 3, 6].map((o) => [local[t + o]! + back.x * r, local[t + o + 1]! + back.y * r, local[t + o + 2]! + back.z * r]);
+      for (const [bound, dir] of [[-d / 2 - air, 1], [d / 2 + air, -1]] as const) {
+        const next: number[][] = [];
+        for (let i = 0; i < poly.length; i++) {
+          const a = poly[i]!, c = poly[(i + 1) % poly.length]!, da = dir * (a[2]! - bound), dc = dir * (c[2]! - bound);
+          if (da >= 0) next.push(a);
+          if (da * dc < 0) { const u = da / (da - dc); next.push([a[0]! + (c[0]! - a[0]!) * u, a[1]! + (c[1]! - a[1]!) * u, a[2]! + (c[2]! - a[2]!) * u]); }
+        }
+        poly = next;
+        if (!poly.length) break;
       }
+      if (!poly.length) continue;
+      let px0 = Infinity, py0 = Infinity, px1 = -Infinity, py1 = -Infinity;
+      for (const p of poly) { px0 = Math.min(px0, p[0]!); px1 = Math.max(px1, p[0]!); py0 = Math.min(py0, p[1]!); py1 = Math.max(py1, p[1]!); }
+      if (px1 < -w / 2 - air || px0 > w / 2 + air || py1 < -h / 2 - air || py0 > h / 2 + air) continue;
+      x0 = Math.min(x0, px0); x1 = Math.max(x1, px1); y0 = Math.min(y0, py0); y1 = Math.max(y1, py1);
+    }
+  }
+  if (x0 > x1) return null;
+  return [Math.max(-w / 2, x0 - air), Math.max(-h / 2, y0 - air), Math.min(w / 2, x1 + air), Math.min(h / 2, y1 + air)];
+}
+
+/**
+ * A shield plate (KIT.box w x h x d, placed). Release 230: on a riding cradle (context.gun) the plate is cut round the
+ * gun's port (gunPortRect): drawn as the plates round it, the port's two full-height sides and the strips under and over
+ * it, so a port at the plate's edge is a notch and a plate the gun misses is the plate as authored. `load`: a plate the
+ * cradle's carrier bears on.
+ */
+function americanShieldPlate(context: AmericanM2BuildContext, slot: string, w: number, h: number, d: number,
+  x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, load = false): void {
+  const { gun, parts } = context;
+  const plate: PlatePlacement = [w, h, d, x, y, z, rx, ry, rz];
+  if (load) context.loadPlates?.push(plate);
+  const port = gun ? gunPortRect(gun, RIDING_CRADLE_RECOIL_M, plate) : null;
+  if (!port) { parts.add(slot, KIT.box(w, h, d), x, y, z, rx, ry, rz); return; }
+  const [px0, py0, px1, py1] = port;
+  for (const [a, b, c, e] of [[-w / 2, -h / 2, px0, h / 2], [px1, -h / 2, w / 2, h / 2], [px0, -h / 2, px1, py0], [px0, py1, px1, h / 2]] as const) {
+    if (c - a < 0.002 || e - b < 0.002) continue;
+    parts.add(slot, KIT.xform(KIT.box(c - a, e - b, d), (a + c) / 2, (b + e) / 2, 0), x, y, z, rx, ry, rz);
   }
 }
 
-function addAmericanM2Barrel(context: AmericanM2BuildContext): void {
-  const { cylZ, torus } = KIT;
-  const { aim, opts, parts, recY, s, trunZ } = context;
-  // Jacket, barrel and flash hider share one straight receiver axis.
-  parts.add('dark', aim(cylZ(0.043 * s, 0.220 * s, 16), 0.110 * s),
-    0, recY, trunZ);
-  for (let index = 0; index < 5; index++) {
-    parts.add('dark', aim(torus(0.044 * s, 0.006 * s, 14), (0.035 + index * 0.039) * s),
-      0, recY, trunZ);
-  }
-  const barrelLength = (opts.barrelLength ?? 0.68) * s;
-  parts.add('dark', aim(cylZ(0.019 * s, barrelLength, 12),
-    0.220 * s + barrelLength / 2), 0, recY, trunZ);
-  parts.add('dark', aim(cylZ(0.038 * s, 0.105 * s, 14),
-    0.220 * s + barrelLength + 0.0525 * s), 0, recY, trunZ);
-  parts.add('dark', aim(cylZ(0.014 * s, 0.018 * s, 10),
-    0.220 * s + barrelLength + 0.114 * s), 0, recY, trunZ);
+/** A shield's strut or bolt (its box w x h x d round its origin). Release 230: left off a riding cradle where the gun's
+ * recoil stroke meets it. */
+function americanShieldFitting(context: AmericanM2BuildContext, slot: string, geometry: () => THREE.BufferGeometry,
+  w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): void {
+  if (context.gun && gunPortRect(context.gun, RIDING_CRADLE_RECOIL_M, [w, h, d, x, y, z, rx, ry, rz])) return;
+  context.parts.add(slot, geometry(), x, y, z, rx, ry, rz);
 }
 
-function addAmericanM2Ring(context: AmericanM2BuildContext): void {
-  const { box, torus } = KIT;
+/**
+ * Release 230: the z a riding cradle's shield carrier runs to (addPintleRidingCradle's hostShield): the furthest forward
+ * of the load plates' back faces where the carrier's cross-bar ends meet them (0.09 s either side of the bore, at the
+ * cradle floor's mid-height), so the cross-bar buries 2 mm into the shield at both ends.
+ */
+function shieldCarrierTo(loadPlates: readonly PlatePlacement[], layout: PintleLayout): number {
+  const y = layout.bodyBottom - 0.0055 * layout.s;
+  let to = -Infinity;
+  for (const x of [-0.09 * layout.s, 0.09 * layout.s]) for (const plate of loadPlates) {
+    const m = plateMatrix(plate), n = new THREE.Vector3(0, 0, 1).transformDirection(m), c = new THREE.Vector3(0, 0, -plate[2] / 2).applyMatrix4(m);
+    const z = c.z - (n.x * (x - c.x) + n.y * (y - c.y)) / n.z;
+    const local = new THREE.Vector3(x, y, z).applyMatrix4(m.clone().invert());
+    if (Math.abs(local.x) <= plate[0] / 2 && Math.abs(local.y) <= plate[1] / 2) to = Math.max(to, z);
+  }
+  if (!Number.isFinite(to)) throw new Error('KIT.fittings.americanM2: the shield carrier meets no shield plate');
+  return to;
+}
+
+/** The race ring round the pintle's foot. Release 230: a riding cradle's ring may sit `drop` lower under its gun's tail and
+ * open `gap` radians either side of the gun's rear (addPintleRidingCradle's ringDrop and ringGap), its brackets clear of
+ * the opening. */
+function addAmericanM2Ring(context: AmericanM2BuildContext, drop = 0, gap = 0): void {
+  const { box } = KIT;
   const { opts, parts, s } = context;
   const ring = fittingRing(opts);
   if (ring) {
     const rr = (ring.r || 0.235) * s;
-    parts.add('dark', torus(rr, 0.014 * s, 28), 0, 0.032 * s, 0);
+    // 2026-10-11 (fleet-weapons lane, round 3b; wave 348's critics on the M1A1: "a flat dark grey ring that does not
+    // match the tan hull", "the roof gun's toothed ring and cradle ... share none of the hull's paint"): a host can paint
+    // the race and its brackets with the vehicle, as a mount is painted; the gun stays weapon steel.
+    const ringSlot = opts.ringSlot === 'detail' ? 'detail' : 'dark';
+    // 2026-10-07 (round 4): a flat machined race on its brackets, not a round dark tube (the critics' "rubber hose")
+    parts.add(ringSlot, machinedRing(rr - 0.015 * s, rr + 0.015 * s, 0.018 * s, 0.005 * s, 28, gap), 0, 0.023 * s - drop, 0);
     for (let index = 0; index < (ring.stubs || 4); index++) {
       const a = 0.55 + index * Math.PI * 2 / (ring.stubs || 4);
-      parts.add('dark', box(0.030 * s, 0.045 * s, 0.030 * s),
-        Math.cos(a) * rr, 0.020 * s, Math.sin(a) * rr);
+      if (gap > 0 && Math.abs(Math.atan2(Math.cos(a), -Math.sin(a))) < gap + 0.015 * s / rr) continue;
+      parts.add(ringSlot, box(0.030 * s, 0.045 * s - drop, 0.030 * s),
+        Math.cos(a) * rr, 0.020 * s - drop / 2, Math.sin(a) * rr);
       }
   }
 }
 
 function addAmericanM2LowShield(context: AmericanM2BuildContext): void {
-  const { box } = KIT;
-  const { parts, recY, s, trunZ } = context;
+  const { recY, s, trunZ } = context;
   for (const side of [-1, 1]) {
-    parts.add('hull', box(0.215 * s, 0.21 * s, 0.030 * s),
+    americanShieldPlate(context, 'hull', 0.215 * s, 0.21 * s, 0.030 * s,
       side * 0.125 * s, recY - 0.015 * s, trunZ + 0.085 * s,
-      0, -side * 0.045, side * 0.025);
-    parts.add('dark', box(0.022 * s, 0.175 * s, 0.034 * s),
+      0, -side * 0.045, side * 0.025, true);
+    americanShieldPlate(context, 'dark', 0.022 * s, 0.175 * s, 0.034 * s,
       side * 0.235 * s, recY - 0.018 * s, trunZ + 0.072 * s);
   }
-  parts.add('dark', box(0.15 * s, 0.075 * s, 0.035 * s),
+  americanShieldPlate(context, 'dark', 0.15 * s, 0.075 * s, 0.035 * s,
     0, recY - 0.015 * s, trunZ + 0.108 * s);
 }
 
 function addAmericanM2SplitShield(context: AmericanM2BuildContext): void {
-  const { box } = KIT;
-  const { parts, recY, s, trunZ } = context;
+  const { recY, s, trunZ } = context;
   for (const side of [-1, 1]) {
-    parts.add('hull', box(0.205 * s, 0.30 * s, 0.032 * s),
+    americanShieldPlate(context, 'hull', 0.205 * s, 0.30 * s, 0.032 * s,
       side * 0.145 * s, recY + 0.015 * s, trunZ + 0.090 * s,
-      0, -side * 0.055, 0);
-    parts.add('dark', box(0.022 * s, 0.275 * s, 0.040 * s),
+      0, -side * 0.055, 0, true);
+    americanShieldPlate(context, 'dark', 0.022 * s, 0.275 * s, 0.040 * s,
       side * 0.252 * s, recY + 0.010 * s, trunZ + 0.080 * s);
   }
-  parts.add('hull', box(0.36 * s, 0.040 * s, 0.045 * s),
+  americanShieldPlate(context, 'hull', 0.36 * s, 0.040 * s, 0.045 * s,
     0, recY + 0.175 * s, trunZ + 0.085 * s);
 }
 
 function addAmericanM2ArmoredShield(context: AmericanM2BuildContext): void {
-  const { box } = KIT;
-  const { parts, recY, s, trunZ } = context;
-  parts.add('hull', box(0.58 * s, 0.34 * s, 0.040 * s),
-    0, recY + 0.020 * s, trunZ + 0.090 * s);
+  const { recY, s, trunZ } = context;
+  americanShieldPlate(context, 'hull', 0.58 * s, 0.34 * s, 0.040 * s,
+    0, recY + 0.020 * s, trunZ + 0.090 * s, 0, 0, 0, true);
   for (const side of [-1, 1]) {
-    parts.add('hull', box(0.035 * s, 0.30 * s, 0.23 * s),
+    americanShieldPlate(context, 'hull', 0.035 * s, 0.30 * s, 0.23 * s,
       side * 0.272 * s, recY + 0.005 * s, trunZ - 0.010 * s,
       0, -side * 0.10, 0);
   }
-  parts.add('hull', box(0.57 * s, 0.035 * s, 0.25 * s),
+  americanShieldPlate(context, 'hull', 0.57 * s, 0.035 * s, 0.25 * s,
     0, recY + 0.205 * s, trunZ - 0.005 * s);
-  parts.add('dark', box(0.18 * s, 0.115 * s, 0.045 * s),
+  americanShieldPlate(context, 'dark', 0.18 * s, 0.115 * s, 0.045 * s,
     0, recY, trunZ + 0.120 * s);
 }
 
 function addAmericanM2StandardShield(context: AmericanM2BuildContext): void {
   const { box } = KIT;
-  const { parts, recY, s, trunZ } = context;
+  const { recY, s, trunZ } = context;
   for (const side of [-1, 1]) {
-    parts.add('hull', box(0.245 * s, 0.30 * s, 0.035 * s),
+    americanShieldPlate(context, 'hull', 0.245 * s, 0.30 * s, 0.035 * s,
       side * 0.145 * s, recY + 0.015 * s, trunZ + 0.090 * s,
-      0, -side * 0.055, side * 0.035);
-    parts.add('dark', box(0.023 * s, 0.268 * s, 0.040 * s),
+      0, -side * 0.055, side * 0.035, true);
+    americanShieldPlate(context, 'dark', 0.023 * s, 0.268 * s, 0.040 * s,
       side * 0.274 * s, recY + 0.005 * s, trunZ + 0.076 * s);
-    parts.add('dark', box(0.024 * s, 0.024 * s, 0.18 * s),
+    americanShieldFitting(context, 'dark', () => box(0.024 * s, 0.024 * s, 0.18 * s), 0.024 * s, 0.024 * s, 0.18 * s,
       side * 0.175 * s, recY - 0.115 * s, trunZ + 0.005 * s,
       -0.28, 0, side * 0.08);
   }
-  parts.add('hull', box(0.36 * s, 0.038 * s, 0.040 * s),
+  americanShieldPlate(context, 'hull', 0.36 * s, 0.038 * s, 0.040 * s,
     0, recY + 0.178 * s, trunZ + 0.085 * s);
-  parts.add('dark', box(0.17 * s, 0.11 * s, 0.040 * s),
+  americanShieldPlate(context, 'dark', 0.17 * s, 0.11 * s, 0.040 * s,
     0, recY, trunZ + 0.115 * s);
 }
 
 function addAmericanM2ShieldDetails(context: AmericanM2BuildContext): void {
-  const { box, cylZ } = KIT;
-  const { parts, recY, s, shieldVariant, trunZ } = context;
+  const { cylZ } = KIT;
+  const { recY, s, shieldVariant, trunZ } = context;
   const shieldH = shieldVariant === 'low' ? 0.21 : shieldVariant === 'armored' ? 0.34 : 0.30;
   const lipW = shieldVariant === 'armored' ? 0.58 : 0.49;
-  parts.add('hull', box(lipW * s, 0.026 * s, 0.055 * s),
+  americanShieldPlate(context, 'hull', lipW * s, 0.026 * s, 0.055 * s,
     0, recY + shieldH * 0.56 * s, trunZ + 0.065 * s, 0.10, 0, 0);
   for (const side of [-1, 1]) {
-    parts.add('shadow', box(0.095 * s, 0.036 * s, 0.014 * s),
+    americanShieldPlate(context, 'shadow', 0.095 * s, 0.036 * s, 0.014 * s,
       side * 0.145 * s, recY + 0.070 * s, trunZ + 0.112 * s,
       0, -side * 0.055, 0);
     for (const sy of [-0.075, 0.125]) {
-      parts.add('dark', cylZ(0.010 * s, 0.014 * s, 8),
+      americanShieldFitting(context, 'dark', () => cylZ(0.010 * s, 0.014 * s, 8), 0.020 * s, 0.020 * s, 0.014 * s,
         side * 0.235 * s, recY + sy * s, trunZ + 0.116 * s);
     }
   }
@@ -1868,24 +1835,31 @@ function addAmericanM2Shield(context: AmericanM2BuildContext): void {
   addAmericanM2ShieldDetails(context);
 }
 
-function assembleAmericanM2(context: AmericanM2BuildContext): THREE.Group {
+function assembleAmericanM2(context: AmericanM2BuildContext, layout: PintleLayout): THREE.Group {
   const { ammoSide, opts, parts, shieldVariant } = context;
   const fitting = fitAssemble('pintleMG', parts, opts);
   fitting.name = 'fitting_americanM2HB';
-  const ammoMesh = fitting.children.find((child) => child.userData.fittingSlot === 'gunmetalAmmo');
+  // The named stock stays the rigid fitting stock it is (battleGeometrySharing reads `fitting_` names): the can folds
+  // with its belt's rounds into one draw as every shared gun's does.
+  const ammoMesh = fitting.children.find((child) => child.userData.fittingSlot === MG_AMMO_CAN_SLOT);
+  const m2 = layout.classKey === 'm2';
   if (ammoMesh) {
-    ammoMesh.name = 'sheridanCommanderM2AmmoBox';
+    ammoMesh.name = m2 ? 'sheridanCommanderM2AmmoBox' : 'americanM240AmmoBox';
     ammoMesh.userData.appearanceRole = 'ammoBox';
+    ammoMesh.userData.staticMergeShareable = true;
   }
   const bodyMesh = fitting.children.find((child) => child.userData.fittingSlot === 'dark');
   if (bodyMesh) {
-    bodyMesh.name = 'americanM2HBBody';
+    bodyMesh.name = m2 ? 'americanM2HBBody' : 'americanM240Body';
     bodyMesh.userData.appearanceRole = 'machineGun';
+    bodyMesh.userData.staticMergeShareable = true;
   }
-  fitting.userData.americanWeaponStandard = 'sheridan-m2hb-v2';
+  fitting.userData.americanWeaponStandard = m2 ? 'sheridan-m2hb-v2' : 'american-m240-v1';
   fitting.userData.browningDerivedStandard = 'cot-browning-family-v2';
-  fitting.userData.weaponName = 'Browning M2HB';
-  fitting.userData.caliberMm = 12.7;
+  fitting.userData.weaponClass = layout.classKey;
+  fitting.userData.weaponName = m2 ? 'Browning M2HB' : 'M240 GPMG';
+  fitting.userData.caliberMm = layout.cls.caliber;
+  fitting.userData.weaponScale = layout.s;
   fitting.userData.ammoSide = ammoSide;
   fitting.userData.shieldVariant = shieldVariant || 'open';
   fitting.userData.foldedShieldEdges = shieldVariant ? 3 : 0;
@@ -1897,24 +1871,162 @@ function assembleAmericanM2(context: AmericanM2BuildContext): THREE.Group {
   fitting.userData.firingAxis = '+Z';
   fitting.userData.barrelAxisLocal = [0, 0, 1];
   fitting.userData.barrelElevationRad = 0;
+  // the shared datum, so hosts publish receipts measured on the built gun: the pintle's top, the receiver's
+  // underside, the receiver datum centre and the bore height above the mounting foot.
+  // fleet fix 2026-10-09: the pintle's top is its yoke head (addPintleMount's bridge block over the spindle,
+  // colTop + 0.045 s), not the bare spindle top (colTop) under it, and the cradle floor the receiver rests on is
+  // published with it: spindle -> yoke head -> cradle floor -> receiver is one load path (the yoke head reaches 7 mm
+  // into the cradle floor; the floor's top is the receiver's underside), measured on the built M1A2 loader gun.
+  const cradleTopY = Math.max(layout.colTop + 0.04 * layout.s, layout.bodyBottom - 0.005 * layout.s) + 0.005 * layout.s;
+  fitting.userData.mountDatum = Object.freeze({
+    // the yoke head's top: drawn up into the cradle floor where the receiver rides high (fittingAmericanM2, the M240)
+    pintleTopY: layout.classKey !== 'm2' ? Math.max(layout.colTop + 0.045 * layout.s, cradleTopY - 0.003 * layout.s)
+      : layout.colTop + 0.045 * layout.s,
+    cradleBottomY: cradleTopY - 0.010 * layout.s,
+    cradleTopY,
+    receiverBottomY: layout.bodyBottom, receiverY: layout.recY, boreY: layout.trunY,
+  });
   return fitting;
 }
 
 function fittingAmericanM2(opts: FittingOptions = {}): THREE.Group {
-  const context = createAmericanM2BuildContext(opts);
-  addAmericanM2Mount(context);
-  addAmericanM2Receiver(context);
-  addAmericanM2Ammo(context);
-  addAmericanM2Barrel(context);
+  const ammoSide = Math.sign(opts.ammoSide || -1);
+  const parts = fitParts();
+  // the callers' 0.58-0.72 scales draw at the crew guns' true-scale floor (machineGunGeometry.ts MG_CREW_TRUE_SHARE)
+  // VH.14 (calibre-true roof weapons): the installation also carries the 7.62 mm M240 ('mag') where the real crew
+  // station does (the Abrams loader's skate, LGS and LAGS mounts); its shield and ring keep the M2 installation's size
+  const cls = opts.cls === 'mag' ? 'mag' : 'm2';
+  const layout = createPintleLayout({
+    cls, scale: opts.scale || 1, tone: opts.tone || 'dark', ammo: opts.ammo !== false,
+    // the can and belt on the ammo side (+1: the gunner's left, +X)
+    feed: ammoSide > 0 ? 'left' : 'right',
+  }, parts);
+  const installationS = cls === 'm2' ? layout.s : createPintleLayout({ cls: 'm2', scale: opts.scale || 1 }, { add() {} }).s;
+  const context: AmericanM2BuildContext = {
+    opts, s: installationS, ammoSide, parts, recY: layout.recY, recZ: layout.recZ, trunZ: layout.trunZ,
+    shieldVariant: opts.shield === true ? 'standard' : opts.shield, aim: placeMachineGunBarrelGeometry,
+  };
+  // VH.14: a working station (release 230: riding its cradle)
+  if (opts.working) return americanM2RidingStation(context, layout);
+  addPintleMount(layout);
+  addPintleReceiver(layout);
+  addPintleBarrel(layout);
+  addPintleAmmo(layout);
   addAmericanM2Ring(context);
   addAmericanM2Shield(context);
-  return assembleAmericanM2(context);
+  // 2026-10-16 (226 gate, abramsRoofSeating): the 7.62 mm M240 (VH.14's calibre-true Abrams loader gun) carries its
+  // receiver higher over the pintle than the M2 does, so the cradle floor rode 6 mm clear of the yoke head and the
+  // receiver hung on the cheeks alone. The yoke head is drawn up 7/10 into the 10-unit cradle floor (as the M2's
+  // reaches into it): spindle -> yoke head -> cradle floor -> receiver is one load path again.
+  const yokeTop = layout.colTop + 0.045 * layout.s;
+  const cradleBottom = Math.max(layout.colTop + 0.04 * layout.s, layout.bodyBottom - 0.005 * layout.s) - 0.005 * layout.s;
+  const riseTop = cradleBottom + 0.007 * layout.s;
+  if (layout.classKey !== 'm2' && riseTop > yokeTop) {
+    // from 4 units inside the yoke head, so the two read as one forged block
+    parts.add(layout.weaponSlot, KIT.box(0.115 * layout.s, riseTop - yokeTop + 0.004 * layout.s, 0.15 * layout.s),
+      0, (riseTop + yokeTop - 0.004 * layout.s) / 2, 0.01);
+  }
+  return assembleAmericanM2(context, layout);
+}
+
+/**
+ * Release 230 (the owner's field-equipment standard: nothing that moves passes through what does not; the fleet's working
+ * pintles rode their cradles in release 229, machineGunGeometry.ts addPintleRidingCradle): the American working stations
+ * (the Abrams loaders' 7.62 mm M240 on its skate, LGS and LAGS mounts; the Sheridan's, Patton's and M60's commander M2HB)
+ * ride their cradles too. Their VH.14 rig kept the yoke, the cradle, the shield and the race ring on the yaw stage while
+ * the gun pitched about the receiver's centre, so the receiver swept through the yoke head and the cradle floor and the
+ * barrel through the shield's centre plate (0 mm, 2,900-6,300 crossing triangle pairs a station). Now the gun (receiver,
+ * barrel, can and belt) recoils in its own group inside a cradle fitted round it (cheeks, floor, trunnion pin, and the
+ * carrier bar and cross-bar under the barrel), the American shield rides that cradle on the carrier, every plate cut round
+ * the gun's port and a brace or bolt the gun meets left off (americanShieldPlate), and the yaw stage (flange, column, yoke
+ * base, side arm and its bearing round the pin) and the race ring keep 1.6 mm of air from everything that moves through the
+ * fleet's pitch range. The pivot, the bore and the muzzle are the VH.14 rig's; the station is built once per option set.
+ */
+function americanM2RidingStation(context: AmericanM2BuildContext, layout: PintleLayout): THREE.Group {
+  const { opts, parts, shieldVariant } = context;
+  const cradle = fitParts(), gun = fitParts();
+  // the cradle and the yaw stage in the mount's tone: the gun's steel on the American dark mount
+  const cradleSlot = layout.tone === 'dark' ? 'dark' : 'detail';
+  const key = `americanM2:${ridingCradleKey(opts)}`, stored = RIDING_CRADLE_PARTS.get(key);
+  let fit = stored?.fit;
+  if (stored) restoreFittingParts(stored.parts, [parts, cradle, gun]);
+  else {
+    const gunLayout = { ...layout, parts: gun, canTrayPainted: true };
+    addPintleReceiver(gunLayout);
+    addPintleBarrel(gunLayout);
+    addPintleAmmo(gunLayout);
+    const gunTriangles = fittingTriangles(gun);
+    // the shield on the cradle, cut round the gun it carries
+    const shield = fitParts(), loadPlates: PlatePlacement[] = [];
+    addAmericanM2Shield({ ...context, parts: shield, gun: gunTriangles, loadPlates });
+    // the fit sets the race ring down or opens it under the gun's tail: its band and height cover the American ring's
+    const ring = fittingRing(opts);
+    const fitLayout = ring ? { ...layout, ring: { r: (ring.r || 0.235) * context.s / layout.s, stubs: ring.stubs } } : layout;
+    fit = addPintleRidingCradle(fitLayout, cradle, cradleSlot, gunTriangles,
+      shieldVariant ? { carrierTo: shieldCarrierTo(loadPlates, layout), moving: fittingTriangles(shield) } : undefined);
+    for (const [slot, geos] of Object.entries(shield.bySlot)) (cradle.bySlot[slot] ??= []).push(...geos);
+    addAmericanM2Ring(context, fit.ringDrop, fit.ringGap);
+    // the belt's rounds draw in the can's mesh (one ammunition material, their brass a vertex colour), as on the fleet's
+    // riding pintles
+    const rounds = gun.bySlot[MG_CARTRIDGE_SLOT], can = gun.bySlot[MG_AMMO_CAN_SLOT];
+    if (rounds?.length && can?.length) {
+      for (const g of rounds) g.userData.ammoCartridge = true;
+      can.push(...rounds);
+      delete gun.bySlot[MG_CARTRIDGE_SLOT];
+    }
+    pitchFrameParts([cradle, gun], layout.recY, 0, layout.recZ);
+    RIDING_CRADLE_PARTS.set(key, { parts: storeFittingParts([parts, cradle, gun]), fit });
+  }
+  const fitting = assembleAmericanM2(context, layout);
+  fitting.userData.remoteControlled = true;
+  fitting.userData.crewServed = true;
+  fitting.userData.barrelAxisLocalY = layout.trunY;
+  fitting.userData.muzzleLocalZ = layout.trunZ + .10 * layout.s + layout.barrelLength + layout.cls.flashL * layout.s + .011;
+  attachAuxiliaryWeapon(fitting, cradle, opts, layout.recY, 0, layout.recZ, gun, true);
+  fitting.userData.auxiliaryRecoilM = fit!.stroke;
+  const m2 = layout.classKey === 'm2';
+  nameWorkingStation(fitting, m2 ? 'americanM2HBBody' : 'americanM240Body', m2 ? 'americanM2HBMount' : 'americanM240Mount',
+    m2 ? 'sheridanCommanderM2AmmoBox' : 'americanM240AmmoBox');
+  return fitting;
+}
+
+/**
+ * VH.14: a working crew station's names follow its parts. The gun body is the pitching weapon's steel (its receiver and
+ * barrel), the mount's steel keeps a mount name, and the can (when the construction names it) rides the gun; the
+ * fixed construction's receipts read these names (americanModernization, awSecondWaveGeometry).
+ */
+function nameWorkingStation(fitting: THREE.Group, body: string, mount: string, ammo?: string): void {
+  const pitch = fitting.getObjectByName('auxiliaryWeaponPitch');
+  // a riding cradle (round 4): the gun's steel is its recoil group's, the cradle's steel (pin and head) the pitch group's;
+  // its yaw stage is one mesh in the mount's tone (land stage, critic CN-D1; release 229), the fleet mount's the steel one
+  const recoil = pitch?.getObjectByName('auxiliaryWeaponRecoil');
+  const mountSlot = recoil ? fitting.children.find((child) => child instanceof THREE.Mesh)?.userData.fittingSlot : 'dark';
+  for (const child of fitting.children) if (child.userData.fittingSlot === mountSlot) child.name = mount;
+  if (recoil) for (const child of pitch?.children ?? []) if (child.userData.fittingSlot === 'dark') {
+    child.name = 'browningDerivedMachineGunCradle'; child.userData.appearanceRole = 'machineGun';
+  }
+  for (const child of (recoil ?? pitch)?.children ?? []) {
+    if (child.userData.fittingSlot === 'dark') { child.name = body; child.userData.appearanceRole = 'machineGun'; }
+    else if (ammo && child.userData.fittingSlot === MG_AMMO_CAN_SLOT) {
+      child.name = ammo; child.userData.appearanceRole = 'ammoBox'; child.userData.staticMergeShareable = true;
+    }
+  }
 }
 
 /**
  * M551A1-TTS-derived remote station family.  Variants share a buried slew
  * drum, armored cradle, M2HB receiver/feed system and forward EO face while
  * changing the protection and sensor silhouette for each host vehicle.
+ *
+ * Release 230 (the owner's field-equipment standard: nothing that moves passes through what does not): the station rides
+ * its cradle. Its fleet rig pitched the receiver, its saddle, the receiver guards, the coffin and the service tower as one
+ * group about the bore line over the head: the saddle and the guards stood in the head and its brow, and the coffin in
+ * the head's side and the ammunition-side cheek (0 mm, thousands of crossing triangle pairs). Now the gun (receiver,
+ * barrel, belt and feed box, the coffin, and the guard cage with its service tower) recoils inside a cradle (a saddle
+ * under the receiver and two side plates whose trunnion pins turn in bearings on brackets standing on the head); the
+ * coffin hangs clear of the head's side; the head stands as much lower as its gun's sweep asks, the bore, pivot and muzzle
+ * staying where they were; the plates the coffin stood round on the ammunition side are not drawn; and every other
+ * yaw-stage plate is cut round the moving parts' sweep (ridingYawPlate).
  */
 interface AmericanRwsBuildContext {
   readonly opts: FittingOptions;
@@ -1933,9 +2045,13 @@ interface AmericanRwsBuildContext {
   readonly headH: number;
   readonly headD: number;
   readonly recY: number;
+  /** Release 230: how much lower the head's top stands than the fleet rig's (its bottom stays), under the gun's sweep. */
+  readonly headDrop: number;
+  /** Release 230: the moving parts, once drawn (the yaw stage is cut round their sweep). */
+  readonly moving?: RidingStationMoving;
 }
 
-function createAmericanRwsBuildContext(opts: FittingOptions): AmericanRwsBuildContext {
+function createAmericanRwsBuildContext(opts: FittingOptions, headDrop = 0, moving?: RidingStationMoving): AmericanRwsBuildContext {
   const variant = opts.variant || 'compact';
   const s = opts.scale || 1;
   const standard = variant === 'standard';
@@ -1946,14 +2062,17 @@ function createAmericanRwsBuildContext(opts: FittingOptions): AmericanRwsBuildCo
   // Keep the station in one continuous fitting-paint finish.  Sampling the
   // host hull camouflage independently on every small armor box made the
   // tower read as a stack of unrelated miniature camo tiles.
+  // (2026-10-09, fleet-weapons lane: the default 'detail' body draws in the hull's camouflage on rendered builds, fitMat)
   const body = opts.bodySlot || 'detail';
   const baseR = (low ? 0.25 : 0.28) * s;
   const pedestalH = (low ? 0.19 : armored ? 0.30 : 0.26) * s;
-  const headY = pedestalH + (low ? 0.19 : 0.24) * s;
+  const fleetHeadY = pedestalH + (low ? 0.19 : 0.24) * s;
   const headW = (low ? 0.52 : armored ? 0.48 : 0.42) * s;
-  const headH = (low ? 0.22 : armored ? 0.36 : 0.30) * s;
+  const fleetHeadH = (low ? 0.22 : armored ? 0.36 : 0.30) * s;
   const headD = (low ? 0.48 : 0.44) * s;
-  const recY = headY + headH / 2 + 0.090 * s;
+  const recY = fleetHeadY + fleetHeadH / 2 + 0.090 * s;
+  // release 230: the head keeps its foot and stands `headDrop` lower
+  const headH = fleetHeadH - headDrop, headY = fleetHeadY - headDrop / 2;
 
   return {
     opts,
@@ -1972,137 +2091,254 @@ function createAmericanRwsBuildContext(opts: FittingOptions): AmericanRwsBuildCo
     headH,
     headD,
     recY,
+    headDrop,
+    moving,
+  };
+}
+
+/** Release 230: the plate and fitting adds the station's yaw stage draws through (ridingYawPlate, ridingYawFitting), and
+ * the test for the ammunition side's plates its coffin hangs over (not drawn; the coffin is on the station's left, -X). */
+function americanRwsYaw(context: AmericanRwsBuildContext): {
+  plate: (slot: string, w: number, h: number, d: number, x: number, y: number, z: number, rx?: number, ry?: number, rz?: number,
+    geometry?: () => THREE.BufferGeometry) => void;
+  fitting: (slot: string, geometry: () => THREE.BufferGeometry, w: number, h: number, d: number, x: number, y: number, z: number,
+    rx?: number, ry?: number, rz?: number) => void;
+  underCoffin: (side: number) => boolean;
+} {
+  const { parts, moving } = context;
+  return {
+    plate: (slot, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0, geometry = () => KIT.box(w, h, d)) =>
+      ridingYawPlate(parts, moving, slot, geometry, w, h, d, x, y, z, rx, ry, rz),
+    fitting: (slot, geometry, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) =>
+      ridingYawFitting(parts, moving, slot, geometry, w, h, d, x, y, z, rx, ry, rz),
+    underCoffin: (side) => side < 0,
   };
 }
 
 function addAmericanRwsPedestal(context: AmericanRwsBuildContext): void {
-  const { box, cylY, torus } = KIT;
-  const { baseR, body, parts, pedestalH, s } = context;
+  const { cylY, torus } = KIT;
+  const { baseR, body, pedestalH, s } = context;
+  const { plate, fitting } = americanRwsYaw(context);
 
-  parts.add(body, cylY(baseR * 0.92, baseR, 0.105 * s, 20), 0, 0.0525 * s, 0);
-  parts.add('dark', torus(baseR * 0.88, 0.025 * s, 24), 0, 0.108 * s, 0);
-  parts.add(body, box(0.24 * s, pedestalH, 0.22 * s), 0,
+  fitting(body, () => cylY(baseR * 0.92, baseR, 0.105 * s, 20), 2 * baseR, 0.105 * s, 2 * baseR, 0, 0.0525 * s, 0);
+  fitting('dark', () => torus(baseR * 0.88, 0.025 * s, 24), 2 * (baseR * 0.88 + 0.025 * s), 0.05 * s, 2 * (baseR * 0.88 + 0.025 * s),
+    0, 0.108 * s, 0);
+  plate(body, 0.24 * s, pedestalH, 0.22 * s, 0,
     0.095 * s + pedestalH / 2, 0);
-  parts.add('dark', box(0.34 * s, 0.055 * s, 0.31 * s), 0,
+  plate('dark', 0.34 * s, 0.055 * s, 0.31 * s, 0,
     0.095 * s + pedestalH, 0);
   // Exposed load-carrying yoke: four tied steel legs make the extra height
   // look engineered rather than like a floating box on a stretched post.
   for (const side of [-1, 1]) {
-    parts.add('dark', box(0.028 * s, pedestalH * 0.76, 0.036 * s),
+    plate('dark', 0.028 * s, pedestalH * 0.76, 0.036 * s,
       side * 0.125 * s, 0.095 * s + pedestalH * 0.56, 0.055 * s,
       0, 0, -side * 0.105);
-    parts.add('dark', box(0.028 * s, pedestalH * 0.64, 0.036 * s),
+    plate('dark', 0.028 * s, pedestalH * 0.64, 0.036 * s,
       side * 0.105 * s, 0.095 * s + pedestalH * 0.52, -0.065 * s,
       0, 0, side * 0.090);
   }
 }
 
 function addAmericanRwsSensorHead(context: AmericanRwsBuildContext): void {
-  const { box, cylZ } = KIT;
-  const { body, headD, headH, headW, headY, parts, s } = context;
+  const { cylZ } = KIT;
+  const { body, headD, headH, headW, headY, s } = context;
+  const { plate, fitting } = americanRwsYaw(context);
   // Armored sensor/weapon head and serviceable top cover.
-  parts.add(body, box(headW, headH, headD), 0, headY, 0.04 * s);
-  parts.add('detail', box(headW - 0.025 * s, 0.026 * s, headD - 0.035 * s),
+  plate(body, headW, headH, headD, 0, headY, 0.04 * s);
+  plate('detail', headW - 0.025 * s, 0.026 * s, headD - 0.035 * s,
     0, headY + headH / 2 + 0.013 * s, 0.04 * s);
-  parts.add('glass', box(0.115 * s, 0.095 * s, 0.020 * s),
+  plate('glass', 0.115 * s, 0.095 * s, 0.020 * s,
     -0.105 * s, headY + 0.035 * s, headD / 2 + 0.050 * s);
-  parts.add('glass', box(0.070 * s, 0.060 * s, 0.020 * s),
+  plate('glass', 0.070 * s, 0.060 * s, 0.020 * s,
     0.085 * s, headY - 0.045 * s, headD / 2 + 0.050 * s);
-  parts.add('dark', box(0.055 * s, 0.050 * s, 0.022 * s),
+  plate('dark', 0.055 * s, 0.050 * s, 0.022 * s,
     0.088 * s, headY + 0.065 * s, headD / 2 + 0.052 * s);
   // Paired protected work/identification lights share the forward EO face.
   for (const x of [0.155, 0.225]) {
-    parts.add('dark', cylZ(0.031 * s, 0.040 * s, 12),
+    fitting('dark', () => cylZ(0.031 * s, 0.040 * s, 12), 0.062 * s, 0.062 * s, 0.040 * s,
       x * s, headY - 0.075 * s, headD / 2 + 0.052 * s);
-    parts.add('glass', cylZ(0.024 * s, 0.006 * s, 12),
+    fitting('glass', () => cylZ(0.024 * s, 0.006 * s, 12), 0.048 * s, 0.048 * s, 0.006 * s,
       x * s, headY - 0.075 * s, headD / 2 + 0.075 * s);
   }
 }
 
-function addAmericanRwsWeaponSystem(context: AmericanRwsBuildContext): void {
-  const { box, cylZ } = KIT;
-  const { body, headH, headY, parts, recY, s } = context;
-  // M2 receiver is nested into the head roof; side coffin and feed are one
-  // connected protected assembly rather than a floating generic gun.
-  parts.add('dark', box(0.235 * s, 0.145 * s, 0.46 * s), 0, recY, 0.16 * s);
-  parts.add('dark', box(0.215 * s, 0.018 * s, 0.41 * s),
-    0, recY + 0.080 * s, 0.16 * s);
-  parts.add(body, box(0.25 * s, 0.28 * s, 0.34 * s),
-    -0.29 * s, headY + 0.02 * s, -0.01 * s);
-  parts.add('dark', box(0.10 * s, 0.10 * s, 0.18 * s),
+/** Release 230: the gun's M2 (the fleet's Browning construction in its remote form, at the station's datum) and the
+ * receiver's half-width at its rear, where the cradle's side plates stand. */
+function americanRwsGun(context: AmericanRwsBuildContext): { readonly layout: PintleLayout; readonly dy: number; readonly dz: number } {
+  const { recY, s } = context;
+  const probe = createPintleLayout({cls:'m2',scale:s,remote:true,ammo:false,mount:'external-cradle',feed:'left'},{add(){}});
+  const dz = 0.16 * s - probe.recZ, dy = recY - probe.trunY;
+  const barrelLength = 1.223 * s - dz - probe.trunZ - 0.10 * probe.s - MG_CLASSES.m2.flashL * probe.s - 0.011;
+  return { layout: createPintleLayout({cls:'m2',scale:s,remote:true,ammo:false,mount:'external-cradle',feed:'left',barrelLength},{add(){}}), dy, dz };
+}
+
+/** Release 230: the station's trunnion, outward from the receiver's side (as |x|): the cradle's side plate, 2.5 mm of
+ * air, the bearing ring on the bracket's inner face (its flats 1.7 mm off the pin), and the bracket. */
+function americanRwsTrunnion(context: AmericanRwsBuildContext, receiverHalfW: number): { readonly plateIn: number; readonly plateOut: number;
+  readonly ringIn: number; readonly ringT: number; readonly bracketIn: number; readonly bracketOut: number; readonly pinR: number;
+  readonly boreIn: number; readonly boreOut: number; readonly seg: number } {
+  const { s } = context, seg = 20, pinR = 0.012 * s;
+  const plateIn = receiverHalfW + 0.004 * s, plateOut = plateIn + 0.014 * s, ringIn = plateOut + 0.0025, ringT = 0.010 * s;
+  const bracketIn = ringIn + ringT - 0.001;
+  return { plateIn, plateOut, ringIn, ringT, bracketIn, bracketOut: bracketIn + 0.016 * s, pinR, seg,
+    boreIn: (pinR + 0.0017) / Math.cos(Math.PI / seg), boreOut: pinR + 0.012 * s };
+}
+
+/** The cradle (`cradle`: its saddle, side plates and trunnion pins) and the gun (`gun`: release 230, everything that
+ * recoils inside it). */
+function addAmericanRwsWeaponSystem(context: AmericanRwsBuildContext, cradle: FittingParts, gun: FittingParts): void {
+  const { box, cylX } = KIT;
+  const { body, headW, headY, recY, s, standard } = context;
+  // 2026-10-11 (fleet-weapons lane, round 3b; wave 348b's critics on the SEPv3's station: "flat untextured grey boxes
+  // with a plain rod barrel"): the M2 is the fleet's Browning construction in its remote form (receiver with feed cover
+  // and feedway, solenoid at the back plate, perforated barrel support, heavy barrel, flash hider), its receiver centred
+  // where the receiver block stood (z 0.16 s) on the station's bore line, its muzzle at the published 1.223 s, carried by
+  // a cradle saddle on the head's roof; it was a receiver box, a cover plate and two plain tubes.
+  const { layout: probe, dy, dz } = americanRwsGun(context);
+  const layout = createPintleLayout({cls:'m2',scale:s,remote:true,ammo:false,mount:'external-cradle',feed:'left',
+    barrelLength:probe.barrelLength},{
+    add(slot:string,geometry:THREE.BufferGeometry,x=0,y=0,z=0,rx=0,ry=0,rz=0){
+      gun.add(slot === 'shadow' ? 'shadow' : 'dark',KIT.xform(geometry,x,y,z,rx,ry,rz),0,dy,dz);
+    },
+  });
+  addPintleReceiver(layout);
+  addPintleBarrel(layout);
+  // release 230: the saddle rides the cradle under the receiver's rear (its top 0.5 mm under the receiver's floor line, a
+  // slide fit), the side plates stand from it past the pivot beside the receiver, and their pins turn in the brackets'
+  // bearings (2 mm short of the brackets)
+  const receiverBottom = dy + layout.bodyBottom;
+  cradle.add('dark', box(0.16 * s, 0.030 * s, 0.16 * s), 0, receiverBottom - 0.0005 - 0.015 * s, 0.04 * s);
+  const { plateIn, plateOut, bracketIn, pinR } = americanRwsTrunnion(context, layout.bodyW / 2);
+  // each plate's front stops 2 mm behind whatever of the gun runs back past the receiver's side over the recoil stroke
+  // (the retracting slide's handle), and never nearer the pin than 1.5 mm
+  const triangles = fittingTriangles(gun), plateBottom = receiverBottom - 0.0005 - 0.026 * s, plateTop = recY + 0.030 * s;
+  for (const side of [-1, 1]) {
+    let front = 0.04 * s;
+    for (let t = 0; t < triangles.length; t += 9) {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z0 = Infinity;
+      for (let k = 0; k < 9; k += 3) {
+        const x = side * triangles[t + k]!, y = triangles[t + k + 1]!;
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); z0 = Math.min(z0, triangles[t + k + 2]!);
+      }
+      if (x1 < plateIn - 0.002 || x0 > plateOut + 0.002 || y1 < plateBottom || y0 > plateTop) continue;
+      front = Math.min(front, z0 - RIDING_CRADLE_RECOIL_M - 0.002);
+    }
+    front = Math.max(front, pinR + 0.0015);
+    cradle.add('dark', box(plateOut - plateIn, plateTop - plateBottom, front + 0.04 * s),
+      side * (plateIn + plateOut) / 2, (plateTop + plateBottom) / 2, (front - 0.04 * s) / 2);
+    const pinIn = plateOut - 0.004 * s, pinOut = bracketIn - 0.002;
+    cradle.add('dark', cylX(pinR, pinOut - pinIn, 12), side * (pinIn + pinOut) / 2, recY, 0);
+  }
+  // the armoured coffin on the station's left (release 230: its inner face 2 mm clear of the head's side, or of the
+  // standard head's brow), riding with the gun
+  const coffinIn = Math.max(0.165 * s, (standard ? headW + 0.09 * s : headW) / 2 + 0.002);
+  gun.add(body, box(0.25 * s, 0.28 * s, 0.34 * s),
+    -(coffinIn + 0.125 * s), headY + context.headDrop / 2 + 0.02 * s, -0.01 * s);
+  gun.add('dark', box(0.10 * s, 0.10 * s, 0.18 * s),
     -0.17 * s, recY - 0.02 * s, 0.24 * s, 0, -0.22, 0);
   // Visible disintegrating-link run from the armored ammunition coffin into
   // the receiver. Alternating gunmetal and shadow-steel links keep the belt
   // legible without sampling the host camouflage onto the ammunition.
+  // (release 230: from the coffin's face, wherever the coffin hangs)
+  const beltStart = -(coffinIn + 0.040 * s);
   for (let index = 0; index < 8; index++) {
     const t = index / 7;
-    const x = (-0.205 + t * 0.205) * s;
+    const x = beltStart * (1 - t);
     const y = recY + (-0.025 + t * 0.030) * s;
     const z = (0.175 + t * 0.045) * s;
-    parts.add('dark', box(0.030 * s, 0.040 * s, 0.028 * s), x, y, z,
+    gun.add('dark', box(0.030 * s, 0.040 * s, 0.028 * s), x, y, z,
       0, 0, -0.08 + t * 0.13);
-    parts.add('shadow', box(0.011 * s, 0.044 * s, 0.031 * s),
+    gun.add('shadow', box(0.011 * s, 0.044 * s, 0.031 * s),
       x + 0.008 * s, y, z);
   }
   // Receiver guard and service tower carry the added lights, wiring, and
   // ammunition hardware.  The guard is dark steel; the tower stays in the
   // same continuous fitting-paint finish as the armored head.
+  // (release 230: they end at the receiver's floor line, over the head they used to stand in)
   for (const side of [-1, 1]) {
-    parts.add('dark', box(0.026 * s, 0.245 * s, 0.034 * s),
-      side * 0.165 * s, recY - 0.015 * s, 0.105 * s,
+    gun.add('dark', box(0.026 * s, 0.19 * s, 0.034 * s),
+      side * 0.165 * s, recY + 0.0125 * s, 0.105 * s,
       0, 0, side * 0.115);
   }
-  parts.add('dark', box(0.355 * s, 0.028 * s, 0.034 * s),
+  gun.add('dark', box(0.355 * s, 0.028 * s, 0.034 * s),
     0, recY + 0.105 * s, 0.105 * s);
   const serviceY = recY + 0.105 * s;
-  parts.add(body, box(0.175 * s, 0.205 * s, 0.165 * s),
+  gun.add(body, box(0.175 * s, 0.205 * s, 0.165 * s),
     0.205 * s, serviceY, -0.065 * s);
-  parts.add('dark', box(0.195 * s, 0.022 * s, 0.185 * s),
+  // round 5 (contact receipt): the cap overhangs the tower's rounded top, so it carries stations over the flat
+  gun.add('dark', new THREE.BoxGeometry(0.195 * s, 0.022 * s, 0.185 * s, 3, 1, 3),
     0.205 * s, serviceY + 0.113 * s, -0.065 * s);
-  parts.add('glass', box(0.095 * s, 0.070 * s, 0.018 * s),
+  // (release 230: the tower's window in the shadow steel, so the recoiling gun draws no more meshes than the fleet rig's
+  // pitch group did)
+  gun.add('shadow', box(0.095 * s, 0.070 * s, 0.018 * s),
     0.205 * s, serviceY + 0.025 * s, 0.027 * s);
-  parts.add('dark', cylZ(0.030 * s, 0.72 * s, 14),
-    0, recY, 0.74 * s);
-  parts.add('dark', cylZ(0.050 * s, 0.105 * s, 14),
-    0, recY, 1.1525 * s);
-  parts.add('dark', cylZ(0.017 * s, 0.018 * s, 10),
-    0, recY, 1.214 * s);
+}
+
+/** Release 230: the trunnion brackets on the head (on its top cover, or the standard head's brow), each with its bearing
+ * ring round the cradle's pin. */
+function addAmericanRwsTrunnions(context: AmericanRwsBuildContext): void {
+  const { headH, headY, parts, recY, s, standard } = context;
+  const { layout } = americanRwsGun(context);
+  const { ringIn, ringT, bracketIn, bracketOut, boreIn, boreOut, seg } = americanRwsTrunnion(context, layout.bodyW / 2);
+  const foot = headY + headH / 2 + (standard ? 0.051 : 0.026) * s - 0.004, top = recY + boreOut;
+  for (const side of [-1, 1]) {
+    parts.add('dark', KIT.box(bracketOut - bracketIn, top - foot, 0.05 * s), side * (bracketIn + bracketOut) / 2, (top + foot) / 2, 0);
+    parts.add('dark', place(machinedRing(boreIn, boreOut, ringT, 0.002 * s, seg), 0, 0, 0, 0, 0, Math.PI / 2),
+      side * (ringIn + ringT / 2) + ringT / 2, recY, 0);
+  }
 }
 
 function addAmericanRwsVariantArmor(context: AmericanRwsBuildContext): void {
-  const { box, cylY } = KIT;
+  const { cylY } = KIT;
   const {
-    armored, body, headD, headH, headW, headY, hunter, low, parts, recY, s, standard,
+    armored, body, headD, headH, headW, headY, hunter, low, recY, s, standard,
   } = context;
+  const { plate, fitting, underCoffin } = americanRwsYaw(context);
   if (standard) {
     // Baseline M1A2 station: open service cheeks and a narrow sensor brow.
     // It keeps the TTS-derived gun/head anatomy while remaining visibly
     // lighter than the TUSK compact and SEP armored installations.
-    parts.add(body, box(headW + 0.09 * s, 0.025 * s, headD + 0.05 * s),
-      0, headY + headH / 2 + 0.060 * s, 0.04 * s);
+    // round 5 (contact receipt): the brow rests on the head's top cover (it hovered 3 cm over it) and carries
+    // stations where it bears on the cover
+    plate(body, headW + 0.09 * s, 0.025 * s, headD + 0.05 * s,
+      0, headY + headH / 2 + 0.0385 * s, 0.04 * s, 0, 0, 0,
+      () => new THREE.BoxGeometry(headW + 0.09 * s, 0.025 * s, headD + 0.05 * s, 3, 1, 3));
     for (const side of [-1, 1]) {
-      parts.add('dark', box(0.025 * s, headH * 0.68, headD + 0.03 * s),
+      if (underCoffin(side)) continue;
+      plate('dark', 0.025 * s, headH * 0.68, headD + 0.03 * s,
         side * (headW / 2 + 0.030 * s), headY - 0.02 * s, 0.04 * s,
         0, 0, side * 0.055);
     }
   } else if (armored) {
-    parts.add(body, box(headW + 0.16 * s, 0.030 * s, headD + 0.10 * s),
+    plate(body, headW + 0.16 * s, 0.030 * s, headD + 0.10 * s,
       0, recY + 0.105 * s, 0.08 * s);
     for (const side of [-1, 1]) {
-      parts.add(body, box(0.035 * s, headH + 0.27 * s, headD + 0.08 * s),
+      if (underCoffin(side)) continue;
+      plate(body, 0.035 * s, headH + 0.27 * s, headD + 0.08 * s,
         side * (headW / 2 + 0.06 * s), headY + 0.08 * s, 0.04 * s,
         0, 0, side * 0.06);
+      // (release 268 builder E, the floating-kit class: the side shield stood 4 cm off the head on nothing; two stand-off
+      // blocks from the head's side carry it, fore and aft, ending 1 mm short of its back so neither cuts the other)
+      const standOff = 0.0425 * s - 0.001;
+      for (const dz of [-0.11, 0.11]) {
+        plate('dark', standOff, 0.035 * s, 0.05 * s,
+          side * (headW / 2 + standOff / 2), headY + 0.08 * s, (0.04 + dz) * s);
+      }
     }
   } else if (hunter) {
-    parts.add(body, box(0.25 * s, 0.28 * s, 0.25 * s),
-      0.31 * s, headY + 0.06 * s, 0.00);
-    parts.add('glass', box(0.15 * s, 0.13 * s, 0.022 * s),
-      0.31 * s, headY + 0.07 * s, 0.137 * s);
-    parts.add('detail', cylY(0.045 * s, 0.060 * s, 0.10 * s, 14),
-      0.31 * s, headY + 0.25 * s, 0.00);
+    // (release 230: the sensor box keeps its place against the head's top, and its mast stands outboard of the service
+    // tower's swing)
+    const headTop = headY + headH / 2;
+    plate(body, 0.25 * s, 0.28 * s, 0.25 * s,
+      0.31 * s, headTop - 0.09 * s, 0.00);
+    plate('glass', 0.15 * s, 0.13 * s, 0.022 * s,
+      0.31 * s, headTop - 0.08 * s, 0.137 * s);
+    fitting('detail', () => cylY(0.045 * s, 0.060 * s, 0.10 * s, 14), 0.12 * s, 0.10 * s, 0.12 * s,
+      0.36 * s, headTop + 0.10 * s, 0.00);
   } else if (low) {
     for (const side of [-1, 1]) {
-      parts.add(body, box(0.030 * s, headH + 0.08 * s, headD + 0.04 * s),
+      if (underCoffin(side)) continue;
+      plate(body, 0.030 * s, headH + 0.08 * s, headD + 0.04 * s,
         side * (headW / 2 + 0.015 * s), headY, 0.04 * s);
       }
   }
@@ -2128,7 +2364,155 @@ function assembleAmericanRws(context: AmericanRwsBuildContext): THREE.Group {
   fitting.userData.firingAxis = '+Z';
   fitting.userData.barrelAxisLocal = [0, 0, 1];
   fitting.userData.barrelElevationRad = 0;
-  const weaponMesh = fitting.children.find((child) => child.userData.fittingSlot === 'dark');
+  return fitting;
+}
+
+// The riding-station sweeps below pose every candidate triangle at every pitch step. They hold each section in two
+// scratch buffers (up to 7 xyz corners: a triangle gains at most one corner per clip) instead of a fresh array per corner
+// per pose, which was most of a cold US tank's build (click-perf-248); every value is computed exactly as before.
+const SWEEP_A = new Float64Array(21), SWEEP_B = new Float64Array(21), sweepCorner = new THREE.Vector3();
+/** Triangle t of T (xyz triples) posed by M into `out`; returns its corner count, 3. */
+function sweepTriangle(T: ArrayLike<number>, t: number, M: THREE.Matrix4, out: Float64Array): number {
+  for (let k = 0; k < 9; k += 3) {
+    sweepCorner.set(T[t + k]!, T[t + k + 1]!, T[t + k + 2]!).applyMatrix4(M);
+    out[k] = sweepCorner.x; out[k + 1] = sweepCorner.y; out[k + 2] = sweepCorner.z;
+  }
+  return 3;
+}
+/** The part of polygon `poly` (its `count` corners) where dir * (corner[axis] - bound) >= 0, into `out`; returns its count. */
+function clipSweep(poly: Float64Array, count: number, axis: number, bound: number, dir: number, out: Float64Array): number {
+  let n = 0;
+  for (let i = 0; i < count; i++) {
+    const p = i * 3, q = ((i + 1) % count) * 3, dp = dir * (poly[p + axis]! - bound), dq = dir * (poly[q + axis]! - bound);
+    if (dp >= 0) { out[n * 3] = poly[p]!; out[n * 3 + 1] = poly[p + 1]!; out[n * 3 + 2] = poly[p + 2]!; n++; }
+    if (dp * dq < 0) {
+      const u = dp / (dp - dq);
+      for (let k = 0; k < 3; k++) out[n * 3 + k] = poly[p + k]! + (poly[q + k]! - poly[p + k]!) * u;
+      n++;
+    }
+  }
+  return n;
+}
+
+// (2026-10-25, lockdown-251) Most posed triangles lie wholly on one side of a sweep's first clip, and clip to nothing:
+// these tests find them from their corners alone, posed by Vector3.applyMatrix4's own arithmetic (the corners
+// sweepTriangle would write, to the bit), before the triangle is posed and clipped. A clip whose corners are all on its
+// far side keeps none, and one whose corners are all past the opposite bound keeps them all for the next clip to drop,
+// so a skipped triangle is one the clips empty. A clip that can meet corners an earlier clip interpolated (a rounding
+// past the originals) keeps SWEEP_MISS_MARGIN_M. The riding-station sweeps were most of a US tank's builder step (a
+// 721 ms task on a desktop Garage switch, 2.8 s on a 4x phone).
+const SWEEP_MISS_MARGIN_M = 1e-9;
+/** Axis `axis` of corner T[i..i+2] posed by the matrix elements `e`, as Vector3.applyMatrix4 computes it. An affine
+ * pose (the sweeps' turns and translations) skips the divide: applyMatrix4's w is then exactly 1 for a finite corner,
+ * and the sum times 1 is the sum. */
+function posedAxis(T: ArrayLike<number>, i: number, e: ArrayLike<number>, axis: number): number {
+  const x = T[i]!, y = T[i + 1]!, z = T[i + 2]!;
+  const v = e[axis]! * x + e[4 + axis]! * y + e[8 + axis]! * z + e[12 + axis]!;
+  if (e[3] === 0 && e[7] === 0 && e[11] === 0 && e[15] === 1) return v;
+  return v * (1 / (e[3]! * x + e[7]! * y + e[11]! * z + e[15]!));
+}
+/** Whether triangle t posed by `e` clips to nothing against lo then hi on `axis` (clipSweep's dir 1, then -1). */
+function sweepMissesSlab(T: ArrayLike<number>, t: number, e: ArrayLike<number>, axis: number, lo: number, hi: number): boolean {
+  const a = posedAxis(T, t, e, axis), b = posedAxis(T, t + 3, e, axis), c = posedAxis(T, t + 6, e, axis);
+  return (a - lo < 0 && b - lo < 0 && c - lo < 0) || (a - hi > 0 && b - hi > 0 && c - hi > 0);
+}
+/** sweptLow's z clips (after its x clips, so within the margin). Its x clips are not tested: a pitch turn keeps x, and
+ * the candidates already meet the footprint's x span. */
+function sweepMissesFootprint(T: ArrayLike<number>, t: number, e: ArrayLike<number>, z0: number, z1: number): boolean {
+  const a = posedAxis(T, t, e, 2), b = posedAxis(T, t + 3, e, 2), c = posedAxis(T, t + 6, e, 2);
+  return Math.max(a, b, c) < z0 - SWEEP_MISS_MARGIN_M || Math.min(a, b, c) > z1 + SWEEP_MISS_MARGIN_M;
+}
+
+/** Release 230: the lowest a riding station's moving parts come over the footprint x0..x1, z0..z1 (fitting frame) through
+ * the pitch range and the recoil stroke (Infinity where nothing passes over it); `reach` bounds the distance from the
+ * pivot's axis of the points that matter, so the poses step finely enough that none moves more than the air between two. */
+function sweptLow(moving: RidingStationMoving, x0: number, x1: number, z0: number, z1: number, reach: number): number {
+  const { pivotY, pivotZ, stroke, triangles: T } = moving, air = RIDING_STATION_AIR_M;
+  const candidates: number[] = [];
+  for (let t = 0; t < T.length; t += 9) {
+    const a = Math.min(T[t]!, T[t + 3]!, T[t + 6]!), b = Math.max(T[t]!, T[t + 3]!, T[t + 6]!);
+    if (b >= x0 - air && a <= x1 + air) candidates.push(t);
+  }
+  const step = Math.min(Math.PI / 180, air / Math.max(reach, 0.01));
+  const poses: number[] = [];
+  for (let e = RIDING_STATION_PITCH[0]; e < RIDING_STATION_PITCH[1]; e += step) poses.push(e);
+  poses.push(RIDING_STATION_PITCH[1]);
+  let low = Infinity;
+  const clips = [[0, x0, 1], [0, x1, -1], [2, z0, 1], [2, z1, -1]] as const, skip = z0 <= z1;
+  for (const e of poses) for (const r of stroke > 0 ? [0, stroke] : [0]) {
+    const turn = new THREE.Matrix4().makeRotationX(-e), pivot = new THREE.Matrix4().makeTranslation(0, pivotY, pivotZ);
+    const full = pivot.clone().multiply(turn).multiply(new THREE.Matrix4().makeTranslation(0, -pivotY, -pivotZ));
+    const gunM = pivot.clone().multiply(turn).multiply(new THREE.Matrix4().makeTranslation(0, -pivotY, -pivotZ - r));
+    for (const t of candidates) {
+      const M = t / 9 < moving.gunTriangles ? gunM : full;
+      if (skip && sweepMissesFootprint(T, t, M.elements, z0, z1)) continue;
+      let poly = SWEEP_A, spare = SWEEP_B, count = sweepTriangle(T, t, M, poly);
+      for (const [axis, bound, dir] of clips) {
+        count = clipSweep(poly, count, axis, bound, dir, spare);
+        const posed = poly; poly = spare; spare = posed;
+        if (!count) break;
+      }
+      for (let i = 0; i < count; i++) low = Math.min(low, poly[i * 3 + 1]!);
+    }
+  }
+  return low;
+}
+
+/** Release 230: how much lower the head (its top cover, or the standard head's brow) must stand to keep twice the air
+ * from everything that moves over it. */
+function americanRwsHeadDrop(context: AmericanRwsBuildContext, moving: RidingStationMoving): number {
+  const { headD, headH, headW, headY, recY, s, standard } = context;
+  const halfW = (standard ? headW + 0.09 * s : headW) / 2, halfD = (standard ? headD + 0.05 * s : headD) / 2, z = 0.04 * s;
+  const top = headY + headH / 2 + (standard ? 0.051 : 0.026) * s, foot = headY - headH / 2;
+  const low = sweptLow(moving, -halfW, halfW, z - halfD, z + halfD, Math.hypot(recY - foot, Math.abs(z) + halfD));
+  // twice the air, so the plates drawn there keep theirs from the sweep (ridingYawPlate)
+  return Math.max(0, top - (low - 2 * RIDING_STATION_AIR_M));
+}
+
+/** Moves weapon parts from the fitting's frame into the pitch group's (its origin on the pivot). */
+function pitchFrameParts(sets: readonly FittingParts[], pivotY: number, rise=0, pivotZ=0): void {
+  for(const set of sets)for(const geos of Object.values(set.bySlot))for(const geometry of geos)geometry.translate(0,rise-pivotY,-pivotZ);
+}
+/** `recoil` (release 227 round 4, a riding cradle's gun): parts drawn in their own `auxiliaryWeaponRecoil` group under the
+ * pitch group, at its origin, which the presentation slides back along the gun's axis on each shot. `inPitchFrame`: the
+ * parts are already in the pitch frame (pitchFrameParts). */
+function attachAuxiliaryWeapon(fitting: THREE.Group, parts: FittingParts, opts: FittingOptions, pivotY: number, rise=0, pivotZ=0, recoil?: FittingParts, inPitchFrame=false): void {
+  if(!inPitchFrame)pitchFrameParts(recoil?[parts,recoil]:[parts],pivotY,rise,pivotZ);
+  const weapon=fitAssemble('auxiliaryWeapon',parts,{...opts,rotation:[0,0,0]});
+  weapon.name='auxiliaryWeaponPitch';weapon.position.set(0,pivotY,pivotZ);fitting.add(weapon);
+  if(recoil){const gun=fitAssemble('auxiliaryWeapon',recoil,{...opts,rotation:[0,0,0]});gun.name='auxiliaryWeaponRecoil';weapon.add(gun);}
+  fitting.userData.auxiliaryPivot=[0,pivotY,pivotZ];
+  const bb=new THREE.Box3().setFromObject(fitting);
+  fitting.userData.aabb={min:bb.min.toArray(),max:bb.max.toArray()};
+  weapon.traverse(o=>{if(o instanceof THREE.Mesh)o.userData.appearanceRole='machineGun';});
+}
+function fittingAmericanRws(opts: FittingOptions = {}): THREE.Group {
+  const cradle = fitParts(), gun = fitParts();
+  // release 230: built once per option set (RIDING_STATION_PARTS)
+  const key = `americanRws:${ridingCradleKey(opts)}`, stored = RIDING_STATION_PARTS.get(key);
+  let context: AmericanRwsBuildContext;
+  if (stored) {
+    context = createAmericanRwsBuildContext(opts);
+    restoreFittingParts(stored, [context.parts, cradle, gun]);
+  } else {
+    // release 230: the cradle and the gun first, then the head as low as their sweep asks, then the yaw stage round them
+    const fleet = createAmericanRwsBuildContext(opts);
+    addAmericanRwsWeaponSystem(fleet, cradle, gun);
+    const moving = ridingStationMoving(cradle, gun, fleet.recY, 0, RIDING_CRADLE_RECOIL_M);
+    context = createAmericanRwsBuildContext(opts, americanRwsHeadDrop(fleet, moving), moving);
+    addAmericanRwsPedestal(context);
+    addAmericanRwsSensorHead(context);
+    addAmericanRwsTrunnions(context);
+    addAmericanRwsVariantArmor(context);
+    RIDING_STATION_PARTS.set(key, storeFittingParts([context.parts, cradle, gun]));
+  }
+  const fitting = assembleAmericanRws(context);
+  fitting.userData.barrelAxisLocalY = context.recY;
+  fitting.userData.muzzleLocalZ = 1.223 * context.s;
+  attachAuxiliaryWeapon(fitting, cradle, opts, context.recY, 0, 0, gun);
+  fitting.userData.auxiliaryRecoilM = RIDING_CRADLE_RECOIL_M;
+  // the gun's steel (its receiver, barrel, belt and guard cage) is the station's machine gun
+  const weaponMesh = fitting.getObjectByName('auxiliaryWeaponRecoil')?.children.find((child) => child.userData.fittingSlot === 'dark');
   if (weaponMesh) {
     weaponMesh.name = 'americanRwsMachineGun';
     weaponMesh.userData.appearanceRole = 'machineGun';
@@ -2136,13 +2520,134 @@ function assembleAmericanRws(context: AmericanRwsBuildContext): THREE.Group {
   return fitting;
 }
 
-function fittingAmericanRws(opts: FittingOptions = {}): THREE.Group {
-  const context = createAmericanRwsBuildContext(opts);
-  addAmericanRwsPedestal(context);
-  addAmericanRwsSensorHead(context);
-  addAmericanRwsWeaponSystem(context);
-  addAmericanRwsVariantArmor(context);
-  return assembleAmericanRws(context);
+/**
+ * Release 230 (the owner's field-equipment standard: nothing that moves passes through what does not): a remote station's
+ * moving parts as its yaw stage sees them: the cradle's and the gun's triangles in the fitting's frame (the gun's first,
+ * `gunTriangles` of them, recoiling `stroke` back along its axis inside the cradle), turning about the pivot
+ * (0, pivotY, pivotZ) over the fleet's pitch range (machineGunGeometry.ts addPintleRidingCradle's: 0.18 rad down to
+ * 0.76 rad up).
+ */
+interface RidingStationMoving {
+  readonly triangles: Float64Array;
+  readonly gunTriangles: number;
+  readonly pivotY: number;
+  readonly pivotZ: number;
+  readonly stroke: number;
+}
+const RIDING_STATION_PITCH: readonly [number, number] = [-0.18, 0.76];
+/** The air a riding station's yaw stage keeps from its moving parts (m; the fleet audit asks 1.5 mm). */
+const RIDING_STATION_AIR_M = 0.002;
+
+function ridingStationMoving(cradle: FittingParts, gun: FittingParts, pivotY: number, pivotZ: number, stroke: number): RidingStationMoving {
+  const g = fittingTriangles(gun), c = fittingTriangles(cradle), triangles = new Float64Array(g.length + c.length);
+  triangles.set(g); triangles.set(c, g.length);
+  return { triangles, gunTriangles: g.length / 9, pivotY, pivotZ, stroke };
+}
+
+/**
+ * Release 230: where a riding station's moving parts pass through a placed yaw-stage plate over the pitch range and the
+ * recoil stroke. The plate is cut through its `thin` local axis (0 x, 1 y, 2 z): the rectangle in its face (the other two
+ * axes in order, as [a0, b0, a1, b1]) round every section of the moving parts through the plate's slab
+ * (RIDING_STATION_AIR_M either side) that meets the face, widened by the same air and clipped to the face, or null where
+ * nothing passes. The poses step finely enough that no point within the plate's reach moves more than the air between two
+ * of them; only the triangles that reach the plate's span across and round the pivot are posed.
+ */
+function sweptPortRect(moving: RidingStationMoving, plate: PlatePlacement, thin = 2): [number, number, number, number] | null {
+  const dims = [plate[0], plate[1], plate[2]], air = RIDING_STATION_AIR_M, { pivotY, pivotZ, stroke, triangles: T } = moving;
+  const [fa, fb] = [0, 1, 2].filter((k) => k !== thin) as [number, number], ha = dims[fa]! / 2, hb = dims[fb]! / 2, hc = dims[thin]! / 2;
+  const m = plateMatrix(plate), inv = m.clone().invert(), v = new THREE.Vector3();
+  // the plate's reach: its x span and its distance from the pivot's axis
+  let px0 = Infinity, px1 = -Infinity, rFar = 0, py0 = Infinity, py1 = -Infinity, pz0 = Infinity, pz1 = -Infinity;
+  for (const cx of [-1, 1]) for (const cy of [-1, 1]) for (const cz of [-1, 1]) {
+    v.set(cx * dims[0]! / 2, cy * dims[1]! / 2, cz * dims[2]! / 2).applyMatrix4(m);
+    px0 = Math.min(px0, v.x); px1 = Math.max(px1, v.x); py0 = Math.min(py0, v.y); py1 = Math.max(py1, v.y); pz0 = Math.min(pz0, v.z); pz1 = Math.max(pz1, v.z);
+    rFar = Math.max(rFar, Math.hypot(v.y - pivotY, v.z - pivotZ));
+  }
+  const rNear = Math.hypot(Math.max(0, py0 - pivotY, pivotY - py1), Math.max(0, pz0 - pivotZ, pivotZ - pz1));
+  const candidates: number[] = [];
+  for (let t = 0; t < T.length; t += 9) {
+    let x0 = Infinity, x1 = -Infinity, r0 = Infinity, r1 = 0, edge = 0;
+    for (let k = 0; k < 9; k += 3) {
+      x0 = Math.min(x0, T[t + k]!); x1 = Math.max(x1, T[t + k]!);
+      const r = Math.hypot(T[t + k + 1]! - pivotY, T[t + k + 2]! - pivotZ); r0 = Math.min(r0, r); r1 = Math.max(r1, r);
+      const n = (k + 3) % 9; edge = Math.max(edge, Math.hypot(T[t + n]! - T[t + k]!, T[t + n + 1]! - T[t + k + 1]!, T[t + n + 2]! - T[t + k + 2]!));
+    }
+    if (x1 < px0 - air || x0 > px1 + air) continue;
+    if (r1 + stroke < rNear - air || r0 - edge - stroke > rFar + air) continue;
+    candidates.push(t);
+  }
+  if (!candidates.length) return null;
+  const step = Math.min(Math.PI / 180, air / Math.max(rFar + stroke, 0.01));
+  const poses: number[] = [];
+  for (let e = RIDING_STATION_PITCH[0]; e < RIDING_STATION_PITCH[1]; e += step) poses.push(e);
+  poses.push(RIDING_STATION_PITCH[1]);
+  let a0 = Infinity, b0 = Infinity, a1 = -Infinity, b1 = -Infinity;
+  const turn = new THREE.Matrix4(), full = new THREE.Matrix4(), pivot = new THREE.Matrix4().makeTranslation(0, pivotY, pivotZ);
+  for (const e of poses) for (const r of stroke > 0 ? [0, stroke / 2, stroke] : [0]) {
+    turn.makeRotationX(-e);
+    // fitting frame -> pitch frame (and the recoil) -> turned -> fitting frame -> the plate's frame
+    const gunM = inv.clone().multiply(pivot).multiply(turn).multiply(new THREE.Matrix4().makeTranslation(0, -pivotY, -pivotZ - r));
+    full.copy(inv).multiply(pivot).multiply(turn).multiply(new THREE.Matrix4().makeTranslation(0, -pivotY, -pivotZ));
+    for (const t of candidates) {
+      const M = t / 9 < moving.gunTriangles ? gunM : full;
+      if (sweepMissesSlab(T, t, M.elements, thin, -hc - air, hc + air)) continue;
+      let poly = SWEEP_A, spare = SWEEP_B, count = sweepTriangle(T, t, M, poly);
+      for (const [bound, dir] of [[-hc - air, 1], [hc + air, -1]] as const) {
+        count = clipSweep(poly, count, thin, bound, dir, spare);
+        const posed = poly; poly = spare; spare = posed;
+        if (!count) break;
+      }
+      if (!count) continue;
+      let qa0 = Infinity, qb0 = Infinity, qa1 = -Infinity, qb1 = -Infinity;
+      for (let i = 0; i < count; i++) {
+        const a = poly[i * 3 + fa]!, b = poly[i * 3 + fb]!;
+        qa0 = Math.min(qa0, a); qa1 = Math.max(qa1, a); qb0 = Math.min(qb0, b); qb1 = Math.max(qb1, b);
+      }
+      if (qa1 < -ha - air || qa0 > ha + air || qb1 < -hb - air || qb0 > hb + air) continue;
+      a0 = Math.min(a0, qa0); a1 = Math.max(a1, qa1); b0 = Math.min(b0, qb0); b1 = Math.max(b1, qb1);
+    }
+  }
+  if (a0 > a1) return null;
+  return [Math.max(-ha, a0 - air), Math.max(-hb, b0 - air), Math.min(ha, a1 + air), Math.min(hb, b1 + air)];
+}
+
+/**
+ * A remote station's yaw-stage plate (`geometry`, a box w x h x d round its origin, placed). Release 230: on a riding
+ * station (`moving`) the plate is cut through its thinnest dimension round its moving parts' sweep (sweptPortRect):
+ * drawn as the plates round the port, the port's two sides and the strips beyond it, so a port at an edge is a notch and
+ * a plate nothing passes through is the plate as authored; a strip under 12 mm is left off, and so is a plate left with
+ * under a quarter of its face.
+ */
+function ridingYawPlate(parts: FittingParts, moving: RidingStationMoving | undefined, slot: string, geometry: () => THREE.BufferGeometry,
+  w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): void {
+  const dims = [w, h, d], thin = d <= w && d <= h ? 2 : h <= w ? 1 : 0, [fa, fb] = [0, 1, 2].filter((k) => k !== thin) as [number, number];
+  const port = moving ? sweptPortRect(moving, [w, h, d, x, y, z, rx, ry, rz], thin) : null;
+  if (!port) { parts.add(slot, geometry(), x, y, z, rx, ry, rz); return; }
+  const [pa0, pb0, pa1, pb1] = port, ha = dims[fa]! / 2, hb = dims[fb]! / 2;
+  const pieces = ([[-ha, -hb, pa0, hb], [pa1, -hb, ha, hb], [pa0, -hb, pa1, pb0], [pa0, pb1, pa1, hb]] as const)
+    .filter(([a0, b0, a1, b1]) => a1 - a0 >= 0.012 && b1 - b0 >= 0.012);
+  if (pieces.reduce((area, [a0, b0, a1, b1]) => area + (a1 - a0) * (b1 - b0), 0) < 0.25 * 4 * ha * hb) return;
+  // (release 268 builder E: a port that leaves the whole face uncut, a sweep that only grazes an edge, draws the plate as
+  // authored, its own geometry; the HC brow's bearing stations were lost to a plain box, and the contact receipt read it
+  // as crossing the head's cover)
+  const [whole] = pieces, uncut = 1e-6;
+  if (pieces.length === 1 && whole[0] <= -ha + uncut && whole[1] <= -hb + uncut && whole[2] >= ha - uncut && whole[3] >= hb - uncut) {
+    parts.add(slot, geometry(), x, y, z, rx, ry, rz);
+    return;
+  }
+  for (const [a0, b0, a1, b1] of pieces) {
+    const size = [...dims], at = [0, 0, 0];
+    size[fa] = a1 - a0; size[fb] = b1 - b0; at[fa] = (a0 + a1) / 2; at[fb] = (b0 + b1) / 2;
+    parts.add(slot, KIT.xform(KIT.box(size[0]!, size[1]!, size[2]!), at[0]!, at[1]!, at[2]!), x, y, z, rx, ry, rz);
+  }
+}
+
+/** A remote station's small yaw-stage fitting (a lamp, bolt, lens or bezel: `geometry`, within a box w x h x d round its
+ * origin). Release 230: left off a riding station whose moving parts sweep through it. */
+function ridingYawFitting(parts: FittingParts, moving: RidingStationMoving | undefined, slot: string, geometry: () => THREE.BufferGeometry,
+  w: number, h: number, d: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0): void {
+  if (moving && sweptPortRect(moving, [w, h, d, x, y, z, rx, ry, rz])) return;
+  parts.add(slot, geometry(), x, y, z, rx, ry, rz);
 }
 
 /**
@@ -2153,6 +2658,16 @@ function fittingAmericanRws(opts: FittingOptions = {}): THREE.Group {
  * receiver rails, ammunition coffin and EO head remain visibly separate.
  * Host-specific variants change protection and sensor layout while retaining
  * the same mechanical load path. Origin is the mounting foot; +Z is fire.
+ *
+ * Release 230 (the owner's field-equipment standard: nothing that moves passes through what does not): an armed station
+ * rides its cradle. Its fleet rig kept the cross-shaft and the recoil rails on the yaw stage, through the receiver and the
+ * saddle at the pivot, and pitched the coffin through the ammunition side's fork arm and strut (0 mm, thousands of
+ * crossing triangle pairs). Now the cradle (saddle, recoil rails, two side plates and their trunnion pins, and the
+ * variant's under-gun lamps) pitches about the pivot, the trunnions turning in bearings on the fork arms' inner faces
+ * where the cross-shaft ran; the gun (receiver, barrel, chute, coffin and its lid) recoils inside the cradle; the coffin
+ * hangs just outboard of its fork arm, which carries no outer strut; the variant plates the coffin stood round on the
+ * ammunition side are not drawn; and every other yaw-stage plate is cut round the moving parts' sweep (ridingYawPlate).
+ * The pivot, bore and muzzle are the fleet rig's.
  */
 interface OpenYokeBuildContext {
   readonly opts: FittingOptions;
@@ -2173,6 +2688,10 @@ interface OpenYokeBuildContext {
   readonly panther: boolean;
   readonly twinOptics: boolean;
   readonly sensorY: number;
+  /** Release 230: an armed station's moving parts, once its cradle and gun are drawn (the yaw stage is cut round them). */
+  readonly moving?: RidingStationMoving;
+  /** Release 230: an armed station's cradle (the variant's under-gun lamps ride it). */
+  readonly cradle?: FittingParts;
 }
 
 function createOpenYokeContext(opts: FittingOptions): OpenYokeBuildContext {
@@ -2184,6 +2703,7 @@ function createOpenYokeContext(opts: FittingOptions): OpenYokeBuildContext {
   const s = sizeStandard === 'm1a3-full-tower' ? 1.28 : (opts.scale || 1);
   const ammoSide = Math.sign(opts.ammoSide || -1);
   const sensorSide = Math.sign(opts.sensorSide || -ammoSide);
+  // (2026-10-09, fleet-weapons lane: the default 'detail' body draws in the hull's camouflage on rendered builds, fitMat)
   const body = opts.bodySlot || 'detail';
   const hasWeapon = opts.weapon !== false;
   const parts = fitParts();
@@ -2205,13 +2725,27 @@ function createOpenYokeContext(opts: FittingOptions): OpenYokeBuildContext {
   };
 }
 
-function aimOpenYokeGeometry(
-  _context: OpenYokeBuildContext,
-  geometry: THREE.BufferGeometry,
-  dz: number,
-  dy = 0,
-): THREE.BufferGeometry {
-  return placeMachineGunBarrelGeometry(geometry, dz, dy);
+/** Release 230: an armed station's fork arm (box w x h x d, centred at x, y, z, leaning rz): its face towards the bore and
+ * its outer face at the height y, and its outer face's farthest reach (the foot's outer corner), all as |x|. */
+function openYokeArm(s: number): { readonly w: number; readonly h: number; readonly d: number; readonly x: number; readonly y: number;
+  readonly z: number; readonly lean: number; readonly innerAt: (y: number) => number; readonly outer: number } {
+  const w = 0.065 * s, h = 0.30 * s, d = 0.105 * s, x = 0.165 * s, y = 0.34 * s, z = -0.015 * s, lean = 0.075;
+  // the arm on +X leans its head inboard (rz +lean): the inner face's point at height y
+  const innerAt = (at: number): number => {
+    const ly = (at - y + w / 2 * Math.sin(lean)) / Math.cos(lean);
+    return x - w / 2 * Math.cos(lean) - ly * Math.sin(lean);
+  };
+  return { w, h, d, x, y, z, lean, innerAt, outer: x + w / 2 * Math.cos(lean) + h / 2 * Math.sin(lean) };
+}
+
+/** Release 230: an armed station's trunnion: the pin's radius, the bearing on each fork arm's inner face (its ring's
+ * width), and the cradle side plates' outer face (2.5 mm inside the bearing), as |x|. */
+function openYokeTrunnion(context: OpenYokeBuildContext): { readonly pinR: number; readonly ringIn: number; readonly ringOut: number;
+  readonly ringT: number; readonly armInner: number; readonly plateOuter: number; readonly seg: number } {
+  const { receiverY, s } = context, seg = 24, pinR = 0.018 * s, ringT = 0.016 * s;
+  const armInner = openYokeArm(s).innerAt(receiverY);
+  return { pinR, seg, ringT, armInner, ringIn: (pinR + 0.0017) / Math.cos(Math.PI / seg), ringOut: 0.045 * s,
+    plateOuter: armInner - ringT + 0.001 - 0.0025 };
 }
 
 function addOpenYokeBase(context: OpenYokeBuildContext): void {
@@ -2225,210 +2759,422 @@ function addOpenYokeBase(context: OpenYokeBuildContext): void {
   parts.add('dark',box(0.28 * s,0.025 * s,0.24 * s),0,0.2025 * s,-0.015 * s);
 
   // Open fork, exposed cross-shaft and recoil rails are the AbramsX cues.
+  // (release 230: an armed station's cross-shaft is its trunnion bearings below, its rails ride its cradle, and the
+  // ammunition side's arm carries no outer strut where the coffin swings)
   for (const side of [-1,1]) {
     parts.add(body,box(0.065 * s,0.30 * s,0.105 * s),
       side * 0.165 * s,0.34 * s,-0.015 * s,0,0,side * 0.075);
-    parts.add('dark',box(0.027 * s,0.25 * s,0.040 * s),
+    if (!(context.hasWeapon && side === context.ammoSide)) parts.add('dark',box(0.027 * s,0.25 * s,0.040 * s),
       side * 0.213 * s,0.345 * s,0.010 * s,0,0,side * 0.14);
-    parts.add('dark',box(0.032 * s,0.035 * s,0.42 * s),
-      side * 0.090 * s,yokeCenterY - 0.045 * s,0.145 * s);
   }
-  parts.add('dark',cylX(0.050 * s,0.41 * s,14),0,yokeCenterY,0.025 * s);
+  if (context.hasWeapon) {
+    // release 230: a bearing on each fork arm's inner face, its ring 1 mm into the arm, round the cradle's trunnion pin
+    // with 1.7 mm of air (the ring's flats taken out)
+    const { ringIn, ringOut, ringT, armInner, seg } = openYokeTrunnion(context);
+    for (const side of [-1,1]) {
+      parts.add('dark',place(machinedRing(ringIn,ringOut,ringT,0.003 * s,seg),0,0,0,0,0,Math.PI / 2),
+        side * (armInner + 0.001 - ringT / 2) + ringT / 2,context.receiverY,0);
+    }
+  }
+  else {
+    // round 4 (2026-10-11; wave 386's critics on the Puma S1 and Type 89 sight towers: "a black tube skewered through its
+    // column"): the sensor head's pitch shaft stays inside the head; only its trunnion caps show, on the fork arms'
+    // outer faces (round 3's slim spindle ran visibly across the whole fork).
+    for (const side of [-1,1]) parts.add('dark',cylX(0.034 * s,0.022 * s,12),side * 0.208 * s,yokeCenterY,-0.015 * s);
+  }
 }
 
-function addOpenYokeWeapon(context: OpenYokeBuildContext): void {
+/**
+ * The station's weapon: the cradle (`cradle`, the pitch group's parts) and the gun (`gun`, its recoil group's; release
+ * 230: the receiver, barrel, chute, coffin and lid recoil together inside the cradle, as a riding pintle's gun and can do).
+ */
+function addOpenYokeWeapon(context: OpenYokeBuildContext, cradle: FittingParts, gun: FittingParts): void {
   if (!context.hasWeapon) return;
-  const {box,cylZ,torus}=KIT;
-  const {ammoSide,body,parts,receiverY,receiverZ,s,yokeCenterY}=context;
-  // M2/K6-class receiver and long, true forward run.
-  parts.add('dark',box(0.170 * s,0.135 * s,0.43 * s),0,receiverY,receiverZ);
-  parts.add('dark',box(0.145 * s,0.020 * s,0.37 * s),
-    0,receiverY + 0.078 * s,receiverZ - 0.005 * s);
-  parts.add('dark',box(0.075 * s,0.045 * s,0.070 * s),
-    0,receiverY - 0.018 * s,receiverZ - 0.250 * s);
-  const trunnionZ=receiverZ + 0.215 * s;
-  parts.add('dark',aimOpenYokeGeometry(context,cylZ(0.033 * s,0.18 * s,14),0.09 * s),
-    0,receiverY,trunnionZ);
-  for (let index=0;index<4;index++) {
-    parts.add('dark',aimOpenYokeGeometry(context,torus(0.034 * s,0.0045 * s,12),
-      (0.025 + index * 0.042) * s),0,receiverY,trunnionZ);
+  const {box,cylX}=KIT;
+  const {ammoSide,body,receiverY,receiverZ,s,yokeCenterY}=context;
+  // 2026-10-08 (tank-accessories round 5; wave 253 on the SEPv3 station: "a shoebox with a gun stuck on its face,
+  // with no sensor window detail, feed chute, cable run or flash hider, so it reads as a simplified toy"): the M2 in
+  // the cradle is the fleet's Browning construction in its remote form (the M2HB's true receiver section, feed cover
+  // and feedway, retracting slide, solenoid housing at the back plate, perforated barrel support, heavy barrel and
+  // conical flash hider) instead of two boxes and a tube. Its receiver keeps the yoke's datum: the bore on
+  // receiverY, the receiver's 0.43 s length ending at the trunnion, and the barrel run out to the published muzzle.
+  // the station's weapon class (default the M2HB; the VT-4A1's station carries the QJC-88)
+  const clsKey=isMgClass(context.opts.cls) ? context.opts.cls : 'm2', cls=MG_CLASSES[clsKey];
+  const sigma=0.43 * s / cls.rec[2];
+  const flash=cls.flashL * sigma;
+  const layout=createPintleLayout({cls:clsKey,scale:sigma / cls.s,remote:true,ammo:false,mount:'external-cradle',
+    feed:ammoSide > 0 ? 'left' : 'right',
+    barrelLength:1.295 * s - (receiverZ + 0.215 * s) - 0.10 * sigma - flash - 0.011},{
+    add(slot,geometry,x=0,y=0,z=0,rx=0,ry=0,rz=0){
+      gun.add(slot === 'shadow' ? 'shadow' : 'dark',geometry,x,y,z,rx,ry,rz);
+    },
+  });
+  const dy=receiverY - layout.trunY, dz=receiverZ - layout.recZ;
+  const shifted={...layout,parts:{add(slot:string,geometry:THREE.BufferGeometry,x=0,y=0,z=0,rx=0,ry=0,rz=0){
+    layout.parts.add(slot,KIT.xform(geometry,x,y,z,rx,ry,rz),0,dy,dz);
+  }}};
+  addPintleReceiver(shifted);
+  addPintleBarrel(shifted);
+  // the cradle saddle under the receiver, and (release 230) the recoil rails beside it, which ride the cradle; the cradle is
+  // painted with the vehicle, as a riding pintle's is (critic CN-4), one mesh
+  // (release 230: its top 0.5 mm under the receiver's floor line, a slide fit as a riding pintle's floor)
+  cradle.add('detail',box(0.150 * s,0.030 * s,0.36 * s),0,receiverY - layout.trunY + layout.bodyBottom - 0.0155 * s,receiverZ);
+  for (const side of [-1,1]) cradle.add('detail',box(0.032 * s,0.035 * s,0.42 * s),
+    side * 0.090 * s,yokeCenterY - 0.045 * s,0.145 * s);
+  // release 230: the cradle's two side plates, from the rails up past the pivot, and their trunnion pins through the fork
+  // arms' bearings (4 mm short of the arms)
+  const { pinR, armInner, plateOuter } = openYokeTrunnion(context), plateT = 0.016 * s;
+  const plateBottom = yokeCenterY - 0.045 * s + 0.0175 * s - 0.004 * s, plateTop = receiverY + 0.040 * s;
+  for (const side of [-1,1]) {
+    cradle.add('detail',box(plateT,plateTop - plateBottom,0.09 * s),side * (plateOuter - plateT / 2),(plateTop + plateBottom) / 2,0);
+    const pinIn = plateOuter - 0.004 * s, pinOut = armInner - 0.004;
+    cradle.add('detail',cylX(pinR,pinOut - pinIn,16),side * (pinIn + pinOut) / 2,receiverY,0);
   }
-  parts.add('dark',aimOpenYokeGeometry(context,cylZ(0.0155 * s,0.62 * s,10),0.49 * s),
-    0,receiverY,trunnionZ);
-  parts.add('dark',aimOpenYokeGeometry(context,cylZ(0.028 * s,0.085 * s,12),0.8425 * s),
-    0,receiverY,trunnionZ);
-  parts.add('dark',aimOpenYokeGeometry(context,cylZ(0.010 * s,0.015 * s,10),0.895 * s),
-    0,receiverY,trunnionZ);
 
-  // Asymmetric ammunition coffin and feed bridge. Individual alternating
-  // links remain legible in the gallery without creating per-link meshes.
-  const ammoX=ammoSide * 0.305 * s;
-  parts.add(body,box(0.245 * s,0.255 * s,0.31 * s),
+  // Asymmetric ammunition coffin and its lid on the ammo side (release 230: hung 2 mm outboard of its fork arm's foot,
+  // where it swings with the gun).
+  const ammoX=ammoSide * Math.max(0.305 * s,openYokeArm(s).outer + 0.002 + 0.1225 * s);
+  gun.add(body,box(0.245 * s,0.255 * s,0.31 * s),
     ammoX,yokeCenterY - 0.055 * s,0.015 * s);
-  parts.add('detail',box(0.265 * s,0.023 * s,0.33 * s),
+  // the lid on the coffin's flat top (the coffin's edges are rounded; an overhanging lid's corners touched nothing; release
+  // 230: in the coffin's paint and mesh, as rendered builds paint it, so the cradle's mesh draws no more than the fleet rig)
+  gun.add(body,box(0.245 * s - 0.05,0.023 * s,0.31 * s - 0.05),
     ammoX,yokeCenterY + 0.084 * s,0.015 * s);
-  parts.add('dark',box(0.022 * s,0.22 * s,0.27 * s),
+  gun.add('dark',box(0.022 * s,0.22 * s,0.27 * s),
     ammoX + ammoSide * 0.133 * s,yokeCenterY - 0.055 * s,0.015 * s);
-  for (let index=0;index<8;index++) {
-    const t=index / 7;
-    const x=ammoX * (1 - t) + ammoSide * 0.075 * s * t;
-    const y=yokeCenterY + (0.055 + 0.018 * t) * s;
-    const z=(0.13 + 0.085 * t) * s;
-    parts.add(index % 2 ? 'shadow' : 'dark',box(0.032 * s,0.041 * s,0.026 * s),
-      x,y,z,0,0,-ammoSide * (0.10 + t * 0.12));
+  // The feed chute: a flexible channel of hinged links from the coffin's lid rising over the cradle into the receiver's
+  // feedway (it was a stair of loose blocks), its open floor dark where the belt runs.
+  const lidTop=yokeCenterY + 0.0955 * s;
+  const feedX=ammoSide * (layout.bodyW / 2 + 0.012 * sigma), feedY=receiverY + layout.bodyH * 0.12;
+  const p0=[ammoX - ammoSide * 0.03 * s,lidTop - 0.01 * s,0.06 * s], p3=[feedX,feedY,receiverZ - 0.02 * s];
+  // (release 230: an armed station's chute arcs 30 mm x s lower, under the brows its swing would cut, still over its arm)
+  const apex=Math.max(lidTop,feedY) + 0.045 * s;
+  const at=(t:number):number[]=>{
+    const u=1 - t, p1=[p0[0],apex,p0[2]], p2=[p3[0] + ammoSide * 0.06 * s,apex,p3[2]];
+    return [0,1,2].map((k)=>u * u * u * p0[k] + 3 * u * u * t * p1[k] + 3 * u * t * t * p2[k] + t * t * t * p3[k]);
+  };
+  const links=9;
+  for (let index=0;index<links;index++) {
+    const a=at(index / links), b=at((index + 1) / links);
+    const mid=[0,1,2].map((k)=>(a[k] + b[k]) / 2), len=Math.hypot(b[0] - a[0],b[1] - a[1]) + 0.012 * s;
+    const roll=Math.atan2(b[1] - a[1],b[0] - a[0]);
+    gun.add('dark',box(len,0.016 * s,0.085 * s),mid[0],mid[1],mid[2],0,0,roll);
+    gun.add('shadow',box(len * 0.92,0.008 * s,0.06 * s),mid[0],mid[1] + 0.012 * s * Math.cos(roll),mid[2] - 0.0,0,0,roll);
   }
+}
+
+/** Release 230: the adds an open-yoke station's sensor head and armour draw through: plates cut round an armed station's
+ * moving parts' sweep, small fittings left off where it passes (ridingYawPlate, ridingYawFitting), and the test for the
+ * ammunition side's plates an armed station's coffin hangs over (not drawn). */
+function openYokeYaw(context: OpenYokeBuildContext): {
+  plate: (slot: string, w: number, h: number, d: number, x: number, y: number, z: number, rx?: number, ry?: number, rz?: number,
+    geometry?: () => THREE.BufferGeometry) => void;
+  fitting: (slot: string, geometry: () => THREE.BufferGeometry, w: number, h: number, d: number, x: number, y: number, z: number,
+    rx?: number, ry?: number, rz?: number) => void;
+  underCoffin: (side: number) => boolean;
+} {
+  const { parts, moving } = context;
+  return {
+    plate: (slot, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0, geometry = () => KIT.box(w, h, d)) =>
+      ridingYawPlate(parts, moving, slot, geometry, w, h, d, x, y, z, rx, ry, rz),
+    fitting: (slot, geometry, w, h, d, x, y, z, rx = 0, ry = 0, rz = 0) =>
+      ridingYawFitting(parts, moving, slot, geometry, w, h, d, x, y, z, rx, ry, rz),
+    underCoffin: (side) => context.hasWeapon && Math.sign(side) === context.ammoSide,
+  };
+}
+
+/** Release 230: how much lower a yaw-stage part under an armed station's gun (a lamp bar: w wide and d deep at x, z, its
+ * top at `top`) stands than authored, so the cradle's and the gun's sweep keeps twice the air above it (0 when unarmed). */
+function openYokeUnderSweep(context: OpenYokeBuildContext, w: number, d: number, x: number, z: number, top: number): number {
+  const { moving, receiverY, s } = context;
+  if (!moving) return 0;
+  const low = sweptLow(moving, x - w / 2, x + w / 2, z - d / 2, z + d / 2, Math.hypot(receiverY - top + 0.1 * s, Math.abs(z) + d / 2));
+  return Math.max(0, top - (low - 2 * RIDING_STATION_AIR_M));
+}
+
+/** Release 230: the highest a riding station's moving parts come over x0..x1 through the pitch range and the recoil stroke,
+ * in `bin`-wide slices of z from z0 to z1 (fitting frame; -Infinity where nothing passes), each slice widened by one
+ * either side (a clipped section's top is sampled along its edges). */
+function sweptHighByZ(moving: RidingStationMoving, x0: number, x1: number, z0: number, z1: number, bin: number, reach: number): Float64Array {
+  const { pivotY, pivotZ, stroke, triangles: T } = moving, air = RIDING_STATION_AIR_M, v = new THREE.Vector3();
+  const n = Math.max(1, Math.ceil((z1 - z0) / bin)), high = new Float64Array(n).fill(-Infinity);
+  const candidates: number[] = [];
+  for (let t = 0; t < T.length; t += 9) {
+    const a = Math.min(T[t]!, T[t + 3]!, T[t + 6]!), b = Math.max(T[t]!, T[t + 3]!, T[t + 6]!);
+    if (b >= x0 - air && a <= x1 + air) candidates.push(t);
+  }
+  const clip = (poly: number[][], axis: number, bound: number, dir: number): number[][] => {
+    const next: number[][] = [];
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i]!, q = poly[(i + 1) % poly.length]!, dp = dir * (p[axis]! - bound), dq = dir * (q[axis]! - bound);
+      if (dp >= 0) next.push(p);
+      if (dp * dq < 0) { const u = dp / (dp - dq); next.push([0, 1, 2].map((k) => p[k]! + (q[k]! - p[k]!) * u)); }
+    }
+    return next;
+  };
+  const step = Math.min(Math.PI / 180, air / Math.max(reach, 0.01));
+  const poses: number[] = [];
+  for (let e = RIDING_STATION_PITCH[0]; e < RIDING_STATION_PITCH[1]; e += step) poses.push(e);
+  poses.push(RIDING_STATION_PITCH[1]);
+  const mark = (y: number, z: number): void => {
+    const k = Math.floor((z - z0) / bin);
+    for (const j of [k - 1, k, k + 1]) if (j >= 0 && j < n && y > high[j]!) high[j] = y;
+  };
+  for (const e of poses) for (const r of stroke > 0 ? [0, stroke] : [0]) {
+    const turn = new THREE.Matrix4().makeRotationX(-e), pivot = new THREE.Matrix4().makeTranslation(0, pivotY, pivotZ);
+    const full = pivot.clone().multiply(turn).multiply(new THREE.Matrix4().makeTranslation(0, -pivotY, -pivotZ));
+    const gunM = pivot.clone().multiply(turn).multiply(new THREE.Matrix4().makeTranslation(0, -pivotY, -pivotZ - r));
+    for (const t of candidates) {
+      const M = t / 9 < moving.gunTriangles ? gunM : full;
+      let poly: number[][] = [0, 3, 6].map((o) => v.set(T[t + o]!, T[t + o + 1]!, T[t + o + 2]!).applyMatrix4(M).toArray());
+      for (const [axis, bound, dir] of [[0, x0, 1], [0, x1, -1], [2, z0, 1], [2, z1, -1]] as const) {
+        poly = clip(poly, axis, bound, dir);
+        if (!poly.length) break;
+      }
+      for (let i = 0; i < poly.length; i++) {
+        const p = poly[i]!, q = poly[(i + 1) % poly.length]!, k = Math.max(1, Math.ceil(Math.abs(q[2]! - p[2]!) / (bin / 2)));
+        for (let j = 0; j <= k; j++) mark(p[1]! + (q[1]! - p[1]!) * j / k, p[2]! + (q[2]! - p[2]!) * j / k);
+      }
+    }
+  }
+  return high;
+}
+
+/** Release 230: how far an armed station's roof sensor (its shelf, from z0 to z1 at x0..x1, its underside at `bottom`)
+ * stands back so its gun elevates in front of it with twice the air (0 when unarmed or nothing reaches it). */
+function openYokeRoofSensorBack(context: OpenYokeBuildContext, x0: number, x1: number, z0: number, z1: number, bottom: number): number {
+  const { moving, receiverY, s } = context;
+  if (!moving) return 0;
+  const bin = 0.004, back = 0.5 * s, from = z0 - back;
+  const high = sweptHighByZ(moving, x0, x1, from, z1, bin, Math.hypot(bottom - receiverY + 0.1 * s, back + z1));
+  const limit = bottom - 2 * RIDING_STATION_AIR_M;
+  let first = Infinity;
+  for (let k = 0; k < high.length; k++) if (high[k]! > limit) { first = from + k * bin; break; }
+  if (!Number.isFinite(first)) return 0;
+  if (first <= from) throw new Error('KIT.fittings.openYokeRws: no place behind the gun clears its roof sensor');
+  return Math.max(0, z1 - first);
 }
 
 function addOpenYokeSensorHead(context: OpenYokeBuildContext): void {
   if (context.opts.sensorHead === false) return;
-  const {box,cylZ}=KIT;
+  const {cylZ}=KIT;
   const {body,parts,roofSensor,s,sensorSide,sensorX,sensorY,twinOptics}=context;
+  const {plate,fitting,underCoffin}=openYokeYaw(context);
+  // release 230: an armed station's roof sensor stands back (its shelf, head and optics together) as far as its gun's
+  // elevation asks, on the fork tip away from the coffin (the feed chute swings over the other); zb is that set-back
+  const zb=roofSensor ? openYokeRoofSensorBack(context,-0.17 * s,0.17 * s,0.025 * s - 0.145 * s,0.025 * s + 0.145 * s,
+    sensorY - 0.12 * s - 0.020 * s) : 0;
   // Independent EO/thermal head on the opposite cheek. Hosts with a proper
   // roof-seated panoramic tower can omit this compact side head so the weapon
   // has an unobstructed firing lane and the two systems remain visually
   // distinct.
   if (roofSensor) {
-    parts.add(body,box(0.34 * s,0.040 * s,0.29 * s),
-      0,sensorY - 0.125 * s,0.025 * s);
+    // Carry the panoramic head from the fork tips. The unarmed variant has
+    // no receiver above the shaft, so the former raised shelf floated here.
+    const footY = 0.46 * s, shelfY = sensorY - 0.12 * s;
+    for (const side of [-1, 1]) if (!underCoffin(side)) plate(body,
+      0.055 * s, shelfY - footY, 0.105 * s,
+      side * 0.145 * s, (footY + shelfY) / 2, -0.015 * s);
+    plate(body,0.34 * s,0.040 * s,0.29 * s,
+      0,shelfY,0.025 * s - zb);
   }
-  parts.add(body,box(0.215 * s,(twinOptics ? 0.20 : 0.24) * s,0.215 * s),
-    sensorX,sensorY,0.055 * s);
-  parts.add('dark',box(0.190 * s,0.024 * s,0.19 * s),
-    sensorX,sensorY + (twinOptics ? 0.112 : 0.132) * s,0.055 * s);
+  plate(body,0.215 * s,(twinOptics ? 0.20 : 0.24) * s,0.215 * s,
+    sensorX,sensorY,0.055 * s - zb);
+  plate('dark',0.190 * s,0.024 * s,0.19 * s,
+    sensorX,sensorY + (twinOptics ? 0.112 : 0.132) * s,0.055 * s - zb);
   const opticXs=twinOptics ? [-0.045,0.045] : [0];
   for (const dx of opticXs) {
-    parts.add('glass',box((twinOptics ? 0.065 : 0.125) * s,
-      (twinOptics ? 0.075 : 0.105) * s,0.014 * s),
-    sensorX + dx * s,sensorY + 0.018 * s,0.170 * s);
+    plate('glass',(twinOptics ? 0.065 : 0.125) * s,
+      (twinOptics ? 0.075 : 0.105) * s,0.014 * s,
+    sensorX + dx * s,sensorY + 0.018 * s,0.170 * s - zb);
   }
-  parts.add('glass',cylZ(0.026 * s,0.014 * s,10),
-    sensorX - sensorSide * 0.055 * s,sensorY - 0.075 * s,0.171 * s);
+  fitting('glass',() => cylZ(0.026 * s,0.014 * s,10),0.052 * s,0.052 * s,0.014 * s,
+    sensorX - sensorSide * 0.055 * s,sensorY - 0.075 * s,0.171 * s - zb);
+  // Round 5 (wave 253: "no sensor window detail"): each aperture sits in a dark bezel proud of the face (the day/thermal
+  // window, the laser rangefinder's port beside the small lens), under a sun hood, and the head's power and video
+  // cable runs from its underside down the fork to the slew drum.
+  const faceZ=0.055 * s + 0.1075 * s - zb;
+  for (const dx of opticXs) {
+    const w=(twinOptics ? 0.065 : 0.125) * s, h=(twinOptics ? 0.075 : 0.105) * s;
+    plate('dark',w + 0.022 * s,h + 0.022 * s,0.010 * s,sensorX + dx * s,sensorY + 0.018 * s,faceZ + 0.003 * s);
+  }
+  fitting('dark',() => cylZ(0.036 * s,0.016 * s,12),0.072 * s,0.072 * s,0.016 * s,
+    sensorX - sensorSide * 0.055 * s,sensorY - 0.075 * s,faceZ + 0.006 * s);
+  fitting('dark',() => cylZ(0.022 * s,0.02 * s,10),0.044 * s,0.044 * s,0.02 * s,
+    sensorX + sensorSide * 0.055 * s,sensorY - 0.075 * s,faceZ + 0.008 * s);
+  fitting('glass',() => cylZ(0.014 * s,0.008 * s,10),0.028 * s,0.028 * s,0.008 * s,
+    sensorX + sensorSide * 0.055 * s,sensorY - 0.075 * s,faceZ + 0.016 * s);
+  // the sun hood rests on the head's lid and runs out over the window
+  plate(body,0.19 * s,0.014 * s,0.07 * s,sensorX,sensorY + (twinOptics ? 0.124 : 0.144) * s + 0.007 * s,
+    faceZ - 0.02 * s,-0.12,0,0);
+  if (!roofSensor) {
+    parts.add('dark',sweptTube([[sensorX - sensorSide * 0.06 * s,sensorY - 0.11 * s,-0.02 * s],
+      [sensorX - sensorSide * 0.13 * s,sensorY - 0.17 * s,-0.06 * s],[sensorSide * 0.17 * s,0.24 * s,-0.09 * s],
+      [sensorSide * 0.15 * s,0.14 * s,-0.10 * s]],0.011 * s,6,10));
+  }
 }
 
 function addOpenYokeSepv3Armor(context: OpenYokeBuildContext): void {
-  const {box}=KIT;
-  const {body,parts,s,yokeCenterY}=context;
-  parts.add(body,box(0.70 * s,0.035 * s,0.35 * s),0,yokeCenterY + 0.175 * s,0.035 * s);
-  for (const side of [-1,1]) {
-    parts.add(body,box(0.035 * s,0.24 * s,0.29 * s),
-      side * 0.355 * s,yokeCenterY + 0.035 * s,0.035 * s,0,0,side * 0.07);
+  const {cylX}=KIT;
+  const {body,s,sensorSide,sensorX,sensorY,yokeCenterY}=context;
+  const {plate,fitting,underCoffin}=openYokeYaw(context);
+  // 2026-10-08 (tank-accessories round 5; wave 253: "a shoebox with a gun stuck on its face"): the M1A2C's CROWS-LP
+  // carries its sensors and rangefinder beside the gun, not under it, and the gun runs in the open. The full-width
+  // roof plate and the two tall cheeks that boxed the cradle in are gone; the sensor head takes its armour (a
+  // sloped top plate over the head and an outboard cheek, both bolted to the fork), and a low splash guard runs along
+  // the cradle's ammunition side.
+  const sx=sensorX, headTop=sensorY + 0.132 * s + 0.012 * s;
+  plate(body,0.27 * s,0.03 * s,0.27 * s,sx,headTop + 0.015 * s,0.055 * s,-0.10,0,0);
+  plate(body,0.03 * s,0.30 * s,0.25 * s,sx + sensorSide * 0.124 * s,sensorY + 0.01 * s,0.055 * s,0,0,sensorSide * 0.06);
+  for (const dz of [-0.08,0.08]) {
+    fitting('dark',() => cylX(0.009 * s,0.012 * s,6),0.012 * s,0.018 * s,0.018 * s,
+      sx + sensorSide * 0.141 * s,sensorY + 0.09 * s,0.055 * s + dz * s);
+    fitting('dark',() => cylX(0.009 * s,0.012 * s,6),0.012 * s,0.018 * s,0.018 * s,
+      sx + sensorSide * 0.141 * s,sensorY - 0.07 * s,0.055 * s + dz * s);
   }
+  if (!underCoffin(-sensorSide)) plate(body,0.03 * s,0.08 * s,0.36 * s,-sensorSide * 0.205 * s,yokeCenterY - 0.07 * s,0.12 * s);
 }
 
 function addOpenYokeTuskArmor(context: OpenYokeBuildContext): void {
-  const {box,cylZ}=KIT;
-  const {body,parts,s,yokeCenterY}=context;
+  const {cylZ}=KIT;
+  const {body,hasWeapon,s,yokeCenterY}=context;
+  const {plate,fitting}=openYokeYaw(context);
+  // (release 230: an armed station's plates stand 6 mm further forward, clear of its receiver's slide handle)
   for (const side of [-1,1]) {
-    parts.add(body,box(0.25 * s,0.25 * s,0.030 * s),
-      side * 0.225 * s,yokeCenterY + 0.015 * s,0.275 * s,0,-side * 0.08,0);
+    plate(body,0.25 * s,0.25 * s,0.030 * s,
+      side * 0.225 * s,yokeCenterY + 0.015 * s,0.275 * s + (hasWeapon ? 0.006 : 0),0,-side * 0.08,0);
   }
-  for (const x of [-0.095,0.095]) {
-    parts.add('dark',cylZ(0.032 * s,0.040 * s,12),
-      x * s,yokeCenterY - 0.105 * s,0.265 * s);
-    parts.add('glass',cylZ(0.024 * s,0.008 * s,12),
-      x * s,yokeCenterY - 0.105 * s,0.289 * s);
+  // the paired lamps under the gun; an armed station's cradle sweeps that place, so (release 230) they stand on the fork
+  // arms' fronts, 0.30 s up, their housings 1 mm into the arms
+  const arm=openYokeArm(s), lampY=0.30 * s, lampZ=arm.z + arm.d / 2 + 0.020 * s - 0.001;
+  for (const side of [-1,1]) {
+    const x=hasWeapon ? side * (arm.x + (arm.y - lampY) * Math.tan(arm.lean)) : side * 0.095 * s;
+    const y=hasWeapon ? lampY : yokeCenterY - 0.105 * s, z=hasWeapon ? lampZ : 0.265 * s;
+    fitting('dark',() => cylZ(0.032 * s,0.040 * s,12),0.064 * s,0.064 * s,0.040 * s,x,y,z);
+    fitting('glass',() => cylZ(0.024 * s,0.008 * s,12),0.048 * s,0.048 * s,0.008 * s,x,y,z + 0.024 * s);
   }
 }
 
 function addOpenYokeArcticArmor(context: OpenYokeBuildContext): void {
-  const {box}=KIT;
-  const {body,parts,s,sensorX,sensorY,yokeCenterY}=context;
-  parts.add(body,box(0.29 * s,0.030 * s,0.25 * s),
+  const {body,s,sensorSide,sensorX,sensorY,yokeCenterY}=context;
+  const {plate,underCoffin}=openYokeYaw(context);
+  plate(body,0.29 * s,0.030 * s,0.25 * s,
     sensorX,sensorY + 0.148 * s,0.055 * s);
-  parts.add('dark',box(0.030 * s,0.18 * s,0.20 * s),
+  if (!underCoffin(-sensorSide)) plate('dark',0.030 * s,0.18 * s,0.20 * s,
     -sensorX,yokeCenterY - 0.05 * s,0.06 * s);
 }
 
 function addOpenYokeA7vArmor(context: OpenYokeBuildContext): void {
-  const {box}=KIT;
-  const {body,parts,s,yokeCenterY}=context;
-  parts.add(body,box(0.58 * s,0.030 * s,0.28 * s),
+  const {body,s,yokeCenterY}=context;
+  const {plate}=openYokeYaw(context);
+  plate(body,0.58 * s,0.030 * s,0.28 * s,
     0,yokeCenterY + 0.135 * s,0.035 * s);
-  parts.add('dark',box(0.44 * s,0.075 * s,0.028 * s),
-    0,yokeCenterY - 0.105 * s,0.23 * s);
+  // (release 230: the lamp bar under an armed station's gun stands below its cradle's sweep, openYokeUnderSweep)
+  const drop=openYokeUnderSweep(context,0.44 * s,0.028 * s,0,0.23 * s,yokeCenterY - 0.105 * s + 0.0375 * s);
+  plate('dark',0.44 * s,0.075 * s,0.028 * s,
+    0,yokeCenterY - 0.105 * s - drop,0.23 * s);
 }
 
 function addOpenYokePumaArmor(context: OpenYokeBuildContext): void {
-  const {box}=KIT;
-  const {body,parts,s,yokeCenterY}=context;
+  const {body,s,yokeCenterY}=context;
+  const {plate,underCoffin}=openYokeYaw(context);
   // Puma S1 signature: a narrow arrow brow, tall faceted yoke cheeks and a
   // central recoil bridge echo the RCT30 turret without widening the roof
   // footprint. This station is deliberately independent of the panoramic
   // optics tower fitted on the opposite side of the roof.
-  parts.add(body,box(0.46 * s,0.034 * s,0.27 * s),
+  plate(body,0.46 * s,0.034 * s,0.27 * s,
     0,yokeCenterY + 0.145 * s,0.025 * s);
-  parts.add('detail',box(0.28 * s,0.026 * s,0.035 * s),
+  plate('detail',0.28 * s,0.026 * s,0.035 * s,
     0,yokeCenterY + 0.172 * s,0.175 * s);
   for (const side of [-1,1]) {
-    parts.add(body,box(0.042 * s,0.23 * s,0.25 * s),
+    if (underCoffin(side)) continue;
+    plate(body,0.042 * s,0.23 * s,0.25 * s,
       side * 0.265 * s,yokeCenterY + 0.018 * s,0.020 * s,
       0,-side * 0.10,side * 0.14);
   }
 }
 
 function addOpenYokeLightTigerArmor(context: OpenYokeBuildContext): void {
-  const {box}=KIT;
-  const {body,parts,s,yokeCenterY}=context;
+  const {body,s,yokeCenterY}=context;
+  const {plate,underCoffin}=openYokeYaw(context);
   // Light Tiger signature: split low shoulders and clipped outer guards
   // create a lighter Japanese demonstrator silhouette while preserving the
   // same real bearing/yoke/receiver load path.
   for (const side of [-1,1]) {
-    parts.add(body,box(0.20 * s,0.034 * s,0.29 * s),
+    plate(body,0.20 * s,0.034 * s,0.29 * s,
       side * 0.12 * s,yokeCenterY + 0.140 * s,0.020 * s,
       0,0,-side * 0.08);
-    parts.add('detail',box(0.032 * s,0.18 * s,0.22 * s),
+    if (!underCoffin(side)) plate('detail',0.032 * s,0.18 * s,0.22 * s,
       side * 0.255 * s,yokeCenterY + 0.005 * s,0.035 * s,
       0,-side * 0.08,side * 0.12);
   }
-  parts.add('dark',box(0.30 * s,0.045 * s,0.032 * s),
-    0,yokeCenterY - 0.118 * s,0.235 * s);
+  // (release 230: the bar under an armed station's gun stands below its cradle's sweep, openYokeUnderSweep)
+  const drop=openYokeUnderSweep(context,0.30 * s,0.032 * s,0,0.235 * s,yokeCenterY - 0.118 * s + 0.0225 * s);
+  plate('dark',0.30 * s,0.045 * s,0.032 * s,
+    0,yokeCenterY - 0.118 * s - drop,0.235 * s);
 }
 
 function addOpenYokeKoreanArmor(context: OpenYokeBuildContext): void {
-  const {box}=KIT;
-  const {parts,s,yokeCenterY}=context;
+  const {s,yokeCenterY}=context;
+  const {plate,underCoffin}=openYokeYaw(context);
   for (const side of [-1,1]) {
-    parts.add('detail',box(0.028 * s,0.16 * s,0.27 * s),
-      side * 0.255 * s,yokeCenterY - 0.04 * s,0.045 * s,
-      0,0,side * 0.12);
+    if (underCoffin(side)) continue;
+    // round 5 (contact receipt): the plates are bolted to the fork arms (they stood 3 cm off them)
+    plate('detail',0.028 * s,0.16 * s,0.27 * s,
+      side * 0.215 * s,yokeCenterY - 0.04 * s,0.045 * s,
+      0,0,side * 0.12,() => new THREE.BoxGeometry(0.028 * s,0.16 * s,0.27 * s,1,2,4));
   }
 }
 
 function addOpenYokePantherArmor(context: OpenYokeBuildContext): void {
-  const {box}=KIT;
-  const {body,classicPanther,parts,s,sensorX,sensorY,yokeCenterY}=context;
+  const {body,classicPanther,s,sensorX,sensorY,yokeCenterY}=context;
+  const {plate,fitting,underCoffin}=openYokeYaw(context);
   // Panther signature: a low arrow brow and two outward-canted armor
   // cheeks echo the main turret's faceting without hiding the open
   // mechanism. The base KF51 carries the denser demonstrator package:
   // three independently readable work lights, an elevated dual-channel
   // optic hood and two side warning apertures.
-  parts.add(body,box(0.62 * s,0.035 * s,0.30 * s),
+  plate(body,0.62 * s,0.035 * s,0.30 * s,
     0,yokeCenterY + 0.175 * s,0.035 * s,0,0,0);
-  parts.add('detail',box(0.44 * s,0.022 * s,0.025 * s),
+  // 267 (accessory contact): the brow's lip is whole or not drawn (ridingYawFitting); cut round the sweep, its stub on the
+  // ammunition side stood over the notch the coffin's swing takes out of the brow, touching nothing
+  fitting('detail',() => KIT.box(0.44 * s,0.022 * s,0.025 * s),0.44 * s,0.022 * s,0.025 * s,
     0,yokeCenterY + 0.198 * s,0.188 * s);
   for (const side of [-1,1]) {
-    parts.add(body,box(0.040 * s,0.27 * s,0.30 * s),
+    if (underCoffin(side)) continue;
+    plate(body,0.040 * s,0.27 * s,0.30 * s,
       side * 0.325 * s,yokeCenterY + 0.035 * s,0.030 * s,
       0,-side * 0.10,side * 0.16);
-    parts.add('detail',box(0.026 * s,0.15 * s,0.22 * s),
+    plate('detail',0.026 * s,0.15 * s,0.22 * s,
       side * 0.365 * s,yokeCenterY - 0.015 * s,0.045 * s,
       0,-side * 0.10,side * 0.16);
   }
   if (!classicPanther) return;
-  parts.add('dark',box(0.50 * s,0.105 * s,0.040 * s),
-    0,yokeCenterY - 0.135 * s,0.274 * s);
+  // (release 230: the lamp bar under an armed station's gun and its three lamps stand below its cradle's sweep,
+  // openYokeUnderSweep)
+  const drop=openYokeUnderSweep(context,0.50 * s,0.053 * s,0,0.2805 * s,yokeCenterY - 0.135 * s + 0.0525 * s);
+  plate('dark',0.50 * s,0.105 * s,0.040 * s,
+    0,yokeCenterY - 0.135 * s - drop,0.274 * s);
+  // 267 (accessory contact): the bar rides a shelf off the gearbox's front face (its back 1 cm into the gearbox, its top
+  // the bar's underside, under the bar's back half); dropped below the sweep, the bar had touched only its own lamps
+  plate('dark',0.50 * s,0.015 * s,0.149 * s,
+    0,yokeCenterY - 0.195 * s - drop,0.1995 * s);
   for (const x of [-0.155,0,0.155]) {
-    parts.add('glass',box(0.105 * s,0.058 * s,0.014 * s),
-      x * s,yokeCenterY - 0.135 * s,0.300 * s);
+    plate('glass',0.105 * s,0.058 * s,0.014 * s,
+      x * s,yokeCenterY - 0.135 * s - drop,0.300 * s);
   }
-  parts.add(body,box(0.31 * s,0.075 * s,0.245 * s),
+  plate(body,0.31 * s,0.075 * s,0.245 * s,
     sensorX,sensorY + 0.158 * s,0.048 * s);
+  // 267 (accessory contact): each warning aperture's housing backs onto the sensor head's and cheek's front (it stood
+  // 2 cm ahead of them); the ammunition side, whose cheek is not drawn, carries none (its housing was cut away by the
+  // coffin's swing, leaving its lens alone in the air)
   for (const side of [-1,1]) {
-    parts.add('dark',box(0.075 * s,0.085 * s,0.032 * s),
-      side * 0.365 * s,yokeCenterY + 0.025 * s,0.218 * s,
+    if (underCoffin(side)) continue;
+    plate('dark',0.075 * s,0.085 * s,0.032 * s,
+      side * 0.365 * s,yokeCenterY + 0.025 * s,0.196 * s,
       0,-side * 0.09,0);
-    parts.add('glass',box(0.047 * s,0.050 * s,0.014 * s),
-      side * 0.365 * s,yokeCenterY + 0.025 * s,0.239 * s,
+    plate('glass',0.047 * s,0.050 * s,0.014 * s,
+      side * 0.365 * s,yokeCenterY + 0.025 * s,0.217 * s,
       0,-side * 0.09,0);
   }
 }
@@ -2444,11 +3190,14 @@ function addOpenYokeVariantArmor(context: OpenYokeBuildContext): void {
   else if (context.panther) addOpenYokePantherArmor(context);
 }
 
+function openYokeTowerRise({ opts, sizeStandard }: OpenYokeBuildContext): number {
+  return opts.towerRise ?? (sizeStandard === 'm1a3-full-tower' ? 0.18 : 0);
+}
+
 function applyOpenYokeTowerRise(context: OpenYokeBuildContext): number {
   const { cylY, torus } = KIT;
-  const { body, opts, parts, s, sizeStandard } = context;
-  const towerRise = opts.towerRise
-    ?? (sizeStandard === 'm1a3-full-tower' ? 0.18 : 0);
+  const { body, parts, s } = context;
+  const towerRise = openYokeTowerRise(context);
   if (towerRise <= 0) return towerRise;
   for (const geometries of Object.values(parts.bySlot)) {
     for (const geometry of geometries) geometry.translate(0, towerRise, 0);
@@ -2485,7 +3234,8 @@ function stampOpenYokeMetadata(
   fitting.userData.hasConnectedFeed = hasWeapon;
   fitting.userData.hasEngineeredCradle = true;
   fitting.userData.hasWorkLights = panther;
-  fitting.userData.lightCount = classicPanther ? 5 : (panther ? 2 : 0);
+  // 267: an armed base KF51 shows four (its ammunition side carries no warning aperture)
+  fitting.userData.lightCount = classicPanther ? (hasWeapon ? 4 : 5) : (panther ? 2 : 0);
   fitting.userData.machineGunFinish = 'gunmetal';
   fitting.userData.firingAxis = hasWeapon ? '+Z' : null;
   fitting.userData.barrelAxisLocal = hasWeapon ? [0, 0, 1] : null;
@@ -2498,23 +3248,36 @@ function stampOpenYokeMetadata(
 }
 
 function fittingOpenYokeRws(opts: FittingOptions = {}): THREE.Group {
-  const context=createOpenYokeContext(opts);
-  const { hasWeapon, parts }=context;
-  addOpenYokeBase(context);
-  addOpenYokeWeapon(context);
-  addOpenYokeSensorHead(context);
-  addOpenYokeVariantArmor(context);
+  const base=createOpenYokeContext(opts);
+  const cradle=fitParts(), gun=fitParts();
+  // release 230: an armed station is built once per option set (RIDING_STATION_PARTS)
+  const key=base.hasWeapon ? `openYokeRws:${ridingCradleKey(opts)}` : '', stored=key ? RIDING_STATION_PARTS.get(key) : undefined;
+  let context: OpenYokeBuildContext=base, towerRise: number;
+  if (stored) {
+    restoreFittingParts(stored,[base.parts,cradle,gun]);
+    towerRise=openYokeTowerRise(base);
+  } else {
+    addOpenYokeBase(base);
+    // release 230: an armed station's cradle and gun first, so its yaw stage is drawn round their sweep
+    addOpenYokeWeapon(base,cradle,gun);
+    if (base.hasWeapon) context={...base,cradle,moving:ridingStationMoving(cradle,gun,base.receiverY,0,RIDING_CRADLE_RECOIL_M)};
+    addOpenYokeSensorHead(context);
+    addOpenYokeVariantArmor(context);
 
-  // The reference M1A3 station stands on a real powered riser rather than a
-  // bearing plate alone. Lift the complete working assembly as one unit and
-  // close the load path back to the roof with a broad, contiguous pedestal.
-  // This adds height without inflating the weapon, sensors or side armor.
-  const towerRise = applyOpenYokeTowerRise(context);
+    // The reference M1A3 station stands on a real powered riser rather than a
+    // bearing plate alone. Lift the complete working assembly as one unit and
+    // close the load path back to the roof with a broad, contiguous pedestal.
+    // This adds height without inflating the weapon, sensors or side armor.
+    towerRise = applyOpenYokeTowerRise(context);
+    if (key) RIDING_STATION_PARTS.set(key,storeFittingParts([base.parts,cradle,gun]));
+  }
 
-  const fitting = fitAssemble('openYokeRws', parts, opts);
+  const fitting = fitAssemble('openYokeRws', context.parts, opts);
   stampOpenYokeMetadata(fitting, context, towerRise);
+  attachAuxiliaryWeapon(fitting,cradle,opts,context.receiverY+towerRise,towerRise,0,context.hasWeapon ? gun : undefined);
+  if (context.hasWeapon) fitting.userData.auxiliaryRecoilM=RIDING_CRADLE_RECOIL_M;
   const weaponMesh = fitting.children.find((child) => child.userData.fittingSlot === 'dark');
-  if (hasWeapon && weaponMesh) {
+  if (context.hasWeapon && weaponMesh) {
     weaponMesh.name = 'openYokeRwsMachineGun';
     weaponMesh.userData.appearanceRole = 'machineGun';
   }
@@ -2552,16 +3315,23 @@ function addStowageRackFrame(
   rails: number,
   rod: number,
 ): StowageRackFrameReceipt {
-  const {box}=KIT;
-  const rail=rod * 1.18;
+  // Round 4 (2026-10-07, wave 215 on the Type 99A: "the turret-rear cage is thick square bar like a roof rack"): the
+  // fence is welded round tube, posts and rails a tube's width (6 sides), the wire grid thin round rod; the floor
+  // lattice and the feet are the v2 rack's.
+  const tube=rod * 0.5, railR=rod * 0.56, wire=Math.max(0.005, rod * 0.22);
   const zMount=-d / 2 + rod / 2;
   const zFace=d / 2 - rod / 2;
-  const addSideBrace=(x: number,y0: number,z0: number,y1: number,z1: number): void => {
-    const dy=y1 - y0;
-    const dz=z1 - z0;
-    parts.add('dark',box(rod,rod,Math.hypot(dy,dz) + rod),x,
-      (y0 + y1) / 2,(z0 + z1) / 2,Math.atan2(-dy,dz),0,0);
+  // closed tube (an open end shows its inside, which the sealed check reads as an opening): six sides, a four-sided wire
+  const bar=(a: readonly number[], b: readonly number[], r: number, seg = 6): void => {
+    const start=new THREE.Vector3(a[0],a[1],a[2]), delta=new THREE.Vector3(b[0] - a[0],b[1] - a[1],b[2] - a[2]);
+    const len=delta.length();
+    if (len < 1e-6) return;
+    const geometry=new THREE.CylinderGeometry(r,r,len,seg,1,false);
+    geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize()));
+    geometry.translate(start.x + (b[0] - a[0]) / 2,start.y + (b[1] - a[1]) / 2,start.z + (b[2] - a[2]) / 2);
+    parts.add('dark',geometry);
   };
+  const addSideBrace=(x: number,y0: number,z0: number,y1: number,z1: number): void => bar([x,y0,z0],[x,y1,z1],tube * 0.85);
 
   // Floor lattice: cross-ribs and longitudinal stringers leave actual open
   // air between members. This is the silhouette the old full-size floor/back
@@ -2575,24 +3345,23 @@ function addStowageRackFrame(
   const nPosts=Math.min(10,Math.max(2,opts.posts || Math.round(w / 0.22)));
   for (let i=0;i<nPosts;i++) {
     const x=-w / 2 + 0.02 + i * ((w - 0.04) / (nPosts - 1));
-    parts.add('dark',box(rod,h,rod),x,h / 2,zFace);
+    bar([x,0,zFace],[x,h,zFace],tube);
   }
   const railYs=rails === 1
     ? [h * 0.95]
     : rails === 2 ? [h * 0.95,h * 0.45] : [h * 0.95,h * 0.70,h * 0.45];
   for (const ry of railYs) {
-    parts.add('dark',box(w,rail,rail),0,ry,zFace);
-    for (const sx of [-1,1]) parts.add('dark',box(rail,rail,d),
-      sx * (w / 2 - rail / 2),ry,0);
+    bar([-w / 2,ry,zFace],[w / 2,ry,zFace],railR);
+    for (const sx of [-1,1]) bar([sx * (w / 2 - railR),ry,-d / 2],[sx * (w / 2 - railR),ry,d / 2],railR);
   }
   for (const sx of [-1,1]) {
     const x=sx * (w / 2 - rod / 2);
-    parts.add('dark',box(rod,h,rod),x,h / 2,zMount);
+    bar([x,0,zMount],[x,h,zMount],tube);
     // Triangulated end returns and two real mounting feet make the basket
     // visibly load-bearing instead of a floating rectangle.
     addSideBrace(x,rod,zFace,h * 0.94,zMount);
     addSideBrace(x,rod,zMount,h * 0.94,zFace);
-    parts.add('hull',box(0.12,0.055,rod * 1.4),sx * (w * 0.31),
+    parts.add('hull',KIT.box(0.12,0.055,rod * 1.4),sx * (w * 0.31),
       0.035,zMount - rod * 0.25);
   }
   if (opts.mesh !== false) {
@@ -2600,61 +3369,161 @@ function addStowageRackFrame(
     // fleet-wide "gray square" proxy called out in visual review.
     const gridCols=Math.max(3,Math.min(12,Math.round(w / 0.14)));
     const gridRows=Math.max(2,Math.min(6,Math.round(h / 0.11)));
+    const zg=zFace - rod * 0.62;
     for (let i=1;i<gridCols;i++) {
       const x=-w / 2 + i * (w / gridCols);
-      parts.add('dark',box(rod * 0.55,h * 0.82,rod * 0.55),x,h * 0.52,zFace - rod * 0.62);
+      bar([x,h * 0.11,zg],[x,h * 0.93,zg],wire,4);
     }
     for (let i=1;i<gridRows;i++) {
       const y=h * 0.12 + i * (h * 0.76 / gridRows);
-      parts.add('dark',box(w * 0.97,rod * 0.55,rod * 0.55),0,y,zFace - rod * 0.62);
+      bar([-w * 0.485,y,zg],[w * 0.485,y,zg],wire,4);
     }
   }
   return {floorCross,floorStrings,nPosts};
 }
 
+/** Radial segments of the rack's rolls (2026-10-07, round 3: ten sides read as facets up close). */
+const RACK_ROLL_SEG = 16;
+
+// 2026-10-05 (tank-accessories lane): the rack's load in the sewn / molded grammar of the newest equipment
+// (accessoryPrimitives.ts): nailed crates with steel bands, rolled bedrolls with their rolled layers showing, sewn
+// duffels cinched by their straps with a lid flap and a front pocket, and a strapped tarp roll over the load. The
+// random draws, slots, seats and envelopes are the v2 rack's.
+
+/** A fabric part along +Z turned to lie along X, its pressed base on `floor`; straps on its cinch stations. */
+function addRackFabric(parts: FittingParts, slot: string, spec: FabricSpec, x: number, floor: number, z: number,
+  yaw: number, lean = 0): { lift: number; top: number } {
+  // round 5: a load may lean over on its own axis (X) toward the fence or the turret; it is seated after the lean
+  const body = place(place(fabricBody(spec), 0, 0, 0, 0, Math.PI / 2, 0), 0, 0, 0, lean, 0, 0);
+  body.computeBoundingBox();
+  const lift = floor - body.boundingBox!.min.y;
+  const top = lift + body.boundingBox!.max.y;
+  parts.add(slot, body, x, lift, z, 0, yaw, 0);
+  for (const station of spec.cinch ?? []) {
+    parts.add('dark', place(place(fabricStrap(spec, station), 0, 0, 0, 0, Math.PI / 2, 0), 0, 0, 0, lean, 0, 0), x, lift, z, 0, yaw, 0);
+  }
+  return { lift, top };
+}
+
+/**
+ * A tie from a load's top over to the rack's outer top rail: a webbing run (a thin ribbon) with its hook block on the
+ * rail. Round 4 (2026-10-07, wave 216 on the Strv 103A's tail rack: loads "sit loose, unstrapped").
+ */
+function addRackTie(parts: FittingParts, x: number, yTop: number, zTop: number, railY: number, railZ: number, yaw: number,
+  zEdge?: number, yEdge = yTop - 0.012): void {
+  // round 5: a tie that runs down to a rail below the load's top first runs over the top to the load's front edge
+  // (`zEdge`, `yEdge`: where the strap leaves the load), then down to the rail, rather than straight through the load
+  const run = (y0: number, z0: number, y1: number, z1: number): void => {
+    const dy = y1 - y0, dz = z1 - z0, len = Math.hypot(dy, dz);
+    if (len < 0.02) return;
+    parts.add('dark', place(block(0.03, 0.004, len), 0, 0, 0, Math.atan2(-dy, dz), 0, 0), x, (y0 + y1) / 2, (z0 + z1) / 2, 0, yaw, 0);
+  };
+  if (zEdge !== undefined && zEdge > zTop + 0.02 && railY < yEdge - 0.02) {
+    run(yTop, zTop, yEdge, zEdge);
+    run(yEdge, zEdge, railY, railZ);
+  } else run(yTop, zTop, railY, railZ);
+  parts.add('dark', block(0.036, 0.02, 0.018), x, railY - 0.006, railZ - 0.004, 0, yaw, 0);   // hook on the rail
+}
+
+/**
+ * One load in the rack. Round 4 (2026-10-07, wave 215 on the M60A1: "the canvas bundles in the rack are rigid logs with
+ * no sag or cinch"; wave 216 on the Strv 103A: "an orange block with two olive rods jutting from a hole is no
+ * identifiable kit", "the dome and drum sit loose, unstrapped"): soft loads settle onto the rack floor (flattened
+ * bases), pinch under their webbing (a fifth of the section) and are tied over to the outer rail; every soft load is
+ * the issue canvas; the crate's bands wrap it a few millimetres proud instead of standing as plates.
+ */
 function addStowageRackBundle(
   parts: FittingParts,
   rng: () => number,
   w: number,
   d: number,
+  h: number,
   index: number,
   count: number,
-): boolean {
-  const {box,cylX,sph,xform}=KIT;
-  const x=(count === 1 ? 0 : -w / 2 + 0.18 + index * ((w - 0.36) / (count - 1)))
+  rod = 0.024,
+  railYs: readonly number[] = [h * 0.95],
+): { soft: boolean; top: number } {
+  // Round 5 (2026-10-08; wave 255 on the Type 99A: "the cage load is tidy and symmetrical: tilt it, let it sag, and lash
+  // it"; the coordinator: "canvas tan, faded olive, black rubber"): every load turns further on the floor and sits
+  // forward or back in the bay, the crate tips onto one edge, the soft loads lean over and slump by their own amounts,
+  // every fourth is a black rubberized bag in place of a fourth olive one, and the crate is lashed to the rail too. The
+  // loads keep clear of the end returns' braces (the contact receipt: a crate stood through one on the M60A1).
+  const x0=(count === 1 ? 0 : -w / 2 + 0.18 + index * ((w - 0.36) / (count - 1)))
     + (rng() - 0.5) * 0.03;
-  const slots=['canvasCloth','wood','canvasCloth','detail'];
+  const slots=['canvasCloth','wood','canvasCloth','dark'];
   const slot=slots[index % slots.length];
-  const yaw=(rng() - 0.5) * 0.16;
+  const yaw=(rng() - 0.5) * 0.36;
+  const z=d * 0.04 + (rng() - 0.5) * d * 0.14;
+  const railZ=d / 2 - 0.01;
+  // round 5 (wave 256 on the Strv 103A: "rigid flat bars that stick up past the top of the bundle without wrapping it
+  // or reaching a deck anchor"): a tie runs from the load's top down to the highest fence rail below it, or the floor
+  const railFor=(top: number): number => Math.max(0.03, ...railYs.filter((ry) => ry <= top - 0.04));
+  // the load's centre may come no nearer the end returns than its own half-width (turned) and the brace's tube
+  const clampX=(halfW: number, halfD: number): number => {
+    const reach=halfW * Math.abs(Math.cos(yaw)) + halfD * Math.abs(Math.sin(yaw));
+    const room=Math.max(0, w / 2 - rod * 1.6 - reach);
+    return THREE.MathUtils.clamp(x0, -room, room);
+  };
   if (slot === 'wood') {
     const bw=0.24 + rng() * 0.06;
     const bh=0.16 + rng() * 0.05;
-    parts.add('wood',box(bw,bh,d * 0.62),x,bh / 2 + 0.02,d * 0.02,0,yaw,0);
-    parts.add('dark',box(bw * 1.03,bh * 0.16,0.02),x,bh * 0.5 + 0.02,d * 0.33,0,yaw,0);
-    return false;
+    const bd=d * 0.62;
+    const tilt=(rng() - 0.5) * 0.18;                       // tipped onto one edge (about Z)
+    const x=clampX(bw / 2, bd / 2);
+    const cy=bh / 2 + 0.02 + Math.abs(Math.sin(tilt)) * bw / 2;
+    // a nailed crate with two steel bands girdling it, 3 mm proud
+    parts.add('wood',place(moldedBox(bw,bh,bd,0.008,1,0.006),0,0,0,0,0,tilt),x,cy,d * 0.02,0,yaw,0);
+    // (round 5: a millimetre off the crate's faces, so no band face lies in a crate face; the contact receipt read the
+    // shared faces as the crate cut by its own bands)
+    for (const band of [-0.3,0.3]) {
+      const bx=band * bw, t=0.003, wb=0.018, g=0.001;
+      for (const [sx,sy,sz,py,pz] of [[wb,t,bd + 2 * (t + g),bh / 2 + g + t / 2,0],[wb,t,bd + 2 * (t + g),-bh / 2 - g - t / 2,0],
+        [wb,bh + 2 * g,t,0,bd / 2 + g + t / 2],[wb,bh + 2 * g,t,0,-bd / 2 - g - t / 2]] as const) {
+        parts.add('dark',place(place(block(sx,sy,sz),bx,py,pz),0,0,0,0,0,tilt),x,cy,d * 0.02,0,yaw,0);
+      }
+    }
+    const top=cy + bh / 2 + Math.abs(Math.sin(tilt)) * bw / 2;
+    const lid=cy + bh / 2 + 0.003;                          // the lid at the tie, the strap's thickness over it
+    addRackTie(parts,x,lid,d * 0.02 + bd * 0.3,railFor(top),railZ,yaw,d * 0.02 + bd / 2 + 0.006,lid);
+    return { soft: false, top };
   }
   if (index % 3 === 0) {
     const r=0.10 + rng() * 0.035;
     const len=0.22 + rng() * 0.10;
-    parts.add(slot,cylX(r,len,10),x,r * 0.92 + 0.02,d * 0.04,0,yaw,0);
-    parts.add('dark',cylX(r * 1.05,0.022,10),x - len * 0.22,r * 0.92 + 0.02,d * 0.04,0,yaw,0);
-    parts.add('dark',cylX(r * 1.05,0.022,10),x + len * 0.22,r * 0.92 + 0.02,d * 0.04,0,yaw,0);
-    return true;
+    const sag=0.22 + rng() * 0.2, lean=(rng() - 0.5) * 0.5;
+    const x=clampX(len / 2 + 0.02, r);
+    // a rolled bedroll settled on the floor bars: two straps pinch it, its rolled layers showing at the ends
+    // 2026-10-07 (round 3: "rolls with eight visible facets"): sixteen sides and a wound spiral at each end
+    const roll: FabricSpec = { len, hw: r, hh: r, exponent: 2.1, endScale: 0.92, endLength: 0.05, flatten: sag,
+      wrinkle: 0.05, seg: RACK_ROLL_SEG, stations: 5, cinch: [-len * 0.22, len * 0.22], cinchDepth: 0.2, seed: 31 + index };
+    const { lift, top }=addRackFabric(parts,slot,roll,x,0.02,z,yaw,lean);
+    for (const end of [-1,1] as const) {
+      parts.add('dark',place(place(rolledEndSpiral(r * 0.88,end * len / 2,end,16),0,0,0,0,Math.PI / 2,0),0,0,0,lean,0,0),
+        x,lift,z,0,yaw,0);
+    }
+    addRackTie(parts,x,top - 0.004,z + r * 0.35,railFor(top),railZ,yaw,z + r * 0.7,top - r * 0.286 + 0.002);
+    return { soft: true, top };
   }
   const bw=0.22 + rng() * 0.08;
   const bh=0.16 + rng() * 0.06;
   const bd=d * (0.46 + rng() * 0.16);
-  // A low-poly ellipsoid produces an irregular, compressible duffel
-  // silhouette. A raised flap, pockets and real straps explain how the
-  // load stays in the lattice instead of reading as another gray box.
-  parts.add(slot,xform(sph(0.5,10),0,0,0,0,yaw,0,[bw,bh,bd]),x,bh * 0.48 + 0.02,d * 0.04);
-  parts.add(slot,box(bw * 0.76,0.026,bd * 0.54),x,bh * 0.88 + 0.02,d * 0.02,0,yaw,0);
-  parts.add(slot,box(bw * 0.56,bh * 0.34,0.024),x,bh * 0.46 + 0.02,d * 0.18,0,yaw,0);
-  for (const sx of [-0.24,0.24]) {
-    parts.add('dark',box(0.018,bh * 1.06,bd * 1.02),
-      x + sx * bw,bh * 0.49 + 0.02,d * 0.04,0,yaw,0);
-  }
-  return true;
+  const slump=0.3 + rng() * 0.25, crease=0.05 + rng() * 0.04;
+  const x=clampX(bw / 2 + 0.02, bd / 2);
+  // a sewn duffel lying across the rack, slumped onto the floor by its own amount: cinched by two straps, a lid flap over
+  // its top, a pocket on its face, tied over to the outer rail
+  const duffel: FabricSpec = { len: bw, hw: bd / 2 / 1.05, hh: bh / (2 + 0.05 - 0.82 * 0.32), exponent: 3,
+    endScale: 0.62, endLength: 0.14, flatten: slump, wrinkle: crease, seg: 10, stations: 5,
+    cinch: [-bw * 0.24, bw * 0.24], cinchDepth: 0.18, seed: 47 + index };
+  const { top }=addRackFabric(parts,slot,duffel,x,0.02,z,yaw);
+  const flap: FabricSpec = { len: bw * 0.62, hw: bd * 0.27, hh: 0.018, exponent: 3, endScale: 0.8, endLength: 0.1,
+    flatten: 0.6, wrinkle: 0.03, seg: 8, stations: 4, seed: 53 + index };
+  addRackFabric(parts,slot,flap,x,top - 0.022,z,yaw);
+  const pocket: FabricSpec = { len: bw * 0.46, hw: 0.028, hh: bh * 0.22, exponent: 3.4, endScale: 0.7, endLength: 0.2,
+    flatten: 0.3, wrinkle: 0.03, seg: 6, stations: 3, seed: 59 + index };
+  const pocketGeometry=place(fabricBody(pocket),0,0,0,0,Math.PI / 2,0).translate(0,0.02 + bh * 0.42,bd * 0.47);
+  parts.add(slot,pocketGeometry,x,0,z,0,yaw,0);
+  addRackTie(parts,x,top - 0.006,z + bd * 0.3,railFor(top),railZ,yaw,z + bd * 0.46,top - bh * 0.3);
+  return { soft: true, top };
 }
 
 function addStowageRackFill(
@@ -2664,21 +3533,32 @@ function addStowageRackFill(
   d: number,
   h: number,
   rng: () => number,
+  rod = 0.024,
+  railYs: readonly number[] = [h * 0.95],
 ): number {
-  const {cylX}=KIT;
   const fill=opts.fill ?? 0.75;
   if (fill <= 0) return 0;
   const count=Math.max(1,Math.round(fill * w / 0.26));
-  let softBundleCount=0;
+  let softBundleCount=0, loadTop=0;
   for (let index=0;index<count;index++) {
-    if (addStowageRackBundle(parts,rng,w,d,index,count)) softBundleCount++;
+    const load=addStowageRackBundle(parts,rng,w,d,h,index,count,rod,railYs);
+    if (load.soft) softBundleCount++;
+    loadTop=Math.max(loadTop,load.top);
   }
-  // One long tarp roll across wide racks, over the bundles.
+  // One long tarp roll across wide racks, lying on the loads (round 4: it rested at a fixed height whatever was below,
+  // a rigid log over a gap) with a 3 cm sag over its middle, pinched under its two straps and tied to the outer rail.
   if (w > 0.8 && fill >= 0.5) {
-    const r=0.085;
-    parts.add('canvasCloth',cylX(r,w * 0.55,10),0,h * 0.9 + r * 0.4,d * 0.02);
-    parts.add('dark',cylX(r * 1.06,0.024,10),-w * 0.16,h * 0.9 + r * 0.4,d * 0.02);
-    parts.add('dark',cylX(r * 1.06,0.024,10),w * 0.16,h * 0.9 + r * 0.4,d * 0.02);
+    const r=0.085, len=w * 0.55, axisY=Math.max(h * 0.62,loadTop) + r * 0.86;
+    const tarp: FabricSpec = { len, hw: r, hh: r, exponent: 2.1, endScale: 0.92, endLength: 0.04, flatten: 0.12,
+      wrinkle: 0.04, sag: 0.03, seg: RACK_ROLL_SEG, stations: 7, cinch: [-w * 0.16, w * 0.16], cinchDepth: 0.2, seed: 67 };
+    const alongX=(geometry: THREE.BufferGeometry): THREE.BufferGeometry => place(geometry,0,0,0,0,Math.PI / 2,0);
+    parts.add('canvasCloth',alongX(fabricBody(tarp)),0,axisY,d * 0.02);
+    for (const station of tarp.cinch ?? []) {
+      parts.add('dark',alongX(fabricStrap(tarp,station)),0,axisY,d * 0.02);
+      addRackTie(parts,station,axisY + r * 0.8,d * 0.02 + r * 0.3,
+        Math.max(0.03,...railYs.filter((ry) => ry <= axisY + r * 0.8 - 0.04)),d / 2 - 0.01,0);
+    }
+    for (const end of [-1,1] as const) parts.add('dark',alongX(rolledEndSpiral(r * 0.88,end * len / 2,end,18)),0,axisY,d * 0.02);
   }
   return softBundleCount;
 }
@@ -2688,9 +3568,11 @@ function fittingStowageRack(opts: FittingOptions = {}): THREE.Group {
   const rails = Math.min(3, Math.max(1, opts.rails || 2));
   const rng = fitRng(opts.seed ?? 1);
   const parts = fitParts();
-  const rod = Math.max(0.018, Math.min(0.032, Math.min(w, d, h) * 0.085));
+  // round 4: bar stock capped at 2.4 cm (was 3.2 cm square, "thick square bar like a roof rack")
+  const rod = Math.max(0.016, Math.min(0.024, Math.min(w, d, h) * 0.07));
   const {floorCross,floorStrings,nPosts}=addStowageRackFrame(parts,opts,w,d,h,rails,rod);
-  const softBundleCount=addStowageRackFill(parts,opts,w,d,h,rng);
+  const softBundleCount=addStowageRackFill(parts,opts,w,d,h,rng,rod,
+    rails === 1 ? [h * 0.95] : rails === 2 ? [h * 0.95,h * 0.45] : [h * 0.95,h * 0.70,h * 0.45]);
   const fitting = fitAssemble('stowageRack', parts, opts);
   fitting.userData.designFamily = 'cot-open-lattice-bustle-v2';
   fitting.userData.openLattice = true;
@@ -2701,6 +3583,7 @@ function fittingStowageRack(opts: FittingOptions = {}): THREE.Group {
   fitting.userData.mountingFeet = 2;
   fitting.userData.softBundleCount = softBundleCount;
   fitting.userData.fabricProfiles = ['rolled-tarp', 'duffel', 'ruck-with-flap'];
+  fitting.userData.loadFamily = 'cot-sewn-rack-load-v3';
   fitting.userData.rackEnvelope = { widthM: w, depthM: d, heightM: h };
   return fitting;
 }
@@ -2715,23 +3598,59 @@ function fittingStowageRack(opts: FittingOptions = {}): THREE.Group {
 function fittingTowCable(opts: FittingOptions = {}): THREE.Group {
   const pts = opts.pts;
   if (!pts || pts.length < 2) throw new Error('KIT.fittings.towCable: opts.pts (>= 2 local [x,y,z]) required');
-  const { box, xform } = KIT;
   const r = opts.r || 0.020;
   const slot = opts.tone === 'pale' ? 'detail' : 'dark';
   const parts = fitParts();
   const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal');
-  parts.add(slot, new THREE.TubeGeometry(curve, opts.seg || 20, r, 6, false));
+  // Round 5 (2026-10-08; wave 255 on the T-90M: "the tow-cable eye reads as a rubbery ring, not braided steel"): the
+  // rope is laid wire (strandRope: its section swells on alternate sides and turns a sixth each span, so three strands
+  // wind along the lay), and each end is a spliced eye: the rope itself turned back in a teardrop to a pressed steel
+  // ferrule round both legs, in place of a fat torus and a block.
+  const seg = opts.seg || 20;
+  parts.add(slot, strandRope(new THREE.TubeGeometry(curve, seg, r, 6, false), curve, seg));
   if (opts.eyes !== false) {
+    const up = new THREE.Vector3(0, 1, 0);
     for (const t of [0, 1]) {
       const p = curve.getPointAt(t);
-      const tan = curve.getTangentAt(t).multiplyScalar(t === 0 ? -1 : 1);
-      const yaw = Math.atan2(tan.x, tan.z);
-      const eye = xform(new THREE.TorusGeometry(r * 2.6, r * 0.75, 6, 12), 0, 0, r * 3.4);
-      parts.add(slot, xform(eye, 0, 0, 0, 0, yaw, 0), p.x, p.y, p.z);
-      parts.add(slot, xform(box(r * 2.6, r * 2.4, r * 3.2), 0, 0, r * 1.2, 0, yaw, 0), p.x, p.y, p.z);
+      const out = curve.getTangentAt(t).multiplyScalar(t === 0 ? -1 : 1);
+      // the eye lies in the plane of the rope and the level square to it: flat on a deck, flat along a plate's band
+      const side = new THREE.Vector3().crossVectors(out, up);
+      if (side.lengthSq() < 1e-6) side.set(1, 0, 0);
+      side.normalize();
+      const at = (u: number, v: number): THREE.Vector3 => p.clone().addScaledVector(out, u).addScaledVector(side, v);
+      const L = r * 7.5, W = r * 2.7;
+      const loop = new THREE.CatmullRomCurve3([at(r * 0.4, r * 1.0), at(L * 0.42, W * 0.92), at(L * 0.84, W * 0.78), at(L, 0),
+        at(L * 0.84, -W * 0.78), at(L * 0.42, -W * 0.92), at(r * 0.4, -r * 1.0)], false, 'centripetal');
+      parts.add(slot, strandRope(new THREE.TubeGeometry(loop, 14, r * 0.92, 6, false), loop, 14));
+      // the ferrule: a pressed sleeve round the throat, both legs and the rope's end inside it, in the rope's own draw
+      // (a second slot cost every cable fitting a mesh and a draw)
+      const ferrule = new THREE.CylinderGeometry(r * 2.2, r * 2.2, r * 3.6, 8, 1, false)
+        .applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, out))
+        .translate(p.x + out.x * r * 0.9, p.y + out.y * r * 0.9, p.z + out.z * r * 0.9);
+      parts.add(slot, ferrule);
     }
   }
   return fitAssemble('towCable', parts, opts);
+}
+
+/**
+ * Laid wire rope from a six-sided TubeGeometry along `curve` with `seg` spans (round 5): each ring's section swells on
+ * alternate sides and turns a sixth from span to span, so three strands wind along the rope's lay and catch the light
+ * as rope, not as a smooth hose. Same vertices and triangles.
+ */
+function strandRope(tube: THREE.TubeGeometry, curve: THREE.Curve<THREE.Vector3>, seg: number): THREE.BufferGeometry {
+  const position = tube.getAttribute('position');
+  const c = new THREE.Vector3(), v = new THREE.Vector3();
+  for (let i = 0; i <= seg; i++) {
+    curve.getPointAt(i / seg, c);
+    for (let j = 0; j <= 6; j++) {
+      const k = i * 7 + j;
+      v.fromBufferAttribute(position, k).sub(c).multiplyScalar(1 + 0.14 * Math.cos(Math.PI * j + 1.05 * i)).add(c);
+      position.setXYZ(k, v.x, v.y, v.z);
+    }
+  }
+  tube.computeVertexNormals();
+  return tube;
 }
 
 /**
@@ -2740,10 +3659,9 @@ function fittingTowCable(opts: FittingOptions = {}): THREE.Group {
  * @param {object} opts  mats; count=2; gap=0.05; slot='detail'
  *   ('detail' pale metal | 'canvasCloth' olive | 'hull' scheme-painted);
  *   strap=true; seed, shadows, rotation
- * Envelope: x ±(count*(0.16+gap))/2, y 0..0.50, z ±0.17.
+ * Envelope: x ±(count*(0.16+gap))/2, y 0..0.49, z ±0.19 (2026-10-05: the shared pressed can).
  */
 function fittingJerryCans(opts: FittingOptions = {}): THREE.Group {
-  const { box, cylY, cylZ } = KIT;
   const requestedCount = Math.max(2, Math.floor(opts.count ?? 2));
   const count = requestedCount % 2 === 0 ? requestedCount : requestedCount + 1;
   const gap = opts.gap ?? 0.05;
@@ -2756,36 +3674,29 @@ function fittingJerryCans(opts: FittingOptions = {}): THREE.Group {
   for (let i = 0; i < count; i++) {
     const x = (i - (count - 1) / 2) * pitchX;
     const yaw = (rng() - 0.5) * 0.10;
-    parts.add(slot, box(0.16, 0.44, 0.32), x, 0.22, 0, 0, yaw, 0);
-    // Stamped X ribs on both broad faces; these are shallow equipment
-    // details, never armor plates or floating decals.
-    for (const face of [-1, 1]) {
-      for (const rz of [-0.48, 0.48]) {
-        parts.add(slot, box(0.014, 0.29, 0.020), x, 0.22, face * 0.166, 0, yaw, rz);
-      }
-    }
-    // Triple bridge handle and offset threaded spout.
-    for (const hx of [-0.045, 0, 0.045]) {
-      parts.add(slot, box(0.020, 0.055, 0.12), x + hx, 0.465, 0, 0, yaw, 0);
-    }
-    parts.add(slot, box(0.11, 0.018, 0.020), x, 0.495, -0.050, 0, yaw, 0);
-    parts.add(slot, cylY(0.030, 0.033, 0.050, 10), x + 0.045, 0.463, 0.105, 0, yaw, 0);
-    parts.add('dark', cylY(0.027, 0.027, 0.018, 10), x + 0.045, 0.496, 0.105, 0, yaw, 0);
-    // Foot seam and lower corner protectors seat every can in the rack.
-    parts.add('dark', box(0.15, 0.018, 0.31), x, 0.018, 0, 0, yaw, 0);
-    for (const sx of [-1, 1]) parts.add('dark', box(0.018, 0.08, 0.034),
-      x + sx * 0.071, 0.055, 0.145, 0, yaw, 0);
+    // 2026-10-05: the fleet's one pressed 20 L can (accessoryKits.ts jerrycanParts): the stamped X on both
+    // broad faces (the gap shows the inner ones), the three-grip handle comb, the spout and its cap.
+    const can = jerrycanParts(1, [-1, 1]);
+    for (const part of [can.body, ...can.stamps, can.spine, ...can.grips]) parts.add(slot, part, x, 0, 0, 0, yaw, 0);
+    if (can.spout) parts.add('dark', can.spout, x, 0, 0, 0, yaw, 0);
+    // two foot rails seat every can in the rack
+    for (const rail of [-0.11, 0.11]) parts.add('dark', place(block(0.15, 0.018, 0.04), 0, 0.009, rail), x, 0, 0, 0, yaw, 0);
   }
   if (opts.strap !== false) {
+    // round 5 (2026-10-08; the contact receipt: the strap ran 3 mm into the cans' ends and stood free past the row):
+    // the strap girdles the row a millimetre clear of the cans (their welded end seams at z 0.1765, the end cans' sides
+    // at canOuter) and is held at its corners by the two uprights, its buckle on its front run
     const w = count * pitchX + 0.02;
-    parts.add('dark', box(w, 0.028, 0.018), 0, 0.30, 0.168);
-    parts.add('dark', box(w, 0.028, 0.018), 0, 0.30, -0.168);
-    parts.add('dark', box(0.026, 0.48, 0.026), -w / 2 + 0.018, 0.24, -0.16);
-    parts.add('dark', box(0.026, 0.48, 0.026), w / 2 - 0.018, 0.24, -0.16);
-    parts.add('detail', box(0.055, 0.045, 0.030), 0, 0.30, 0.182);
+    const canOuter = ((count - 1) / 2) * pitchX + 0.0825, run = 2 * (canOuter + 0.004);
+    parts.add('dark', block(run, 0.028, 0.012), 0, 0.30, 0.1835);
+    parts.add('dark', block(run, 0.028, 0.012), 0, 0.30, -0.1835);
+    for (const sx of [-1, 1]) parts.add('dark', block(0.006, 0.028, 0.379), sx * (canOuter + 0.0075), 0.30, 0);
+    parts.add('dark', block(0.026, 0.48, 0.026), -w / 2 + 0.018, 0.24, -0.16);
+    parts.add('dark', block(0.026, 0.48, 0.026), w / 2 - 0.018, 0.24, -0.16);
+    parts.add('detail', block(0.055, 0.045, 0.024), 0, 0.30, 0.1995);
   }
   const fitting = fitAssemble('jerryCans', parts, opts);
-  fitting.userData.designFamily = 'cot-jerry-can-rack-v2';
+  fitting.userData.designFamily = 'cot-jerry-can-rack-v3';
   fitting.userData.requestedCanCount = requestedCount;
   fitting.userData.canCount = count;
   fitting.userData.paired = true;
@@ -2805,7 +3716,7 @@ function fittingJerryCans(opts: FittingOptions = {}): THREE.Group {
  *   shadows, rotation=[rx,ry,rz]
  */
 function fittingSpareTrackLinks(opts: FittingOptions = {}): THREE.Group {
-  const { box } = KIT;
+  const { box, cylY } = KIT;
   const links = Math.max(1, opts.links || 4);
   const width = opts.width || 0.5;
   const pitch = opts.pitch || 0.165;
@@ -2815,17 +3726,43 @@ function fittingSpareTrackLinks(opts: FittingOptions = {}): THREE.Group {
   // isolated pads. The rails meet the underside of every link and the four
   // broad feet recess into the host armor, providing one continuous load
   // path even when the fitting is rotated onto a glacis or turret wall.
+  // 2026-10-07 (tank-accessories round 4; wave 214 on the Oplot-M stow-0: "a grey stepped block of identical bars reads
+  // as a placeholder. Give it material and fixings"): every link is a link, not two boxes: a shoe plate between two
+  // round hinge barrels, a grouser bar, and an end connector with its wedge-bolt head at each end; two clamp bars run
+  // the course over the rails, drop to the rails' ends on bolted brackets and are bolted down. Same envelope above
+  // the carrier (links -0.0225..0.05, clamps to 0.062), same rails, feet and base offset; the rails run 2.5 cm past
+  // the course at each end to take the brackets. The clamps, brackets and their bolts are the carrier's painted steel
+  // (`detail`, as the rails and feet) and the connectors and wedge bolts the links' own track steel (`spareTrack`), so
+  // the fitting keeps its two draws: a third gunmetal slot cost every carrier one more draw and buffer for a tone
+  // within a few levels of the track steel (round 4 verification, 2026-10-07).
   const railY = -0.0315;
+  const clampZ = runDepth / 2 + 0.02;
   for (const x of [-width * 0.32, width * 0.32]) {
-    parts.add('detail', box(0.030, 0.018, runDepth), x, railY, 0);
+    parts.add('detail', box(0.030, 0.018, runDepth + 0.05), x, railY, 0);
     for (const z of [-runDepth * 0.4, runDepth * 0.4]) {
       parts.add('detail', box(0.105, 0.019, 0.045), x, -0.031, z);
     }
+    parts.add('detail', box(0.026, 0.008, runDepth + 0.05), x, 0.054, 0);                  // clamp bar over the grousers
+    for (const end of [-1, 1]) {
+      parts.add('detail', box(0.026, 0.094, 0.008), x, 0.011, end * clampZ);               // bracket down to the rail
+      parts.add('detail', cylY(0.009, 0.009, 0.008, 6), x, 0.062, end * (clampZ - 0.012)); // clamp bolt head
+    }
   }
+  // fleet lane 2026-10-08 (circular-cap audit, the BMP-2's course): below a 0.156 m pitch two neighbours' hinge barrels
+  // overlapped, their end discs one coplanar overlap; there the neighbours share one barrel on the joint between them,
+  // as a track's links share their pin, and only the course's two ends keep a barrel of their own.
+  // VEH-13 (2026-10-15): the link itself is the fleet's one spare link (spareLinkGeometry.ts), in the spare links' own
+  // weathered steel (`spareLink`).
+  const sharedHinge = pitch < 2 * (0.0565 + 0.0215);
   for (let k = 0; k < links; k++) {
     const z = (k - (links - 1) / 2) * pitch;
-    parts.add('spareTrack', box(width, 0.045, 0.15), 0, 0, z);
-    parts.add('spareTrack', box(width * 0.88, 0.06, 0.05), 0, 0.02, z);
+    const barrels: Array<-1 | 1 | 'shared'> = [];
+    for (const side of [-1, 1] as const) {
+      const inner = side > 0 ? k < links - 1 : k > 0;
+      if (!sharedHinge || !inner) barrels.push(side);
+      else if (side > 0) barrels.push('shared');
+    }
+    emitSpareLink((geo, x, y, zz) => parts.add('spareLink', geo, x, y, zz), width, z, { barrels, pitch });
   }
   const fitting = fitAssemble('spareTrackLinks', parts, opts);
   fitting.userData.designFamily = 'cot-spare-track-carrier-v2';
@@ -2859,10 +3796,16 @@ function fittingLightCluster(opts: FittingOptions = {}): THREE.Group {
     if (opts.nightKind) markVehicleNightLens(lens, opts.nightKind, { tint: opts.nightTint });
     parts.add(lensSlot, xform(xform(lens, 0, 0, r * 0.72), 0, 0, 0, rake, 0, 0), x, 0, 0);
     if (opts.guard !== false) {
-      for (const sx of [-1, 1]) {
-        parts.add('dark', xform(xform(box(0.016, r * 2.5, 0.016), sx * r * 0.62, 0, r * 0.55), 0, 0, 0, rake, 0, 0), x, 0, 0);
+      // Round 5 (2026-10-08; the contact receipt: the guard bars ran straight through the lamp housing): a brush
+      // guard in front of the lens, two uprights and two cross bars a centimetre clear of its face, tied back over
+      // the housing's crown and under its belly by a strap each, all welded bar
+      const zf = r * 0.72 + 0.022, t = 0.016;
+      const guard = (g: THREE.BufferGeometry): void => parts.add('dark', xform(g, 0, 0, 0, rake, 0, 0), x, 0, 0);
+      for (const sx of [-1, 1]) guard(xform(box(t, 2 * r + 2 * t, t), sx * r * 0.45, 0, zf));
+      for (const sy of [-1, 1]) {
+        guard(xform(box(r * 0.9 + 2 * t, t, t), 0, sy * (r + t / 2), zf));
+        guard(xform(box(t, t, zf), 0, sy * (r + t / 2), zf / 2));
       }
-      parts.add('dark', xform(xform(box(r * 1.9, 0.016, 0.016), 0, r * 0.85, r * 0.55), 0, 0, 0, rake, 0, 0), x, 0, 0);
     }
   }
   return fitAssemble('lightCluster', parts, opts);
@@ -2893,15 +3836,55 @@ function fittingSmokeBank(opts: FittingOptions = {}): THREE.Group {
     const a = splay + f * (arc / n);
     const dx = Math.cos(splay) * f * spacing;
     const dz = -Math.sin(splay) * f * spacing;
-    parts.add(slot, xform(cylZ(r, len, 8), 0, 0, 0, pitch, a, 0), dx, 0, dz);
+    // Fleet lane round 2 (2026-10-08; wave 257 on the Leclerc, Merkava 4, T-72B3M and M1A2 TUSK: "prism-shaped smoke
+    // dischargers"): round tubes (twelve sides; the eight-sided tubes read as prisms at close range) with round dark
+    // muzzle caps of the same footprint as before (a decor bank seats against them on the PT-91 Twardy), and the bank on
+    // a painted bracket instead of a dark block
+    parts.add(slot, xform(markSmokeTube(cylZ(r, len, 12)), 0, 0, 0, pitch, a, 0), dx, 0, dz);
     if (opts.caps !== false) {
-      parts.add('dark', xform(xform(cylZ(r * 0.88, 0.012, 8), 0, 0, len / 2 + 0.007), 0, 0, 0, pitch, a, 0), dx, 0, dz);
+      parts.add('dark', xform(xform(cylZ(r * 0.88, 0.012, 12), 0, 0, len / 2 + 0.007), 0, 0, 0, pitch, a, 0), dx, 0, dz);
     }
   }
   if (opts.base !== false) {
-    parts.add('dark', xform(box(n * spacing + 0.06, 0.05, 0.08), 0, -0.06, -0.06, 0, splay * 0.5, 0));
+    parts.add(slot, xform(box(n * spacing + 0.06, 0.05, 0.08), 0, -0.06, -0.06, 0, splay * 0.5, 0));
   }
   return fitAssemble('smokeBank', parts, opts);
+}
+
+/**
+ * Commander's sight tower standing above the cupola: a round column to a squared head with its window band and lid. A
+ * roof fitting to the height gate (tools/body-height-parts.mjs 'roofSight'): published heights are taken to the cupola
+ * or the roof gun, so the body leaves the tower out and the roof-fittings top keeps it (267, Main's ruling on the AMX-40).
+ * Origin: the column's foot, on its turntable.
+ * @param {object} opts  mats; colR=0.15; colR2=0.165 (foot); colH=0.48; head=[0.34, 0.168, 0.34]; window=[0.24, 0.084];
+ *   roundHead=false (a drum head of diameter head[0]); seed, shadows, rotation
+ */
+function fittingRoofSight(opts: FittingOptions = {}): THREE.Group {
+  const { box, cylY } = KIT;
+  const colR = opts.colR ?? 0.15, colR2 = opts.colR2 ?? 0.165, colH = opts.colH ?? 0.48;
+  const [hx, hy, hz] = opts.head ?? [0.34, 0.168, 0.34];
+  const [wx, wy] = opts.window ?? [0.24, 0.084];
+  const parts = fitParts();
+  if (opts.housing) {
+    opts.housing(parts);
+    return fitAssemble('roofSight', parts, opts);
+  }
+  parts.add('detail', cylY(colR, colR2, colH, 20), 0, colH / 2, 0);
+  const headY = colH + hy / 2 - 0.006;
+  // a round head (the Leclerc's HL-70) or a squared one (the AMX-40's), its window on the front, its lid on top
+  if (opts.roundHead) {
+    parts.add('detail', cylY(hx / 2, hx / 2, hy, 22), 0, headY, 0);
+    parts.add('detail', cylY(hx / 2 - 0.02, hx / 2, 0.024, 22), 0, headY + hy / 2 + 0.012, 0);
+  } else {
+    parts.add('detail', box(hx, hy, hz), 0, headY, 0);
+    parts.add('detail', box(hx - 0.04, 0.024, hz - 0.04), 0, headY + hy / 2 + 0.012, 0);
+  }
+  // a round head carries its window in a flat-faced housing proud of the drum, so the frame reads square-on
+  const faceZ = opts.roundHead ? hx / 2 + 0.02 : hz / 2;
+  if (opts.roundHead) parts.add('detail', box(wx + 0.06, wy + 0.06, 0.10), 0, headY + 0.004, faceZ - 0.05);
+  parts.add('dark', box(wx, wy, 0.02), 0, headY + 0.004, faceZ + 0.005);
+  parts.add('glass', box(wx - 0.03, wy - 0.024, 0.012), 0, headY + 0.004, faceZ + 0.017);
+  return fitAssemble('roofSight', parts, opts);
 }
 
 /**
@@ -2911,21 +3894,32 @@ function fittingSmokeBank(opts: FittingOptions = {}): THREE.Group {
  * Origin: pot base on the deck.
  * @param {object} opts  mats; h=0.9; r=0.011; rake=0.06 (rz lean);
  *   base=true; slot='detail'; seed, shadows, rotation
+ * Round 3 (2026-10-07, "perfectly rigid straight rods with no curve or flex"): the rod is the shared whip construction
+ * (accessoryKits.ts whipAntennaParts) — tapered, bowed toward its lean, sagging when raked, its foot and tip height the
+ * old straight rod's — and a pot-mounted whip stands in a coiled spring (the pot's dark slot).
  */
 function fittingAntennaWhip(opts: FittingOptions = {}): THREE.Group {
-  const { box, cylY } = KIT;
+  const { cylY } = KIT;
   const h = opts.h || 0.9;
   const r = opts.r || 0.011;
   const rake = opts.rake ?? 0.06;
   const slot = opts.slot || 'detail';
   const parts = fitParts();
-  if (opts.base !== false) {
+  const pot = opts.base !== false;
+  if (pot) {
     parts.add('dark', cylY(0.035, 0.045, 0.08, 10), 0, 0.04, 0);
     parts.add('dark', cylY(0.020, 0.020, 0.05, 8), 0, 0.10, 0);
   }
-  const baseTop = opts.base !== false ? 0.12 : 0;
-  parts.add(slot, box(r * 2, h, r * 2), -Math.sin(rake) * h * 0.5, baseTop + Math.cos(rake) * h * 0.5, 0, 0, 0, rake);
-  return fitAssemble('antennaWhip', parts, opts);
+  const baseTop = pot ? 0.12 : 0;
+  const whip = whipAntennaParts({ h, r, rake, seed: opts.seed ?? 1, spring: pot });
+  parts.add(slot, whip.rod, 0, baseTop, 0);
+  if (whip.spring) parts.add('dark', whip.spring, 0, baseTop, 0);
+  const group = fitAssemble('antennaWhip', parts, opts);
+  // A whip on its base pot stands on the roof: the factory drops it onto the stock under its foot when it is mounted
+  // upright on a rig and hovers up to 0.70 m over it (fittingSnap.ts; owner 2026-10-19 sweep: whips hovered 2-24 cm
+  // over their roofs on a dozen tanks).
+  if (pot) group.userData.seatOnRig = { mode: 'down', reachM: 0.70 };
+  return group;
 }
 
 /**
@@ -2935,23 +3929,58 @@ function fittingAntennaWhip(opts: FittingOptions = {}): THREE.Group {
  *   shadows, rotation
  */
 function fittingUnditchingLog(opts: FittingOptions = {}): THREE.Group {
-  const { box, cylX } = KIT;
+  const { box } = KIT;
   const len = opts.len || 2.4;
   const r = opts.r || 0.13;
   const straps = Math.max(0, opts.straps ?? 2);
   const rng = fitRng(opts.seed ?? 1);
   const parts = fitParts();
-  parts.add('wood', cylX(r, len, 14), 0, 0, 0);
-  parts.add('detail', cylX(r * 0.94, 0.016, 14), -(len / 2 + 0.004), 0, 0);
-  parts.add('detail', cylX(r * 0.94, 0.016, 14), len / 2 + 0.004, 0, 0);
+  // 2026-10-05 (tank-accessories lane): a trunk, not a pipe. 2026-10-07 (round 3: the critics still read "a smooth green
+  // pipe" — the PT-91's log took a green-grey wood and every log's sawn ends took the scheme's fitting paint): the shared
+  // bark log (accessoryPrimitives.barkLog) with furrowed bark, knots and a cut branch stub, pale sawn ends in the fixed
+  // pale canvas tone with darker growth rings and drying checks, and open steel bands with their buckles seated on the
+  // bark; inside the old envelope, the strap draws unchanged.
+  // Round 4 (2026-10-07; wave 216 on the PT-91: "a smooth brown tub"): the deep-furrowed trunk with its own baked wood
+  // colours (barkLog `tinted`) in the vertex-coloured log wood: grey-brown bark, pale sapwood ends round a warmer
+  // heart, darker rings and checks, all one draw; the pale canvas stays the desert / IDF soft-kit role (FSP-06).
+  const log = barkLog({ len, r, seed: opts.seed ?? 1, relief: 2, tinted: true });
+  for (const part of [log.bark, ...(log.stub ? [log.stub] : []), ...log.ends, ...log.grain]) parts.add('bark', part);
   for (let i = 0; i < straps; i++) {
     const x = -len / 2 + (i + 1) * (len / (straps + 1)) + (rng() - 0.5) * 0.10;
-    parts.add('dark', cylX(r * 1.06, 0.032, 14), x, 0, 0);
-    parts.add('dark', box(0.034, r * 0.9, 0.016), x, -r * 0.62, r * 0.55, 0.5, 0, 0);
+    const band = log.radiusAt((x + len / 2) / len) * 1.09;
+    parts.add('dark', place(latheY([[band, 0], [band + 0.006, 0.003], [band + 0.006, 0.029], [band, 0.032]], 14),
+      x - 0.016, 0, 0, 0, 0, -Math.PI / 2));                                                            // steel band
+    parts.add('dark', box(0.034, r * 0.9, 0.016), x, -r * 0.62, r * 0.55, 0.5, 0, 0);                // buckle
   }
   if (opts.axis !== 'z') return fitAssemble('unditchingLog', parts, opts);
   const r0 = opts.rotation || [0, 0, 0];
   return fitAssemble('unditchingLog', parts, { ...opts, rotation: [r0[0] || 0, (r0[1] || 0) + Math.PI / 2, r0[2] || 0] });
+}
+
+// 2026-10-09 (fleet-weapons lane): an exact weapon keeps its source-measured solids but takes the fleet's weapon finish
+// like every generated gun: its hardware gunmetal becomes weapon steel (grain, oil sheen, worn crease edges) and its flat
+// fitting paint the hull's camouflage on the vehicle-scale box UV. The rendered material set links the pair
+// (tankFactoryCore linkWeaponFinish: dark -> weapon steel, detail -> hull); non-rendering builds have no link and keep
+// their materials and geometry byte-identical.
+function applyExactWeaponFinish(group: THREE.Group): void {
+  const finished = new Set<THREE.BufferGeometry>();
+  group.traverse((object) => {
+    if (!(object instanceof THREE.Mesh) || !object.geometry || Array.isArray(object.material)) return;
+    const target = weaponFinishFor(object.material as THREE.Material);
+    if (!target) return;
+    // in place: the positions (which the asset and ledger fingerprints hash) never change
+    const geometry = object.geometry as THREE.BufferGeometry;
+    if (finished.has(geometry)) { object.material = target; return; }
+    finished.add(geometry);
+    const steel = target.userData?.weaponFinish === 'weaponSteel';
+    if (steel) prepareWeaponFinishGeometry(geometry, KIT.boxUV);
+    else {
+      const camoUvScale = Number(target.userData?.camoUvScale);
+      if (Number.isFinite(camoUvScale) && camoUvScale > 0) KIT.boxUV(geometry, camoUvScale);
+      geometry.setAttribute('color', new THREE.BufferAttribute(new Float32Array(geometry.getAttribute('position').count * 3).fill(1), 3));
+    }
+    object.material = target;
+  });
 }
 
 // Register a source-measured fitting whose exterior cannot be represented by
@@ -2964,15 +3993,19 @@ function fittingMarkExact(group: THREE.Group, type: string): THREE.Group {
   if (!group?.isGroup || !type) throw new Error('KIT.fittings.markExact: visible Group and type are required');
   let meshCount = 0;
   group.traverse((object) => {
-    if (!(object instanceof THREE.Mesh) || !object.geometry) return;
-    const material = Array.isArray(object.material) ? object.material[0] : object.material;
+    // three's own type flag, not instanceof: a lazily loaded profile pack can hold a second copy of three in a dev
+    // server whose dependency optimizer re-ran mid-session (2026-10-10: a Leopard 2A5 bot's exact loader gun failed
+    // here and aborted the battle start). One copy in a production bundle; identical results there.
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || !mesh.geometry) return;
+    const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
     if (material?.colorWrite === false) return;
     meshCount++;
-    if (!object.name) object.name = `fitting_${type}_part_${meshCount}`;
-    object.userData.fitting = type;
-    object.userData.fittingExact = true;
-    object.userData.combatHitboxRole = 'equipment';
-    object.userData.surfaceMarkupSelectable = true;
+    if (!mesh.name) mesh.name = `fitting_${type}_part_${meshCount}`;
+    mesh.userData.fitting = type;
+    mesh.userData.fittingExact = true;
+    mesh.userData.combatHitboxRole = 'equipment';
+    mesh.userData.surfaceMarkupSelectable = true;
   });
   if (!meshCount) throw new Error('KIT.fittings.markExact: group must contain visible mesh geometry');
   group.name = `fitting_${type}_exact`;
@@ -2989,13 +4022,38 @@ function fittingMarkExact(group: THREE.Group, type: string): THREE.Group {
     group.userData.browningDerivedStandard = 'cot-browning-family-v2-exact';
     group.userData.machineGunFinish = 'gunmetal';
     group.userData.sourceMeasuredMachineGun = true;
+    applyExactWeaponFinish(group);
   }
   const bb = new THREE.Box3().setFromObject(group);
   group.userData.aabb = { min: bb.min.toArray(), max: bb.max.toArray() };
   return group;
 }
 
+/**
+ * Seat a machine-gun fitting by its muzzle (fleet-weapons lane, 2026-10-10): moves the fitting so the tip of its own
+ * barrel stands at `muzzle` (the fitting parent's frame) on the barrel's own axis, read from the gun body's vertices at
+ * the tip. A source-measured gun replaced by the fleet's Browning construction keeps its authored barrel line and reach
+ * this way, whatever the class's receiver and mount dimensions. Returns the fitting.
+ */
+function fittingSeatMuzzle(fitting: THREE.Group, muzzle: readonly [number, number, number]): THREE.Group {
+  const body = fitting.getObjectByName('browningDerivedMachineGunBody')
+    ?? fitting.getObjectByName('americanM2HBBody');
+  if (!(body instanceof THREE.Mesh)) throw new Error('KIT.fittings.seatMuzzle: the fitting carries no gun body');
+  const position = body.geometry.getAttribute('position');
+  let tipZ = -Infinity;
+  for (let i = 0; i < position.count; i++) tipZ = Math.max(tipZ, position.getZ(i));
+  let axisY = 0, axisX = 0, count = 0;
+  for (let i = 0; i < position.count; i++) {
+    if (position.getZ(i) < tipZ - 0.02) continue;
+    axisX += position.getX(i); axisY += position.getY(i); count++;
+  }
+  fitting.position.set(muzzle[0] - axisX / count, muzzle[1] - axisY / count, muzzle[2] - tipZ);
+  fitting.userData.seatedMuzzle = [...muzzle];
+  return fitting;
+}
+
 export const FITTINGS = {
+  seatMuzzle: fittingSeatMuzzle,
   pintleMG: fittingPintleMG,
   americanM2: fittingAmericanM2,
   americanRws: fittingAmericanRws,
@@ -3007,6 +4065,7 @@ export const FITTINGS = {
   lightCluster: fittingLightCluster,
   smokeBank: fittingSmokeBank,
   antennaWhip: fittingAntennaWhip,
+  roofSight: fittingRoofSight,
   unditchingLog: fittingUnditchingLog,
   markExact: fittingMarkExact,
 };

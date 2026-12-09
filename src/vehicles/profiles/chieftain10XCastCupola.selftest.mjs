@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
-
-const near = (actual, expected, tolerance, message) => assert.ok(Number.isFinite(actual)
-  && Math.abs(actual - expected) <= tolerance, `${message}: ${actual}, source ${expected}`);
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 function hit(meshes, frame, xyz, direction, far = 8) {
   return new THREE.Raycaster(new THREE.Vector3(...xyz).applyMatrix4(frame),
@@ -21,7 +20,11 @@ function checkCast(turret, all, frame) {
   for (const [x, z, y, tolerance] of [[0, -.95, 1.804111, .0003],
     [.5, -.85, 1.795251, .0003], [.8, -.9, 1.807130, .001],
     [0, -1.4, 1.844132, .0003], [.5, -1.5, 1.853056, .0003],
-    [.5, -.65, 1.578238, .0002], [0, -.5, 1.512957, .00001]]) {
+    // seated (turretSeatRace.ts seatTurretOverDeck, the 240 turret-seat program): outside the race's rim (keep 0.9016 m
+    // off the ring's axis) every turret corner below the seat plane comes up onto it, 1.636 here (the 1.566 ring deck plus
+    // gap and rise), so the source's casting floor (1.578238) and stepped bearing underside (1.512957) read the plane
+    // (main-reds-259, measured on 257 abccee56a1)
+    [.5, -.65, 1.636, .0002], [0, -.5, 1.636, .00001]]) {
     near(worldValue(turret, frame, [x, 0, z], [0, 1, 0], 1), y, tolerance,
       'measured raised casting floor or stepped bearing underside');
   }
@@ -63,13 +66,14 @@ function checkCupola(all, frame) {
   near(worldValue(all, frame, [-.6872885, 4, -.4119], [0, -1, 0], 1),
     2.709759, .001, 'source dome shoulder');
   near(worldValue(all, frame, [-.35805, 4, .70], [0, -1, 0], 1),
-    2.80820, .0002, 'source roof-MG barrel axis and outside radius');
+    2.81010, .0002, 'source roof-MG barrel axis, the true-scale barrel radius (264: the fleet 7.62 mm construction)');
   assert.equal(hit(all, frame, [-.46, 2.850, .70], [0, 0, -1], .20), undefined,
     'old displaced generic MG position remains empty');
 }
 
 for (const quality of ['high', 'low']) {
-  const tank = createTank('chieftain_mk10_x', null, { quality, proceduralOnly: true,
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('chieftain_mk10', null, { quality, proceduralOnly: true,
     geometryReceipt: true, batchStatic: false });
   try {
     const root = tank.root, rig = root.getObjectByName('rig_turret');
@@ -87,7 +91,7 @@ for (const quality of ['high', 'low']) {
       const frame = rig.matrixWorld.clone().multiply(neutralInverse);
       checkCast(turret, all, frame);
       checkCupola(all, frame);
-      for (const [mesh, geometry] of originalGeometry) assert.equal(mesh.geometry, geometry,
+      for (const [mesh, geometry] of originalGeometry) assert.ok(mesh.geometry === geometry,
         'yaw does not recreate source-sized casting, optical or MG geometry');
     }
   } finally { tank.dispose(); }

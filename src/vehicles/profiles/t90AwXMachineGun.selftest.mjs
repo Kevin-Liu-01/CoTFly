@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
+import { graphLabels } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 function contains(meshes, point) {
   const saved=new Map();
@@ -22,17 +24,18 @@ function contains(meshes, point) {
   return found;
 }
 for(const quality of ['high','low']){
-  const tank=createTank('t90_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('t90',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
   try{
     tank.root.updateMatrixWorld(true);
     const turret=tank.root.getObjectByName('rig_turret'),gun=tank.root.getObjectByName('t90XMountedNsvt');
-    assert.ok(gun);assert.equal(gun.parent,turret);
+    assert.ok(gun);assert.ok(gun.parent === turret);
     assert.equal(gun.userData.weaponClass,'nsvt');assert.equal(gun.userData.barrelBridge,true);
     assert.equal(gun.userData.mount,'external-cradle');
     assert.deepEqual(gun.rotation.toArray().slice(0,3),[0,Math.PI,0],
       'complete weapon is parked straight rearward, not an independently tilted barrel');
     const guns=[];turret.traverse(n=>{if(n.userData.fittingRoot&&n.userData.fitting==='pintleMG')guns.push(n);});
-    assert.deepEqual(guns,[gun],'one complete shared primitive weapon, not a marker on the source stock');
+    assert.deepEqual(graphLabels(guns),graphLabels([gun]),'one complete shared primitive weapon, not a marker on the source stock');
     const meshes=[];gun.traverse(n=>{if(n.isMesh)meshes.push(n);});
     for(const x of [-.040,.040]){
       const bearing=gun.localToWorld(new THREE.Vector3(x,.0075,.10));

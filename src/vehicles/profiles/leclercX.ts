@@ -1,10 +1,12 @@
 // Independent Leclerc reconstruction from the owner-supplied Char Leclerc
 // scalar study. The older same-author model is supplementary, not a variant.
 import * as THREE from 'three';
+import { addRearFieldStowage } from './rearFieldStowage.ts';
+import { addFieldRoofWeapon } from './fieldRoofWeapon.ts';
+import { addLeclercFieldProtection } from './fieldProtectionPack.ts';
 import { markVehicleNightLens } from '../vehicleNightLighting.ts';
-import { KIT } from './kit.ts';
+import { KIT, FITTINGS } from './kit.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
-import { sourceMachineGun } from './sourceMachineGun.ts';
 import { roundedTrackContact } from './roundedTrackContact.ts';
 import { addLeclercXRearFittings } from './leclercXRearFittings.ts';
 import { leclercWheelSolids } from './leclercXWheels.ts';
@@ -15,13 +17,15 @@ import { addLeclercXFrontGuards, addLeclercXAntennaStocks } from './leclercXSour
 import { addLeclercXPortRoof, leclercXWellRoofPoints } from './leclercXPortRoof.ts';
 import { addLeclercXRearTerrace, leclercXRearShoulderRing } from './leclercXRearShoulders.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
+import { buildFleetTrackShoe } from './abramsSourceXTrackShoe.ts';
+import type { TrackShoeBuildParameters } from '../tankFactoryCore.ts';
 
 const { box, cylX, cylY, cylZ } = KIT;
 type Point = readonly [number, number, number];
 type Row = readonly [z: number, left: number, right: number, floor: number, roof: number];
 
-export const LECLERC_X_DATUMS = Object.freeze({
-  leclerc_x: {
+const LECLERC_X_DATUMS = Object.freeze({
+  leclerc_xlr: {
     dims: { hullLengthM: 7.1303053, overallLengthM: 9.8043880, widthM: 3.6, heightM: 2.36494 },
     structuralRoofY: 2.36494, fixedOpticHeightM: 2.764625, highestFittingM: 3.0665927,
     turretPivot: [-.00215336, 1.40294995, .72122934] as Point,
@@ -31,7 +35,7 @@ export const LECLERC_X_DATUMS = Object.freeze({
     muzzleZ: 6.239235,
   },
 });
-const D = LECLERC_X_DATUMS.leclerc_x;
+const D = LECLERC_X_DATUMS.leclerc_xlr;
 
 function local(g: THREE.BufferGeometry, origin: Point): THREE.BufferGeometry {
   return g.translate(-origin[0], -origin[1], -origin[2]);
@@ -49,10 +53,13 @@ function equipment(P: TankBuilderPort, bucket: string, g: THREE.BufferGeometry,
 }
 
 function hull(P: TankBuilderPort): void {
+  // Release 240 (the owner: "make sure all tank turrets are clear of hulls"): the roof behind the turret stays at 1.56 to
+  // -1.95, under the sweep of the bustle's underside (1.566, 2.7 m off the ring's axis), and ramps to the stern's 1.599
+  // by -2.64; it stood 1.578-1.595 there and the bustle sat in it at rest.
   const rows = [
     [-3.2068, .948, 1.6029], [-3.0, .70743, 1.60175], [-2.80, .4248, 1.60039],
-    [-2.64, .321, 1.5993], [-1.9535, .3104, 1.5946], [-1.6777, .3061, 1.5850],
-    [-1.3274, .3007, 1.5781], [-.8307, .2951, 1.5785], [-.6610, .2946, 1.50967],
+    [-2.64, .321, 1.5993], [-1.9535, .3104, 1.56], [-1.6777, .3061, 1.56],
+    [-1.3274, .3007, 1.56], [-.8307, .2951, 1.56], [-.6610, .2946, 1.50967],
     [.3832, .2915, 1.507034], [1.8387, .2929, 1.457137], [2.1627, .3017, 1.431081],
     [2.4152, .312, 1.415], [2.80, .4448, 1.344], [3.14, .613, 1.285], [3.3454, 1.04, 1.25308],
   ];
@@ -82,6 +89,11 @@ function runningGear(P: TankBuilderPort): void {
   // supports are inferred, but seat that measured course rather than a low
   // generic run. Ground/road axes are unchanged by the optional rounded knee.
   const rollers = [-1.52, -.12, 1.28].map(z => ({ z, y: 1.016 + .0023 * z, r: .095 }));
+  // 2026-09-17 ground datum: the flat run stands the shoe soles on hull y = 0 for the fleet-standard band
+  // (KIT.groundSeatBotY) — the loop, its rounded contact and cfg.botY share one datum.
+  const shoeDims = { padHeight: .027, grouserHeight: .013, webHeight: .026,
+      hornHeight: .081, pinRadius: .0222443, pinCentreY: -.0051314 };
+  const botY = KIT.groundSeatBotY(P.spec, { trackTh: .028, trackShoeDimensions: shoeDims });
   P.gear = KIT.buildRunningGear(P, {
     style: 'rubber', wheelR: .3307865, wheelW: .526689, wheelY: .4040425,
     wheelTireBands: [-.1563971, .1563971].map(centerM => ({ centerM,
@@ -89,20 +101,24 @@ function runningGear(P: TankBuilderPort): void {
     wheelCoreGeometry: { disc: wheels.core },
     wheelFaceLayers: wheels.faces.flatMap(({ side, steel, rubber }) => [
       { geometry: steel, material: P.mats.wheels, side, name: `leclercSourceWheelSteel${side}` },
-      { geometry: rubber, material: P.mats.rubber, side, name: `leclercSourceWheelGroove${side}` },
+      { geometry: rubber, material: P.mats.rubber, side, name: `leclercSourceWheelGroove${side}`, appearanceRole: 'wheelTire' },
     ]),
     wheelZs: zs, roadWheelOutsetLeftM: .019049, roadWheelOutsetRightM: -.021407,
     xc: 1.2943, xcLeft: 1.3158745, xcRight: 1.2727975, trackW: .636079,
     // Source Object_5 tread plates span 525.327 mm inside the separate
     // 636.079 mm pin/link envelope. Preserve connector air rather than
     // making the concealed continuous carrier as wide as the pins.
-    trackCarrierWidthM: .525327, trackTh: .028, botY: .0525, topY: 1.132315,
-    trackShoeDimensions: { padHeight: .027, grouserHeight: .013, webHeight: .026,
-      hornHeight: .081, pinRadius: .0222443, pinCentreY: -.0051314 },
+    trackCarrierWidthM: .525327, trackTh: .028, botY, topY: 1.132315,
+    trackShoeDimensions: shoeDims,
     pinCapOuter: .3180395,
     // Separate measured pad, rectangular connector forging and round cap.
     // Source connector's tiny .224° pitch is bounded here by a level forging
     // (<.2 mm end-face difference), not by filling its surrounding link air.
+    // Polygon budget 2026-09-12: the near link keeps its measured pins and
+    // connectors (276 triangles); the far course uses the fleet shoe with the
+    // same measured cross-section instead of the 174-triangle native link.
+    trackShoeBuilder: (p: TrackShoeBuildParameters) => p.far ? buildFleetTrackShoe(p)
+      : KIT.trackShoeGeometry(p.trackW, p.pitch, p.pattern, p.pinCapOuter, p.radialScale, p.widthScale, p.section),
     trackLinkCrossSection: { padWidthM: .5253277, pinCapLengthM: .0404054,
       pinHalfSpacingM: .0388075, connectorInnerM: .2577995, connectorOuterM: .3099674,
       connectorHeightM: .035629, connectorDepthM: .0985811, connectorCentreYDeltaM: -.0005601 },
@@ -119,9 +135,10 @@ function runningGear(P: TankBuilderPort): void {
     loopPoints: roundedTrackContact(KIT.trackLoopPoints({
       idler: { z: 2.86860, y: .79055, r: .297265 },
       sprocket: { z: -2.57518, y: .77031, r: .317005 },
-      contact: KIT.runningGearContactPatch(zs, .3307865), botY: .0525, topY: 1.132315,
+      contact: KIT.runningGearContactPatch(zs, .3307865), botY, topY: 1.132315,
+      endWheels: KIT.endRoadWheels(zs, KIT.seatedWheelY(botY, .028, .3307865), .3307865),
       sag: .008, supports: rollers.map(r => ({ z: r.z, y: r.y + r.r + .014 })),
-    }), .0525, .34),
+    }), botY, .34),
     rigidLinkChords: true,
     arms: true, paintedEnds: true, coveredTop: true,
   });
@@ -151,7 +168,8 @@ function skirts(P: TankBuilderPort): void {
 }
 
 function deck(P: TankBuilderPort): void {
-  P.addEquipment('hullDetail', box(1.89, .019, .110), -.00082, 1.6035, -2.0026, -.0068);
+  // (release 240: the deck strip 0.10 m aft, on the roof's ramp past the bustle's sweep)
+  P.addEquipment('hullDetail', box(1.89, .019, .110), -.00082, 1.5775, -2.1026, -.0068);
   for (const side of [-1, 1]) {
     P.addEquipment('hullDetail', box(.70, .025, .89), side * 1.30, 1.615, -2.72);
     for (let i = 0; i < 9; i++) P.addEquipment('hullDark', box(.65, .012, .027),
@@ -163,10 +181,11 @@ function deck(P: TankBuilderPort): void {
     P.addEquipment('hullGlass', markVehicleNightLens(box(.087, .028, .006), 'headlight'), x, 1.256, 3.333);
     P.addEquipment('hullDetail', box(.40, .08, .13), side * 1.05, 1.339, 3.09, .17);
   }
-  P.addEquipment('hullDetail', cylY(.102, .102, .21, 20), 1.496, 1.477, -3.416);
+  P.addEquipment('hullDetail', cylY(.102, .102, .21, 20), 1.496, 1.477, -3.312);  // 2026-10-19 (owner float sweep): was 102 mm behind the stern
   P.addHatch('hullDetail', box(.63, .034, .41), .70, 1.513, 1.77, .080);
-  P.addEquipment('hullDetail', box(.53, .075, .108), .70, 1.528, 1.972);
-  P.addEquipment('hullDark', box(.45, .034, .028), .70, 1.556, 2.018);
+  // (release 240: the driver's vision block 2 cm lower, under the turret's front underside, 1.566, which sat on it)
+  P.addEquipment('hullDetail', box(.53, .075, .108), .70, 1.508, 1.972);
+  P.addEquipment('hullDark', box(.45, .034, .028), .70, 1.536, 2.018);
 }
 
 function turretShell(P: TankBuilderPort): void {
@@ -253,12 +272,16 @@ function roofEquipment(P: TankBuilderPort): void {
   equipment(P, 'turretDetail', cylY(.071, .071, .0337, 16), .03843, 2.252, -1.658);
   // Mandatory game roof weapon on the existing crew hatch. The supplied
   // neutral source omits it; this low supported assembly is documented.
-  const mg = sourceMachineGun(P, D.turretPivot);
-  mg.add('turretDetail', box(.09, .077, .12), .90, 2.410, .358);
-  mg.add('turretDark', box(.080, .072, .265), .90, 2.475, .460);
-  mg.add('turretDark', cylZ(.019, .48, 20), .90, 2.479, .8125);
-  mg.add('turretDark', cylZ(.006, .006, 16), .90, 2.479, 1.055);
-  mg.finish();
+  // 2026-10-11 (fleet-weapons lane, round 4; wave 386's critics: "a toy-like dark box with a rod", "a short plain stub"):
+  // the gun is the fleet's 7.62 mm GPMG (receiver with feed cover, gas tube, carrying handle, pistol grip, flash hider)
+  // lying in its external cradle on the same low base, its receiver centred over the base, its can on the feed side; the
+  // receiver block and plain tube go. One gun, one fitting.
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): the fitting is a working crew station (working: true).
+  equipment(P, 'turretDetail', box(.09, .077, .12), .90, 2.410, .358);
+  const gun = FITTINGS.pintleMG({ mats: P.mats, cls: 'mag', mount: 'external-cradle', ammo: true, tone: 'two-tone', seed: 3301, working: true });
+  gun.position.set(.90 - D.turretPivot[0], 2.4485 + .0005 - D.turretPivot[1], .438 - D.turretPivot[2]);
+  gun.name = 'leclercXHatchMachineGun';
+  P.turretG.add(gun);
 }
 
 function rearRack(P: TankBuilderPort): void {
@@ -270,8 +293,12 @@ function weapons(P: TankBuilderPort): void {
   P.muzzleZ = D.muzzleZ - gz;
   P.add('gunMount', local(prism([[1.990, -.1597, .2009, 1.70837, 2.0713],
     [2.15, -.1597, .2009, 1.70837, 2.13213], [2.6442, -.1597, .2009, 1.70837, 2.13213]]), D.trunnion));
+  // 2026-10-11 (fleet-weapons lane, round 4; wave 386's critics: "a plain box mantlet with three open dark slots on its
+  // side", "a plain slotted crate"; the coordinator: close dark gaps with armour): the three ribs on each side of the
+  // mantlet are welded to its faces (x -0.1597 and 0.2009, a millimetre into each) instead of standing 12 mm off the
+  // left one, so no daylight slot shows behind them (the source stations were -0.184 and 0.210).
   for (const side of [-1, 1]) for (const z of [2.175, 2.363, 2.541]) {
-    P.add('gunMount', box(.025, .246, .052), side < 0 ? -.184 - gx : .210 - gx, 1.949 - gy, z - gz);
+    P.add('gunMount', box(.025, .246, .052), side < 0 ? -.1597 - .0115 - gx : .2009 + .0115 - gx, 1.949 - gy, z - gz);
   }
   const sleeve = sectionSolid([2.53294, 2.82, 5.90, 6.1405].map(z => {
     const t = Math.max(0, (z - 2.82) / 3.3205), bottom = 1.704 + .040 * t;
@@ -282,14 +309,11 @@ function weapons(P: TankBuilderPort): void {
     }) };
   }));
   P.add('gun', local(sleeve, D.trunnion));
-  const muzzle = new THREE.CylinderGeometry(.118123, .128740, .099, 32, 1, true);
+  const muzzle = new THREE.CylinderGeometry(.118123, .128740, .099, 32);
   muzzle.rotateX(Math.PI / 2);
   P.add('gun', muzzle, 0, 0, 6.189735 - gz);
-  const bore = new THREE.CylinderGeometry(.060, .060, .30, 32, 1, true);
-  bore.rotateX(Math.PI / 2);
-  P.add('gunDark', bore, 0, 0, P.muzzleZ - .15);
-  P.add('gun', new THREE.RingGeometry(.060, .118123, 32), 0, 0, P.muzzleZ);
-  P.add('gunDark', cylZ(.060, .006, 32), 0, 0, P.muzzleZ - .303);
+  // One terminal stock surface; the shared bore cutter opens this face and
+  // the sleeve behind it together, avoiding nested closed caps and sleeves.
   P.add('gun', box(.067, .041, .22), .01843 - gx, 1.99617 - gy, 6.0881 - gz);
   for (const x of [-.006, .042]) P.add('gun', box(.013, .048, .074),
     x - gx, 2.0363 - gy, 6.0881 - gz);
@@ -312,6 +336,9 @@ export function buildLeclercX(P: TankBuilderPort): void {
   roofEquipment(P);
   rearRack(P);
   weapons(P);
+  addFieldRoofWeapon(P,[-.82,.67123545,-.38],30,'Leclerc XLR remote 30 mm cannon');
+  addLeclercFieldProtection(P);
+  addRearFieldStowage(P);
 }
 
-export const LECLERC_X_PROFILES = Object.freeze({ leclerc_x: { build: buildLeclercX } });
+export const LECLERC_X_PROFILES = Object.freeze({ leclerc_xlr: { build: buildLeclercX } });

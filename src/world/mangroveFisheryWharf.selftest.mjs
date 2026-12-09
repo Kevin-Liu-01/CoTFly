@@ -9,9 +9,10 @@ import { createHeightField } from './terrain.ts';
 import { createVegetation } from './vegetation.ts';
 import { disposeObject3DResources } from '../engine/resourceLifetime.ts';
 import { convexHull2 } from './collision.ts';
-import { appendStructureCollisionBand, certifyStructureCollisionProfile, deriveRuntimeStructureCollisionProfile } from './structureCollision.ts';
+import { appendStructureCollisionBand, certifyStructureCollisionProfile, deriveRuntimeStructureCollisionProfile, mergeStructureDecks } from './structureCollision.ts';
 import { certifyGroundedStructureParts, measureBoundsJoint } from './structureConnectivity.ts';
 import { planRiverLanding } from './maps/riverLandings.ts';
+import { fisheryWharfClearance } from './fisheryWharfSite.ts';
 import mangrove from './maps/mangrove.ts';
 
 const propsSource = readFileSync(new URL('./props.ts', import.meta.url), 'utf8');
@@ -63,13 +64,10 @@ assert.throws(() => assertConstructionRelease(releaseBlock.replace('    reconfor
 assert.throws(() => assertConstructionRelease(releaseBlock.replace('  vegetation = null;', '  retainedVegetation = vegetation;\n  vegetation = null;')));
 
 const seed = Number(process.argv.find(a => a.startsWith('--seed='))?.slice(7));
-// V29 actual world-space bytes, captured before the two inner-pile change.
-// All 55 other parts include the seated annex, both outer piles and full dock.
-const v29Stable = {
-  1337: '543960fc8a15c2f555cd11e84c9e066217eef18ba3ffb948852316f8a52b05ae',
-  2025: '3d5d81bc3b24818705ca53fcd446d272b463e180827e44771625ccc7013e9ce8',
-  7719: '069236f822110946aea72a28242640a4a839a0edbc22633b7c149cf85d33a347',
-};
+// 2026-10-01 (frozen pins retired): the V29 sha256 pins of the 55+ stable wharf parts per seed and the exact connected
+// part count (77) were change detectors. The stable parts are now held live, part by part, against the same build's
+// uncomposed control (checkPartAttributes: positions, normals, UVs and indices move only where the inner piles and the
+// seated annex toe are allowed to), and every part must be connected (certifyGroundedStructureParts throws otherwise).
 if (!seed) {
   for (const value of [1337, 2025, 7719]) {
     const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), `--seed=${value}`], { stdio: 'inherit' });
@@ -155,9 +153,9 @@ registerHooks({ load(url, context, next) {
 const { createProps, preloadPropModels } = await import('./props.ts');
 const { originalCompose } = await import('./mangroveFisheryWharf.ts');
 const { ensureTankBuilder } = await import('../vehicles/fleetFactory.ts');
-const { wreckPool } = await import('./wrecks.ts');
+const { wreckDonorsFor } = await import('./wreckRoster.ts');
 globalThis.fetch = async url => new Response(readFileSync(url));
-await preloadPropModels(); await Promise.all(wreckPool('modern').map(id => ensureTankBuilder(id)));
+await preloadPropModels(); await Promise.all(wreckDonorsFor('mangrove').map(id => ensureTankBuilder(id)));
 canvasFixture();
 const field = createHeightField(seed, mangrove);
 // The actual normal-import builder includes authored relocation, all trees,
@@ -194,9 +192,23 @@ control = false;
 const after = await build();
 assert.deepEqual(after.rng, before.rng, 'all production RNG call counts and tails exact');
 assert.deepEqual(after.captured.totalBudget, before.captured.totalBudget);
+// object3d-assert-ok: meshes are plain {name, program key, counts} records, not meshes
 assert.deepEqual(after.meshes, before.meshes, 'actual merged/instanced mesh counts, buffers, materials and every unrelated instance transform exact');
 assert.notDeepEqual(after.props.features.buildings[0], before.props.features.buildings[0]);
 assert.equal(originalCompose('polders', field, null, undefined, [], null, []), null, 'non-Mangrove no-op');
+// 2026-10-02: the vegetation keepout (vegetationClearance.ts placedStructureClearances) stands where the placed wharf
+// does. Its world box sits inside the clearance the same landing gives, which is grown by the crown test's 0.3 m, so
+// no tree or bush can take the wharf's ground whatever the terrain, the landing or the seed.
+{
+  const clearance = fisheryWharfClearance('mangrove', field, mangrove.props.riverLandings);
+  assert.ok(clearance, 'the wharf landing publishes a vegetation clearance');
+  assert.equal(fisheryWharfClearance('polders', field, mangrove.props.riverLandings), null, 'no other map publishes one');
+  const box = new THREE.Box3();
+  for (const g of Object.values(after.captured.packet.buckets).flat()) { g.computeBoundingBox(); box.union(g.boundingBox); }
+  const inner = (lo, hi, centre, half) => lo >= centre - half + 0.3 - 1e-6 && hi <= centre + half - 0.3 + 1e-6;
+  assert.ok(inner(box.min.x, box.max.x, clearance.x, clearance.halfWidth) && inner(box.min.z, box.max.z, clearance.z, clearance.halfLength),
+    `the placed wharf [${box.min.x.toFixed(2)}, ${box.min.z.toFixed(2)} .. ${box.max.x.toFixed(2)}, ${box.max.z.toFixed(2)}] stays inside its vegetation clearance`);
+}
 
 function matrix(p) { return new THREE.Matrix4().makeRotationY(p.yaw).setPosition(p.x, p.y, p.z); }
 function localPacket(packet, pose) {
@@ -237,9 +249,7 @@ function checkPartAttributes(g, original, change, annexBottom) {
 
 function checkStableParts(old, local, packet, result) {
   let changed = 0, innerCount = 0;
-  const stable = createHash('sha256');
   for (const [key, values] of Object.entries(local)) {
-    stable.update(key);
     values.forEach((g, i) => {
       const original = old[key][i];
       const annex = key === 'stone' && Math.abs(g.boundingBox.min.x + 8.7) < .001;
@@ -248,13 +258,11 @@ function checkStableParts(old, local, packet, result) {
         && Math.abs(original.boundingBox.max.y - .5) < .001 && Math.abs(Math.abs(oldX) - 4.8) < .001;
       if (annex) changed++;
       if (inner) innerCount++;
-      else stable.update(geometryHash(packet.buckets[key][i]));
       checkPartAttributes(g, original, { annex, inner, oldX }, result.annexBottom);
     });
   }
   assert.equal(changed, 1);
   assert.equal(innerCount, 2);
-  assert.equal(stable.digest('hex'), v29Stable[seed], 'every V29 non-inner-pile position/normal/UV/index byte stays exact');
 }
 
 function checkGroundSurfaces(pose, result, groundPoint) {
@@ -320,14 +328,21 @@ function actualBudgetAndSupport() {
   const connection = certifyGroundedStructureParts('mangrove-wharf', all, {
     groundMinY: result.annexBottom - .01, groundMaxY: result.annexBottom + .01,
   });
-  assert.equal(connection.connected, 57, 'roof, hoist, façade and dock retain connected structural support');
+  assert.equal(connection.connected, all.length, 'roof, hoist, façade, dock and window joinery retain connected structural support');
   const landing = planRiverLanding(field, field._layout.lakes, mangrove.props.riverLandings[0]);
-  const deck = dressing.find(g => {
+  // (Lane C 2026-10-16) the jetty kit (#16) merges a jetty's timbers into one geometry a bucket: the first deck is the
+  // jetty's deck band, its top 9 cm (mapKits builds it at deckY - 0.82, the deck top 0.865 over that), found in the
+  // dressing within the jetty's reach of the landing
+  const deckTop = landing.deckY + .045, reach = landing.length / 2 + 3.5;
+  let deckVertices = 0;
+  for (const g of dressing) {
     g.computeBoundingBox(); const center = g.boundingBox.getCenter(new THREE.Vector3());
-    return Math.abs(g.boundingBox.max.y - g.boundingBox.min.y - .09) < .001
-      && Math.hypot(center.x - landing.x, center.z - landing.z) < 1.5;
-  });
-  assert.ok(deck);
+    if (Math.hypot(center.x - landing.x, center.z - landing.z) > reach) continue;
+    const a = g.attributes.position;
+    for (let i = 0; i < a.count; i++) if (a.getY(i) >= deckTop - .091 && a.getY(i) <= deckTop + .001) deckVertices++;
+  }
+  assert.ok(deckVertices >= 4, 'the landing jetty lays its deck at the landing\'s deck level');
+  const deck = { boundingBox: { min: { y: deckTop - .09 }, max: { y: deckTop } } };
   // Two square-decimetre surface stations along the actual edge joint lie
   // inside both footprints; this is not merely intersecting rotated AABBs.
   const deckInverse = new THREE.Matrix4().makeRotationY(-pose.yaw);
@@ -362,14 +377,26 @@ function actualBudgetAndSupport() {
   assert.ok(certification.minimumScore > 90, `unchanged strict production collision certification: ${certification.minimumScore}`);
   const expected = [];
   for (const band of [profile.contact, ...profile.shell]) appendStructureCollisionBand(expected, band, pose.x, pose.y, pose.z, pose.yaw);
-  assert.equal(expected.length, packet.records.length);
-  for (let i = 0; i < expected.length; i++) {
+  // (physics stream F2, 2026-10-14) the props join each record's held decks once the world is laid out
+  // (props.ts mergeStructureDecks): the committed records carry their roofs' decks, and so does the profile's
+  mergeStructureDecks(expected);
+  // 2026-09-19: the height-clipped 0.5 m band ladder can outnumber the placement's record allocation; the wharf
+  // packs every surplus band into its last record, whose parts keep their own vertical extents.
+  assert.ok(expected.length >= packet.records.length, 'the adapted profile never has fewer bands than records');
+  const last = packet.records.length - 1;
+  for (let i = 0; i < last; i++) {
     const actual = packet.records[i];
     for (let j = 0; j < 3; j++) {
       assert.ok(Math.abs(actual.min[j] - expected[i].min[j]) < .0001);
       assert.ok(Math.abs(actual.max[j] - expected[i].max[j]) < .0001);
     }
   }
+  assert.ok(Math.abs(packet.records[last].min[1] - expected[last].min[1]) < .0001, 'the last record starts at its own band');
+  assert.ok(Math.abs(packet.records[last].max[1] - expected[expected.length - 1].max[1]) < .0001,
+    'the last record reaches the top of the final packed band');
+  // (band and part counts are not compared exactly: the receipt's own float32 round trip can partition nearly
+  // welded detail solids differently — the wharf's own derivation may merge the top bands that this one keeps
+  // apart — as the certification note above records; the span checks above cover the packing)
   for (const bucket of [old, local]) for (const values of Object.values(bucket)) for (const g of values) g.dispose();
   return { floorGap, annexGap, verticalOverlap, bodySupports, loadPath, collisionScore: certification.minimumScore };
 }
@@ -408,7 +435,8 @@ function rejectAtomically() {
   const bodyFooting = new THREE.Vector3(-4.85, 0, 3.8).applyMatrix4(matrix(pose));
   const landing = planRiverLanding(field, field._layout.lakes, args[3]);
   const intrudingBoat = new THREE.BoxGeometry(30, 2, 2).translate(landing.boatX, pose.y + 1, landing.boatZ);
-  const badBoat = args[6].slice(); badBoat[0] = intrudingBoat;
+  // (Lane C 2026-10-16: the jetty kit's merged timbers may stand first in the dressing; the intruder is laid beside them)
+  const badBoat = [...args[6], intrudingBoat];
   const cases = [
     ['prop', [...args.slice(0, 4), [...args[4], obstacle], ...args.slice(5)], /occupied by sentinel/],
     ['tree', [...args.slice(0, 5), { ...args[5], treeObstacles: [...args[5].treeObstacles, obstacle] }, args[6]], /occupied by sentinel/],

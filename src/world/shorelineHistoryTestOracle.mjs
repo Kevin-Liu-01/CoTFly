@@ -14,7 +14,7 @@ const clamp01 = x => Math.max(0, Math.min(1, x));
 // checks; the guard also rejects a caller replacing a canonical descriptor.
 const currentRelief = new Map([frontier, alpine].map(cfg => [cfg.id,
   structuredClone(cfg.terrain.landforms.map(form => form.relief))]));
-export function historicalPlayableReliefInput(cfg) {
+function historicalPlayableReliefInput(cfg) {
   if (!currentRelief.has(cfg.id)) return cfg;
   assert.deepEqual(cfg.terrain.landforms.map(form => form.relief), currentRelief.get(cfg.id),
     `${cfg.id}: current playable relief must match canonical descriptors before historical projection`);
@@ -46,10 +46,23 @@ const currentBadlandsAuthoring = structuredClone(badlandsAuthoring(badlands));
 // These inputs preserve the callers' immutable full-config/pixel/geometry
 // goldens. Unlisted terrain, route, prop, palette and vegetation fields remain
 // live; no Git/runtime hook or replacement full-map fixture is needed.
-export function historicalBadlandsInput(cfg) {
+/**
+ * Round 29 (2026-09-20, "see where the texture just stops"): `horizon.ground` (the vista ring's ground kind) and
+ * Redrock's treeline 0 postdate every frozen horizon golden. Project them back so the immutable config digests
+ * keep guarding everything else; the live values are guarded by horizonResources / horizonMesaSurface.
+ */
+function historicalVistaGroundInput(cfg) {
+  if (!cfg.horizon || !('ground' in cfg.horizon)) return cfg;
+  const { ground: _laterVistaGround, ...horizon } = cfg.horizon;
+  if (cfg.id === 'badlands') horizon.treeline = 0.06;
+  return { ...cfg, horizon };
+}
+
+function historicalBadlandsInput(cfg) {
   if (cfg.id !== 'badlands') return cfg;
   assert.deepEqual(badlandsAuthoring(cfg), currentBadlandsAuthoring,
     'current Badlands authoring must match its canonical config before historical projection');
+  cfg = historicalVistaGroundInput(cfg);
   const { redrockCanyon: _laterCanyon, ...terrain } = cfg.terrain;
   const { banding: _laterQuietBedding, ...horizon } = cfg.horizon;
   const roads = [
@@ -88,7 +101,7 @@ export function historicalBadlandsInput(cfg) {
 // court authoring and output are independently checked by foundryServiceCourt.
 // The later material-only villageWear/townWear pair is independently guarded
 // by villageWear's actual Foundry masks; no historical golden is refreshed.
-export function historicalFoundryServiceInput(cfg) {
+function historicalFoundryServiceInput(cfg) {
   if (cfg.id !== 'foundry') return cfg;
   const { workedGround: _laterCourtWear, villageWear: _laterCoverage, ...terrain } = cfg.terrain;
   const { foundryServiceCourt: _laterCourt, ...props } = cfg.props;
@@ -117,7 +130,11 @@ export function historicalShorelineConfig(cfg) {
   } };
   if (cfg.id !== 'polders') return cfg;
   const { shoreDirt: _laterOptIn, ...splat } = cfg.splat;
-  return { ...cfg, terrain: { ...cfg.terrain, lakes: [
+  // (2026-10-07, the map-revival lane, Polders step 2: the lift bridge's crossing marker, a marsh station, and the two
+  // molenbergen, terrain mounds, are step 2's; the old shoreline had neither. Steps 5 and 6: the canals — the vaart, the
+  // weteringen, the oxbow's arm and its drain — and the arm's silted horn, a marsh, are later still; the arm runs through
+  // the old oxbow's cells and its bed lies under their waterline)
+  return { ...cfg, terrain: { ...cfg.terrain, marshes: [], mounds: [], canals: [], lakes: [
     ...createLakeChannel([{ x: -218, z: -312, r: 22 }, { x: -168, z: -312, r: 22 }, { x: -168, z: -240, r: 22 }], 1.4),
     ...createLakeChannel([{ x: 80, z: -220, r: 26 }, { x: 80, z: -286, r: 26 }, { x: 164, z: -286, r: 26 }], -2.6),
     ...createLakeChannel([{ x: 136, z: -36, r: 24 }, { x: 136, z: 16, r: 24 }, { x: 204, z: 16, r: 24 }], -3.3),
@@ -138,7 +155,7 @@ export function historicalShorelineConfig(cfg) {
 // (the commit immediately before the tests landed). The exact parent is
 // f4854d5132577f0be491de542ea5a850a82800dc; Reservoir's source Git blob is
 // df9812021b188253d21fe029dba193fe4d8f124d. Retain those inputs too.
-export function historicalReservoirConfig(cfg) {
+function historicalReservoirConfig(cfg) {
   const { navigationWaterPolicy: _laterPolicy, ...base } = cfg;
   const { hardstands: _laterHardstand, ...terrain } = cfg.terrain;
   return { ...base, terrain: { ...terrain, roads: { paths: [
@@ -154,6 +171,7 @@ export function historicalReservoirConfig(cfg) {
 }
 
 export function historicalPaletteConfig(cfg) {
+  cfg = historicalVistaGroundInput(cfg); // round 29: the vista ground kind postdates every palette golden
   if (cfg.id === 'badlands') return historicalBadlandsInput(cfg);
   if (currentRelief.has(cfg.id)) return historicalPlayableReliefInput(cfg);
   // Coastal surface-only settings postdate the original palette receipt.

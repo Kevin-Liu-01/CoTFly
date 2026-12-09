@@ -13,7 +13,10 @@ const progress = [];
 const scene = new THREE.Scene();
 const registryChecks = [];
 const disposedBindings = [];
+const releasedWorlds = [];
 const coordinator = createWorldBuildCoordinator({
+  // (roster-growth-279) each released world is told to its outside owners, after its own dispose
+  onReleased: (world) => releasedWorlds.push([world.group.name, disposedBindings.includes(world.group.name)]),
   engineContext: { id: 'engine' },
   scene,
   renderer: { renderLists: { dispose() {} } },
@@ -85,8 +88,9 @@ assert.equal(coordinator.cache.size, 3, 'foreground demand may temporarily excee
 coordinator.enforceCacheBudget();
 assert.equal(coordinator.cache.size, 2);
 assert.equal(coordinator.lastRelease.id, 'verdant');
-assert.equal(verdant.group.parent, null, 'eviction detaches the released scene graph');
+assert.ok(verdant.group.parent === null, 'eviction detaches the released scene graph');
 assert.deepEqual(disposedBindings, ['verdant'], 'eviction releases external callbacks exactly once');
+assert.deepEqual(releasedWorlds, [['verdant', true]], 'the eviction tells the outside owners once, after its dispose');
 // Retaining one global closure per visited map defeats the two-world cache
 // even when GPU disposal receipts look healthy. Exercise the real registry.
 for (let index = 0; index < 30; index++) {
@@ -104,7 +108,11 @@ const propsSource = readFileSync(new URL('./props.ts', import.meta.url), 'utf8')
 const mapSource = readFileSync(new URL('./map.ts', import.meta.url), 'utf8');
 assert.match(propsSource, /const registerDestructibles = \(\): \(\(\) => void\) => registerWorldDestructibles\(/,
   'partially constructed props expose a deferred registration, not a global retained closure');
-assert.match(mapSource, /const unregisterDestructibles = props\.registerDestructibles\(\);\s*return \{\s*mapId: config\.id,\s*dispose\(\) \{\s*terrain\.userData\.cancelSourcedTextures\?\.\(\);\s*unregisterDestructibles\(\);\s*vegetation\.dispose\(\);/,
+// (PERF's program variants, 1c23e8e74: the props' variant twins are split between the registration and the return;
+// integ 254: battle-spikes' sliced build yields after the registration and shows a sliced group before the return)
+// (integ 278, wreck-bake-after-reveal-278) the deferred wreck bakes: their run, the bake method, and dispose cancels
+// them first (source work, so before the bindings and the vegetation)
+assert.match(mapSource, /const unregisterDestructibles = props\.registerDestructibles\(\);\s*(?:yield;\s*)?(?:\/\/[^\n]*\n\s*)*let deferredWrecksRun: [^\n]*= null;\s*(?:const programVariants = splitProgramVariants\(props\.group\);\s*group\.userData\.programVariants = programVariants;\s*)?(?:if \(sliced\) group\.visible = true;\s*)?return \{\s*mapId: config\.id,\s*(?:terrainVariant: [^\n]*,\s*)?bakeDeferredWrecks\(focus\) \{[\s\S]*?\n    \},\s*dispose\(\) \{\s*\(props\.group\.userData\.deferredWrecks as DeferredWreckPlan \| undefined\)\?\.cancel\?\.\(\);\s*terrain\.userData\.cancelSourcedTextures\?\.\(\);\s*(?:delete terrain\.userData\.cancelSourcedTextures;\s*)?unregisterDestructibles\(\);\s*vegetation\.dispose\(\);/,
   'completed assembly cancels source work before releasing external bindings and vegetation on eviction');
 
 let grantBlockedLease;
@@ -302,15 +310,15 @@ async function cancelledFinalYieldDisposesCompletedWorld() {
   pacing.resolve();
   assert.deepEqual(await boundedResult(pending), { value: null });
   assert.ok(completedWorld, 'final yield returns normally so completed ownership exists for disposal');
-  assert.equal(completedWorld.group.parent, null);
+  assert.ok(completedWorld.group.parent === null);
   assert.equal(externalDisposals, 1);
   assert.deepEqual(disposals.sort(), ['offTree:geometry', 'offTree:material', 'offTree:texture',
     'own:geometry', 'own:material', 'own:texture'].sort());
   assert.deepEqual(new Set(f.shadowReleases), new Set([own.material, offTree.material]));
   assert.equal(f.renderListReleases, 1);
   assert.equal(f.scene.children.length, 1);
-  assert.equal(attachedRoot.parent, f.scene);
-  assert.equal(cachedWorld.group.parent, null, 'detached cached resources are preserved too');
+  assert.ok(attachedRoot.parent === f.scene);
+  assert.ok(cachedWorld.group.parent === null, 'detached cached resources are preserved too');
   assert.deepEqual([...f.coordinator.cache.keys()], ['unrelated-dormant']);
   assert.equal(f.coordinator.stats.completed, 0);
   assert.equal(f.coordinator.stats.cancelled, 1);
@@ -525,7 +533,7 @@ for (const action of ['promote', 'cancel-mid', 'cancel-final']) {
     assert.equal(f.coordinator.stats.active, null);
     if (action === 'cancel-final') {
       assert.deepEqual(events, ['assemble'], 'already admitted final assembly creates the complete disposal owner');
-      assert.equal(assembledWorld.group.parent, null);
+      assert.ok(assembledWorld.group.parent === null);
       assert.equal(disposedWorlds, 1);
     } else {
       assert.deepEqual(events, ['admitted-slice'], 'cancellation stops at the next construction boundary before final assembly');
@@ -759,4 +767,73 @@ async function defaultForegroundUsesShortPaintBudget() {
 
 await defaultForegroundUsesShortPaintBudget();
 
+// (2026-10-20, item/mp-rejoin-229) a returning tab's battlefield under its boot screen: explicit intent paced as a
+// covered load — the foreground slices, the same world-intent lease at every checkpoint — and promoted as any prefetch
+{
+  let foregroundYields = 0, backgroundYields = 0, activeLeases = 0;
+  const kinds = [];
+  const progress = deferred();
+  const f = cancellationFixture({
+    acquireBackgroundWork: async (kind) => { kinds.push(kind); activeLeases++; return { release() { activeLeases--; } }; },
+    foregroundYielder: () => async () => { foregroundYields++; },
+    backgroundYielder: () => async () => { backgroundYields++; },
+    loadModule: async () => ({ async createMapAsync(_engine, _options, report) {
+      for (let index = 0; index < 4; index++) await report('Building terrain meshes', index / 4);
+      await progress.promise;
+      return { group: new THREE.Group() };
+    } }),
+  });
+  const prefetched = f.coordinator.prefetch('fjord', { intent: true, pace: 'loading' });
+  for (let turn = 0; turn < 200 && foregroundYields < 4; turn++) await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(foregroundYields, 4, 'a loading-paced prefetch takes the covered load\'s slices');
+  assert.equal(backgroundYields, 0, 'never the 4 ms frame budget');
+  assert.deepEqual(kinds, ['world-intent', 'world-intent', 'world-intent', 'world-intent'], 'with the room-intent lease at every checkpoint');
+  assert.equal(f.coordinator.prefetch('fjord', { intent: true, pace: 'loading' }), null, 'one build per map');
+  const demanded = f.coordinator.beginBuild('fjord').promise;
+  assert.equal(f.coordinator.stats.promoted, 1, 'the battle entry promotes it');
+  progress.resolve();
+  const world = await demanded;
+  assert.equal(await prefetched, world);
+  assert.equal(activeLeases, 0);
+  // the pace is only for explicit intent: passive speculation keeps its frame budget
+  const passive = cancellationFixture({
+    acquireBackgroundWork: async () => ({ release() {} }),
+    getGarageActivity: () => ({ phase: 'garage', transitionActive: false, lastActivityAt: -10_000 }),
+    foregroundYielder: () => async () => assert.fail('passive speculation is never loading-paced'),
+    backgroundYielder: () => async () => {},
+    loadModule: async () => ({ async createMapAsync(_engine, _options, report) { await report('Building terrain meshes', 0.5); return { group: new THREE.Group() }; } }),
+  });
+  assert.ok(await passive.coordinator.prefetch('alpine', { pace: 'loading' }));
+}
+console.log('worldBuildCoordinator.selftest: a loading-paced intent prefetch takes the covered slices under its lease and is promoted; passive speculation keeps its budget');
+
+// (battle-spikes-253, the memory lockdown) releaseCached: a dormant cached world released now (its dispose and its
+// resources), never the current one and never one still building
+{
+  let current = null;
+  const released = [];
+  const local = createWorldBuildCoordinator({
+    engineContext: {}, scene: new THREE.Scene(), renderer: { renderLists: { dispose() {} } }, deviceTier: 'desktop',
+    getCurrentWorld: () => current, getGarageActivity: () => ({ phase: 'garage', transitionActive: false, lastActivityAt: 0 }),
+    releaseShadowMaterial() {},
+    loadModule: async () => ({ async createMapAsync(_engine, { mapId }) {
+      const group = new THREE.Group();
+      group.add(new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()));
+      return { group, dispose() { released.push(mapId); } };
+    } }),
+    now: () => 0, foregroundYielder: () => async () => {}, backgroundYielder: () => async () => {},
+  });
+  const a = await local.beginBuild('urban').promise;
+  const pending = local.beginBuild('verdant');
+  assert.equal(local.releaseCached('verdant'), false, 'a world still building is never released');
+  await pending.promise;
+  current = a;
+  assert.equal(local.releaseCached('urban'), false, 'the current world is never released');
+  current = null;
+  assert.equal(local.releaseCached('urban'), true);
+  assert.deepEqual(released, ['urban'], 'its own dispose ran');
+  assert.equal(local.cache.has('urban'), false);
+  assert.equal(local.lastRelease?.id, 'urban', 'and its resources went through the release receipt');
+  assert.equal(local.releaseCached('urban'), false, 'nothing left to release');
+}
 console.log('worldBuildCoordinator.selftest: join, promotion, residency, eviction, intent pacing, progress dedup, cancellation and default foreground 6/16 policy passed');

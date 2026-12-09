@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import * as THREE from 'three';
 import {KIT} from './tankFactoryCore.ts';
-import {createTank} from './tankFactory.ts';
+import './tankFactory.ts'; // configured factory: the same fixture path as fleet builds
 
 const BASE={wheelR:.4,wheelW:.3,wheelZs:[-1,0,1],wheelY:.5,xc:1.3,
   sprocket:{z:-2,y:.7,r:.3},idler:{z:2,y:.7,r:.3},trackW:.5,topY:1,
@@ -12,7 +12,7 @@ function fixture(options={},high=true){
   const mats=Object.fromEntries(['hull','wheels','wheelsRecessed','rubber','detail','dark','shadow',
     'trackLink','spareTrack','burnt','trackL','trackR'].map(k=>[k,material]));
   mats.trackTexL=new THREE.Texture();mats.trackTexR=new THREE.Texture();
-  const port={spec:{id:'t90sm'},disposables:[],mats,hullG:new THREE.Group(),geometryReceipt:true,q:high,batchStatic:false,add(){}};
+  const port={spec:{id:'t90sm_2013'},disposables:[],mats,hullG:new THREE.Group(),geometryReceipt:true,q:high,batchStatic:false,add(){}};
   try{
     const gear=KIT.buildRunningGear(port,{...BASE,...options});gear.update(0,0);
     return{gear,root:port.hullG,receipt:port.hullG.userData.runningGearReceipts[0],dispose};
@@ -24,8 +24,8 @@ function fixture(options={},high=true){
   }
 }
 function originalGearAttributes(geometry){
-  // Shared lamp materials add a disabled channel to some M1A2 gear. Keep
-  // the four historical physical hashes; inherited gear must remain unlit.
+  // Shared lamp materials add a disabled channel to some gear. Inherited
+  // gear must remain unlit; every shape byte stays in the same-run comparisons.
   const mask=geometry.getAttribute('nightEmissionMask');
   if(mask){
     assert.ok(mask.array instanceof Uint8Array,'night mask is byte-sized');
@@ -99,14 +99,7 @@ for(const high of[true,false]){
 for(const value of[NaN,Infinity,-.001,.5001,'bad'])assert.throws(()=>fixture({returnRollerOutsetM:value}),/return-roller outset/);
 const boundary=fixture({returnRollerOutsetM:.5});try{axes(boundary,0,.5);}finally{boundary.dispose();}
 
-// Immutable buffers recorded before optional source wheel/axle APIs. These
-// are original vehicles, not new builders or self-derived expected hashes.
-const ORIGINALS={
-  m1a2:['cbb19f45efdbab97356bd7fc5f87235b6948e0696427ed845cdebdee1e55be99','3868961745dac2ffef364704dd0f12eb5e78ceb379bece156a61dcc6be602016'],
-  leo2a5:['b79db24450e465bd0d110ea05938d3b7c83dcdc23ed4a4f427f7af40e98e55b1','06ee2e4b13dd3efbe94eb3bc7d0a518eda520a6142c8170932ea909a09b01c79'],
-};
-for(const[id,hashes]of Object.entries(ORIGINALS))for(const[index,quality]of['high','low'].entries()){
-  const tank=createTank(id,null,{proceduralOnly:true,quality,geometryReceipt:true,batchStatic:false});
-  try{assert.equal(fingerprint(tank.root),hashes[index],`${id}/${quality} original gear remains byte-identical`);}finally{tank.dispose();}
-}
-console.log('returnRollerOutset: high/low actual native axes, load/spin independence, zero/default and four original gear hashes PASS');
+// 2026-10-01 (owner: retire frozen pins): the four pinned m1a1_abrams_hc/leo2a5 gear digests (recorded before the
+// optional source wheel/axle APIs) are gone; the fleet geometry ledger owns whole-tank change detection and
+// roadWheelRestHeights.selftest.mjs keeps the real-hull unlit-gear check for the same hulls.
+console.log('returnRollerOutset: high/low actual native axes, load/spin independence and zero/default equivalence PASS');

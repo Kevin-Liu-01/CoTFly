@@ -1,8 +1,9 @@
 /** Construction-only Mangrove wharf: adapt one accepted fishery, never add parts. */
 import { Box3, Matrix4, Vector3, type BufferGeometry } from 'three';
 import { convexHull2, type CollisionRecord } from './collision.ts';
-import { applyStructureCollisionBand, deriveRuntimeStructureCollisionProfile } from './structureCollision.ts';
+import { applyStructureCollisionBand, deriveRuntimeStructureCollisionProfile, mergeStructureCollisionBand } from './structureCollision.ts';
 import { planRiverLanding, type RiverLandingAnchor } from './maps/riverLandings.ts';
+import { fisheryWharfPose } from './fisheryWharfSite.ts';
 
 type Buckets = Record<string, BufferGeometry[]>;
 interface Pose { x: number; y: number; z: number; yaw: number }
@@ -27,7 +28,7 @@ interface Field {
 }
 interface Support { min: number; max: number }
 interface WharfPlan extends Pose { annexBottom: number; step: number; ground: Support }
-export interface FisheryWharfReceipt {
+interface FisheryWharfReceipt {
   status: 'placed' | 'unavailable' | 'blocked';
   reason: string;
   pose?: Pose;
@@ -60,11 +61,7 @@ function support(field: Field, p: Pose, x0: number, x1: number, z0: number, z1: 
 function plan(field: Field, anchor: RiverLandingAnchor): WharfPlan {
   const landing = planRiverLanding(field, field._layout.lakes, anchor);
   if (!landing) throw new Error('authored creek landing is unavailable');
-  const yaw = Math.atan2(Math.cos(landing.angle), Math.sin(landing.angle));
-  // The long dock meets the west side of the existing jetty. The boat keeps
-  // its complete east-side beach and approach; no landing kit is moved.
-  const p = { x: landing.x - Math.cos(yaw) * 8.7 - Math.sin(yaw) * 9.75,
-    z: landing.z + Math.sin(yaw) * 8.7 - Math.cos(yaw) * 9.75, y: 0, yaw };
+  const p = fisheryWharfPose(landing);
   const ground = support(field, p, -5.1, 5.1, -7.75, 7.75);
   p.y = Math.max(landing.deckY - 0.405, ground.max - 0.35 + 0.02);
   const annex = support(field, p, -8.7, -4.5, -4.9, 0.1);
@@ -128,7 +125,8 @@ function clearBoat(parts: readonly BufferGeometry[], dressing: readonly BufferGe
     g.computeBoundingBox(); g.boundingBox!.getCenter(center);
     return Math.hypot(center.x - landing.boatX, center.z - landing.boatZ) < 4.5;
   });
-  if (boat.length !== 10) throw new Error('expected complete unchanged ten-part creek boat');
+  // the creek boat is one painted hull (maps/boatHulls.ts, the map-vehicles lane): it must lie beside the landing
+  if (boat.length < 1) throw new Error('expected the creek boat beside the landing');
   for (const a of parts) for (const b of boat) {
     if (!a.boundingBox!.intersectsBox(b.boundingBox!)) continue;
     const ah = hull(a), bh = hull(b);
@@ -184,18 +182,26 @@ function checkMembers(local: Buckets, p: WharfPlan, field: Field, dressing: read
     && Math.abs(g.boundingBox!.max.z - 11.75) < 0.001 && Math.abs(g.boundingBox!.max.x - 8.2) < 0.001);
   if (!dock) throw new Error('expected complete original fishery dock');
   const landing = planRiverLanding(field, field._layout.lakes, anchor)!;
-  const deck = dressing.filter(g => {
-    g.computeBoundingBox(); const b = g.boundingBox!; b.getCenter(point);
-    return Math.abs(b.max.y - b.min.y - 0.09) < 0.001
-      && Math.hypot(point.x - landing.x, point.z - landing.z) < 1.5;
-  });
-  if (deck.length !== 1) throw new Error('expected actual first jetty deck');
+  // (Lane C 2026-10-16) the jetty kit (#16) merges a jetty's timbers into one geometry a bucket, so the old kit's lone
+  // 9 cm deck plank is gone: the first deck is the jetty's deck band (mapKits builds it at deckY - 0.82, its deck top
+  // 0.865 over that), the vertices of the dressing within the jetty's reach that lie in its top 9 cm
+  const deckTop = landing.deckY + 0.045, reach = landing.length / 2 + 2;
+  const deckPoints: [number, number][] = [];
+  for (const g of dressing) {
+    g.computeBoundingBox(); const bb = g.boundingBox!; bb.getCenter(point);
+    if (Math.hypot(point.x - landing.x, point.z - landing.z) > reach + 1.5 || bb.max.y < deckTop - 0.09 || bb.min.y > deckTop) continue;
+    const a = g.attributes.position;
+    for (let i = 0; i < a.count; i++) {
+      const y = a.getY(i);
+      if (y >= deckTop - 0.091 && y <= deckTop + 0.001) deckPoints.push([a.getX(i), a.getZ(i)]);
+    }
+  }
+  if (deckPoints.length < 4) throw new Error('expected actual first jetty deck');
   const a = hull(dock).map((q, i, values) => i % 2 === 0
     ? p.x + Math.cos(p.yaw) * q + Math.sin(p.yaw) * values[i + 1]
     : p.z - Math.sin(p.yaw) * values[i - 1] + Math.cos(p.yaw) * q);
-  const b = hull(deck[0]);
-  const vertical = Math.min(p.y + dock.boundingBox!.max.y, deck[0].boundingBox!.max.y)
-    - Math.max(p.y + dock.boundingBox!.min.y, deck[0].boundingBox!.min.y);
+  const b = convexHull2(deckPoints);
+  const vertical = Math.min(p.y + dock.boundingBox!.max.y, deckTop) - Math.max(p.y + dock.boundingBox!.min.y, deckTop - 0.09);
   if (vertical < 0.02 || separated(a, b) || separated(b, a)) throw new Error('actual dock and jetty have no solid contact');
 }
 
@@ -247,7 +253,9 @@ export function composeMangroveFisheryWharf(mapId: string, field: Field, packet:
     const piles = bodySupportMembers(local, p, field);
     checkMembers(local, p, field, dressing, anchor, piles);
     const profile = deriveRuntimeStructureCollisionProfile(local);
-    if (profile.shell.length + 1 !== packet.records.length) throw new Error('adaptation changes collision-band allocation');
+    // the adapted geometry may merge or split shell bands (2026-09-19 height-clipped bands); the placement's fixed
+    // record allocation packs surplus bands into its last record, whose parts keep their own vertical extents
+    if (packet.records.length < 2) throw new Error('adaptation changes collision-band allocation');
     const target = matrix(p), parts = Object.values(local).flat();
     for (const g of parts) g.applyMatrix4(target);
     const box = bounds(parts), spawns = field._layout.spawns;
@@ -255,17 +263,42 @@ export function composeMangroveFisheryWharf(mapId: string, field: Field, packet:
       const dx = Math.max(box.min.x - s.x, 0, s.x - box.max.x), dz = Math.max(box.min.z - s.z, 0, s.z - box.max.z);
       if (Math.hypot(dx, dz) < 32) throw new Error('fishery enters deployment clearance');
     }
-    clearRecords(box, blockers, new Set(packet.records));
+    // (Lane C 2026-10-16) PRP-02 gave the hauled boat's mooring stake a breakable record of its own: the landing's stake
+    // is its boat's, judged as the boat is, against the wharf's own parts rather than its bounding box
+    const landing = planRiverLanding(field, field._layout.lakes, anchor)!;
+    const stakes = blockers.filter((ob) => ob.kind === 'prop-mooring-stake'
+      && Math.hypot((ob.min[0] + ob.max[0]) / 2 - landing.boatX, (ob.min[2] + ob.max[2]) / 2 - landing.boatZ) < 8);
+    clearRecords(box, blockers, new Set([...packet.records, ...stakes]));
     clearVegetation(box, vegetation);
     clearBoat(parts, dressing, field, anchor);
+    for (const ob of stakes) {
+      const sh = [ob.min[0] - 0.05, ob.min[2] - 0.05, ob.max[0] + 0.05, ob.min[2] - 0.05, ob.max[0] + 0.05, ob.max[2] + 0.05, ob.min[0] - 0.05, ob.max[2] + 0.05];
+      for (const a of parts) {
+        const b = a.boundingBox!;
+        if (b.max.x < sh[0] || b.min.x > sh[2] || b.max.z < sh[1] || b.min.z > sh[5]) continue;
+        const ah = hull(a);
+        if (!separated(ah, sh) && !separated(sh, ah)) throw new Error('fishery intersects the boat\'s mooring stake');
+      }
+    }
     // Commit only after all geometry, support and occupancy checks succeed.
     commitGeometry(packet, local);
     const bands = [profile.contact, ...profile.shell];
+    const last = packet.records.length - 1;
     bands.forEach((band, i) => {
-      const ob = packet.records[i];
-      ob.min[1] = p.y + band.minY; ob.max[1] = p.y + band.maxY;
-      applyStructureCollisionBand(ob, band, p.x, p.z, p.yaw);
+      if (i <= last) {
+        const ob = packet.records[i];
+        ob.min[1] = p.y + band.minY; ob.max[1] = p.y + (band.groundMaxY ?? band.maxY);
+        applyStructureCollisionBand(ob, band, p.x, p.z, p.yaw, p.y);
+        return;
+      }
+      mergeStructureCollisionBand(packet.records[last], band, p.x, p.z, p.yaw, p.y);
     });
+    for (let i = bands.length; i < packet.records.length; i++) {
+      // fewer bands than records: the spare records collapse to the last band's slab (no stray footprint)
+      const ob = packet.records[i];
+      ob.min[1] = ob.max[1] = p.y + bands[bands.length - 1].maxY;
+      applyStructureCollisionBand(ob, bands[bands.length - 1], p.x, p.z, p.yaw, p.y);
+    }
     Object.assign(packet.feature, { x: p.x, z: p.z, rot: p.yaw });
     return { status: 'placed', reason: '', pose: { x: p.x, y: p.y, z: p.z, yaw: p.yaw },
       step: p.step, annexBottom: p.annexBottom, parts: parts.length };

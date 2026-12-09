@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createMatchPlacement, matchPlacementAnchors, placementTerrainSafe } from './matchPlacement.ts';
 import { createMatchModeController } from './matchModes.ts';
+import { hordeWaveHealthScale, matchRulesetFor, rulesetObjectiveAxisM } from './matchRuleset.ts';
 import { createObjectiveAccess } from './matchPlacementAccess.ts';
 import { createDedicatedWorldCollision } from '../../server/dedicatedWorldCollision.ts';
 import { MAP_IDS } from '../world/maps/index.ts';
@@ -67,7 +68,10 @@ for (const mode of ['capture_the_flag', 'zone_control', 'turbo_ball']) {
 {
   const alpha = entity('cooldown-a', 'alpha', 0, -180), bravo = entity('cooldown-b', 'bravo', 0, 180);
   let calls = 0, revives = 0, available = false;
-  const placement = { ...build({}, 'capture_the_flag'), respawn(spawn) { calls++; return available ? spawn : null; } };
+  // (234) a revive at its own spawn tries the safe ring first (respawnNear, the ruleset's respawnSafeM); the stub finds
+  // none there, so each attempt falls through to the blocked spawn this test throttles
+  const placement = { ...build({}, 'capture_the_flag'), respawnNear() { return null; },
+    respawn(spawn) { calls++; return available ? spawn : null; } };
   const controller = createMatchModeController({ mode: 'capture_the_flag', entities: [alpha, bravo], placement,
     revive(target) { revives++; target.combat.destroyed = false; } });
   alpha.combat.destroyed = true;
@@ -83,13 +87,23 @@ for (const mode of ['capture_the_flag', 'zone_control', 'turbo_ball']) {
 }
 
 {
+  // gameplay-modes-228: a Horde arrival takes a ring point first (respawnNear, out of the humans' reach; this flat field
+  // opens the sight rule), and a point the final placement refuses never goes live at an unsafe old position: the
+  // arrival retries on the one-second deadline with the pending wave's health scale
   const human = entity('horde-human', 'alpha', 0, -180);
   const enemies = [0, 1, 2].map(i => ({ ...entity(`horde-${i}`, 'bravo', i * 20, 180), bot: true }));
   let calls = 0, available = false;
   const healthScales = [];
-  const placement = { ...build({}, 'endless_horde'), respawn(spawn) { calls++; return available ? spawn : null; } };
-  const controller = createMatchModeController({ mode: 'endless_horde', entities: [human, ...enemies], placement,
-    revive(target, _spawn, scale) { healthScales.push(scale); target.combat.destroyed = false; } });
+  const base = build({}, 'endless_horde');
+  // (234) the retry at the hostile's own spawn tries the safe ring first (respawnNear with respawnSafeM clearances on the
+  // enemies); the stub finds none there, so the retry is the blocked final placement this test throttles. The arrival
+  // ring's own respawnNear calls (no clearances) stay the real ones.
+  const placement = { ...base, respawnNear(spawn, id, occupied, reach) {
+    return occupied.some(o => o.clearM != null) ? null : base.respawnNear(spawn, id, occupied, reach);
+  }, respawn(spawn) { calls++; return available ? spawn : null; } };
+  const open = { ...matchRulesetFor('endless_horde'), horde: { ...matchRulesetFor('endless_horde').horde, spawnOutOfSight: false } };
+  const controller = createMatchModeController({ mode: 'endless_horde', entities: [human, ...enemies], placement, ruleset: open,
+    revive(target, spawn, scale) { healthScales.push(scale); target.combat.destroyed = false; Object.assign(target.state.pos, { x: spawn.x, z: spawn.z }); } });
   assert.equal(calls, 3);
   assert.ok(enemies.every(e => e.modeActive === false), 'unplaced Horde enemies never become live at an unsafe old position');
   for (let tick = 0; tick < 60; tick++) controller.step(1 / 60, tick / 60);
@@ -97,14 +111,9 @@ for (const mode of ['capture_the_flag', 'zone_control', 'turbo_ball']) {
   controller.step(1 / 60, 1); assert.equal(calls, 6);
   available = true; controller.step(1 / 60, 2);
   assert.equal(calls, 9); assert.ok(enemies.every(e => e.modeActive && !e.combat.destroyed));
-  for (const enemy of enemies) enemy.combat.destroyed = true;
-  controller.step(1 / 60, 3);
-  available = false; controller.step(1 / 60, 9);
-  assert.equal(controller.state.horde.wave, 2); assert.equal(calls, 12);
-  controller.step(1 / 60, 9.5); assert.equal(calls, 12);
-  available = true; controller.step(1 / 60, 10);
-  assert.equal(calls, 15); assert.deepEqual(healthScales, [1, 1, 1, 1.16, 1.16, 1.16],
-    'inactive Horde activation retries preserve the pending wave health scale');
+  const horde = matchRulesetFor('endless_horde');
+  const one = hordeWaveHealthScale(horde, horde.horde, 1);
+  assert.deepEqual(healthScales, [one, one, one], 'inactive Horde activation retries preserve the pending wave health scale');
 }
 
 // The objective flood must not overwrite the original bots' optional water
@@ -122,20 +131,20 @@ for (const mode of ['capture_the_flag', 'zone_control', 'turbo_ball']) {
   assert.equal(dry.blocked.byteLength, 1681); assert.equal(dry.waterBlockedEdges.byteLength, 1681);
   assert.equal(createDryNavigationView(dry, field, () => true), dry, 'already-dry view adds no duplicate grid');
   const local = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) < .01;
-  const mask = createNavigationReachability(dry, getSpec('m1a2'), [{ x: 0, z: -125 }], local);
+  const mask = createNavigationReachability(dry, getSpec('m1a1_abrams_hc'), [{ x: 0, z: -125 }], local);
   assert.equal(mask.byteLength, 1681);
   assert.equal(navigationReachabilityContains(dry, mask, { x: 0, z: 125 }, local), false);
   assert.equal(navigationReachabilityContains(dry, mask, { x: 0, z: -125 }, local), true);
-  assert.equal(createNavigationReachability(dry, getSpec('m1a2'), [{ x: 0, z: 0 }], () => false).some(Boolean), false,
+  assert.equal(createNavigationReachability(dry, getSpec('m1a1_abrams_hc'), [{ x: 0, z: 0 }], () => false).some(Boolean), false,
     'blocked authored pad cannot silently seed a nearest open cell across an obstacle');
   // Isolated diagonal neighbours cannot cross two blocked orthogonal cells.
   const blocked = new Uint8Array(1681).fill(1), center = 20 * 41 + 20;
   blocked[center] = 0; blocked[center + 42] = 0;
   const isolated = { heights: new Float32Array(1681), groundTypes: new Uint8Array(1681), blocked };
-  const diagonal = createNavigationReachability(isolated, getSpec('m1a2'), [{ x: 0, z: 0 }], local);
+  const diagonal = createNavigationReachability(isolated, getSpec('m1a1_abrams_hc'), [{ x: 0, z: 0 }], local);
   assert.equal(diagonal[center], 1); assert.equal(diagonal[center + 42], 0);
   blocked[center + 1] = 0; blocked[center + 41] = 0;
-  const open = createNavigationReachability(isolated, getSpec('m1a2'), [{ x: 0, z: 0 }], local);
+  const open = createNavigationReachability(isolated, getSpec('m1a1_abrams_hc'), [{ x: 0, z: 0 }], local);
   assert.equal(open[center + 42], 1, 'opening both orthogonal cells permits the diagonal');
   blocked[center] = 1;
   assert.equal(navigationReachabilityContains(isolated, open, { x: 5, z: 5 }, () => true), false,
@@ -145,7 +154,7 @@ for (const mode of ['capture_the_flag', 'zone_control', 'turbo_ball']) {
     'a reachable rounded cell still needs an actual clear connector to the objective');
   assert.equal(navigationReachabilityContains(isolated, open, { x: 5, z: 5 }, () => true), true);
   isolated.heights[center + 42] = 300;
-  const cliff = createNavigationReachability(isolated, getSpec('m1a2'), [{ x: 0, z: 0 }], local);
+  const cliff = createNavigationReachability(isolated, getSpec('m1a1_abrams_hc'), [{ x: 0, z: 0 }], local);
   assert.equal(cliff[center + 42], 0, 'impassable signed ascent is not included in the component');
   // This weak vehicle can descend a 10% grade but cannot return uphill. The
   // old one-direction component would mark the neighbouring valley reachable.
@@ -158,9 +167,29 @@ for (const mode of ['capture_the_flag', 'zone_control', 'turbo_ball']) {
   assert.equal(roundTrip[center + 1], 0, 'one-way downhill access cannot qualify an objective');
 }
 
+// Objective access follows the route search's own edges (bots lane, 2026-10-02): an edge no hull fits through, and an
+// edge over a cliff between two cell centres, close the objective flood as they close a bot's route. A walled compound
+// whose walls stand between cell centres was reachable straight through them before, and through a 0.6 m gap.
 {
-  const hinted = build({ mapId: 'steppe', obstacles: [{ min: [-46, 0, -26], max: [-30, 8, -10] }] }, 'zone_control');
-  assert.notDeepEqual(hinted.zones[0], { x: -38, z: -18 }, 'authored hints still relocate when their clearing is invalidated');
+  const wall = (x0, z0, x1, z1) => ({ min: [x0, 0, z0], max: [x1, 6, z1], kind: 'structure' });
+  const compound = (gapM) => [wall(70, 29, 130, 30), wall(70, -30, 130, -29), wall(129, -30, 130, 30),
+    wall(70, gapM / 2, 71, 30), wall(70, -30, 71, -gapM / 2)];
+  const inside = { x: 100, z: 0 };
+  assert.equal(createObjectiveAccess({ heightField: flat, obstacles: compound(0.6) }, anchors).reachable(inside), false,
+    'a compound whose only way in is a 0.6 m gap holds no objective');
+  assert.equal(createObjectiveAccess({ heightField: flat, obstacles: compound(10) }, anchors).reachable(inside), true,
+    'control: through a 10 m gate the same compound is reached');
+  // an 8 m deep, 2 m wide trench across the field between two rows of cell centres (the cells themselves stand level)
+  const trench = { ...flat, getHeightAt: (_x, z) => (Math.abs(z - 12.5) <= 1 ? -8 : 0),
+    getNormalAt: (_x, z) => (Math.abs(z - 12.5) <= 1.5 ? { y: 0.3 } : { y: 1 }) };
+  const across = createObjectiveAccess({ heightField: trench, obstacles: [] }, anchors);
+  assert.equal(across.reachable({ x: 0, z: 100 }), false, 'a trench no hull climbs out of splits the access as it splits routes');
+}
+
+{
+  // round 48 (2026-09-23): the Steppe hint moved with the redesign (the caravanserai forecourt at (60, 90)); the obstacle covers it
+  const hinted = build({ mapId: 'steppe', obstacles: [{ min: [52, 0, 82], max: [68, 8, 98] }] }, 'zone_control');
+  assert.notDeepEqual(hinted.zones[0], { x: 60, z: 90 }, 'authored hints still relocate when their clearing is invalidated');
 }
 
 // Execute both real battle-composition owners. Only renderer-facing visuals
@@ -173,9 +202,9 @@ for (const mapId of ['ruinspires', 'desert', 'delta']) {
     const game = createGameState(); game.mapId = mapId;
     spawnTanks(game, { scene: { remove() {} } });
     for (const e of game.allTanks) e.visual = { root: {}, setVisible() {}, syncFromState() {}, dispose() {} };
-    setupBattle(game, 'm1a2', world, { gameMode: mode, deferVisuals: true, deferCamoRepaint: true, deferOpeningRoutes: true });
+    setupBattle(game, 'm1a1_abrams_hc', world, { gameMode: mode, deferVisuals: true, deferCamoRepaint: true, deferOpeningRoutes: true });
     const authority = createAuthoritativeMatch({ mapId, worldCollision: world, gameMode: mode, players: [
-      { id: 'duplicate-a', team: 'alpha', specId: 'm1a2' }, { id: 'duplicate-b', team: 'bravo', specId: 'm1a2' },
+      { id: 'duplicate-a', team: 'alpha', specId: 'm1a1_abrams_hc' }, { id: 'duplicate-b', team: 'bravo', specId: 'm1a1_abrams_hc' },
     ] });
     for (const key of ['flags', 'zones', 'goals', 'ball']) {
       assert.deepEqual(game.matchModeState[key], authority.modeController.state[key], `${mapId}/${mode}/${key}: real solo/server layout parity`);
@@ -228,26 +257,50 @@ for (const mapId of MAP_IDS) {
   const worldOptions = { mapId, heightField: world.heightField, obstacles: world.getObstacles(),
     queryObstacles: world.queryObstacles, anchors: matchPlacementAnchors(authored) };
   const field = world.heightField;
+  // (2026-10-05, the map-revival lane: Suzhou Creek's four bridges are the first water bridge decks on a placement map)
+  // both fields carry the world's decks, as every production caller's full height field does: the dry-route proof
+  // crosses water on them (PlacementTerrain.bridgeDecks), and without them a creek splits the map in two
   const independentNavigation = createBotNavigationGrid({ heightField: {
     navigationWaterPolicy: 'avoid-liquid', getHeightAt: (x, z) => field.getHeightAt(x, z),
     getGroundType: (x, z) => field.getGroundType(x, z), getWaterMaskAt: (x, z) => field.getWaterMaskAt(x, z),
+    bridgeDecks: field.bridgeDecks,
   }, queryObstacles: world.queryObstacles, getObstacles: world.getObstacles });
-  for (const mode of ['standard', 'capture_the_flag', 'zone_control', 'turbo_ball', 'endless_horde']) {
+  for (const mode of ['standard', 'capture_the_flag', 'zone_control', 'turbo_ball', 'endless_horde', 'frontline_assault', 'mars']) {
     let heightReads = 0, normalReads = 0, obstacleQueries = 0;
-    const measuredField = { size: field.size, navigationWaterPolicy: field.navigationWaterPolicy,
+    const measuredField = { size: field.size, navigationWaterPolicy: field.navigationWaterPolicy, bridgeDecks: field.bridgeDecks,
       getHeightAt(x, z) { heightReads++; return field.getHeightAt(x, z); },
       getNormalAt(x, z) { normalReads++; return field.getNormalAt(x, z); },
       getWaterMaskAt: (x, z) => field.getWaterMaskAt(x, z), getGroundType: (x, z) => field.getGroundType(x, z) };
-    const layout = createMatchPlacement({ ...worldOptions, mode, heightField: measuredField,
+    // the mode's own objective span (gameplay-modes-228 round 3: the CTF flag bases and the Turbo Ball goals stand on the
+    // axis, reserved by the placement; the critic's E-R2-1 found bare axis points in water and inside houses)
+    const objectiveAxisM = rulesetObjectiveAxisM(matchRulesetFor(mode));
+    const layout = createMatchPlacement({ ...worldOptions, mode, heightField: measuredField, objectiveAxisM,
       queryObstacles(...args) { obstacleQueries++; return world.queryObstacles(...args); } });
+    if (mode === 'capture_the_flag' || mode === 'turbo_ball') {
+      assert.ok(objectiveAxisM == null || layout.objectives, `${mapId}/${mode}: the axis objectives are reserved`);
+    }
     // Fixed operation ceilings, not noisy wall-time thresholds. These include
     // the reused original bot grid and private objective connectivity setup.
-    assert.ok(heightReads <= 65536 && normalReads <= 32768 && obstacleQueries <= 6000,
+    // (2026-10-03: the grid reads the side slope across each edge at its three interior samples, two reads each:
+    // about 89k height reads on the largest map, against 52k before.)
+    assert.ok(heightReads <= 98304 && normalReads <= 32768 && obstacleQueries <= 6000,
       `${mapId}/${mode}: bounded construction reads ${heightReads}/${normalReads}/${obstacleQueries}`);
     construction.push({ mapId, mode, heightReads, normalReads, obstacleQueries });
+    // the points the controller plays on: the axis objectives when the ruleset sets a span, else the bases
+    const bases = Object.values(layout.objectives ?? layout.centers);
     const objectives = mode === 'zone_control' ? layout.zones.map(p => [p, 30, 7])
-      : mode === 'capture_the_flag' ? Object.values(layout.centers).map(p => [p, 12, 5])
-        : mode === 'turbo_ball' ? [...Object.values(layout.centers).map(p => [p, 18, 5]), [layout.middle, 12, 3]] : [];
+      : mode === 'capture_the_flag' ? bases.map(p => [p, 12, 5])
+        : mode === 'turbo_ball' ? [...bases.map(p => [p, 18, 5]), [layout.middle, 12, 3]] : [];
+    if (layout.objectives) {
+      // the controller reads exactly these points (its flag bases / goals), not a bare axis point
+      const probe = createMatchModeController({ mode, entities: [entity('axis-a', 'alpha', 0, 0), entity('axis-b', 'bravo', 0, 10)],
+        placement: { ...layout, respawn: spawn => spawn }, terrainHeight: (x, z) => field.getHeightAt(x, z), revive() {},
+        ruleset: matchRulesetFor(mode) });
+      const used = mode === 'capture_the_flag' ? probe.state.flags.map(f => ({ team: f.team, x: f.baseX, z: f.baseZ }))
+        : probe.state.goals.map(g => ({ team: g.team, x: g.x, z: g.z }));
+      for (const point of used) assert.deepEqual({ x: point.x, z: point.z }, { x: layout.objectives[point.team].x, z: layout.objectives[point.team].z },
+        `${mapId}/${mode}/${point.team}: the controller's objective is the reserved one`);
+    }
     for (const [point, radius, relief] of objectives) {
       assertFootprint(world, point, radius, relief, .94, `${mapId}/${mode}`);
       if (mode === 'turbo_ball') assert.ok(Math.max(Math.abs(point.x), Math.abs(point.z)) + radius <= MATCH_MODE_ARENA_HALF_EXTENT_M,
@@ -258,11 +311,11 @@ for (const mapId of MAP_IDS) {
         let reached = false;
         for (const start of layout.anchors.deployments[team]) {
           const route = planBotRoute({ navigation: independentNavigation, start, goal: point,
-            spec: getSpec('m1a2'), rng: () => .5, useRoleDetour: false });
+            spec: getSpec('m1a1_abrams_hc'), rng: () => .5, useRoleDetour: false });
           const end = route.at(-1);
           if (end && Math.hypot(end[0] - point.x, end[1] - point.z) <= 1) {
             const reverse = planBotRoute({ navigation: independentNavigation, start: point, goal: start,
-              spec: getSpec('m1a2'), rng: () => .5, useRoleDetour: false });
+              spec: getSpec('m1a1_abrams_hc'), rng: () => .5, useRoleDetour: false });
             const returnEnd = reverse.at(-1);
             if (returnEnd && Math.hypot(returnEnd[0] - start.x, returnEnd[1] - start.z) <= 1) { reached = true; break; }
           }

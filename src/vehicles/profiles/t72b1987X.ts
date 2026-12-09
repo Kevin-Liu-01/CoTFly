@@ -1,12 +1,15 @@
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
+import { antennaPart } from './antennaPart.ts';
 // Independent T-72B obr.1987 source study. The supplied two-object model is
 // fused; only geometric scalar measurements inform these original solids.
 import * as THREE from 'three';
+import {markFixedPaintedPanel} from './fixedPaintedPanel.ts';
 import { markVehicleNightLens } from '../vehicleNightLighting.ts';
 import {KIT} from './kit.ts';
 import {sectionSolid} from './sectionSolid.ts';
-import {boxSections,castSections,roofSheet,beamBetween,blindTube,type Point3} from './measuredPrimitives.ts';
+import {boxSections,castSections,roofSheet,beamBetween,blindTube,cappedTube,type Point3} from './measuredPrimitives.ts';
 import {markEraHitFaces} from './eraHitFaces.ts';
-import {sourceMachineGun} from './sourceMachineGun.ts';
+import { libraryRoofMg } from './libraryRoofMg.ts';
 import type {TankBuilderPort} from '../tankFactoryCore.ts';
 
 const YAW:Point3=[-.0000548974,1.4040902854,-.0343498434];
@@ -41,32 +44,40 @@ function hull(P:TankBuilderPort):void {
       [3.27,a,b,1.065,1.065],[3.36854,a,b,.930,.930],
     ],.052));
     const left=side<0?-1.7185:1.7065,right=left+.012;
-    P.addMudguard('t72b1987-x-skirt','hullRubber',sectionSolid([
-      [-3.36854,.992,1.112],[-3.05,.904,1.229],[-2.80,.848,1.229],
+    // The forward run under the Kontakt-1 bank is rigid painted steel; the
+    // rear rubber-fabric sections are painted in the vehicle scheme as well
+    // (fleet paint standard 2026-09-11), so only mud flaps stay black.
+    P.addMudguard('t72b1987-x-skirt-rear','hullFixedPaintedBodywork',markFixedPaintedPanel(sectionSolid([
+      [-3.36854,.992,1.112],[-3.05,.904,1.229],[-2.80,.848,1.229],[-1.38,.655,1.231],
+    ].map(([z,low,top])=>({z,ring:[[left,low],[right,low],[right,top],[left,top]]}))),'t72b1987-x-skirt-rear','hullRubber'));
+    P.addMudguard('t72b1987-x-skirt','hullFixedPaintedBodywork',markFixedPaintedPanel(sectionSolid([
       [-1.38,.655,1.231],[2.55,.655,1.216],[3.01,.874,1.195],[3.36,.899,.946],
-    ].map(([z,low,top])=>({z,ring:[[left,low],[right,low],[right,top],[left,top]]}))));
-    P.addEquipment('hullDetail',box(.026,.030,5.61),side*1.626,1.439,-.325);
+    ].map(([z,low,top])=>({z,ring:[[left,low],[right,low],[right,top],[left,top]]}))),'t72b1987-x-skirt','hullRubber'));
+    // 2026-10-19 (owner float sweep): the rail and its cross-arms stood 34 mm over the hull top, the arms ending 23 mm
+    // outboard of its edge; the arms reach in over the hull and rest on it, the rail on the arms
+    P.addEquipment('hullDetail',box(.026,.030,5.61),side*1.626,1.4115,-.325);
   }
 }
 
 function runningGear(P:TankBuilderPort):void {
-  P.gear=KIT.buildRunningGear(P,{style:'rubber',wheelPattern:'pressed-six',wheelR:.360825,wheelY:.429605,
-    wheelW:.369,wheelFaceDepthScale:.81,wheelZs:[-1.835365,-1.024875,-.17634,.599355,1.400955,2.228465],
-    // A closed annular tire exposes the recessed painted pressed-steel dish.
-    // The old capped rubber cylinders masked it; retain the source axle,
-    // rolling radius and steel face, with a fitted 15 mm radial rim overlap.
-    wheelTireInnerRadiusM:.3103,
+  // owner 2026-09-22 ("standardize our wheels across NATIONS"): the road-wheel face is the Russia nation construction
+  // (T-90 donor, nationWheelSets.ts), fitted by the running-gear builder into this hull's own wheel envelope.
+  P.gear=KIT.buildRunningGear(P,{style:'rubber',wheelR:.360825,wheelY:.429605,
+    wheelW:.369,wheelZs:[-1.835365,-1.024875,-.17634,.599355,1.400955,2.228465],
     // Supplied rear tub wall intersects its own inner band by about6 mm.
     // Shift each native lane outward12 mm for real mechanical clearance;
     // retain measured belt width, all axle Z/Y and terminal wheel radii.
-    xc:1.3629,xcLeft:1.375065,xcRight:1.359965,trackW:.60311,trackTh:.024,
+    xc:1.3629,xcLeft:1.375065,xcRight:1.359965,trackW:.60311,trackTh:.030, // Russian X track standard 2026-09-12: band .030, pad .036, web .018
     sprocket:{z:-2.581595,y:.684305,r:.24317,trackR:.252},
     idler:{z:2.88586,y:.762015,r:.254875,trackR:.250},
+    // FSP-03 2026-09-25 (owner: rollers wherever the real vehicle has them): the T-72/T-90 family carries three
+    // return rollers per side (FAS T-72 entry; the source `support wheels` node, docs/references/tanks/t90a_x.md);
+    // the 2026-09-23 rollerless reading is reversed and the source-measured stations return byte-for-byte.
     rollers:[{z:-1.30,y:.941,r:.095},{z:.37,y:.949,r:.095},{z:1.74,y:.951,r:.095}],
     rollerR:.095,returnRollerWidthM:.18,returnRollerInsetM:.10,
     topY:1.037,botY:.0813,paintedEnds:true,arms:true,coveredTop:true,linkPitchM:.143,
     sprocketDepthScale:.78,idlerDepthScale:.80,
-    trackShoeDimensions:{padHeight:.031,grouserHeight:.012,webHeight:.016,hornHeight:.072,pinRadius:.011,pinCentreY:0},
+    trackShoeDimensions:{padHeight:.036,grouserHeight:.012,webHeight:.018,hornHeight:.072,pinRadius:.011,pinCentreY:0},
   });
 }
 
@@ -79,9 +90,9 @@ function engineDeck(P:TankBuilderPort):void {
   for(const [x,z,w,d,y]of [[-.35,-3.14,.71,.244,1.283],[.61,-3.14,.71,.244,1.283],
     [1.396,-2.74,.393,.777,1.420],[1.395,-.81,.402,.991,1.416],[1.41,.98,.35,.971,1.372],
     [1.375,2.06,.397,.84,1.293],[-1.34,-2.7,.55,.8,1.335],[-1.34,-1.86,.55,.82,1.335]]) {
-    P.addEquipment('hullDetail',box(w,.07,d),x,y,z);P.addEquipment('hullDetail',box(w+.012,.009,d+.009),x,y+.04,z);
+    P.snapGroup('t72b1987-deck-plate',()=>{P.addEquipment('hullDetail',box(w,.07,d),x,y,z);P.addEquipment('hullDetail',box(w+.012,.009,d+.009),x,y+.04,z);},{reachM:.20,mode:'down'});
   }
-  for(const side of [-1,1])for(const z of [-2.29,-1.47,.40,1.54])P.addEquipment('hullDetail',box(.559,.029,.078),side*1.34,1.43,z);
+  for(const side of [-1,1])for(const z of [-2.29,-1.47,.40,1.54])P.addEquipment('hullDetail',box(.60,.029,.078),side*1.32,1.4025,z);
   for(const x of [-.592,.592]) {
     P.addEquipment('hullDetail',cylX(.252,.716,28),x,1.520,-3.653);
     for(const dx of [-.229,.229]) {
@@ -148,14 +159,28 @@ function turretEra(P:TankBuilderPort):void {
       onTurret(P,'turretDetail',markEraHitFaces(box(.150,.044,.260),[0,1,0]),x,top-.055,z,rx);
     });
   }
+  // 2026-10-19 (owner float sweep): these three bricks a side stood 30-41 mm over the casting; each is seated on it
   for(const side of [-1,1])for(const [x,z,y]of [[.84,.51,2.005],[1.00,.50,1.978],[1.13,.20,1.999]]) {
-    P.destructibleCluster(`turret_era_${side<0?'L':'R'}`,()=>onTurret(P,'turretDetail',markEraHitFaces(box(.151,.048,.257),[0,1,0]),side*x,y,z,.22,0,-side*.4));
+    P.destructibleCluster(`turret_era_${side<0?'L':'R'}`,()=>P.snapGroup('t72b1987-roof-era',()=>onTurret(P,'turretDetail',markEraHitFaces(box(.151,.048,.257),[0,1,0]),side*x,y,z,.22,0,-side*.4),{reachM:.06}));
   }
 }
 
+/** A closed ring solid round the Y axis: rIn..rOut, y0..y1 (outer wall, top annulus, inner wall, bottom annulus). */
+function ringSolid(rIn:number,rOut:number,y0:number,y1:number,n:number):THREE.BufferGeometry {
+  const v=(r:number,y:number)=>new THREE.Vector2(r,y);
+  return new THREE.LatheGeometry([v(rOut,y0),v(rOut,y1),v(rIn,y1),v(rIn,y0),v(rOut,y0)],n);
+}
+
 function roofEquipment(P:TankBuilderPort):void {
-  P.addCupola('turret',cylY(.367,.118,28),-.60,2.135-YAW[1],-.38-YAW[2]);
-  onTurret(P,'turretDetail',cylY(.348,.044,28),-.60,2.212,-.38);
+  // Owner 2026-10-28 ("fix all the issues where there is no space under hatches of cupolas on t72s and so on"): the
+  // commander's lid stands open behind the cupola (the upright plate in machineGun), yet the drum and its race were
+  // closed discs, so the hatch it swung off had no opening. Both are rings round a 0.44 m opening whose well is dark
+  // down to a floor over the casting's roof (2.03-2.08 under the cupola).
+  const hatchR=.22,wellFloor=2.079;
+  P.addCupola('turret',ringSolid(hatchR,.367,-.059,.059,28),-.60,2.135-YAW[1],-.38-YAW[2]);
+  onTurret(P,'turretDetail',ringSolid(hatchR,.348,-.022,.022,28),-.60,2.212,-.38);
+  onTurret(P,'turretDark',new THREE.CylinderGeometry(hatchR-.002,hatchR-.002,2.232-wellFloor,28,1,true).scale(-1,1,1),-.60,(2.232+wellFloor)/2,-.38);
+  onTurret(P,'turretDark',new THREE.CircleGeometry(hatchR-.001,28).rotateX(-Math.PI/2),-.60,wellFloor,-.38);
   P.addCupola('turret',cylY(.347,.061,28),.568,2.061-YAW[1],-.507-YAW[2]);
   onTurret(P,'turretDetail',cylY(.326,.039,28),.568,2.116,-.507);
   for(const side of [-1,1]) {
@@ -165,7 +190,7 @@ function roofEquipment(P:TankBuilderPort):void {
   }
   onTurret(P,'turretDetail',box(.854,.377,.504),.013,1.738,-1.57);
   onTurret(P,'turretDetail',box(.706,.025,.296),.016,1.951,-1.618);
-  onTurret(P,'turretDetail',cylY(.028,.954,14),-.233,2.403,-1.115);
+  onTurret(P,'turretDetail',antennaPart(cylY(.028,.954,14)),-.233,2.403,-1.115);
   onTurret(P,'turretDetail',cylZ(.155,.121,24),.947,2.200,-.14);
   onTurret(P,'turretDetail',box(.055,.089,.045),.938,1.995,-.167);
   sight(P,'turretDetail',box(.263,.167,.453),.444,2.036,.557,.15);
@@ -178,28 +203,29 @@ function smoke(P:TankBuilderPort):void {
   onTurret(P,'turretDetail',box(.425,.665,.031),1.413,1.799,-.124,-.19,-.19);
   for(let row=0;row<4;row++)for(let col=0;col<3;col++) {
     const x=1.306+col*.119,y=1.569+row*.147,z=.080-row*.045-col*.022;
-    onTurret(P,'turretDark',blindTube(.044,.034,.212,.130,18),x,y,z,-.49,-.31);
+    onTurret(P,'turretDark',markSmokeTube(blindTube(.044,.034,.212,.130,18),[0,0,1],true),x,y,z,-.49,-.31);
   }
 }
 
 function machineGun(P:TankBuilderPort):void {
-  const gun=sourceMachineGun(P,YAW);
-  gun.add('turretDetail',box(.104,.117,.061),-.59,2.156,-.779);
+  onTurret(P,'turretDetail',box(.104,.117,.061),-.59,2.156,-.779);
   // Upright open hatch plate with a chamfered crown, independently supported.
   const shield:readonly(readonly[number,number])[]=[[-.788,2.158],[-.393,2.158],[-.393,2.64],[-.447,2.723],[-.735,2.723],[-.788,2.64]];
-  gun.add('turretDetail',sectionSolid([
+  onTurret(P,'turretDetail',sectionSolid([
     {z:-.817,ring:shield},{z:-.775,ring:shield},
   ]),0,0,0);
-  gun.add('turretDark',box(.073,.129,.610),-.587,2.473,-.447);
-  gun.add('turretDetail',box(.09,.088,.43),-.587,2.298,-.535);
-  gun.add('turretDark',cylZ(.028,.63,20),-.587,2.443,.53);
-  gun.add('turretDark',cylZ(.031,.367,20),-.587,2.444,.033);
-  gun.add('turretDark',box(.245,.177,.079),-.741,2.38,-.394);
-  gun.add('turretDetail',box(.032,.134,.035),-.587,2.46,.548);
-  gun.finish();
+  // 2026-10-08 (tank-accessories round 5, the contact receipt: the open hatch touched nothing within 15 mm, its
+  // support block meeting only the middle of its lower edge): two hinge arms run from the hatch's lower corners to the
+  // cupola's wall, so the plate hangs on the cupola it closes.
+  for(const [x,front] of [[-.763,-.712],[-.418,-.702]] as const)
+    onTurret(P,'turretDetail',box(.05,.084,front+.81),x,2.192,(front-.81)/2);
+  // Owner 2026-10-28 ("... show actual machine guns that need to be actual machine guns of current dimensions"): the
+  // commander's NSVT is the fleet's true-scale NSVT in a working station (libraryRoofMg.ts), its pintle on the race's
+  // front ahead of the open hatch, in place of the authored receiver box and rods it stood for.
+  libraryRoofMg(P,{station:'t72b1987CommanderNsvtStation',cls:'nsvt',seat:[-.60-YAW[0],2.234-YAW[1],-.38+.285-YAW[2]]});
 }
 
-function mainGun(P:TankBuilderPort):void {
+function mainGun(P:TankBuilderPort,rearMantletBottom=-.18):void {
   const muzzle=T72B1987_X_DATUMS.muzzleZ,floor=5.59804;
   KIT.buildGun(P,{len:floor-GUN[2],r:.100,baseR:.125,sleeve:false,collar:false});
   // Source stock was anisotropically widened. Preserve its section area, not
@@ -207,18 +233,31 @@ function mainGun(P:TankBuilderPort):void {
   const jacket=(a:number,b:number,rx:number,ry:number)=>P.add('gun',cylZ(Math.sqrt(rx*ry),b-a,32),0,0,(a+b)/2-GUN[2]);
   jacket(1.418,2.1159,.12523,.12654);jacket(2.1159,3.59862,.11515,.105);
   jacket(3.61817,4.49972,.13476,.12456);
-  // One continuous terminal stock leaves its real bore empty all the way to
-  // the source-depth floor; no hidden full-cylinder cap is left in the mouth.
-  P.add('gun',blindTube(Math.sqrt(.11515*.105),.0625,muzzle-4.51927,muzzle-floor,32),0,0,(muzzle+4.51927)/2-GUN[2]);
+  // One continuous terminal stock; until 2026-09-22 it left its real bore
+  // empty all the way to the source-depth floor. It is now closed at the tip
+  // (below) because the factory's dark mouth disc hid that recess entirely.
+  // Owner 2026-09-22 (holes are added, not carved, to save triangles): the tube is closed at the source
+  // tip; its measured bore (radius .0625, floor recorded in sovietSecondWaveGeometry.selftest.mjs) sat
+  // entirely behind the factory's dark mouth disc.
+  P.add('gun',cappedTube(Math.sqrt(.11515*.105),muzzle-4.51927,32),0,0,(muzzle+4.51927)/2-GUN[2]);
   P.add('gunMount',cylX(.213,.423,28),0,0,-.029);
-  P.add('gunMount',boxSections([[1.03-GUN[2],.204,.245,-.18],[1.20-GUN[2],.218,.239,-.185],[1.49-GUN[2],.138,.129,-.13]]));
+  P.add('gunMount',boxSections([[1.03-GUN[2],.204,.245,rearMantletBottom],[1.20-GUN[2],.218,.239,-.185],[1.49-GUN[2],.138,.129,-.13]]));
   P.muzzleZ=muzzle-GUN[2];
 }
 
-export function buildT72B1987X(P:TankBuilderPort):void {
+function buildT72B1987X(P:TankBuilderPort):void {
   P.hullG.position.set(0,0,0);P.turretG.position.set(...YAW);
   P.gunG.position.set(GUN[0]-YAW[0],GUN[1]-YAW[1],GUN[2]-YAW[2]);
   P.muzzleZ=T72B1987_X_DATUMS.muzzleZ-GUN[2];P.topY=T72B1987_X_DATUMS.highestFittingM-YAW[1];
-  hull(P);runningGear(P);engineDeck(P);glacisEra(P);skirtEra(P);casting(P);turretEra(P);roofEquipment(P);smoke(P);machineGun(P);mainGun(P);
+  hull(P);runningGear(P);engineDeck(P);glacisEra(P);skirtEra(P);buildT72B1987XTurret(P);
 }
-export const T72B1987_X_PROFILES={t72b_1987_x:{build:buildT72B1987X}} as const;
+/** `rearMantletBottom`: the mantlet's rear section's underside under the trunnion (its own -0.18 by default); a carrier
+ * whose deck stands close under the turret's ring raises it (it dips as the gun elevates). */
+export function buildT72B1987XTurret(P:TankBuilderPort,{rearMantletBottom}:{rearMantletBottom?:number}={}):void {
+  P.turretG.position.set(...YAW);
+  P.gunG.position.set(GUN[0]-YAW[0],GUN[1]-YAW[1],GUN[2]-YAW[2]);
+  P.topY=T72B1987_X_DATUMS.highestFittingM-YAW[1];
+  casting(P);turretEra(P);roofEquipment(P);smoke(P);machineGun(P);mainGun(P,rearMantletBottom);
+}
+
+export const T72B1987_X_PROFILES={t72b_1987:{build:buildT72B1987X}} as const;

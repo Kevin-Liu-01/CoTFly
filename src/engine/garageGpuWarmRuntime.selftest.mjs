@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
-import { BoxGeometry, Group, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from 'three';
+import { readFileSync } from 'node:fs';
+import { BoxGeometry, Group, LOD, Mesh, MeshStandardMaterial, PerspectiveCamera, Scene } from 'three';
 import { createForwardProgramWarmOwner, ProgramUniformPreparationError } from './programWarm.ts';
 import {
+  GarageRestoreAbandonedError,
   restoreGarageGpuPipeline,
   warmGarageGpuPipeline,
+  selectLodLevelsFor,
 } from './garageGpuWarmRuntime.ts';
 
 const scene = new Scene();
@@ -22,8 +25,8 @@ await warmGarageGpuPipeline({
     update(force) { calls.push(['light', force]); },
     async primeShadowMaps(activeRenderer, activeScene, activeCamera, options) {
       assert.equal(activeRenderer, renderer);
-      assert.equal(activeScene, scene);
-      assert.equal(activeCamera, camera);
+      assert.ok(activeScene === scene);
+      assert.ok(activeCamera === camera);
       assert.equal(options.cascadeLimit, undefined);
       await options.yieldBeforeCascade();
       return [7, 3, 1];
@@ -31,11 +34,12 @@ await warmGarageGpuPipeline({
   },
   forwardPrograms: {
     compile(root) {
-      assert.equal(root, scene);
+      assert.ok(root === scene);
       calls.push(['compile']);
     },
   },
   post: {
+    msaaSamples: 4,
     async warmFirstFrame(yieldWarm) {
       await yieldWarm();
       return [{ label: 'scene', ms: 5 }, { label: 'grade', ms: 2 }];
@@ -48,10 +52,13 @@ await warmGarageGpuPipeline({
   createYielder: () => async (force) => { calls.push(['yield', force]); },
   warmScene: async (activeRenderer, activeScene, activeCamera, options) => {
     assert.equal(activeRenderer, renderer);
-    assert.equal(activeScene, scene);
-    assert.equal(activeCamera, camera);
+    assert.ok(activeScene === scene);
+    assert.ok(activeCamera === camera);
     assert.equal(options.maxObjects, 64);
     assert.equal(options.maxWeight, 240_000);
+    // (2026-10-26, the boot census) every visible draw whatever the warm camera frames, at the scene pass's samples
+    assert.equal(options.uncull, true, 'the boot warm draws what the showroom camera will frame, not only the warm\'s view');
+    assert.equal(options.samples(), 4, 'into a target with the scene pass\'s samples');
     await options.yieldBeforeBatch(0);
     return [11, 4];
   },
@@ -69,6 +76,73 @@ assert.equal(timings.postPassMax, 5);
 assert.ok(progress.length >= 4, 'each bounded GPU unit renews boot progress');
 
 {
+  // (2026-10-26, the boot census) an owner that can submit the scene a slice at a time does, against the visible scene,
+  // before the shadow state's update: the one-task submission was 100-150 ms of a cold desktop's boot
+  const order = [];
+  const sliced = {};
+  await warmGarageGpuPipeline({
+    renderer, scene, camera,
+    lighting: { update() { order.push('light'); }, async primeShadowMaps() { return [1]; } },
+    forwardPrograms: {
+      compile() { assert.fail('the sliced submission replaces the one-task compile'); },
+      *compileSceneSteps(options) {
+        assert.ok(options.visibleRoot === scene, 'the visible scene, as compile() selects it');
+        assert.equal(options.sliceMs, 8);
+        for (let slice = 0; slice < 3; slice++) { order.push('slice'); yield; }
+      },
+    },
+    post: { async warmFirstFrame() { return []; }, render() { order.push('render'); } },
+    timings: sliced,
+    reportProgress() {},
+    simDt: 1 / 60,
+    createYielder: () => async () => { order.push('yield'); },
+    warmScene: async () => [1],
+    now: () => 0,
+  });
+  assert.deepEqual(order.slice(0, 6), ['slice', 'yield', 'slice', 'yield', 'slice', 'yield'], 'a yield between submission slices');
+  assert.ok(order.indexOf('light') > order.lastIndexOf('slice'), 'shadow state follows the whole submission');
+  assert.equal(sliced.postCompileSlices, 3);
+  assert.equal(order.at(-1), 'render');
+}
+
+{
+  // (2026-10-26, the live 258 census and the boot ABBA) the compiled programs' first use between frames, hidden LOD
+  // levels included, after the link wait and before the shadow prime and the warm's draws (which reach only the selected
+  // LOD level); initializeSteps would prepare only programs its own submission made, none after the full compile
+  const order = [];
+  const firstUse = {};
+  await warmGarageGpuPipeline({
+    renderer, scene, camera,
+    lighting: { update() {}, async primeShadowMaps() { order.push('shadows'); return [1]; } },
+    forwardPrograms: {
+      compile() { order.push('compile'); },
+      *initializeSteps() { assert.fail('the boot first-uses the compiled programs, not a second submission'); },
+      *prepareCompiledSteps(root, options) {
+        assert.ok(root === scene);
+        for (let slice = 0; slice < 2; slice++) { order.push('first-use'); yield; }
+        options.timing.uniformCount = 24;
+        options.timing.uniformReused = 3;
+        return { status: 'complete', pending: 0 };
+      },
+    },
+    post: { async warmFirstFrame() { return []; }, render() { order.push('render'); } },
+    timings: firstUse,
+    reportProgress() {},
+    simDt: 1 / 60,
+    createYielder: () => async () => {},
+    awaitProgramLinks: async () => { order.push('links'); },
+    warmScene: async () => { order.push('draws'); return [1]; },
+    now: () => 0,
+  });
+  assert.deepEqual(order.slice(0, 5), ['compile', 'links', 'first-use', 'first-use', 'shadows']);
+  assert.ok(order.indexOf('draws') > order.lastIndexOf('first-use'));
+  assert.equal(firstUse.firstUseSlices, 2);
+  assert.equal(firstUse.firstUsePrograms, 24);
+  assert.equal(firstUse.firstUseReused, 3);
+  assert.equal(firstUse.firstUsePending, undefined, 'a complete first use records nothing pending');
+}
+
+{
   const restoreCalls = [];
   let restoreClock = 0;
   const receipt = await restoreGarageGpuPipeline({
@@ -82,8 +156,8 @@ assert.ok(progress.length >= 4, 'each bounded GPU unit renews boot progress');
       update(force) { restoreCalls.push(['light', force]); },
       async primeShadowMaps(activeRenderer, activeScene, activeCamera, options) {
         assert.equal(activeRenderer, renderer);
-        assert.equal(activeScene, scene);
-        assert.equal(activeCamera, camera);
+        assert.ok(activeScene === scene);
+        assert.ok(activeCamera === camera);
         assert.equal(options.cascadeLimit, 2);
         await options.yieldBeforeCascade(0);
         return [13, 5];
@@ -91,7 +165,7 @@ assert.ok(progress.length >= 4, 'each bounded GPU unit renews boot progress');
     },
     forwardPrograms: {
       *initializeSteps(root, stats, options) {
-        assert.equal(root, scene, 'restore prepares background and fittings as well as the hero');
+        assert.ok(root === scene, 'restore prepares background and fittings as well as the hero');
         assert.equal(options.requireCompletion, true, 'Garage cannot mistake owner cancellation for completion');
         restoreCalls.push(['programSteps']);
         stats.totalCompileMs = 6;
@@ -101,7 +175,7 @@ assert.ok(progress.length >= 4, 'each bounded GPU unit renews boot progress');
         yield;
       },
       *linkerBreathingSlices(maxSlices) {
-        assert.equal(maxSlices, 8);
+        assert.equal(maxSlices, 240, 'the restore polls the links until done (bounded at about 4 s of covered frames)');
         restoreCalls.push(['linkerSteps']);
         yield;
       },
@@ -119,8 +193,8 @@ assert.ok(progress.length >= 4, 'each bounded GPU unit renews boot progress');
     yieldProgramReadiness: async () => { restoreCalls.push(['readiness-frame']); },
     warmScene: async (activeRenderer, activeScene, activeCamera, options) => {
       assert.equal(activeRenderer, renderer);
-      assert.equal(activeScene, scene);
-      assert.equal(activeCamera, camera);
+      assert.ok(activeScene === scene);
+      assert.ok(activeCamera === camera);
       assert.equal(options.scale, 0.0625);
       assert.equal(options.maxObjects, 24);
       assert.equal(options.maxWeight, 90_000);
@@ -264,12 +338,16 @@ assert.ok(progress.length >= 4, 'each bounded GPU unit renews boot progress');
       events.push('settle');
     } },
   };
-  const prepared = await restoreGarageGpuPipeline({ ...options, programsNeedWarm: true });
+  // (2026-10-27, the room-stalls lane) the lateLinks receipt opens once the program warm and the shadow prime are done,
+  // before the upload and settle draws
+  const prepared = await restoreGarageGpuPipeline({ ...options, programsNeedWarm: true,
+    lighting: { ...options.lighting, async primeShadowMaps() { events.push('shadows'); return [1]; } },
+    onProgramsWarmed: () => { assert.deepEqual(reflected, new Set([heroMesh, background])); events.push('warmed'); } });
   assert.equal(prepared.programCohorts, 1, 'actual owner batches hero and background into one readiness cohort');
   assert.equal(prepared.programsPrepared, 2);
   assert.equal(prepared.programCohortMax, 2);
   assert.equal(prepared.programBudgetSlices, 0);
-  assert.deepEqual(events, ['upload', 'settle']);
+  assert.deepEqual(events, ['shadows', 'warmed', 'upload', 'settle']);
   events.length = 0;
   const repeat = await restoreGarageGpuPipeline({ ...options, programsNeedWarm: false,
     forwardPrograms: {
@@ -286,9 +364,48 @@ assert.ok(progress.length >= 4, 'each bounded GPU unit renews boot progress');
   background.geometry.dispose(); background.material.dispose();
 }
 
-for (const readinessFailure of [true, false]) {
+// (2026-10-27, the room-stalls lane) a program warm's restore primes every visible caster's depth program (casterWarmup),
+// and each upload batch waits, a frame at a time, until the GPU has passed the mark before the previous batch
+{
+  let primeOptions = null;
+  let status = 0;
+  const statuses = [0x9111, 0x9111, 0x911a, 0x911a]; // TIMEOUT_EXPIRED twice, then ALREADY_SIGNALED
+  const fencedGl = {
+    SYNC_GPU_COMMANDS_COMPLETE: 0x9117, TIMEOUT_EXPIRED: 0x9111,
+    fenceSync: () => ({}), flush() {}, deleteSync() {}, isContextLost: () => false,
+    clientWaitSync: () => statuses[Math.min(status++, statuses.length - 1)],
+  };
+  let readinessFrames = 0;
+  const run = (programsNeedWarm) => restoreGarageGpuPipeline({
+    renderer: { info: { programs: [] }, getContext: () => fencedGl }, scene: new Scene(), camera,
+    forwardPrograms: { *initializeSteps() {}, *linkerBreathingSlices() {}, compile() {} },
+    post: { render() {} }, resourcesReleased: true, programsNeedWarm, simDt: 1 / 60, now: () => 0,
+    lighting: { update() {}, setStaticPresentationDormant() {}, async primeShadowMaps(_r, _s, _c, options) { primeOptions = options; return [1]; } },
+    createYielder: () => async () => {},
+    yieldProgramReadiness: async () => { readinessFrames++; },
+    warmScene: async (_renderer, _scene, _camera, { yieldBeforeBatch }) => { await yieldBeforeBatch(0); await yieldBeforeBatch(1); return [1, 1]; },
+  });
+  const warmed = await run(true);
+  assert.ok(primeOptions.casterWarmup && typeof primeOptions.casterWarmup.yieldBeforeBatch === 'function',
+    'a program warm\'s restore primes its casters\' depth programs');
+  // the first poll places the mark (one frame), the next two find the GPU behind (two more), the fourth caught up; the
+  // second batch's poll finds the GPU past the mark before the first batch and waits none
+  assert.equal(warmed.uploadCatchUpFrames, 3);
+  assert.equal(readinessFrames, 3);
+  status = 2;
+  readinessFrames = 0;
+  const resident = await run(false);
+  assert.equal(primeOptions.casterWarmup, undefined, 'a restore without a program warm keeps the prime as it was');
+  assert.equal(resident.uploadCatchUpFrames, 1, 'a fresh mark still costs the first batch its frame');
+}
+
+// 2026-10-10 (the MP shader-prep lane; prod 211): a readiness proof that only ran out of time takes the same covered
+// compatibility path as a legacy compile failure — it never leaves the Garage unready (every scene frame suppressed);
+// a proof that cannot succeed (a failed query or reflection, a lost context) still fails closed.
+for (const failure of ['budget', 'reflection', 'legacy']) {
+  const readinessFailure = failure !== 'legacy';
   const error = readinessFailure
-    ? new ProgramUniformPreparationError({ status: 'incomplete', pending: 1, reason: 'budget' })
+    ? new ProgramUniformPreparationError({ status: 'incomplete', pending: 1, reason: failure })
     : new Error('legacy compile compatibility');
   const events = [];
   const run = restoreGarageGpuPipeline({
@@ -307,14 +424,17 @@ for (const readinessFailure of [true, false]) {
     yieldProgramReadiness: async () => {},
     warmScene: async () => { events.push(['upload']); return [1]; },
   });
-  if (readinessFailure) {
+  if (failure === 'reflection') {
     await assert.rejects(run, (caught) => caught === error);
     assert.deepEqual(events, [['dormant', false], ['dormant', true]],
-      'unfinished readiness fails closed before cold fallback/render and still restores static ownership');
+      'a readiness proof that cannot succeed fails closed before cold fallback/render and still restores static ownership');
   } else {
-    await run;
+    const receipt = await run;
     assert.deepEqual(events, [['dormant', false], ['fallback'], ['shadows'], ['upload'], ['render'], ['dormant', true]],
-      'unrelated legacy compile failures preserve the existing actual-render compatibility fallback');
+      failure === 'budget'
+        ? 'a readiness proof out of time takes the covered compatibility fallback: the settle frame links the rest'
+        : 'unrelated legacy compile failures preserve the existing actual-render compatibility fallback');
+    assert.equal(receipt.programWarmDeferred, failure === 'budget' ? 1 : undefined, 'the receipt names the deferred programs');
   }
 }
 
@@ -408,7 +528,7 @@ for (const mode of ['task-only-negative', 'actual-frame-ready', 'cancel-during-f
       renderer: actualRenderer, scene, camera, forwardPrograms: actualOwner,
       resourcesReleased: false, programsNeedWarm: true, simDt: 1 / 60,
       lighting: { update() {}, setStaticPresentationDormant() {},
-        async primeShadowMaps() { assert.equal(painted, true); return [1, 1]; } },
+        async primeShadowMaps() { if (mode !== 'task-only-negative') assert.equal(painted, true); return [1, 1]; } },
       post: { render() { rendered = true; } },
       warmScene: async () => [1],
       now: () => 0,
@@ -416,12 +536,15 @@ for (const mode of ['task-only-negative', 'actual-frame-ready', 'cancel-during-f
         ? { yieldProgramReadiness: async () => { taskYields += 1; } } : {}),
     });
     if (mode === 'task-only-negative') {
-      await assert.rejects(run, (error) => error instanceof ProgramUniformPreparationError
-        && error.preparation.reason === 'budget');
+      // The finite round cap with task-only progress still ends the readiness proof, without reflecting a pending
+      // program; since 2026-10-10 the restore then completes through the covered settle frame instead of leaving the
+      // Garage unready.
+      const receipt = await run;
       assert.ok(taskYields >= 1000 && taskYields <= 1025,
         'negative control reproduces the unchanged finite round cap with task-only progress');
-      assert.equal(reflections, 0);
-      assert.equal(rendered, false);
+      assert.equal(reflections, 0, 'no pending program is reflected cold');
+      assert.equal(rendered, true, 'the covered settle frame presents the Garage');
+      assert.equal(receipt.programWarmDeferred, 1);
     } else {
       for (let i = 0; i < 20 && frames.length === 0; i += 1) await Promise.resolve();
       assert.equal(frames.length, 1, 'default actual Garage scheduler awaits the native frame port');
@@ -448,4 +571,93 @@ for (const mode of ['task-only-negative', 'actual-frame-ready', 'cancel-during-f
   }
 }
 
-console.log('garageGpuWarmRuntime.selftest: bounded warms, real readiness scheduling, and fail-closed cancellation passed');
+// perf-246: Battle Again over a Garage being prepared behind the report abandons the restore. It stops at the next
+// program step: no compile fallback, no shadow pass, no upload, no settle frame. (2026-11-02 audit R4: this case used to
+// pin the static presentation re-sleeping from the abandoned restore's finally, after the next phase had started; the
+// latch is now left to the phase that replaced it, which derives it every frame.)
+for (const abandonAt of ['program', 'linker', 'shadow', 'upload']) {
+  const seen = [];
+  let current = true;
+  const abandon = (stage) => { if (stage === abandonAt) current = false; };
+  await assert.rejects(restoreGarageGpuPipeline({
+    renderer,
+    scene,
+    camera,
+    lighting: {
+      setStaticPresentationDormant(value) { seen.push(['staticDormant', value]); },
+      update() {},
+      async primeShadowMaps(_renderer, _scene, _camera, options) {
+        seen.push(['shadow']);
+        abandon('shadow');
+        await options.yieldBeforeCascade(0);
+        seen.push(['shadowPass']);
+        return [3];
+      },
+    },
+    forwardPrograms: {
+      *initializeSteps() {
+        seen.push(['program']);
+        abandon('program');
+        yield;
+        seen.push(['programAfterAbandon']);
+        yield;
+      },
+      *linkerBreathingSlices() {
+        seen.push(['linker']);
+        abandon('linker');
+        yield;
+        seen.push(['linkerAfterAbandon']);
+      },
+      compile() { seen.push(['compileFallback']); },
+    },
+    post: { render() { seen.push(['settleFrame']); } },
+    simDt: 1 / 60,
+    resourcesReleased: true,
+    programsNeedWarm: true,
+    isCurrent: () => current,
+    createYielder: () => async () => {},
+    yieldProgramReadiness: async () => {},
+    warmScene: async (_renderer, _scene, _camera, options) => {
+      seen.push(['upload']);
+      abandon('upload');
+      await options.yieldBeforeBatch(0);
+      seen.push(['uploadBatch']);
+      return [1];
+    },
+  }), (error) => error instanceof GarageRestoreAbandonedError, `${abandonAt}: the abandoned restore rejects`);
+  const names = seen.map(([name]) => name);
+  const order = ['program', 'programAfterAbandon', 'linker', 'linkerAfterAbandon', 'shadow', 'shadowPass', 'upload',
+    'uploadBatch', 'settleFrame'];
+  for (const never of ['compileFallback', ...order.slice(order.indexOf(abandonAt) + 1)]) {
+    assert.equal(names.includes(never), false, `${abandonAt}: an abandoned restore never runs ${never}`);
+  }
+  assert.deepEqual(seen.filter(([name]) => name === 'staticDormant'), [['staticDormant', false]],
+    `${abandonAt}: the abandoned restore releases the latch at its start and never sets it again`);
+}
+
+// (2026-10-26, the room-stalls lane) the restore warms the LOD levels the first Garage frame will draw: a hero's levels as
+// a far battle camera left them choose the close level for the Garage camera before any program is prepared
+{
+  const scene = new Scene(), lod = new LOD(), near = new Mesh(new BoxGeometry(), new MeshStandardMaterial()),
+    far = new Mesh(new BoxGeometry(), new MeshStandardMaterial());
+  lod.addLevel(near, 0); lod.addLevel(far, 40);
+  const fixed = new LOD(), fixedNear = new Mesh(new BoxGeometry()), fixedFar = new Mesh(new BoxGeometry());
+  fixed.addLevel(fixedNear, 0); fixed.addLevel(fixedFar, 40); fixed.autoUpdate = false;
+  scene.add(lod, fixed);
+  const battle = new PerspectiveCamera(); battle.position.set(0, 0, 200);
+  assert.equal(selectLodLevelsFor(scene, battle), 1, 'an auto-updating LOD chooses; one held by its owner does not');
+  assert.ok(!near.visible && far.visible, 'the battle camera left the far level shown');
+  fixedNear.visible = false; fixedFar.visible = true;
+  const garage = new PerspectiveCamera(); garage.position.set(0, 0, 6);
+  assert.equal(selectLodLevelsFor(scene, garage), 1);
+  assert.ok(near.visible && !far.visible, 'the Garage camera chooses the close level before the warm');
+  assert.ok(!fixedNear.visible && fixedFar.visible, 'a LOD with autoUpdate off keeps its level');
+  assert.equal(selectLodLevelsFor({}, garage), 0, 'a fake root has no LODs');
+  const source = readFileSync(new URL('./garageGpuWarmRuntime.ts', import.meta.url), 'utf8');
+  const body = source.slice(source.indexOf('export async function restoreGarageGpuPipeline'));
+  assert.ok(body.indexOf('lodsSelected = selectLodLevelsFor(scene, camera);') > 0
+    && body.indexOf('lodsSelected = selectLodLevelsFor(scene, camera);') < body.indexOf('forwardPrograms.initializeSteps(scene'),
+    'the restore chooses the levels before it prepares their programs');
+}
+
+console.log('garageGpuWarmRuntime.selftest: bounded warms, real readiness scheduling, fail-closed cancellation and abandonment passed; the restore warms the LOD levels the Garage camera draws');

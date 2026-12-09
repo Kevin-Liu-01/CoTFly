@@ -3,7 +3,6 @@ import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { box, mergeAll, xform } from './factoryGeometry.ts';
 import { createTank } from './tankFactory.ts';
-import { getSpec } from './specs.ts';
 import { createFx } from '../fx/effects.ts';
 import { registerFxClock, registerPopTrail } from '../fx/clock.ts';
 import { setBreakFxProvider } from '../world/destructibles.ts';
@@ -11,6 +10,7 @@ import {
   EquipmentDamage, EQUIPMENT_DAMAGE_LIMITS as LIMITS, markEquipmentLid,
   equipmentDamageStats, resetEquipmentDamage,
 } from './equipmentDamage.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 const hit = (position = [1, 2, 3], overrides = {}) => ({
   kind: 'pen', caliberMm: 120, impactFrame: 'turret',
@@ -64,10 +64,10 @@ function fixture({ count = 1, yaw = 0, frame = 'turret', role = 'nonArmor', mark
   const originalUv = uv.array.slice();
   assert.equal(f.damage.apply(event), true);
   assert.equal(f.geometry.id, geometryId, 'existing merged draw geometry retained');
-  assert.equal(f.geometry.getAttribute('position'), f.position, 'no buffer replacement at impact');
-  assert.equal(f.geometry.getAttribute('normal'), f.normal);
+  assert.ok(f.geometry.getAttribute('position') === f.position, 'no buffer replacement at impact');
+  assert.ok(f.geometry.getAttribute('normal') === f.normal);
   assert.deepEqual(uv.array, originalUv, 'texture coordinates do not move');
-  assert.equal(f.geometry.index, null, 'unchanged nonindexed topology');
+  assert.ok(f.geometry.index === null, 'unchanged nonindexed topology');
   let changed = 0;
   for (let vertex = 0; vertex < f.position.count; vertex++) {
     const first = vertex * 3;
@@ -214,8 +214,8 @@ for (const kind of ['pen', 'he_pen', 'nonpen', 'ricochet', 'spaced_absorb', 'he_
 }
 
 function legacyAttributeNames(geometry) {
-  // Night-lens metadata was added after these immutable rest captures. Validate
-  // that single channel separately; retain every original shape/instance byte.
+  // Validate the semantic night-lens byte channel separately; every shape,
+  // index, instance and pose byte stays in the same-run rest comparison.
   const a = geometry.getAttribute('nightEmissionMask');
   if (a) {
     assert.ok(a.array instanceof Uint8Array, 'night mask is byte-sized');
@@ -275,37 +275,19 @@ function restHash(visual) {
   assert.equal(measure(), legacy); geometry.dispose(); mesh.material.dispose();
 }
 
-// 37de0b6aa deliberately turned and seated four existing T-90M lamp discs.
-// Exact pre-source/current decomposition: all 109 nodes / 63 meshes agree;
-// only hullGlass position/normal vertices [108,588) changed (four x 120).
-// All UV/color/index/instance bytes, owners and daytime material properties
-// remain exact. Keep the historical fixture, but hash the COMPLETE current
-// model for damage/reset: never omit the corrected lamps from preservation.
-const T90M_REST_REVISIONS = Object.freeze({
-  beforeForwardLampSeat: 'b5948e28d385c5b49fbb18bfe2057ba8f6903b9957a9c5311856526133bc7530',
-  forwardLampSeat: '777b006368c4a4022dee803e11a5b461885ca148bf48d0af6221d71ec0bac1fc',
-});
-
-// Recorded before the equipment-damage opt-in/hook; only the independently
-// verified intentional lamp-seat revision above versions a physical rest row.
-for (const [id, rest, armor] of [
-  ['leo2a6', '1e43e9490747a8f27765216bf7d67135c2b1f1c9d9e31221e901832e7b6633d2',
-    'f029abdac12ed1a9891ac7f48e7d6ada06190ffe8b0615a7d12e00aa7d8c1566'],
-  ['t90m', T90M_REST_REVISIONS.forwardLampSeat,
-    '050d079304b3b60b62cea6f714d2fadbdcf7cfe79fa7e8796826f121dc382e65'],
-  ['m1a2', '4bb6afa27dc3889d689291e7ee1cba45ed7f7804fae3941ed28762f9a2014af4',
-    '47159a9590d264887e9883ab2e4fa8dc31634a4ed184e176be7fcb05a8909036'],
-]) {
+// 2026-10-01 (owner: retire frozen pins): the pinned intact-rest and authoritative-armor digests and
+// the T-90M lamp-seat revision rows are gone; the fleet geometry ledger owns whole-tank change detection
+// (the T-90AM's custom lamps retired with its Proryv build, 2026-10-30, lane t90-family-266). Damage, wreck, rematch and Garage
+// reuse are compared with each vehicle's own intact rest captured in this run.
+// 264 (the 2A4-family rebuild): the 2A4's ammunition can rides its bustle rack (leopard2A4Kit.ts), its lid's top at
+// (0.92, 0.554, -2.83) in the turret's frame; the other two keep the old contact, where they carry no lid.
+for (const id of ['leo2a4', 't90am', 'm1a1_abrams_hc']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const visual = createTank(id, null, { proceduralOnly: true, geometryReceipt: true });
-  assert.equal(restHash(visual), rest, `${id}: exact approved intact draw content`);
-  if (id === 't90m') assert.notEqual(restHash(visual), T90M_REST_REVISIONS.beforeForwardLampSeat,
-    'the intentionally corrected forward lamp geometry must not revert to upward discs');
-  const armorHash = createHash('sha256');
-  armorHash.update(JSON.stringify(getSpec(id).armor));
-  assert.equal(armorHash.digest('hex'), armor, `${id}: unchanged authoritative armor`);
-  const contact = hit([0.26, 0.405, -2.485]);
-  assert.equal(visual.applyEquipmentDamage(contact), id === 'leo2a6');
-  if (id === 'leo2a6') {
+  const rest = restHash(visual);
+  const contact = hit(id === 'leo2a4' ? [0.92, 0.554, -2.83] : [0.26, 0.405, -2.485]);
+  assert.equal(visual.applyEquipmentDamage(contact), id === 'leo2a4');
+  if (id === 'leo2a4') {
     assert.notEqual(restHash(visual), rest, 'real supported vehicle visibly changes vertex content');
     visual.resetDestroyed();
     assert.equal(restHash(visual), rest, 'survivor rematch restores exact rest');
@@ -318,11 +300,11 @@ for (const [id, rest, armor] of [
     visual.resetDestroyed();
     assert.equal(restHash(visual), rest, 'wreck reset restores normals, pose and geometry');
   } else {
-    assert.equal(restHash(visual), rest, 'unsupported equipment hit cannot alter the approved rest');
+    assert.equal(restHash(visual), rest, 'unsupported equipment hit cannot alter the intact rest');
     visual.setDestroyed(); visual.resetDestroyed();
-    assert.equal(restHash(visual), rest, 'wreck repair retains the complete approved model, including lamp seats');
+    assert.equal(restHash(visual), rest, 'wreck repair retains the complete intact model, including lamp seats');
     visual.resetForGaragePresentation();
-    assert.equal(restHash(visual), rest, 'garage reset retains the complete approved model');
+    assert.equal(restHash(visual), rest, 'garage reset retains the complete intact model');
   }
   visual.dispose();
 }
@@ -340,8 +322,9 @@ assert.equal(equipmentDamageStats().activeVehicles, 0);
       getImageData(_x, _y, width, height) { return { data: new Uint8ClampedArray(width * height * 4) }; },
       createImageData(width, height) { return { data: new Uint8ClampedArray(width * height * 4) }; },
     };
+    // (fx 9c, 2026-10-09: the impact atlas's ragged pen holes and gouges are paths) moveTo/lineTo/closePath too
     for (const method of ['beginPath', 'clearRect', 'ellipse', 'fill', 'fillRect', 'putImageData',
-      'restore', 'rotate', 'save', 'translate', 'arc', 'clip', 'rect', 'scale', 'stroke']) {
+      'restore', 'rotate', 'save', 'translate', 'arc', 'clip', 'rect', 'scale', 'stroke', 'moveTo', 'lineTo', 'closePath']) {
       context[method] = () => {};
     }
     return { width: 0, height: 0, getContext: () => context };
@@ -393,4 +376,23 @@ assert.equal(equipmentDamageStats().activeVehicles, 0);
     else delete globalThis.document;
   }
 }
-console.log('equipmentDamage.selftest: ownership, locality, duplicate, bounded pool, restoration and exact fleet rest passed');
+// 251: the turret seat draws a mesh on its own copy of its geometry (turretSeatRace.ts onSeated); the lid ranges follow
+// the copy, so a hit folds the lid the turret draws and a reset restores that copy, not the detached built buffer.
+{
+  const f = fixture({ yaw: 0.43 });
+  const seated = f.geometry.clone();
+  seated.computeBoundingBox();
+  seated.computeBoundingSphere();
+  f.damage.follow(f.geometry, seated);
+  assert.equal(f.damage.ownsGeometry(seated), true, 'the seated copy is the owned buffer');
+  assert.equal(f.damage.ownsGeometry(f.geometry), false, 'the built buffer is let go');
+  const before = seated.getAttribute('position').array.slice();
+  assert.equal(f.damage.apply(hit()), true);
+  assert.notDeepEqual(seated.getAttribute('position').array, before, 'the hit folds the drawn (seated) lid');
+  f.restored();
+  f.damage.reset();
+  assert.deepEqual(seated.getAttribute('position').array, before, 'a reset restores the seated copy byte-exactly');
+  seated.dispose();
+  f.dispose();
+}
+console.log('equipmentDamage.selftest: ownership, locality, duplicate, bounded pool, restoration, seat hand-over and same-run fleet rest passed');

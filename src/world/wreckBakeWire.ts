@@ -30,12 +30,20 @@ interface WreckGeometryWire {
 }
 
 export interface WreckBakeWire {
+  solids: number[][];
+  shellSolids?: number[][];
   geo: WreckGeometryWire;
   shadowGeo: WreckGeometryWire | null;
   hx: number;
   hz: number;
   h: number;
   tris: number;
+  budgetTris?: number;
+  placeHx?: number;
+  placeHz?: number;
+  contact?: [number, number, number, number];
+  buried?: number;
+  thrownSide?: number;
 }
 
 function packAttribute(
@@ -103,10 +111,17 @@ export function packWreckBake(baked: WreckBake): { wire: WreckBakeWire; transfer
   const wire: WreckBakeWire = {
     geo: packGeometry(baked.geo, buffers),
     shadowGeo: baked.shadowGeo ? packGeometry(baked.shadowGeo, buffers) : null,
+    solids: baked.solids,
+    ...(baked.shellSolids ? { shellSolids: baked.shellSolids } : {}),
     hx: baked.hx,
     hz: baked.hz,
     h: baked.h,
     tris: baked.tris,
+    ...(baked.budgetTris !== undefined ? { budgetTris: baked.budgetTris } : {}),
+    ...(baked.placeHx !== undefined ? { placeHx: baked.placeHx, placeHz: baked.placeHz } : {}),
+    ...(baked.contact ? { contact: baked.contact } : {}),
+    ...(baked.buried !== undefined ? { buried: baked.buried } : {}),
+    ...(baked.thrownSide ? { thrownSide: baked.thrownSide } : {}),
   };
   return { wire, transfer: [...buffers] };
 }
@@ -157,10 +172,17 @@ export function unpackWreckBake(wire: WreckBakeWire): WreckBake {
     return {
       geo,
       shadowGeo: wire.shadowGeo ? unpackGeometry(wire.shadowGeo) : null,
+      solids: wire.solids,
+      ...(wire.shellSolids ? { shellSolids: wire.shellSolids } : {}),
       hx: wire.hx,
       hz: wire.hz,
       h: wire.h,
       tris: wire.tris,
+      ...(wire.budgetTris !== undefined ? { budgetTris: wire.budgetTris } : {}),
+      ...(wire.placeHx !== undefined ? { placeHx: wire.placeHx, placeHz: wire.placeHz } : {}),
+      ...(wire.contact ? { contact: wire.contact } : {}),
+      ...(wire.buried !== undefined ? { buried: wire.buried } : {}),
+      ...(wire.thrownSide ? { thrownSide: wire.thrownSide } : {}),
     };
   } catch (error) {
     geo.dispose();

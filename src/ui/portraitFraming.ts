@@ -2,7 +2,7 @@
 // Keep this module DOM-free so the renderer, runtime UI, and release tooling all
 // use the exact same alpha policy and placement math.
 
-export interface PortraitFramePolicy {
+interface PortraitFramePolicy {
   widthRatio: number;
   heightRatio: number;
   baselineRatio: number;
@@ -35,7 +35,10 @@ export const TANK_PORTRAIT_FRAME_POLICY: Readonly<PortraitFramePolicy> = Object.
   auditMaxCoreFillRatio: 1.05,
   auditBaselineToleranceRatio: 0.025,
   auditMaxFullWidthRatio: 0.88,
-  auditMaxFullHeightRatio: 1.25,
+  // Antenna-topped hulls (Challenger 3, ZTZ-85 III) measure 1.245-1.251 on the
+  // in-page thumb canvas once modern hulls dropped their generic glacis
+  // stowage (2026-09-11); keep a small margin above the fleet maximum.
+  auditMaxFullHeightRatio: 1.27,
 });
 
 export interface PortraitPixelBounds {
@@ -49,14 +52,16 @@ export interface PortraitPixelBounds {
   bottom: number;
 }
 
-export interface PortraitPlacement {
+interface PortraitPlacement {
   x: number;
   y: number;
   scale: number;
 }
 
-export interface PortraitFrameAudit {
+interface PortraitFrameAudit {
   passes: boolean;
+  /** The complete silhouette stays inside the canvas: a tank cut at an edge measures only its visible part. */
+  whole: boolean;
   displayedFullWidth: number;
   displayedFullHeight: number;
   displayedFullWidthRatio: number;
@@ -200,6 +205,7 @@ export function auditPortraitPixels(
   boxWidth = 140,
   boxHeight = 88,
   policy: Readonly<PortraitFramePolicy> = TANK_PORTRAIT_FRAME_POLICY,
+  frame: readonly number[] | null = null,
 ): PortraitFrameAudit {
   const core = measurePortraitCoreBounds(pixels, naturalWidth, naturalHeight, policy);
   const full = measurePortraitFullBounds(
@@ -211,6 +217,7 @@ export function auditPortraitPixels(
   if (!core || !full) {
     return {
       passes: false,
+      whole: false,
       displayedFullWidth: 0,
       displayedFullHeight: 0,
       displayedFullWidthRatio: 0,
@@ -234,9 +241,16 @@ export function auditPortraitPixels(
     boxHeight,
     policy,
   );
+  // A tank cut off at the canvas edge looks smaller than it is, so its envelope cannot pass (268: the derived
+  // azimuth turned x1_pioneiro head-on until its antenna left the card).
+  const whole = full.x0 > 0 && full.y0 > 0 && full.x1 < naturalWidth - 1 && full.y1 < naturalHeight - 1;
+  // (270, Main 2026-11-06) thin whip antennas never set a card's frame, as tools/body-height-parts.mjs leaves them out of
+  // every body measure: `frame` is the same card drawn without its whips, its silhouette's [x0, y0, x1, y1]. The card itself
+  // still has to be whole on the canvas, whips and all.
+  const extent = frame ? pixelBounds(frame[0], frame[1], frame[2], frame[3]) : full;
   const fitScale = Math.min(boxWidth / naturalWidth, boxHeight / naturalHeight);
-  const displayedFullWidth = full.width * fitScale * placement.scale;
-  const displayedFullHeight = full.height * fitScale * placement.scale;
+  const displayedFullWidth = extent.width * fitScale * placement.scale;
+  const displayedFullHeight = extent.height * fitScale * placement.scale;
   const displayedFullWidthRatio = displayedFullWidth / boxWidth;
   const displayedFullHeightRatio = displayedFullHeight / boxHeight;
   const displayedCoreWidthRatio = core.width * fitScale * placement.scale / boxWidth;
@@ -253,7 +267,8 @@ export function auditPortraitPixels(
     sourceCoreHeightRatio / policy.heightRatio,
   );
   return {
-    passes: sourceCoreFillRatio >= policy.auditMinCoreFillRatio
+    passes: whole
+      && sourceCoreFillRatio >= policy.auditMinCoreFillRatio
       && sourceCoreFillRatio <= policy.auditMaxCoreFillRatio
       && sourceCoreWidthRatio <= policy.widthRatio * policy.auditMaxCoreFillRatio
       && sourceCoreHeightRatio <= policy.heightRatio * policy.auditMaxCoreFillRatio
@@ -261,6 +276,7 @@ export function auditPortraitPixels(
       && coreFillRatio >= policy.auditMinCoreFillRatio
       && displayedFullWidthRatio <= policy.auditMaxFullWidthRatio
       && displayedFullHeightRatio <= policy.auditMaxFullHeightRatio,
+    whole,
     displayedFullWidth,
     displayedFullHeight,
     displayedFullWidthRatio,
@@ -275,4 +291,22 @@ export function auditPortraitPixels(
     core,
     full,
   };
+}
+
+/** Where a render sits in a box so its whole silhouette (`bounds`, its pixels in the source) fills the box's inside less
+ *  `padRatio` of the box at each edge, whole and centred: never cropped, whatever the hull's proportions (notices-polish-277,
+ *  the kill card: Kevin 2026-11-24, "make the tank actually viewable. rn it gets cut off"). Each figure is a share of the
+ *  box (CSS percentages): the image's width and its left and top edges. */
+export function fitPortraitInBox(
+  bounds: PortraitPixelBounds,
+  naturalWidth: number,
+  boxWidth: number,
+  boxHeight: number,
+  padRatio = 0.06,
+): { width: number; left: number; top: number } {
+  const innerW = boxWidth * (1 - 2 * padRatio), innerH = boxHeight * (1 - 2 * padRatio);
+  const scale = Math.min(innerW / bounds.width, innerH / bounds.height);
+  const left = (boxWidth - bounds.width * scale) / 2 - bounds.x0 * scale;
+  const top = (boxHeight - bounds.height * scale) / 2 - bounds.y0 * scale;
+  return { width: (naturalWidth * scale) / boxWidth, left: left / boxWidth, top: top / boxHeight };
 }

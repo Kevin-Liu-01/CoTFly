@@ -1,3 +1,5 @@
+import { markOpenSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
+import { antennaPart } from './antennaPart.ts';
 // Original Chieftain Mk10 solids from the owner's local scalar study.
 // The supplied mesh, textures and topology are never runtime dependencies.
 import * as THREE from 'three';
@@ -6,7 +8,6 @@ import { sectionSolid, type SolidSection } from './sectionSolid.ts';
 import { addChieftain10XCupola } from './chieftain10XCupola.ts';
 import { chieftain10CastFloor } from './chieftain10XCastFloor.ts';
 import { addChieftain10XAftCasting } from './chieftain10XAftCasting.ts';
-import { chieftain10WheelSolids } from './chieftain10XWheels.ts';
 import { addChieftain10XEngineDeck } from './chieftain10XEngineDeck.ts';
 import { addChieftain10XGun } from './chieftain10XGun.ts';
 import { addChieftain10XStowage } from './chieftain10XStowage.ts';
@@ -23,15 +24,16 @@ import { addChieftain10XFenderCases } from './chieftain10XFenderCases.ts';
 import { addChieftain10XServiceFrame } from './chieftain10XServiceFrame.ts';
 import { roundedTrackContact } from './roundedTrackContact.ts';
 import { chieftainCastSection, chieftainCheekHorn, chieftainHullSection } from './chieftainXFoundation.ts';
+import { CHIEFTAIN_MK9_LAUNCHER_SEATS, addChieftainMk9Kit } from './chieftainMk9X.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 
-const { box, cylX, cylY, cylZ, torus } = KIT;
+const { box, cylY, cylZ, torus } = KIT;
 type Point = readonly [number, number, number];
 type Slab = readonly [z: number, left: number, right: number, bottom: number, top: number];
 type CastRow = readonly [z: number, width: number, crown: number, shoulder: number];
 
 export const CHIEFTAIN10_X_DATUMS = Object.freeze({
-  chieftain_mk10_x: {
+  chieftain_mk10: {
     dims: { hullLengthM: 7.38869, overallLengthM: 10.803698, widthM: 3.678103, heightM: 2.453337 },
     structuralRoofY: 2.453337, fixedOpticHeightM: 3.091425, highestFittingM: 4.249091,
     // Flattened source hierarchy contains no valid mechanical object origins.
@@ -42,7 +44,7 @@ export const CHIEFTAIN10_X_DATUMS = Object.freeze({
     muzzleZ: 7.093385,
   },
 });
-const D = CHIEFTAIN10_X_DATUMS.chieftain_mk10_x;
+const D = CHIEFTAIN10_X_DATUMS.chieftain_mk10;
 
 function local(g: THREE.BufferGeometry, p: Point): THREE.BufferGeometry {
   return g.translate(-p[0], -p[1], -p[2]);
@@ -96,37 +98,26 @@ function hull(P: TankBuilderPort): void {
 function runningGear(P: TankBuilderPort): void {
   const zs = [-2.174642, -1.254642, -.289679, .630321, 1.700374, 2.620374];
   const rollers = [-1.714196, .170798, 2.160767].map(z => ({ z, y: 1.032859, r: .149615 }));
-  const wheels = chieftain10WheelSolids(P.q ? 32 : 24);
+  // 2026-09-17 ground datum: the flat run stands the shoe soles on hull y = 0 for the fleet-standard band
+  // (KIT.groundSeatBotY) — the loop, its rounded contact and cfg.botY share one datum.
+  const shoeDims = { padHeight: .01118, grouserHeight: .01126,
+      webHeight: .04853, hornHeight: .087321 };
+  const botY = KIT.groundSeatBotY(P.spec, { trackTh: .030, trackShoeDimensions: shoeDims });
   P.gear = KIT.buildRunningGear(P, {
     style: 'steel', wheelR: .411105, wheelW: .39303, wheelY: .474396,
     wheelZs: zs,
     // Actual paired wheel span 1.15636..1.54938, independently of the belt
     // lane. Nominal axle Y/Z, both end stations and the complete course stay fixed.
     roadWheelOutsetM: -.00734,
-    wheelCoreGeometry: { disc: wheels.core },
-    wheelFaceLayers: [
-      { geometry: wheels.left, material: P.mats.wheels, side: -1, name: 'gearMk10WheelDishL' },
-      { geometry: wheels.right, material: P.mats.wheels, side: 1, name: 'gearMk10WheelDishR' },
-    ],
-    // Horstmann fulcrums are nominally level with their wheel axles, with
-    // independent fore/aft pivots rather than one invented shared pair midpoint.
-    // The connecting native web is an explicit closed construction between
-    // the measured cap faces, not a claim to every hidden forged-lever fillet.
-    suspensionDimensions: {
-      armWidthM: .128, armHeightM: .17451, armAxleHeightM: .15425,
-      armCenterAbsXM: .999961,
-      anchorBossWidthM: .225212, anchorBossRadiusM: .088215,
-      anchorBossCenterAbsXM: .990477,
-      axleBossWidthM: .23479, axleBossRadiusM: .07725,
-      axleBossCenterAbsXM: 1.046706,
-      anchorLiftM: 0, anchorTrailM: .367175,
-    },
-    xc: 1.36021, trackW: .61317, trackTh: .030, botY: .04385, topY: 1.2019,
+    // owner 2026-09-22 ("standardize our wheels across NATIONS"): the road-wheel face is the UK nation construction
+  // (Challenger 2E donor, nationWheelSets.ts), fitted by the running-gear builder into this hull's own wheel envelope.
+      // The fleet suspension arm seats itself against the nation wheel it carries (owner 2026-09-22); the Horstmann
+    // web measured between the former source wheel caps left with that wheel.
+    xc: 1.36021, trackW: .61317, trackTh: .030, botY, topY: 1.2019,
     // Fixed source lower cuts: outer pad .011260.. .022440 m, inner web
     // to .066970 m and guide crown .152291 m. Web/guide inputs account for
     // the native 4/6 mm construction overlaps, not an inflated outer shoe.
-    trackShoeDimensions: { padHeight: .01118, grouserHeight: .01126,
-      webHeight: .04853, hornHeight: .087321 },
+    trackShoeDimensions: shoeDims,
     // The native course places shoe centres 27 mm outside the carrier.
     // These recipe radii also exclude its separate 45 mm wrap clearance.
     sprocket: { z: -3.014356, y: .850819, r: .329485, trackR: .25615 },
@@ -135,10 +126,11 @@ function runningGear(P: TankBuilderPort): void {
     loopPoints: roundedTrackContact(KIT.trackLoopPoints({
       idler: { z: 3.417292, y: .922103, r: .278 },
       sprocket: { z: -3.014356, y: .850819, r: .25615 },
-      contact: { zF: 2.7437, zR: -2.3000 }, botY: .04385, topY: 1.2019,
+      contact: { zF: 2.7437, zR: -2.3000 }, botY, topY: 1.2019,
+      endWheels: KIT.endRoadWheels(zs, KIT.seatedWheelY(botY, .030, .411105), .411105),
       supports: rollers.map(r => ({ z: r.z, y: 1.2019 })), sag: .022,
       frontArcSteps: 24, rearArcSteps: 24,
-    }), .04385, .411105),
+    }), botY, .411105),
     rigidLinkChords: true,
     returnRollerWidthM: .26778, returnRollerInsetM: .015,
     arms: true, paintedEnds: true, coveredTop: true,
@@ -163,9 +155,10 @@ function engineDeck(P: TankBuilderPort): void {
   for (const side of [-1, 1]) {
     for (const [x, w] of [[.21137, .42194], [.68115, .53869]]) {
       P.addEquipment('hullDetail', box(w, .047, .79641), side * x, 1.702, -2.80787);
+      // slats and end bar sit on the grille plate (1.7255 top; they stood 10-19 mm over it; owner 2026-10-19 sweep)
       for (let i = 0; i < 13; i++) P.addEquipment('hullDark', box(w - .024, .022, .028),
-        side * x, 1.747, -3.167 + i * .059);
-      P.addEquipment('hullDetail', box(w, .028, .024), side * x, 1.75859, -3.194);
+        side * x, 1.735, -3.167 + i * .059);
+      P.addEquipment('hullDetail', box(w, .028, .024), side * x, 1.738, -3.194);
     }
     P.addEquipment('hullDetail', box(.74087, .052, .27939), side * .579792, 1.704, -1.88927);
     for (let i = 0; i < 5; i++) P.addEquipment('hullDark', box(.71, .018, .025),
@@ -176,9 +169,11 @@ function engineDeck(P: TankBuilderPort): void {
 function bowFurniture(P: TankBuilderPort): void {
   addChieftain10XBowLights(P);
   P.addHatch('hullDetail', cylY(.36, .36, .035, 28), .03, 1.575, 1.922);
+  // (release 240: the driver's periscope heads 9 cm lower, under the turret's front casting, 1.65, as it turns; they stood
+  // 3.8 cm into it, and the seat had lifted the casting over them)
   for (const x of [-.20, 0, .20]) {
-    P.addEquipment('hullDetail', box(.15, .11, .14), x, 1.650, 2.06, .17);
-    P.addEquipment('hullGlass', box(.115, .033, .008), x, 1.667, 2.132, .17);
+    P.addEquipment('hullDetail', box(.15, .11, .14), x, 1.560, 2.06, .17);
+    P.addEquipment('hullGlass', box(.115, .033, .008), x, 1.577, 2.132, .17);
   }
   for (const side of [-1, 1]) {
     P.addEquipment('hullDetail', torus(.073, .022, 16, 6), side * .60, 1.140, 3.589, Math.PI / 2);
@@ -252,7 +247,9 @@ function leftCastShoulder(z: number): number[] {
   return a.slice(1).map((value, i) => value + (b[i + 1] - value) * t);
 }
 
-function turretCast(P: TankBuilderPort): void {
+/** The casting; the Mk 9 (`bareNose`) leaves out the two forward horns the Mk 10's Stillbrew stands on, for its own
+ * bare cast nose (chieftainMk9X.ts). */
+function turretCast(P: TankBuilderPort, bareNose: boolean): void {
   const rows: readonly CastRow[] = [
     [-1.114, 1.015, 2.4187, 2.40], [-.90, 1.06492, 2.397225, 2.13],
     [-.78, 1.0927, 2.39725, 2.15], [-.7625, 1.0968, 2.39725, 2.15],
@@ -272,9 +269,11 @@ function turretCast(P: TankBuilderPort): void {
   P.add('turret', cylY(1.14163, 1.14163, .07528, 64), 0,
     1.550597 - D.turretPivot[1], .614026 - D.turretPivot[2]);
   addChieftain10XBasket(P, D.turretPivot);
-  for (const side of [-1, 1]) {
-    P.add('turret', local(chieftainCheekHorn(side, [[1.54, .17, 1.015, 1.65, 2.13],
-      [1.80, .17, .6984, 1.65, 2.095], [2.114786, .17, .18, 1.65, 1.79]], 0, 0), D.turretPivot));
+  for (const side of bareNose ? [] : [-1, 1]) {
+    const horn = local(chieftainCheekHorn(side, [[1.54, .17, 1.015, 1.65, 2.13],
+      [1.80, .17, .6984, 1.65, 2.095], [2.114786, .17, .18, 1.65, 1.79]], 0, 0), D.turretPivot);
+    horn.userData.chieftain10Horn = side;
+    P.add('turret', horn);
   }
   P.add('turret', local(slab([[1.54, -.23, .23, 2.075, 2.31],
     [1.796146, -.23, .23, 2.075, 2.15708]]), D.turretPivot));
@@ -312,19 +311,44 @@ function turretStowage(P: TankBuilderPort): void {
 }
 
 function loaderHatches(P: TankBuilderPort): void {
-  for (const [hx, hz] of [[.5115, -.34477], [.455, -.0582]]) P.addHatch('turretDetail',
-    cylY(.263, .263, .048, 28), hx, 2.499 - D.turretPivot[1], hz - D.turretPivot[2]);
+  // Two D-shaped leaves meet on the common chord. Their curved outer
+  // outline and mounting plane stay unchanged, without overlapping lids.
+  const centers = [[.5115, -.34477], [.455, -.0582]];
+  for (const [leaf, [hx, hz]] of centers.entries()) {
+    const [otherX, otherZ] = centers[1 - leaf];
+    const dx = otherX - hx, dz = otherZ - hz;
+    const limit = (dx * dx + dz * dz) / 2;
+    const circle: [number, number][] = Array.from({length: 28}, (_, i) =>
+      [Math.cos(i * Math.PI / 14) * .263, Math.sin(i * Math.PI / 14) * .263]);
+    const ring: [number, number][] = [];
+    for (let i = 0; i < circle.length; i++) {
+      const a = circle[i], b = circle[(i + 1) % circle.length];
+      const da = a[0] * dx + a[1] * dz - limit;
+      const db = b[0] * dx + b[1] * dz - limit;
+      if (da <= 0) ring.push(a);
+      if ((da <= 0) !== (db <= 0)) {
+        const t = da / (da - db);
+        ring.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      }
+    }
+    // 2026-10-19 (owner float sweep): both leaves stood 58 mm over the roof; they bed 2 mm into it
+    P.addHatch('turretDetail', sectionSolid([{z: -.024, ring}, {z: .024, ring}])
+      .rotateX(Math.PI / 2), hx, 2.439 - D.turretPivot[1], hz - D.turretPivot[2]);
+  }
 }
 
 function roofFittings(P: TankBuilderPort): void {
   for (const x of [-.97, -.64, -.31]) {
-    equipment(P, 'turretDetail', box(.153, .06972, .107), x, 2.465, -.794);
-    equipment(P, 'turretGlass', box(.113, .028, .008), x, 2.477, -.736);
+    // 2026-10-19 (owner float sweep): the outer block stood 33 mm over the falling roof; it (and its glass) bed 2 mm in
+    const dy = x < -.9 ? .035 : 0;
+    equipment(P, 'turretDetail', box(.153, .06972, .107), x, 2.465 - dy, -.794);
+    equipment(P, 'turretGlass', box(.113, .028, .008), x, 2.477 - dy, -.736);
   }
   antennaStations(P);
-  equipment(P, 'turretDetail', cylY(.02424, .02424, .2488, 16), -.8299, 2.59298, -1.03264);
-  equipment(P, 'turretDetail', cylY(.02912, .02912, .3147, 16), -.83062, 2.870925, -1.03383);
-  equipment(P, 'turretDetail', cylY(.033, .033, .06324, 16), -.830585, 3.059805, -1.033898);
+  // 2026-10-19 (owner float sweep): the mast stack stood 55 mm over the roof; all three stages drop 57 mm
+  equipment(P, 'turretDetail', cylY(.02424, .02424, .2488, 16), -.8299, 2.59298 - .057, -1.03264);
+  equipment(P, 'turretDetail', cylY(.02912, .02912, .3147, 16), -.83062, 2.870925 - .057, -1.03383);
+  equipment(P, 'turretDetail', cylY(.033, .033, .06324, 16), -.830585, 3.059805 - .057, -1.033898);
 }
 
 function antennaStations(P: TankBuilderPort): void {
@@ -349,17 +373,27 @@ function antennaStations(P: TankBuilderPort): void {
       [.017, h * .84], [.00728, h + .0037], [0, h + .0037]];
     equipment(P, 'turretDetail', new THREE.LatheGeometry(profile.map(([r, y]) =>
       new THREE.Vector2(r, y)), 20), x, bottom, z);
-    equipment(P, 'turretDetail', cylY(.00015, .00728, 1.77893, 12),
+    equipment(P, 'turretDetail', antennaPart(cylY(.00015, .00728, 1.77893, 12)),
       x, top + 1.77893 / 2, z);
   }
 }
 
-function launchers(P: TankBuilderPort): void {
-  for (const [x, y, z, yaw] of [[-.1329e1, 1.9685, 1.5298, -.67], [.8578, 1.9951, 2.02245, .67]]) {
+type LauncherSeat = readonly [x: number, y: number, z: number, yaw: number];
+/** The Mk 10's two banks stand on the Stillbrew cheeks. */
+const MK10_LAUNCHER_SEATS: readonly LauncherSeat[] = [[-.1329e1, 1.9685, 1.5298, -.67], [.8578, 1.9951, 2.02245, .67]];
+
+/** Launcher tube section (radius, axial): 18.5 cm long, 7.8 cm over the wall, bore 6.2 cm to the charge at -7.05 cm. */
+const TUBE_PROFILE = [[0, -.0915], [.039, -.0925], [.039, .0925], [.031, .0925], [.031, -.0705], [0, -.0705]]
+  .map(([r, y]) => new THREE.Vector2(r, y));
+
+function launchers(P: TankBuilderPort, seats: readonly LauncherSeat[]): void {
+  for (const [x, y, z, yaw] of seats) {
     equipment(P, 'turretDetail', box(.25, .085, .22), x, y - .105, z - .105, -.38, yaw);
     for (let row = 0; row < 2; row++) for (let col = 0; col < 3; col++) {
-      const g = new THREE.CylinderGeometry(.039, .039, .185, 16, 1, true);
-      g.rotateX(Math.PI / 2);
+      // One closed lathe per tube (wall, mouth annulus, bore down to the dark charge, domed 1 mm back): the open
+      // cylinder showed its inner wall's back faces through the mouth and the open back (sealed check 270, Mk 9/10).
+      const g = new THREE.LatheGeometry(TUBE_PROFILE, 16);
+      markOpenSmokeTube(g.rotateX(Math.PI / 2));
       const dx = (col - 1) * .080 + row * .015, dy = (row - .5) * .079;
       equipment(P, 'turretDetail', g, x + dx, y + dy, z, -.48, yaw);
       equipment(P, 'turretDark', cylZ(.030, .006, 16), x + dx, y + dy - .031,
@@ -368,7 +402,11 @@ function launchers(P: TankBuilderPort): void {
   }
 }
 
-export function buildChieftainMk10X(P: TankBuilderPort): void {
+/** The marks built on this Mk 10: the Mk 9 (chieftainMk9X.ts) is its predecessor on the same castings, without the
+ * Stillbrew (Mk 10-12, 1984-86) and its horns, with its own bare nose and late-1970s fittings. */
+type ChieftainMk10FamilyMark = 'mk9' | 'mk10';
+
+function buildChieftainMk10Family(P: TankBuilderPort, mark: ChieftainMk10FamilyMark): void {
   P.hullG.position.set(0, 0, 0);
   P.turretG.position.set(...D.turretPivot);
   P.gunG.position.set(...D.trunnion.map((v, i) => v - D.turretPivot[i]) as [number, number, number]);
@@ -378,15 +416,23 @@ export function buildChieftainMk10X(P: TankBuilderPort): void {
   skirts(P);
   engineDeck(P);
   bowFurniture(P);
-  turretCast(P);
-  stillbrew(P);
+  turretCast(P, mark === 'mk9');
+  if (mark === 'mk10') stillbrew(P);
   turretStowage(P);
   addChieftain10XCupola(P, D.turretPivot);
   addChieftain10XUpperFittings(P, D.turretPivot);
   loaderHatches(P);
   roofFittings(P);
-  launchers(P);
+  launchers(P, mark === 'mk9' ? CHIEFTAIN_MK9_LAUNCHER_SEATS : MK10_LAUNCHER_SEATS);
   addChieftain10XGun(P, D.trunnion, D.muzzleZ);
+  if (mark === 'mk9') addChieftainMk9Kit(P, D.turretPivot, D.trunnion);
 }
 
-export const CHIEFTAIN10_X_PROFILES = Object.freeze({ chieftain_mk10_x: { build: buildChieftainMk10X } });
+export function buildChieftainMk10X(P: TankBuilderPort): void {
+  buildChieftainMk10Family(P, 'mk10');
+}
+
+export const CHIEFTAIN10_X_PROFILES = Object.freeze({
+  chieftain_mk10: { build: buildChieftainMk10X },
+  chieftain_mk9: { build: (P: TankBuilderPort) => buildChieftainMk10Family(P, 'mk9') },
+});

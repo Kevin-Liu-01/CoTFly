@@ -1,19 +1,21 @@
 import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+import { mediaBytes, mediaDigest, mediaExists, mediaFile, mediaFolder } from '../../tools/media-files.mjs';
 import { stripTypeScriptTypes } from 'node:module';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript-compiler-api';
 import {
   FEATURED_IMAGES,
   FEATURED_SHOTS,
+  LOADING_SHOTS,
   TRANSITION_SHOTS,
   featuredShotForMap,
   nextFeaturedShot,
 } from './featuredShots.ts';
 import { MAP_HEROES, MAP_THUMBS } from './mapThumbs.ts';
 import { MAP_IDS } from '../world/maps/index.ts';
-import { getLocalizedMapName } from '../world/maps/catalog.ts';
+import { getLocalizedMapName } from './mapNames.ts';
 
 function webpDimensions(buffer) {
   assert.equal(buffer.subarray(0, 4).toString(), 'RIFF', 'map image must be RIFF WebP');
@@ -57,32 +59,158 @@ for (const { mapId, asset } of minimapAssets) {
     `${mapId} must ship a non-placeholder supersampled tactical-map asset`);
 }
 
-assert.equal(FEATURED_SHOTS.length, 20, 'the handmade and owner-approved galleries stay available');
-assert.equal(TRANSITION_SHOTS.length, 10, 'only lightweight handmade and owner-approved captures rotate');
+// Since round 14 (2026-10-12) the Garage gallery's featured stills are the site fifty's (owner: "replace the old media
+// with all my new ones"), picked in tools/media-r5/site-media/picks.json `featured`. Since 2026-11-11 the loading screens
+// rotate the boot pick and then picks.json `loading.stills`, in the owner's order: Garage stills, and stills of his
+// loading-screen gallery (2026-11-04: "for loading screens we need to use these elevated scenes"), each a 1920x1080 webp
+// of the gallery's one collection, public/media/gallery-r1 (tools/media-r5/loading-media.mjs; 272: loading-r1 is
+// retired), with its battlefield and its caption in both catalogs.
+const sitePicks = JSON.parse(await readFile(new URL('../../tools/media-r5/site-media/picks.json', import.meta.url), 'utf8'));
+const siteStills = `/media/${sitePicks.collection}/stills/`;
+// a pick shows its key moment, its close portrait (`still: 'close'`) or, marked fourK, the 4K showcase still; or
+// (2026-11-03) a versus still, whose boot preview is the 1280 rung of its boot opener (bootVersus, else itself)
+const versusItems = new Map(JSON.parse(await readFile(new URL('../../public/media/versus-r1/manifest.json', import.meta.url), 'utf8')).items
+  .map((item) => [item.id, item]));
+// (2026-11-20) or a boot still, a frame of a Studio clip (tools/media-r5/boot-media.mjs: public/media/boot-r1), opening
+// on its 1280 rung
+const bootManifest = JSON.parse(await readFile(new URL(`../../public/media/${sitePicks.boot.collection}/manifest.json`, import.meta.url), 'utf8'));
+const bootItems = new Map(bootManifest.items.map((item) => [item.id, item]));
+const pickImg = (pick) => (pick.bootStill ? bootItems.get(pick.bootStill).path : pick.versus ? versusItems.get(pick.versus).path
+  : `${siteStills}${pick.id}${pick.fourK ? '-4k' : pick.still === 'close' ? '-close' : ''}.webp`);
+const pickBoot = (pick) => (pick.bootStill ? bootItems.get(pick.bootStill).rungs.find((rung) => rung.rung === 1280).path
+  : pick.versus ? versusItems.get(pick.bootVersus ?? pick.versus).rungs.find((rung) => rung.width === 1280).path
+    : `${siteStills}${pick.id}-boot.webp`);
+const bootPicks = sitePicks.featured.filter((pick) => pick.boot);
+assert.equal(bootPicks.length, 1, 'one featured pick opens the boot splash');
+assert.equal(sitePicks.featured[0], bootPicks[0], 'the boot pick leads the Garage gallery');
+assert.equal(FEATURED_SHOTS.length, sitePicks.featured.length, 'every picked still is in the Garage gallery');
+assert.equal(FEATURED_SHOTS.length, 21, 'the Garage gallery shows the boot pick and twenty of the site fifty');
+assert.equal(FEATURED_SHOTS.filter((shot) => shot.bootImg).length, 1, 'one Garage still carries the boot derivative');
+// the loading picks (owner 2026-11-13, on the sheet of the old loop and the gallery: "lets do S C D K L M 17 25 2 6 12 9
+// 18 24 27 26 14 5 13 10 20 8 21 29 28 11 4 16 19 22", then "actualy lets make 4 the first one (K)": the Orchard Valley
+// still is the boot pick): Steinburg and four stills of the old loop, then twenty-four of the gallery; a still he drops
+// leaves picks.json and this count together, and site-media-wire.mjs --only=loading rewires the rotation. (11-18,
+// "the first one of the amx 30b, i want replace with modern tanks but otherwsie same exact scene setup": the boot pick
+// is that scene with Leclercs for the AMX-30Bs and the AMX-40, a versus still, its own 1280 rung on the boot splash)
+// (11-20, of a one-second Studio clip of Verdant Fields: "use a frame from this as the first loading screen", then of its
+// re-take with a blast behind the tanks: "actually use this one i think the explosions are cooler") the boot pick is
+// frame 16 of the re-take, its fireball in dark smoke, which still reads as fire under the boot scrim; the Orchard Valley
+// still that opened the splash before it now leads the loading picks, on its own 1280 rung. (274, the owner on the 273.4
+// splash: "i think we should crop the left of the loading shot a little"; on a sheet of 5%, 10% and 15% cuts, 5%) the
+// still drops the left twentieth of the frame (fewer of the trees and the windmill): 1824x1080, its 1280 rung 1216x720;
+// the focal moves from 35% to 30% across so a 390x844 phone opens on the same picture
+assert.equal(bootPicks[0].bootStill, 'verdant-blast-f16', 'the Verdant Fields blast opens the boot splash');
+{
+  const item = bootItems.get(bootPicks[0].bootStill);
+  const pick = sitePicks.boot.stills.find((still) => still.id === item.id);
+  assert.deepEqual([item.map, item.clip.file, item.clip.frame], ['verdant', 'studio_verdant_1080p30 (2).mp4', 16], 'frame 16 of the owner\'s re-take');
+  assert.match(item.clip.sha256, /^[0-9a-f]{64}$/, 'the clip it was cut from, by its sha256');
+  assert.equal(bootManifest.count, bootManifest.items.length);
+  assert.equal(bootManifest.trial, undefined, 'the published cut is the picks\' own, not a trial (--crop-left)');
+  assert.equal(pick.cropLeft, 0.05, 'the left twentieth of the frame is cut');
+  assert.deepEqual(item.crop, { left: pick.cropLeft, x: 96, y: 0, width: 1824, height: 1080 }, 'the manifest records the pick\'s cut');
+  assert.deepEqual([item.width, item.height], [1824, 1080], 'the frame less its left 96 px');
+  assert.deepEqual(item.rungs.map((rung) => [rung.rung, rung.width, rung.height]), [[1280, 1216, 720]], 'its 1280 rung, cut the same way');
+  for (const file of [item, ...item.rungs]) {
+    // (media-blob-279) the still ships from public/ or Vercel Blob: tools/media-files.mjs gives either's bytes, hash and size
+    const found = mediaFile(file.path);
+    const size = found.where === 'blob' ? [found.width, found.height] : webpDimensions(await readFile(found.file));
+    assert.deepEqual(size, [file.width, file.height], `${file.path}: ${file.width}x${file.height}`);
+    assert.equal(file.width * 1080, file.height * 1824, `${file.path}: the cut's 1824:1080`);
+    const digest = mediaDigest(file.path);
+    assert.equal(digest.bytes, file.bytes, `${file.path}: the manifest's bytes`);
+    assert.equal(digest.sha256, file.sha256, `${file.path}: the manifest's sha256`);
+  }
+  assert.ok(item.bytes <= 600 * 1024, `${item.path}: ${item.bytes} B, at most 600 KB`);
+  const boot = FEATURED_SHOTS[0];
+  assert.deepEqual([boot.capKey, boot.maps], ['map.verdant', ['verdant']], 'captioned with its battlefield\'s name, in every locale');
+  assert.equal(boot.focal, '30% 60%', 'the phone crop opens on the Abrams whole, the fire beside and above the lockup');
+}
+const loadingPicks = sitePicks.loading.stills;
+const garagePicks = new Map(sitePicks.featured.filter((pick) => !pick.boot).map((pick) => [pick.versus ?? pick.id, pick]));
+assert.equal(loadingPicks.length, 30, 'thirty stills follow the boot pick');
+assert.equal(loadingPicks[0], 's49-orchard-sunset-modern-r14', 'the Orchard Valley still follows the boot pick');
+assert.ok(loadingPicks.slice(0, 6).every((id) => garagePicks.has(id)), 'Orchard Valley, Steinburg and four stills of the old loop open the rotation');
+assert.equal(new Set(loadingPicks).size, loadingPicks.length, 'no loading still is picked twice');
+const loadingDir = new URL(`../../public/media/${sitePicks.gallery.collection}/`, import.meta.url);
+const loadingManifest = JSON.parse(await readFile(new URL('manifest.json', loadingDir), 'utf8'));
+// one collection (272, Main): the loading stills are the gallery's files, and the old loading-r1 folder is gone
+assert.ok(!existsSync(new URL('../../public/media/loading-r1/', import.meta.url)), 'loading-r1 is retired: its stills are the gallery\'s');
+assert.equal(sitePicks.loading.collection, undefined, 'the loading picks are a list on the gallery, not a collection');
+const loadingItems = new Map(loadingManifest.items.map((item) => [item.id, item]));
+assert.ok(loadingPicks.every((id) => loadingItems.has(id) !== garagePicks.has(id)), 'each loading pick is a gallery still or a Garage still');
+const loadingImg = (id) => loadingItems.get(id)?.path ?? pickImg(garagePicks.get(id));
+assert.equal(LOADING_SHOTS.length, loadingPicks.length, 'every loading pick rotates');
+assert.equal(TRANSITION_SHOTS.length, 1 + loadingPicks.length, 'the rotation is the boot pick and the loading picks');
+assert.deepEqual(TRANSITION_SHOTS.slice(1), LOADING_SHOTS, 'the loading stills follow the boot pick');
 assert.deepEqual(FEATURED_IMAGES, TRANSITION_SHOTS.map((shot) => shot.img));
 assert.equal(
   TRANSITION_SHOTS[0].img,
-  '/media/featured/f7_studio_t90_column_fire.webp',
-  'the handmade T-90 frame must remain the first transition-screen option',
+  pickImg(bootPicks[0]),
+  'the boot pick must remain the first transition-screen option',
 );
 assert.equal(
   TRANSITION_SHOTS[0].bootImg,
-  '/media/featured/f7_studio_t90_column_fire.boot.webp',
+  pickBoot(bootPicks[0]),
   'the featured panel must retain its screen-sized preview derivative',
 );
-const bootHeroAsset = await stat(new URL(`../../public${TRANSITION_SHOTS[0].bootImg}`, import.meta.url));
-const fullHeroAsset = await stat(new URL(`../../public${TRANSITION_SHOTS[0].img}`, import.meta.url));
+const bootHeroAsset = { size: mediaBytes(TRANSITION_SHOTS[0].bootImg) };
+const fullHeroAsset = { size: mediaBytes(TRANSITION_SHOTS[0].img) };
 assert.ok(bootHeroAsset.size < fullHeroAsset.size * 0.4,
   'the featured preview must be materially smaller than its gallery source');
 assert.deepEqual(
-  TRANSITION_SHOTS.slice(0, 3).map((shot) => shot.img),
-  [
-    '/media/featured/f7_studio_t90_column_fire.webp',
-    '/media/featured/f6_studio_strv_steinburg_duel.webp',
-    '/media/featured/f9_studio_fjord_firefight.webp',
-  ],
-  'handmade Studio frames must lead the transition-screen rotation',
+  TRANSITION_SHOTS.map((shot) => shot.img),
+  [pickImg(bootPicks[0]), ...loadingPicks.map(loadingImg)],
+  'the transition-screen rotation is the boot pick, then the loading picks in the owner\'s order',
 );
+// a Garage pick rotates as the Garage shows it; a gallery pick is one of the gallery's 1920x1080 webps, its bytes and
+// sha256 in the manifest, rendered on a recorded commit, and rotates with its own battlefield, its focal and its caption
+// in both catalogs
+{
+  const camel = (id) => id.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
+  const catalogs = {
+    en: JSON.parse(await readFile(new URL('./i18nCatalog.en-US.json', import.meta.url), 'utf8')),
+    zh: JSON.parse(await readFile(new URL('./i18nCatalog.zh-CN.json', import.meta.url), 'utf8')),
+  };
+  assert.deepEqual(loadingManifest.dimensions, { width: 1920, height: 1080 });
+  const files = new Set(mediaFolder(`/media/${sitePicks.gallery.collection}/`));
+  const close = new Set(sitePicks.gallery.close);
+  for (const [n, id] of loadingPicks.entries()) {
+    const item = loadingItems.get(id), shot = LOADING_SHOTS[n];
+    if (!item) {
+      // as the Garage shows it, and a versus still with its boot lens on the boot splash
+      const { bootImg, ...garageShot } = shot, pick = garagePicks.get(id);
+      assert.deepEqual(garageShot, FEATURED_SHOTS.find((garage) => garage.img === shot.img), `${id}: as the Garage shows it`);
+      assert.equal(bootImg, pick.bootVersus && pickBoot(pick), `${id}: its boot lens on the boot splash`);
+      continue;
+    }
+    assert.ok(files.has(`${id}.webp`), `${id}: a gallery still`);
+    assert.equal(item.path, `/media/${sitePicks.gallery.collection}/${id}.webp`);
+    assert.ok(item.group === (close.has(id) ? 'close' : 'elevated'), `${id}: its gallery section (${item.group})`);
+    const found = mediaFile(item.path), digest = mediaDigest(item.path);
+    const size = found.where === 'blob' ? [found.width, found.height] : webpDimensions(await readFile(found.file));
+    assert.deepEqual(size, [1920, 1080], `${id}: a 1920x1080 webp`);
+    assert.ok(digest.bytes > 50_000 && digest.bytes <= 600 * 1024, `${id}: ${digest.bytes} B, between 50 KB and 600 KB`);
+    assert.equal(digest.bytes, item.bytes, `${id}: the manifest's bytes`);
+    assert.equal(digest.sha256, item.sha256, `${id}: the manifest's sha256`);
+    assert.match(item.revision, /^[0-9a-f]{40}$/, `${id}: the commit it was rendered on`);
+    assert.ok(MAP_IDS.includes(item.map), `${id}: ${item.map} is a battlefield`);
+    assert.equal(shot.img, item.path);
+    assert.deepEqual(shot.maps, [item.map], `${id}: it rotates as its own battlefield`);
+    assert.equal(shot.focal, item.focal, `${id}: its focal, aimed at its hero tank`);
+    assert.equal(shot.capKey, `media.loading.title.${camel(id)}`, `${id}: its caption key`);
+    for (const [locale, catalog] of Object.entries(catalogs)) {
+      assert.equal(catalog[shot.capKey], item.title[locale], `${id}: its ${locale} caption`);
+      assert.ok(item.title[locale].startsWith(catalog[`map.${item.map}`]), `${id}: its ${locale} caption names its battlefield first`);
+    }
+    assert.ok(item.tanks.some((tank) => tank.role === 'hero' && item.title.en.includes(tank.displayName)), `${id}: its caption names its hero`);
+  }
+  for (const [locale, catalog] of Object.entries(catalogs)) {
+    assert.equal(Object.keys(catalog).filter((key) => key.startsWith('media.loading.title.')).length,
+      loadingPicks.filter((id) => loadingItems.has(id)).length,
+      `the ${locale} catalog holds a caption for each gallery still the rotation names and no other`);
+  }
+}
 const bootHtml = await readFile(new URL('../../index.html', import.meta.url), 'utf8');
 const bootSource = await readFile(new URL('./bootScreen.ts', import.meta.url), 'utf8');
 assert.match(bootHtml, /id="cot-boot-hero" data-hero-state="idle"/,
@@ -97,6 +225,11 @@ assert.match(bootSource, /if \(root && !bootGateSkipped\(\)\)/,
   'auto-skipped cold-load probes must not fetch decorative splash imagery');
 assert.doesNotMatch(bootHtml, /#cot-boot::after/,
   'the first-paint boot surface must not restore the requested-removed grid');
+// a stop notice's glyph by the kit's severity: the alert for offline and failure, the clock for slow. Its CSS shows the
+// first or the second, so a third glyph would show beside one of them (253's integration note)
+const bootAlert = bootHtml.match(/<span class="cot-boot-alert" aria-hidden="true">([\s\S]*?)<\/span>/)?.[1] ?? '';
+assert.equal((bootAlert.match(/<svg /g) || []).length, 2, 'the boot stop notice holds exactly its alert and clock glyphs');
+assert.match(bootHtml, /#cot-boot\[data-stop='slow'\] \.cot-boot-alert svg \+ svg \{ display: inline-block; \}/, 'the slow stop shows the clock');
 assert.match(bootHtml,
   /id="cot-boot" class="cot-boot-enter" data-entrance-state="playing"/,
   'boot chrome must start its one-shot entrance in the inline first paint');
@@ -107,42 +240,107 @@ assert.match(bootHtml, /#cot-boot\.cot-boot-enter \.cot-boot-load[\s\S]*?cot-boo
 assert.match(bootSource,
   /classList\.remove\('cot-boot-enter'\);[\s\S]{0,100}entranceState = 'complete'/,
   'the boot controller must permanently retire the entrance class after one play');
-assert.equal((bootHtml.match(/font-display:\s*optional/g) || []).length, 3,
-  'all inline game fonts must avoid a late fallback-to-brand layout swap');
-assert.match(bootHtml, /\.cot-boot-pct \{ width: 64px; flex: 0 0 64px;/,
-  'boot percentage updates must keep a stable reserved width');
-assert.match(bootHtml, /\.cot-boot-ticks \{[\s\S]*?min-height: 2px;/,
-  'boot stage ticks must reserve their height before JavaScript mounts them');
+// The faces come from the cot:type marker: every hosted face of the expanded head swaps in.
+const { expandTypeMarkers } = await import('./typeFaces.ts');
+const bootFaces = [...expandTypeMarkers(bootHtml).matchAll(/@font-face\{[^}]*url\([^}]*\}/g)].map(([rule]) => rule);
+assert.ok(bootFaces.length >= 3 && bootFaces.every((rule) => /font-display:swap/.test(rule)),
+  'late inline game fonts must replace the fallback instead of abandoning the brand face');
+assert.doesNotMatch(bootHtml, /cot-boot-pct/, 'the bar alone shows the load: no percentage ticking beside it (owner, 2026-10-26)');
+assert.match(bootHtml, /\.cot-boot-fill \{[^}]*transform: scaleX\(0\);[^}]*will-change: transform;/,
+  'the boot fill moves by its compositor scaleX, so a busy main thread never freezes it');
+assert.match(bootHtml, /<!-- cot:boot-lockup -->\s*<div class="mkl" aria-hidden="true">/,
+  'the boot lockup\'s mark is the compositor-layered living mark (tools/sync-brand-marks.mjs)');
+assert.match(bootHtml, /\.cot-boot-bar \{[^}]*height: 4px;/,
+  'the boot fill\'s track reserves its height in the first paint');
+// (owner, 2026-10-26: "a segmented loading along with the main loading line, like it was before") the main line keeps the
+// whole load; under it one segment per stage, the download's first, then bootScreen's Garage stages in order, written in the
+// page so the first paint holds the row; each segment's fill moves by its compositor scaleX
+{
+  const garage = bootSource.match(/const GARAGE_STAGES[^=]*= \[([\s\S]*?)\] as const;/)?.[1] ?? '';
+  const stageKeys = [...garage.matchAll(/\['(\w+)'/g)].map(([, key]) => key);
+  const row = bootHtml.match(/<div class="cot-boot-segs" id="cot-boot-segs" data-datum="load-stage-progress" aria-hidden="true">([\s\S]*?)<\/div>/)?.[1] ?? '';
+  assert.deepEqual([...row.matchAll(/data-seg="(\w+)"/g)].map(([, key]) => key), ['download', ...stageKeys],
+    'the stage row is the download and then every Garage stage, in order');
+  assert.ok(stageKeys.length >= 8, 'the Garage stage list was read');
+  assert.match(bootHtml, /\.cot-boot-segs b \{[^}]*transform: scaleX\(0\);[^}]*will-change: transform;/, 'a segment fills by its compositor scaleX');
+  assert.match(bootHtml, /data-datum="load-progress"><div class="cot-boot-fill"/, 'the main line is the load-progress datum');
+  assert.match(bootSource, /stepSeg\(segs\.get\(curKey\)/, 'the current segment fills by the stage\'s real steps');
+  assert.doesNotMatch(bootSource, /setInterval\([^)]*[Ss]eg|setTimeout\([^)]*[Ss]eg/, 'no timer moves a segment');
+  // boot r23: every lit segment is tungsten (a done class that changed colour waited on the busy main thread), both bars
+  // run on one track; r24: a stop hides the row in place so the lockup stays still, and a full fill at rest drops its
+  // compositor layer, which snapped a pixel short of the track's painted end
+  assert.match(bootHtml, /\.cot-boot-segs i\.done b \{ transform: scaleX\(1\); will-change: auto; \}/,
+    'a done segment keeps the tungsten fill, painted on its track\'s own pixels');
+  assert.match(bootHtml, /\.cot-boot-fill\.full \{ will-change: auto; \}/, 'the finished main line drops its layer');
+  assert.match(bootSource, /if \(to >= 1\) motion\.onfinish = \(\) => \{ elFill\.style\.transform = 'scaleX\(1\)'; elFill\.classList\.add\('full'\); motion\.cancel\(\); \};/,
+    'the finished main line rests as a style, its motion dropped');
+  assert.match(bootHtml, /\.cot-boot-bar \{[^}]*background: var\(--boot-track\);/, 'the main line runs on the one track');
+  assert.match(bootHtml, /\.cot-boot-segs i \{[^}]*background: var\(--boot-track\);/, 'the stage row runs on the one track');
+  assert.match(bootHtml, /#cot-boot:has\(\.cot-boot-retry\.on\) \.cot-boot-segs \{ visibility: hidden; \}/,
+    'a stop hides the stage row in place: the card does not re-centre');
+  assert.doesNotMatch(bootHtml, /\.cot-boot-retry\.on\) \.cot-boot-(?:segs|bar) \{ display: none; \}/, 'no stop collapses a bar');
+  // the load column is the lockup's ink on a desktop screen, the hull's rear to the stack's right edge
+  // (tools/sync-brand-marks.mjs generates both factors), and the mark box's margin before the hull hangs outside it
+  assert.match(bootHtml, /\.cot-boot-inner\{--boot-lockup-k:\d\.\d{5};--boot-ink-in:0\.\d{5}\}/, 'the lockup-ink factors are generated');
+  assert.match(bootHtml, /\.cot-boot-mark \{[^}]*margin: 0 0 0 calc\(var\(--boot-mark\) \* var\(--boot-ink-in\) \* -1\);/,
+    'the mark box hangs its margin before the hull outside the column');
+  assert.match(bootHtml, /\.cot-boot-inner \{[^}]*width: min\(calc\(var\(--boot-mark\) \* var\(--boot-lockup-k\)\), calc\(100vw - 32px\)\);/,
+    'the load column takes the lockup\'s width');
+  // boot r25: the card's copy wraps greedily (pretty pulled a word short of the edge to spare a one-word last line), set
+  // on each so the game's :where(p) pretty cannot reach it; the credits' quiet action takes the foot's quiet type
+  assert.match(bootHtml, /\.cot-boot-stage \{[^}]*text-wrap: wrap;/, 'the stage line and its stop notice wrap greedily');
+  assert.match(bootHtml, /\.cot-boot-tip span \{ display: inline-block; text-wrap: wrap; \}/, 'the tip wraps greedily');
+  assert.match(bootHtml, /\.cot-credits p\{[^}]*text-wrap:wrap\}/, 'the credits copy wraps greedily');
+  assert.match(bootHtml, /:is\(\.cot-boot-links, \.cot-boot-nav\) > \.cot-boot-link, \.cot-credits-actions \.cot-boot-link:last-child \{[^}]*text-transform: none;/,
+    'one quiet type for the foot and head buttons and the credits\' quiet action');
+  // boot r26: the invitation's balanced wrap split "Commander Alexandrovich" on a phone; the callsign is one word
+  assert.match(bootHtml, /invitationTitle\.replace\(hostName, hostName\.replace\(\/ \/g, '\\u00a0'\)\)/,
+    'the invitation never splits the host\'s callsign');
+  assert.match(bootHtml, /\.cot-boot-invite \{[^}]*text-wrap: balance; overflow-wrap: break-word;/,
+    'an over-long callsign still breaks rather than overflow');
+  // boot r27: under the 2560 card's 1.3 zoom a 4 px gap is 5.2 and snaps to 5 and 6; the zoomed gap is a whole 5 px
+  assert.match(bootHtml, /zoom: 1\.3;[\s\S]{0,400}\.cot-boot-segs \{ gap: calc\(5px \/ 1\.3\); \}/,
+    'the zoomed stage row keeps one gap');
+  // boot r28: centred as a box, the key cap's text sat 1 px off the prompt's baseline (en above, zh below)
+  assert.doesNotMatch(bootHtml, /\.cot-boot-key \{[^}]*vertical-align/, 'the key cap\'s text stands on the prompt\'s baseline');
+  // boot r29: in a line box shorter than its font the label rounded a pixel off the sentence at half the sub-pixel places
+  assert.match(bootHtml, /\.cot-boot-key \{[^}]*height: 22px;[^}]*\/22px var\(--font-data\)/, 'the key cap\'s line is the cap\'s height');
+  // boot r30: the credits' Source code star kept the second ink beside its paper label
+  assert.match(bootHtml, /\.cot-github-stars \{[^}]*color: inherit;/, 'the star takes its button\'s ink wherever it stands');
+  // boot r31: centred on a fraction, the credits title's caps painted a pixel above the portrait on 844x390; r32: a
+  // height rounded to place it put the fraction into the bottom padding, so the open dialog's top margin is rounded
+  assert.match(bootHtml, /dialog\.style\.marginTop = `\$\{Math\.round\(dialog\.getBoundingClientRect\(\)\.top\)\}px`;/,
+    'the credits dialog lays out on a whole pixel');
+  assert.match(bootHtml, /dialog\.showModal\(\); settle\(\);/, 'it settles as it opens');
+  assert.match(bootHtml, /new ResizeObserver\(\(\) => \{ if \(dialog\.open\) settle\(\); \}\)\.observe\(dialog\);/, 'and when its content changes size');
+  assert.match(bootHtml, /addEventListener\('resize', \(\) => \{ if \(dialog\.open\) settle\(\); \}\);/, 'and when the screen changes');
+  assert.doesNotMatch(bootHtml, /\.cot-credits \{[^}]*calc-size/, 'its size is its content\'s');
+}
+assert.match(bootHtml, /#cot-boot-hero \{[^}]*inset: 0;/, 'the boot picture fills the whole screen: no letterbox bars');
 assert.match(bootHtml, /\.cot-boot-tip \{[\s\S]*?height: 84px;[\s\S]*?overflow: hidden;/,
   'rotating boot tips must not resize the vertically centered splash');
 assert.match(bootHtml,
-  /:where\(body\[data-cot-width='compact'\],body\[data-cot-width='phone'\]\) \.cot-boot-tip \{ height: 144px; \}/,
-  'narrow boot tip space must follow the centralized width policy rather than an independent breakpoint');
+  /@media \(width < 768px\) \{\s*\.cot-boot-inner \{[^}]*\}\s*\.cot-boot-load \{[^}]*\}\s*\.cot-boot-tip \{ height: 144px; \}/,
+  'narrow boot tip space follows the centralized width bands (responsiveLayout.ts phone/compact, < 768) at first paint');
 assert.equal(new Set(FEATURED_IMAGES).size, FEATURED_IMAGES.length, 'featured URLs must be unique');
-assert.ok(FEATURED_IMAGES.every((img) => /\/(?:featured\/f\d+_studio_|presentation-r1\/\d+_)/.test(img)),
-  'only handmade Studio or owner-approved presentation captures may enter the loading-screen rotation');
-assert.ok(FEATURED_SHOTS.slice(0, 5).every((shot) => shot.handmade),
-  'the complete handmade set must lead the featured gallery');
+// (2026-11-03, the owner's boot pick, a published versus still; 2026-11-11, the owner's loading-screen gallery) the
+// rotation is the boot pick, the gallery's stills and (2026-11-13) the Garage's, no other picture
+const versusPaths = new Set([...versusItems.values()].map((item) => item.path));
+const loadingPaths = new Set([...loadingItems.values()].map((item) => item.path));
+const garagePaths = new Set(FEATURED_SHOTS.map((shot) => shot.img));
+assert.ok(FEATURED_IMAGES.every((img) => versusPaths.has(img) || loadingPaths.has(img) || garagePaths.has(img)),
+  'only the published versus stills (the boot pick), the gallery\'s stills and the Garage\'s may enter the loading-screen rotation');
+assert.ok(FEATURED_SHOTS.every((shot) => !loadingPaths.has(shot.img)), 'the Garage gallery keeps its own twenty');
+assert.deepEqual(FEATURED_SHOTS.map((shot) => shot.img), sitePicks.featured.map(pickImg),
+  'the Garage gallery shows the picks, in their order');
 assert.equal(FEATURED_SHOTS.filter((shot) => shot.animated).length, 0,
   'the image-backed garage gallery must not decode animated GIF assets');
-assert.ok(FEATURED_SHOTS.some((shot) => shot.img === '/media/feature-evidence-r2/studio-action.webp'),
-  'the garage gallery keeps the native 4K Studio evidence frame');
-const approved = [
-  '02_desert_rooftop_dive', '03_desert_muzzle_worm', '05_winter_ice_breaker',
-  '08_winter_village_hell', '10_urban_overpass_dive', '12_urban_crossfire_x',
-  '15_verdant_column_massacre', '16_verdant_meadow_duel', '23_autumn_gold_inferno',
-  '24_autumn_orchard_stand', '25_steppe_horizon_charge',
-  '32_desert_ram_abramsx_t90m', '33_desert_overwatch_line',
-];
-for (const id of approved) {
-  assert.ok(FEATURED_SHOTS.some((shot) => shot.img.endsWith(`/${id}.webp`)),
-    `owner-approved frame dropped from gallery: ${id}`);
-}
+assert.ok(FEATURED_SHOTS.some((shot) => shot.img.endsWith('-4k.webp')),
+  'the garage gallery keeps a native 4K frame');
 
 for (const shot of FEATURED_SHOTS) {
   assert.ok(shot.capKey && shot.focal, `missing loading-screen metadata for ${shot.img}`);
-  const asset = fileURLToPath(new URL(`../../public${shot.img}`, import.meta.url));
-  assert.ok((await stat(asset)).size > 50_000, `featured capture is missing or undersized: ${shot.img}`);
+  assert.ok(mediaExists(shot.img) && mediaBytes(shot.img) > 50_000, `featured capture is missing or undersized: ${shot.img}`);
 }
 
 assert.ok(TRANSITION_SHOTS.every((shot) => shot.maps?.length),
@@ -153,25 +351,11 @@ for (const mapId of Object.keys(MAP_THUMBS)) {
   assert.ok(shot.maps.includes(mapId), `no map-specific loading capture for ${mapId}`);
   assert.deepEqual(featuredShotForMap(` ${mapId.toUpperCase()} `), shot,
     `${mapId}: repeated room restaging must keep the same loading art`);
-  if (!TRANSITION_SHOTS.some((entry) => entry.maps?.includes(mapId))) {
-    assert.equal(shot.img, MAP_HEROES[mapId],
-      `${mapId}: without a curated action still use its exact native 4K overview`);
-    assert.equal(shot.capKey, 'garage.featuredShot.battlefieldOverview');
-    assert.deepEqual(shot.capVars, { name: getLocalizedMapName(mapId) });
-    assert.deepEqual(shot.maps, [mapId], 'an overview only depicts its own battlefield');
-  }
+  assert.equal(shot.img, MAP_HEROES[mapId], `${mapId}: use the current native 4K overview`);
+  assert.equal(shot.capKey, 'garage.featuredShot.battlefieldOverview');
+  assert.deepEqual(shot.capVars, { name: getLocalizedMapName(mapId) });
+  assert.deepEqual(shot.maps, [mapId], 'an overview only depicts its own battlefield');
 }
-
-assert.equal(
-  featuredShotForMap('fjord').img,
-  '/media/featured/f9_studio_fjord_firefight.webp',
-  'the handmade Fjord firefight should headline Glacier Fjord',
-);
-assert.equal(
-  featuredShotForMap('urban').img,
-  '/media/featured/f6_studio_strv_steinburg_duel.webp',
-  'the handmade Strv duel should headline Steinburg',
-);
 
 const cycleSize = TRANSITION_SHOTS.length;
 const rotation = Array.from({ length: cycleSize * 2 }, () => nextFeaturedShot().img);
@@ -194,8 +378,8 @@ const mainFrameSource = await readFile(
   new URL('../app/mainFrameRuntime.ts', import.meta.url), 'utf8');
 const combatWarmCompositionSource = await readFile(
   new URL('../app/combatWarmComposition.ts', import.meta.url), 'utf8');
-const networkBattleLaunchSource = await readFile(
-  new URL('../net/networkBattleLaunchRuntime.ts', import.meta.url), 'utf8');
+const intentCoverSource = await readFile(
+  new URL('../mp/session/intentCover.ts', import.meta.url), 'utf8');
 const battlePresentationSource = await readFile(
   new URL('../game/battlePresentationRuntime.ts', import.meta.url), 'utf8',
 );
@@ -250,7 +434,7 @@ const soloBattleEntrySource = await readFile(
   new URL('../game/soloBattleEntryRuntime.ts', import.meta.url), 'utf8',
 );
 assert.match(mainSource,
-  /bus\.on\('ui:battleStart', \(\) => \{[\s\S]{0,120}playSurface\.hideForBattle\(\)/,
+  /bus\.on\('ui:battleStart', \(\) => \{[\s\S]{0,200}playSurface\.hideForBattle\(\)/,
   'every battle entry must dismiss the play modal without closing a retained room');
 assert.match(combatWarmCompositionSource,
   /const warmStudioPipeline[\s\S]{0,600}battleWarm\.warmStudioEffects\(/,
@@ -260,16 +444,50 @@ assert.match(mainSource, /createCombatWarmComposition\(\{/,
 assert.match(battleWarmSource,
   /function warmStudioEffects[\s\S]{0,1400}createOpaqueLoadingYielder\(10, 64\)[\s\S]{0,1400}warmTexturesChunked\(yieldForLoad\)/,
   'direct Studio entry must prepare full-quality FX through the opaque frame-budget scheduler');
+// (2026-11-02 audit F9: the build takes its session's token first, 600 for the line)
 assert.match(studioSource,
-  /async function replaceLoadActors\([\s\S]{0,500}await yieldForFrameBudget\(\)[\s\S]{0,300}for \(const cfg of json\.actors \|\| \[\]\)[\s\S]{0,120}addActor\(cfg\);[\s\S]{0,100}await yieldForFrameBudget\(\)/,
+  /async function replaceLoadActors\([\s\S]{0,600}await yieldForFrameBudget\(\)[\s\S]{0,300}for \(const cfg of json\.actors \|\| \[\]\)[\s\S]{0,120}addActor\(cfg\);[\s\S]{0,100}await yieldForFrameBudget\(\)/,
   'Studio actor replacement must yield before and between full-quality procedural actors');
-assert.match(studioSource,
-  /async function load\([\s\S]{0,500}createFrameBudgetYielder\(10\)[\s\S]{0,300}await replaceLoadActors\(json, yieldForFrameBudget\)/,
-  'Studio scene JSON loads must wire actor replacement to the frame-budget scheduler');
+// Validate the scheduler binding and awaited call in the actual load function.
+// Input validation and comments may grow without changing the scheduling contract.
+const studioLoadAst = ts.createSourceFile('studio.ts', studioSource, ts.ScriptTarget.Latest, true);
+const studioLoadFunctions = [];
+function visitStudioLoad(node) {
+  if (ts.isFunctionDeclaration(node) && node.name?.text === 'load') studioLoadFunctions.push(node);
+  ts.forEachChild(node, visitStudioLoad);
+}
+visitStudioLoad(studioLoadAst);
+assert.equal(studioLoadFunctions.length, 1, 'Studio must expose one scene JSON load owner');
+const schedulerBindings = [], replacementCalls = [];
+function visitStudioLoadBody(node) {
+  if (ts.isVariableDeclaration(node) && node.initializer && ts.isCallExpression(node.initializer)
+    && ts.isIdentifier(node.initializer.expression) && node.initializer.expression.text === 'createFrameBudgetYielder') {
+    schedulerBindings.push(node);
+  }
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'replaceLoadActors') {
+    replacementCalls.push(node);
+  }
+  ts.forEachChild(node, visitStudioLoadBody);
+}
+visitStudioLoadBody(studioLoadFunctions[0].body);
+assert.equal(schedulerBindings.length, 1, 'each scene load owns one frame-budget scheduler');
+assert.equal(replacementCalls.length, 1, 'scene loading has one batched actor replacement');
+const schedulerBinding = schedulerBindings[0], replacementCall = replacementCalls[0];
+assert.ok(ts.isIdentifier(schedulerBinding.name));
+assert.equal(schedulerBinding.initializer.arguments.length, 1);
+assert.equal(schedulerBinding.initializer.arguments[0].getText(studioLoadAst), '10',
+  'Studio loading retains its 10 ms per-frame work budget');
+assert.equal(replacementCall.arguments[0].getText(studioLoadAst), studioLoadFunctions[0].parameters[0].name.getText(studioLoadAst));
+assert.equal(replacementCall.arguments[1].getText(studioLoadAst), schedulerBinding.name.text,
+  'actor replacement receives the scheduler created by this scene load');
+assert.ok(ts.isAwaitExpression(replacementCall.parent),
+  'scene loading waits for actor replacement and its cooperative yields');
+assert.ok(schedulerBinding.pos < replacementCall.pos,
+  'the frame-budget scheduler is created before actor replacement');
 assert.match(studioSource, /hud\?\.setMode\?\.\('hidden'\)/,
   'a pristine direct Studio visit must not require the battle-only HUD runtime');
 assert.match(mainSource,
-  /clearBattle: \(\) => \{[\s\S]{0,500}currentHud\(\)\?\.setMode\?\.\('hidden'\)/,
+  /clearBattle: \([^)]*\) => \{[\s\S]{0,500}currentHud\(\)\?\.setMode\?\.\('hidden'\)/, // 242: clearBattle({ keepScreens })
   'direct Studio exit cleanup must not require the battle-only HUD runtime');
 assert.match(mainSource,
   /function veilHud\(on(?::\s*boolean)?\)[\s\S]{0,180}battleHudRuntime\?\.veil\(on\)/,
@@ -282,7 +500,7 @@ assert.match(garageReturnRuntimeSource, /ui\.hideHud\(\)/,
 assert.match(mainSource, /hideHud: \(\) => currentHud\(\)\?\.setMode\?\.\('hidden'\)/,
   'returning from pristine Studio must reach the garage without a battle HUD');
 assert.match(studioSource,
-  /actors\.push\(a\);[\s\S]{0,260}if \(!loading\) bindStoryboardTracks\(\)/,
+  /actors\.push\(a\);[\s\S]{0,260}if \(!sceneLoad\.held\) bindStoryboardTracks\(\)/, // (round 2 U36) the load's session holder
   'Studio batch loads must not rebuild timeline bindings for every intermediate actor');
 assert.match(mainSource,
   /if \(!STUDIO_BOOT_INTENT\) lighting\.setFarCascadeDormant\(true\);/,
@@ -349,10 +567,10 @@ assert.match(preRosterBattleLoad,
   /battleLoad\.progress\(0\.55, 'Uploading battlefield textures'\)[\s\S]{0,280}battleVisuals\.stageRootTextureUploads\([\s\S]{0,80}getWorld\(\)\.group,[\s\S]{0,80}loadYield/,
   'battle entry must stage current world textures before the first full deployment frame');
 assert.match(preRosterBattleLoad,
-  /const plannedRoster = planRoster[\s\S]{0,1200}const rosterTexture = battleIntent\.prepareRoster\(\{[\s\S]{0,300}rosterIds: plannedRoster[\s\S]{0,3000}acquisition\.acquireSolo\(\[[\s\S]{0,900}\(\) => rosterTexture/,
+  /const plannedRoster = planRoster[\s\S]{0,1200}const rosterTexture = battleIntent\.prepareRoster\(\{[\s\S]{0,300}rosterIds: plannedRoster[\s\S]{0,3000}acquisition\.acquireSolo\(\[[\s\S]{0,1900}\(\) => rosterTexture/,
   'exact cold roster camouflage and texture preparation must overlap battlefield construction');
 assert.match(preRosterBattleLoad,
-  /const fxTexture = ensureFx\(\)\.then[\s\S]{0,500}live\.preloadTextures[\s\S]{0,180}live\.warmTextures[\s\S]{0,260}battleVisuals\.stageRootTextureUploads\(live\.group, fxUploadYield\)[\s\S]{0,1200}\(\) => fxTexture/,
+  /const fxTexture = ensureFx\(\)\.then[\s\S]{0,500}live\.preloadTextures[\s\S]{0,180}live\.warmTextures[\s\S]{0,260}battleVisuals\.stageRootTextureUploads\(live\.group, fxUploadYield\)[\s\S]{0,3200}\(\) => fxTexture/,
   'exact combat atlases must install and upload alongside the independent world build');
 const stageRevealBody = battleVisualStreamerSource;
 assert.match(stageRevealBody, /forwardProgramWarm\.compile\(root\)[\s\S]{0,1400}await yieldForBudget\(true\)/,
@@ -595,8 +813,10 @@ assert.match(hudSource,
 assert.match(deploymentShadowWarmSource,
   /const prime = async[\s\S]{0,6500}preservePrimedCascadesForNextFrame\(\)/,
   'covered cascade slices must hand their exact maps to the first full frame');
+// (integration, engine-gpu's audit R4 castShadow holds: their note and hold loop sit between the signature and the batch's
+// render, 1,321 characters where the base had 1,004)
 assert.match(deploymentShadowWarmSource,
-  /async function warmCasterBatches\([\s\S]{0,1200}observeRender\('caster-batch', batchTimes\.length, firstLight\)[\s\S]{0,500}await yieldCovered\(yieldForBudget\)/,
+  /async function warmCasterBatches\([\s\S]{0,1600}observeRender\('caster-batch', batchTimes\.length, firstLight\)[\s\S]{0,500}await yieldCovered\(yieldForBudget\)/,
   'deployment shadows must upload caster resources in bounded depth-only batches');
 assert.match(deploymentShadowWarmSource,
   /const observeRender: ObserveShadowWarm = \(phase, index, light, render = shadowOnlyWarm\)/,
@@ -607,8 +827,10 @@ assert.match(deploymentShadowWarmSource,
 assert.match(deploymentShadowWarmSource,
   /scene\.overrideMaterial = uploadMaterial;[\s\S]{0,160}observeRender\('geometry-upload', index\+\+, light, warmRender\)[\s\S]{0,180}scene\.overrideMaterial = priorOverrideMaterial/,
   'deployment geometry must upload through one shared shader and always restore production materials');
+// (integration: since engine-gpu's audit R4 the casters come back through their named holds, castShadowHolds.ts
+// releaseCastShadowHold, which restores what the warm's holds wrote)
 assert.match(deploymentShadowWarmSource,
-  /function restoreCasterState\([\s\S]{0,240}object\.castShadow = true;[\s\S]{0,220}object\.autoUpdate = autoUpdate/,
+  /function restoreCasterState\([\s\S]{0,400}(?:object\.castShadow = true;|releaseCastShadowHold\(object, state\);)[\s\S]{0,220}object\.autoUpdate = autoUpdate/,
   'deployment shadow warming must restore every caster and pinned LOD state');
 assert.match(deploymentShadowWarmSource,
   /preservePrimedCascadesForNextFrame\(\);[\s\S]{0,100}restoreCasterState\(casterState\);[\s\S]{0,60}primed = true/,
@@ -620,8 +842,8 @@ assert.match(soloLoadingSource,
   /const resolved = battleIntent\.consumeMap\(specId, requestedMapId\)/,
   'the Battle click must consume the exact Random world chosen during intent');
 assert.match(mainSource,
-  /onBattleIntent: \(options\) => \{[\s\S]{0,240}if \(!currentNetworkRoom\(\)\?\.prepareLobby\(\)\) battleIntent\.preload\(options\);/,
-  'explicit Solo intent must yield to an existing authoritative room preparation');
+  /onBattleIntent: \(options\) => \{[\s\S]{0,240}if \(!multiplayerLobby\?\.prepareLobby\(\)\) battleIntent\.preload\(options\);/,
+  'explicit Solo intent must yield to an existing room preparation');
 const soloLoaderBody = soloLoadingSource.slice(soloLoadingSource.indexOf('async begin(specId'));
 const loaderShowAt = soloLoaderBody.indexOf('battleLoad.show({');
 const visualStreamerAwaitAt = soloLoaderBody.indexOf('await ensureBattleVisuals();');
@@ -663,16 +885,14 @@ assert.match(playerFrameInputSource,
 assert.doesNotMatch(battleRolloutSource, /snapArcade/,
   'openBattle must never visibly re-snap the camera after the loader fade');
 assert.match(soloBattleEntrySource,
-  /enterGarage\(\);\s*lifecycle\.uncoverRendering\(\);\s*await nextFrame\(\);\s*await battleLoad\.hide\?\.\(\);/,
+  // (2026-11-02 audit F3 review) a recovery return that failed has no Garage to paint; a restored one still paints first
+  /await enterGarage\(\);\s*returned = true;[\s\S]{0,240}lifecycle\.uncoverRendering\(\);\s*if \(returned\) await nextFrame\(\);\s*await battleLoad\.hide\?\.\(\);/,
   'battle-entry failures must paint the restored Garage before fading the loader');
-const networkEntryBody = networkBattleLaunchSource.slice(
-  networkBattleLaunchSource.indexOf('async beginPrivate('),
-  networkBattleLaunchSource.indexOf('async beginRematch('),
-);
-assert.match(networkBattleLaunchSource,
-  /const showRoomLoad =[\s\S]*battleLoad\.show\(\{/,
-  'the typed network launch owner must synchronously present the boot-critical veil');
-assert.ok(networkEntryBody.indexOf('showRoomLoad(') >= 0 &&
-  networkEntryBody.indexOf('showRoomLoad(') < networkEntryBody.indexOf('await loadPrivateMatch();'),
-  'network entry must synchronously show its boot-critical veil before its first lazy import');
+// A room start mounts its opaque cover synchronously (the intent cover) before the composition chunk's first await.
+assert.match(intentCoverSource, /coverRendering\(\);\s*resetRoundState\(game\);\s*battleLoad\.show\(\{/,
+  'the intent cover presents the boot-critical veil synchronously');
+const roomStartBody = mainSource.slice(mainSource.indexOf('function beginMultiplayerV2Battle('), mainSource.indexOf('function loadMultiplayerV2Composition('));
+assert.ok(roomStartBody.indexOf('networkBattleIntentCover.show(request);') >= 0 &&
+  roomStartBody.indexOf('networkBattleIntentCover.show(request);') < roomStartBody.indexOf('onlineMatch.preload()'),
+  'a room start shows its boot-critical veil before its first lazy import');
 console.log('loading screen featured-capture selftest: PASS');

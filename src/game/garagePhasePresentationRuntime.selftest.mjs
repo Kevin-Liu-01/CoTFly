@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 
 import * as THREE from 'three';
 
-import { createGaragePhasePresentationRuntime } from './garagePhasePresentationRuntime.ts';
+import { createGaragePhasePresentationRuntime, GARAGE_OPEN_SPOT_SHARE } from './garagePhasePresentationRuntime.ts';
 
 const scene = new THREE.Scene();
 const stageRoot = new THREE.Group();
@@ -27,6 +27,7 @@ let cameraPoseCount = 0;
 let holdNextRestore = false;
 let notifyRestoreStarted = null;
 let releaseHeldRestore = null;
+let lastRestoreIsCurrent;
 const authoredSky = { sunColorHex: 0xffe0c0, sunIntensity: 4.8, haze: 0.2 };
 let battleSky = { sunColorHex: 0xffb985, sunIntensity: 3.5, hemiIntensity: 0.64 };
 
@@ -47,8 +48,9 @@ const runtime = createGaragePhasePresentationRuntime({
   shouldReleaseGpuOnBattle: () => { policyReads++; return releaseOnBattle; },
   posePedestal: () => { pedestalPoseCount += 1; },
   poseCamera: () => { cameraPoseCount += 1; },
-  restorePresentationGpu: async ({ resourcesReleased }) => {
+  restorePresentationGpu: async ({ resourcesReleased, isCurrent }) => {
     calls.push(['restorePresentationGpu', resourcesReleased]);
+    lastRestoreIsCurrent = isCurrent;
     warmCount += 1;
     if (holdNextRestore) {
       notifyRestoreStarted?.();
@@ -111,8 +113,8 @@ assert.equal(pedestalPoseCount, 1,
 assert.equal(cameraPoseCount, 1, 'battle placement must not steal the live camera');
 
 runtime.setActive(false);
-assert.equal(stageRoot.parent, null);
-assert.equal(dressingRoot.parent, null);
+assert.ok(stageRoot.parent === null);
+assert.ok(dressingRoot.parent === null);
 assert.deepEqual(calls.find(([name]) => name === 'farDormant'), ['farDormant', false]);
 assert.equal(runtime.diagnostics().scene.garageMounted, false);
 assert.equal(runtime.diagnostics().gpu.suspended, true);
@@ -124,8 +126,8 @@ assert.equal(calls.filter(([name]) => name === 'farDormant').length, 1,
   'idempotent phase requests must not repeat lighting work');
 
 runtime.setActive(true);
-assert.equal(stageRoot.parent, scene);
-assert.equal(dressingRoot.parent, scene);
+assert.ok(stageRoot.parent === scene);
+assert.ok(dressingRoot.parent === scene);
 assert.equal(runtime.diagnostics().gpu.suspended, true,
   'scene remount precedes the covered GPU restore');
 const firstRestore = await runtime.restoreGpu();
@@ -135,15 +137,20 @@ assert.equal(runtime.diagnostics().gpu.suspended, false);
 assert.deepEqual(calls.at(-1), ['restorePresentationGpu', true],
   'GPU renewal delegates to the bounded presentation restore once');
 
+assert.equal(lastRestoreIsCurrent, undefined, 'an ordinary restore carries no abandonment check');
+
 holdNextRestore = true;
 const restoreStarted = new Promise((resolve) => { notifyRestoreStarted = resolve; });
-const residentRestorePending = runtime.restoreGpu();
+const abandonCheck = () => true;
+const residentRestorePending = runtime.restoreGpu(abandonCheck);
 await restoreStarted;
 assert.equal(runtime.restoringGpu, true,
   'the frame owner can suppress cold Garage draws throughout restoration');
 releaseHeldRestore();
 const residentRestore = await residentRestorePending;
 holdNextRestore = false;
+assert.equal(lastRestoreIsCurrent, abandonCheck,
+  'perf-246: the caller\'s abandonment check reaches the restore owner');
 assert.equal(runtime.restoringGpu, false,
   'the Garage frame cover clears immediately after restoration');
 assert.equal(warmCount, 2, 'resident returns still settle one exact covered Garage frame');
@@ -173,12 +180,12 @@ assert.equal(warmCount, 4);
 const worldA = new THREE.Group();
 const worldB = new THREE.Group();
 runtime.swapWorld(null, worldA);
-assert.equal(worldA.parent, scene);
+assert.ok(worldA.parent === scene);
 runtime.swapWorld(worldA, worldB);
-assert.equal(worldA.parent, null);
-assert.equal(worldB.parent, scene);
+assert.ok(worldA.parent === null);
+assert.ok(worldB.parent === scene);
 runtime.setWorldActive(worldB, false);
-assert.equal(worldB.parent, null);
+assert.ok(worldB.parent === null);
 
 assert.throws(() => createGaragePhasePresentationRuntime({}),
   /requires every scene lifecycle port/);
@@ -194,5 +201,28 @@ assert.doesNotMatch(mainSource, /function placeGarage\(/,
   'main must not own terrain-relative Garage placement');
 assert.match(mainSource, /createGaragePhasePresentationRuntime\(/,
   'the composition root must delegate Garage presentation ownership');
+
+// (garage-env-276) the showroom spots follow the light: under an open yard's grounded model they share
+// GARAGE_OPEN_SPOT_SHARE of its sun at the hero (three's law: intensity over distance to the decay); a sealed bay's
+// authored rig keeps them as authored, and a sealed bay after an open yard gets them back
+{
+  const spots = [];
+  scene.traverse((object) => { if (object.isSpotLight) spots.push(object); });
+  assert.equal(spots.length, 2, 'the showroom\'s two spots');
+  const target = spots[0].target.position;
+  const atHero = () => spots.reduce((sum, spot) => sum + spot.intensity / spot.position.distanceTo(target) ** spot.decay, 0);
+  const authored = spots.map((spot) => spot.intensity);
+  scene.userData.lightModel = { mode: 'physical', sunIntensity: 4.47 };
+  runtime.setSunTrim(true);
+  assert.ok(Math.abs(atHero() - GARAGE_OPEN_SPOT_SHARE * 4.47) < 1e-9, `the spots put ${atHero().toFixed(3)} on the hero: the share of the sun`);
+  assert.ok(Math.abs(spots[0].intensity / spots[1].intensity - authored[0] / authored[1]) < 1e-9, 'each keeps its authored weight');
+  scene.userData.lightModel = { mode: 'physical', sunIntensity: 8.94 };
+  runtime.setSunTrim(true);
+  assert.ok(Math.abs(atHero() - GARAGE_OPEN_SPOT_SHARE * 8.94) < 1e-9, 'a stronger sun, the same ratio');
+  scene.userData.lightModel = { mode: 'legacy', sunIntensity: 2.3 };
+  runtime.setSunTrim(true);
+  assert.deepEqual(spots.map((spot) => spot.intensity), authored, 'a sealed bay keeps the authored spots');
+  delete scene.userData.lightModel;
+}
 
 console.log('garagePhasePresentationRuntime.selftest: lighting, placement, residency, and world swaps pass');

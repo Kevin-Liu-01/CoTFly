@@ -5,6 +5,7 @@ import { getSpec } from './specs.ts';
 import { createTankState } from '../sim/movement.ts';
 import { KIT } from './tankFactoryCore.ts';
 import { ABRAMS_SOURCE_X_DRIVE_CROWN_M } from './profiles/abramsSourceXHull.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
 const bad = new THREE.PlaneGeometry(.2, .2), solid = KIT.box(.1, .2, .3);
@@ -69,14 +70,15 @@ function rearWrapWitnesses(tank, label) {
   return result;
 }
 for (const quality of ['high', 'low']) for (const batchStatic of [false, true]) {
-  const tank = createTank('m1a2_sepv2_x', null,
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('m1a2_abrams_sepv2', null,
     { proceduralOnly: true, geometryReceipt: true, quality, batchStatic });
   try {
     tank.root.updateMatrixWorld(true);
     const label = `${quality}/${batchStatic ? 'batched' : 'separate'}`;
     idlerWitnesses(tank, label);
     const measurements = rearWrapWitnesses(tank, label);
-    const state = createTankState(getSpec('m1a2_sepv2_x'), new THREE.Vector3(), 0);
+    const state = createTankState(getSpec('m1a2_abrams_sepv2'), new THREE.Vector3(), 0);
     state.trackScroll.l = .37; state.trackScroll.r = -.21;
     for (let k = 0; k < 4; k++) tank.syncFromState(state, 1 / 30, 20);
     tank.root.updateMatrixWorld(true);

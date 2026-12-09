@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { createOffscreenSceneWarmer, warmSceneOffscreenBatched } from './offscreenWarm.ts';
+import { createOffscreenSceneWarmer, renderBatchAlone, warmSceneOffscreenBatched, warmBatchUploadBytes } from './offscreenWarm.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
 
 function fakeRenderer({ throwOnRender = false } = {}) {
   const prior = { name: 'prior-target' };
@@ -140,7 +141,7 @@ for (const failure of [null, 'render', 'yield']) {
   if (failure) await assert.rejects(task, (error) => error === originalFailure);
   else {
     assert.equal((await task).length, 2);
-    assert.deepEqual(submitted, [parent, child], 'each eligible object is submitted exactly once');
+    assert.deepEqual(graphLabels(submitted), graphLabels([parent, child]), 'each eligible object is submitted exactly once');
   }
   assert.deepEqual(all.map((object) => object.layers.mask), masks, 'restore layers on success, render error and cancellation');
   assert.equal(lod.autoUpdate, true, 'restore caller LOD policy');
@@ -161,7 +162,7 @@ for (const failure of [null, 'render', 'yield']) {
   const failure = new Error('preparation cancelled');
   await assert.rejects(warmSceneOffscreenBatched({}, scene, camera, {
     async prepareObjects(objects) {
-      assert.deepEqual(objects, [mesh]);
+      assert.deepEqual(graphLabels(objects), graphLabels([mesh]));
       assert.equal(lod.autoUpdate, true);
       assert.equal(mesh.layers.mask, mask);
       await Promise.resolve();
@@ -175,6 +176,80 @@ for (const failure of [null, 'render', 'yield']) {
   assert.equal(lod.autoUpdate, true);
   assert.equal(mesh.layers.mask, mask);
   mesh.geometry.dispose(); mesh.material.dispose();
+}
+
+// (2026-10-24, perf-245) the warm target takes the live scene target's MSAA sample count (a GPU pipeline is made per
+// attachment set, sample count included) and is remade when it changes; `uncull` and renderBatchAlone draw a batch
+// whatever the camera frames, its culling back after the render
+{
+  const renderer = fakeRenderer();
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  let samples = 4;
+  const warm = createOffscreenSceneWarmer(renderer, scene, camera, 0.25, { samples: () => samples });
+  warm();
+  const first = renderer.calls.find((call) => call.kind === 'render').target;
+  assert.equal(first.samples, 4, 'the warm target is multisampled as the scene target is');
+  samples = 0;
+  warm();
+  const second = renderer.calls.filter((call) => call.kind === 'render').at(-1).target;
+  assert.notEqual(second, first, 'a changed sample count remakes the target');
+  assert.equal(second.samples, 0);
+  warm.dispose();
+
+  const near = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial());
+  const far = new THREE.Mesh(near.geometry, near.material);
+  far.position.set(0, 0, 5000);
+  scene.add(near, far);
+  const seen = [];
+  const record = () => seen.push([near, far].map((mesh) => [mesh.layers.mask !== 0, mesh.frustumCulled]));
+  renderBatchAlone(scene, camera, [far], record);
+  assert.deepEqual(seen.at(-1), [[false, true], [true, false]], 'the batch alone, uncull\'d; the rest masked');
+  assert.deepEqual([near.frustumCulled, far.frustumCulled, near.layers.mask, far.layers.mask], [true, true, 1, 1], 'restored');
+  const batchRenderer = fakeRenderer();
+  await warmSceneOffscreenBatched(batchRenderer, scene, camera, { maxObjects: 1, uncull: true, renderBatch: record });
+  assert.deepEqual(seen.slice(-2), [[[true, false], [false, true]], [[false, true], [true, false]]], 'each batch drawn uncull\'d');
+  assert.equal(far.frustumCulled, true);
+  near.geometry.dispose(); near.material.dispose();
+}
+
+// (mobile-gpu-reset-278) the byte budget per frame: batches wait for a frame once those drawn since the last one hold the
+// budget's bytes of first uploads; shared arrays count once; a batch over the budget alone still goes in one frame
+{
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  const shared = new THREE.BufferGeometry();
+  shared.setAttribute('position', new THREE.BufferAttribute(new Float32Array(256), 3)); // 1024 bytes
+  const material = new THREE.MeshBasicMaterial();
+  const meshes = [];
+  for (let i = 0; i < 4; i++) {
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(1024), 3)); // 4096 bytes
+    geometry.setIndex(new THREE.BufferAttribute(new Uint16Array(512), 1)); // 1024 bytes
+    const mesh = new THREE.Mesh(geometry, material);
+    scene.add(mesh, new THREE.Mesh(shared, material));
+    meshes.push(mesh);
+  }
+  const big = new THREE.InstancedMesh(new THREE.BoxGeometry(), material, 4096); // 256 KiB of instance matrices
+  scene.add(big);
+  const counted = new WeakSet();
+  assert.equal(warmBatchUploadBytes([meshes[0]], counted), 5120);
+  assert.equal(warmBatchUploadBytes([meshes[0]], counted), 0, 'an array is counted once per warm');
+  const events = [];
+  await warmSceneOffscreenBatched({}, scene, camera, {
+    maxObjects: 1,
+    renderBatch: () => events.push('draw'),
+    frameBytes: { budget: 12_000, nextFrame: async () => { events.push('frame'); } },
+  });
+  const draws = events.filter((event) => event === 'draw').length;
+  assert.equal(draws, 9, 'every renderable is still drawn');
+  // per frame: two 5120-byte meshes (plus the shared 1024 once) fit 12 000 bytes, a third does not
+  const perFrame = events.join(' ').split('frame').map((part) => part.trim().split(' ').filter(Boolean).length);
+  assert.ok(events.includes('frame'), `the budget made the batches wait for frames: ${events.join(' ')}`);
+  assert.ok(perFrame.length >= 3, `the uploads spread over frames: ${events.join(' ')}`);
+  const none = [];
+  await warmSceneOffscreenBatched({}, scene, camera, { maxObjects: 1, renderBatch: () => none.push('draw') });
+  assert.equal(none.length, 9, 'with no budget nothing waits');
 }
 
 console.log('offscreenWarm self-test passed');

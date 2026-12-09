@@ -8,12 +8,13 @@ import { addChieftain5XSourceHullEquipment } from './chieftain5XSourceHullEquipm
 import { addChieftain5XSourceTurretEquipment } from './chieftain5XSourceTurretEquipment.ts';
 import { addChieftain5XSourceApplique } from './chieftain5XSourceApplique.ts';
 import { addChieftain5XSourceClosure } from './chieftain5XSourceClosure.ts';
+import { addChieftainMk3Kit } from './chieftainMk3X.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 
 type Point = readonly [number, number, number];
 
 export const CHIEFTAIN5_X_DATUMS = Object.freeze({
-  chieftain5_x: {
+  chieftain5: {
     dims: { hullLengthM: 6.57542378005239, overallLengthM: 10.470842599868774,
       widthM: 3.509999990463257, heightM: 2.315201997756958 },
     structuralRoofY: 2.315201997756958, fixedOpticHeightM: 2.730199,
@@ -26,25 +27,46 @@ export const CHIEFTAIN5_X_DATUMS = Object.freeze({
     muzzleZ: 6.812053203582764,
   },
 });
-const D = CHIEFTAIN5_X_DATUMS.chieftain5_x;
+const D = CHIEFTAIN5_X_DATUMS.chieftain5;
 
-export function buildChieftain5X(P: TankBuilderPort): void {
+/** The marks built on this Mk 5: the Mk 3 (chieftainMk3X.ts) shares its hull and turret castings and carries the early
+ * marks' turret stowage, NBC pack, radios, engine deck and fittings (the `early` options of the shared parts). */
+type ChieftainMk5FamilyMark = 'mk3' | 'mk5';
+
+function buildChieftainMk5Family(P: TankBuilderPort, mark: ChieftainMk5FamilyMark): void {
   P.hullG.position.set(0, 0, 0);
   P.turretG.position.set(...D.turretPivot);
+  // Release 240 (the owner: "some turrets faced regressions as a result of lifts: cheiftain mk 5 and mk 10. fix"): the
+  // ring receipt reads the deck at the low centre roof (1.41) while the sponsons flanking the ring stand at 1.536 under
+  // the lower casting, so the seat (turretSeatRace.ts) takes their plane and its 3 cm seam as a floor: the casting comes
+  // up 2.5 cm and keeps its lower band, its ring collar fills the ring under it, and the hull kit the turret turns over
+  // stands under it (chieftain5XSourceHull.ts, chieftain5XSourceHullEquipment.ts). Its seat rose 30 cm before.
+  P.turretG.userData.turretSeatMinY = 1.566;
   P.gunG.position.set(D.trunnion[0] - D.turretPivot[0],
     D.trunnion[1] - D.turretPivot[1], D.trunnion[2] - D.turretPivot[2]);
   P.topY = D.structuralRoofY - D.turretPivot[1];
   addChieftain5XSourceHull(P);
   addChieftain5XSourceGear(P);
-  addChieftain5XSourceHullEquipment(P);
+  const early = mark === 'mk3';
+  addChieftain5XSourceHullEquipment(P, early);
   addChieftain5XSourceClosure(P);
   addChieftain5XSourceTurret(P, D.turretPivot);
-  addChieftain5XSourceTurretEquipment(P, D.turretPivot);
+  addChieftain5XSourceTurretEquipment(P, D.turretPivot, early);
   addChieftain5XSourceApplique(P, D.turretPivot);
   addChieftain5XSourceGun(P, D.trunnion);
+  if (mark === 'mk3') addChieftainMk3Kit(P, D.turretPivot, D.trunnion);
   // The source projector is an optic, not a complete roof weapon. Do not
   // relabel it as an MG or silently retain the obsolete inferred photo weapon.
   P.muzzleZ = D.muzzleZ - D.trunnion[2];
 }
 
-export const CHIEFTAIN5_X_PROFILES = Object.freeze({ chieftain5_x: { build: buildChieftain5X } });
+export function buildChieftain5X(P: TankBuilderPort): void {
+  buildChieftainMk5Family(P, 'mk5');
+}
+
+// Release 268 (owner 2026-11-02, "also update the cheiftainn mk 3 and mk 9"): the Mk 3 and the Mk 9 on the Mk 5's
+// castings with their own fittings (chieftainMarksX.ts); the Mk 10's Stillbrew stays on the Mk 10 (chieftain10X.ts).
+export const CHIEFTAIN5_X_PROFILES = Object.freeze({
+  chieftain5: { build: buildChieftain5X },
+  chieftain3: { build: (P: TankBuilderPort) => buildChieftainMk5Family(P, 'mk3') },
+});

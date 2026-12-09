@@ -11,8 +11,10 @@
 // Asserts the §5.362 throw table: belt 5.5-7.7 cm rapid shudder, ATGM/MBT
 // cannon recuperate (>= 6 cm floor / ~13 cm at 120 mm).
 
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 const SCALE = 0.36;
 const near = (a, b, eps, label) => {
@@ -47,7 +49,7 @@ try {
   await server.listen();
   const url = `http://localhost:${server.config.server.port}/`;
   console.log(`[ifv-recoil] vite up at ${url}`);
-  browser = await puppeteer.launch({
+  browser = await launchGuardedBrowser(puppeteer, {
     headless: 'new',
     args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
   });
@@ -58,7 +60,7 @@ try {
     if (msg.type() === 'error' && !msg.text().includes('favicon')) errors.push(msg.text());
   });
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+  await waitForBootLoaded(page, { timeout: 120000 });
 
   await page.evaluate(() => {
     const D = window.__DEBUG;
@@ -137,7 +139,7 @@ try {
   await sleep(900);
   const missile = await fireCase('m2a2_bradley', 1);
   await sleep(900);
-  const mbt = await fireCase('m1a2', 0);
+  const mbt = await fireCase('m1a1_abrams_hc', 0);
 
   const entry = (run, tag) => run.log.find((x) => x.tag === tag);
   console.log('[ifv-recoil] strokes', JSON.stringify({

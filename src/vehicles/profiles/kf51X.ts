@@ -1,12 +1,14 @@
 // Independently authored first-party Panther X. GRIP420 / David Falke's FBX
 // remains a local comparison oracle; no source geometry or texture is loaded.
 import * as THREE from 'three';
+import { antennaPart } from './antennaPart.ts';
 import { markVehicleNightLens } from '../vehicleNightLighting.ts';
 import { KIT, FITTINGS, orientedSlab } from './kit.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
 import { markEraHitFaces, markEraFurniture } from './eraHitFaces.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 import { leopardReturnRollers } from './leopardReturnRollers.ts';
+import { LEOPARD_2_RUNNING_GEAR as LEO2_GEAR } from './leopardA6XWheels.ts';
 
 const { box, cylZ, cylX, torus } = KIT;
 const cylY = (radius: number, height: number, segments: number): THREE.BufferGeometry =>
@@ -15,12 +17,11 @@ const RING_Y = 1.4596;
 const RING_Z = .5185;
 const GUN_Y = 1.85491175;
 const GUN_Z = 1.3478;
-export const KF51_X_DATUMS = Object.freeze({
+const KF51_X_DATUMS = Object.freeze({
   hullLengthM: 7.70, widthM: 3.5603123, overallLengthM: 10.7497,
   roofHeightM: 2.5603, overallHeightM: 5.7214742,
   turretPivot: [0, RING_Y, RING_Z] as const,
   trunnion: [0, GUN_Y, GUN_Z] as const, muzzleZ: 6.8997,
-  wheelStations: [-2.2118, -1.4265, -.6365, .1300, .8573, 1.5808, 2.3520] as const,
 });
 
 function hullRing(z: number, half: number, top: number, bottom: number): SolidSection {
@@ -149,16 +150,17 @@ function pantherSkirts(P: TankBuilderPort): void {
       [side*.94,1.24,3.85],[side*1.61,1.24,3.745],[side*1.61,1.36,3.04],[side*.94,1.36,3.04],
     ));
     P.addMudguard('panther-x-front-flap','hullRubber',box(.57,.26,.046),side*1.27,1.096,3.75,-.13);
-    P.addMudguard('panther-x-rear-flap','hullRubber',orientedSlab(
-      [side*.986,.751,-3.364],[side*1.546,.751,-3.364],[side*1.546,1.210,-3.746],[side*.986,1.210,-3.746],
-      [side*.986,.770,-3.349],[side*1.546,.770,-3.349],[side*1.546,1.229,-3.731],[side*.986,1.229,-3.731],
+    // (2026-10-27: its foot steps 0.106 m aft and 0.05 m up, clear of the Leopard 2 sprocket's wrap)
+    P.hangMudguard('panther-x-rear-flap','hullRubber',orientedSlab(
+      [side*.986,.801,-3.470],[side*1.546,.801,-3.470],[side*1.546,1.210,-3.746],[side*.986,1.210,-3.746],
+      [side*.986,.820,-3.455],[side*1.546,.820,-3.455],[side*1.546,1.229,-3.731],[side*.986,1.229,-3.731],
     ));
     P.addMudguard('panther-x-rear-hanger','hullDark',box(.56,.30,.045),side*1.27,1.50,-3.54);
     P.addEquipment('hullDark',box(.5563,.1072,.0296),side*1.26445,1.556,-3.7949);
     for(let j=0;j<7;j++)P.addEquipment('hullDetail',box(.5225,.0052,.005),side*1.26435,1.525+j*.010,-3.807);
     P.addEquipment('hullDetail',torus(.058,.020,12,6),side*.81,.75,-3.26);
     const towEye=torus(.098,.024,16,8);towEye.scale(.62,1,1);
-    P.addEquipment('hullDetail',towEye,side*.661,.675,3.535,0,Math.PI/2);
+    P.addEquipment('hullDetail',towEye,side*.661,.773,3.535,0,Math.PI/2);             // 2026-10-19 (owner float sweep): hung 96 mm under its block
     P.addEquipment('hullDetail',box(.098,.084,.098),side*.661,.837,3.513);
     // Source front lamps sit in the broad shallow berth at Z3.66..3.83.
     P.addEquipment('hullDetail',box(.557,.148,.171),side*1.2635,1.144,3.7445);
@@ -242,12 +244,12 @@ function pantherRoof(P: TankBuilderPort): void {
   for(const side of[-1,1]){
     fitting(P,'turretDetail',box(.15,.090,2.41),side*1.14,2.515,-1.21);
     fitting(P,'turretDetail',box(.115,.095,.42),side*1.02,2.515,.10,0,side*.42);
-    fitting(P,'turretDetail',cylY(.057,.17,14),side*1.02234,2.679,-2.13537);
+    fitting(P,'turretDetail',cylY(.057,.207,14),side*1.02234,2.6605,-2.13537);         // 2026-10-19 (owner float sweep): base reaches the crown (was 34 mm short)
     // The source has a vertical lower neck, then an aft-leaning upper rod.
     // Keeping the bend at Y3.00752 retains the actual tip and base datums.
-    fitting(P,'turretDark',cylY(.01257,.259,10),side*1.02234,2.87802,-2.13537);
-    fitting(P,'turretDark',cylY(.02270,.01289,12),side*1.02234,3.00107,-2.13537);
-    fitting(P,'turretDark',pantherWhip(),side*1.02234,0,0);
+    fitting(P,'turretDark',antennaPart(cylY(.01257,.259,10)),side*1.02234,2.87802,-2.13537);
+    fitting(P,'turretDark',antennaPart(cylY(.02270,.01289,12)),side*1.02234,3.00107,-2.13537);
+    fitting(P,'turretDark',antennaPart(pantherWhip()),side*1.02234,0,0);
     for(const z of[-1.87,-.36])fitting(P,'turretDetail',torus(.045,.014,12,6),side*.97,2.48,z,Math.PI/2);
   }
   fitting(P,'turretDark',box(.53,.026,1.38),.428,2.477,-1.40);
@@ -274,7 +276,7 @@ function pantherRoof(P: TankBuilderPort): void {
     {z:-2.218,ring:[[-.2366,2.789],[.2366,2.789],[.17,2.961],[-.2366,2.961]]},
     {z:-2.086,ring:[[-.15,2.812],[.15,2.812],[.15,2.89],[-.15,2.89]]},
   ].map(station=>({z:station.z,ring:station.ring.map(([x,y])=>[x,y] as [number,number])}))),.3337,0,0);
-  fitting(P,'turretDetail',box(.3072,.3922,.618),-.1625,2.811,-2.8592);
+  fitting(P,'turretDetail',box(.3402,.3922,.618),-.146,2.811,-2.8592);             // 2026-10-19 (owner float sweep): ran 30 mm short of the left yoke cheek
   fitting(P,'turretDetail',box(.0988,.3321,.5312),.7163,2.643,-2.752);
   // Measured right-hand RWS trunnion cover extends beyond the slim ammo bay.
   fitting(P,'turretDetail',orientedSlab(
@@ -283,14 +285,15 @@ function pantherRoof(P: TankBuilderPort): void {
   ),0,0,0);
   fitting(P,'turretDark',box(.17,.20,.018),.3337,2.79,-2.077);
   fitting(P,'turretGlass',box(.12,.13,.009),.3337,2.805,-2.063);
-  const mg=FITTINGS.pintleMG({mats:P.mats,cls:'mag',scale:.84,tone:'two-tone',ammo:false,shield:false,ring:false,seed:51051});
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): a working station (the remote roof MG)
+  const mg=FITTINGS.pintleMG({mats:P.mats,cls:'mg3',scale:.84,tone:'two-tone',ammo:false,shield:false,ring:false,seed:51051,remoteControlled:true,ridingCradle:true});
   mg.position.set(.10,2.712-RING_Y,-2.54-RING_Z);P.turretG.add(mg);
   // Source rear service plates sit on the tapered bustle, not at maximum
   // cheek width. Their actual footprints do not widen the aft turret.
   for(const side of[-1,1]){
     fitting(P,'turretDetail',box(.025,.4044,.5533),side*1.3337,2.1022,-2.53415);
     for(const y of[1.94295,2.1843])fitting(P,'turretDark',cylX(.0165,.033,12),side*1.3643,y,-2.2314);
-    fitting(P,'turretDetail',box(.0446,.1532,.0258),side*1.319,2.2279,-2.8835);
+    fitting(P,'turretDetail',box(.0446,.1532,.0258),side*1.287,2.2279,-2.8835);     // 2026-10-19 (owner float sweep): stood 25-30 mm off the bustle
   }
 }
 
@@ -305,28 +308,38 @@ export function buildKF51X(P: TankBuilderPort): void {
     hullRing(-3.60,1.61,1.86045,1.02930),hullRing(-3.51,1.61,1.827,.92091),
     hullRing(-3.365,1.61,1.827,.74638),hullRing(-3.322,1.61,1.827,.74638),
     hullRing(-2.973,1.61,1.827,.4699),
-    hullRing(-2.33,1.61,1.827,.47),hullRing(-1.00,1.61,1.761,.47),
+    // Release 240 (the owner: "make sure all tank turrets are clear of hulls"): the engine deck's rise starts at -1.48,
+    // 2.0 m off the ring's axis, past the sweep of the turret's cheeks (1.673), and climbs to its 1.827 plateau at -2.33
+    // under the bustle (1.844 there). It rose from -1.00 to 1.761, and the cheeks ran 11 cm through it at every rear
+    // bearing.
+    hullRing(-2.33,1.61,1.827,.47),hullRing(-1.48,1.61,1.66,.47),
     hullRing(-.845,1.61,1.603,.47),hullRing(1.47,1.61,1.603,.47),
     hullRing(2.447,1.61,1.420,.47),hullRing(3.005,1.61,1.366,.52),
     hullRing(3.745,1.61,1.234,1.06),hullRing(3.85,.95,1.225,1.16),
   ]));
+  // 2026-10-27 (owner, of the KF51-U: "from the side its silhouette should look more like the leopard 2a6s"): the
+  // Panther rides a Leopard 2A4 hull and its running gear, so it draws the Leopard 2 stations, wheels, end wheels and
+  // return rollers (the 2A6 X datum) at its own track width. The GRIP420 comparison model's smaller r .328 wheels on a
+  // 4.56 m wheelbase ended the run 0.37 m behind the nose.
   P.gear=KIT.buildRunningGear(P,leopardReturnRollers(P,{
-    style:'rubber',wheelR:.3280,wheelW:.36,wheelY:.4323,xc:1.2770,
-    wheelZs:[...KF51_X_DATUMS.wheelStations],trackW:.5770,trackTh:.070,
-    sprocket:{z:-2.9275,y:.7982,r:.318},idler:{z:3.1721,y:.7422,r:.293},
-    topY:1.154,botY:.097,paintedEnds:true,arms:true,coveredTop:true,
-  // Four fitted supports occupy actual road-axle pair gaps. The previous
-  // aesthetic stations collided with the unchanged wheels at full stroke.
-  },[-1.81915,-.25325,1.21905,1.9664],0,.90));
+    style:'rubber',wheelR:LEO2_GEAR.wheelR,wheelW:.36,wheelY:LEO2_GEAR.wheelY,xc:1.2770,
+    wheelZs:[...LEO2_GEAR.wheelZs],trackW:.5770,trackTh:.070,
+    sprocket:LEO2_GEAR.sprocket,idler:LEO2_GEAR.idler,
+    topY:LEO2_GEAR.topY,botY:.097,paintedEnds:true,arms:true,coveredTop:true,
+  },LEO2_GEAR.rollerZs,0,.90));
   pantherSkirts(P);
+  // (release 240: the grille fields 3.5 cm lower, under the bustle's 1.844 rear underside as it turns)
   for(const x of[-.53,.53]){
-    P.addEquipment('hullDark',box(.88,.024,1.07),x,1.843,-2.86);
-    for(let j=0;j<14;j++)P.addEquipment('hullDetail',box(.83,.014,.036),x,1.864,-3.34+j*.074);
+    P.addEquipment('hullDark',box(.88,.024,1.07),x,1.808,-2.86);
+    for(let j=0;j<14;j++)P.addEquipment('hullDetail',box(.83,.014,.036),x,1.829,-3.34+j*.074);
   }
   P.addEquipment('hullDetail',box(.54,.050,.68),-.57,1.505,2.12,.18);
   for(let i=0;i<3;i++){
-    P.addEquipment('hullDark',box(.13,.074,.13),-.75+i*.18,1.632,1.82);
-    P.addEquipment('hullGlass',box(.095,.042,.009),-.75+i*.18,1.638,1.891);
+    // 2026-10-19 (owner float sweep): the heads stood 5-22 mm over the raked plate's rear edge; each drops onto it.
+    P.snapGroup(`kf51-driver-periscope-${i}`,()=>{
+      P.addEquipment('hullDark',box(.13,.074,.13),-.75+i*.18,1.632,1.82);
+      P.addEquipment('hullGlass',box(.095,.042,.009),-.75+i*.18,1.638,1.887);
+    },{reachM:.04,mode:'down'});
   }
   P.add('turret',sectionSolid([
     turretRing(-3.079,1.21,1.13,2.085,2.416),
@@ -359,7 +372,9 @@ export function buildKF51X(P: TankBuilderPort): void {
   // The 130 mm source tube has a constant-diameter fore section, not the
   // generic gun helper's 25% base-to-muzzle taper or bore evacuator.
   P.add('gun',cylZ(.1294,3.2091,28),0,0,1.4973);
-  P.add('gun',cylZ(.0892,2.43005,28),0,0,4.316875);
+  // The fore tube runs to the measured muzzle face (muzzleZ). It stopped 20 mm short for the factory's old seated
+  // bore lip, which the carved cannon bores (a28e4d8e6) no longer add (westXGeometry: 6.880 vs the source 6.900).
+  P.add('gun',cylZ(.0892,2.45005,28),0,0,4.326875);
   // Actual exposed tube jacket is 204 mm diameter through Z 6.527. Only
   // the final muzzle neck reduces to 178.4 mm; terminal radius is not a
   // valid measurement for the entire fore tube.
@@ -377,7 +392,7 @@ export function buildKF51X(P: TankBuilderPort): void {
   ));
   P.addEquipment('gunDark',cylZ(.025,.73,12),-.28,.13,1.34);
   P.muzzleZ=KF51_X_DATUMS.muzzleZ-GUN_Z;P.topY=3.10-RING_Y;
-  P.hullG.userData.xRebuild={candidate:'kf51_x',independent:true,datumVersion:1,sourceLocalOnly:true};
+  P.hullG.userData.xRebuild={candidate:'kf51_panther',independent:true,datumVersion:1,sourceLocalOnly:true};
 }
 
-export const KF51_X_PROFILES = { kf51_x: { build: buildKF51X } } as const;
+export const KF51_X_PROFILES = { kf51_panther: { build: buildKF51X } } as const;

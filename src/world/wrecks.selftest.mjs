@@ -1,20 +1,24 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { ensureTankBuilder } from '../vehicles/fleetFactory.ts';
-import { bakeTankWreck, bakeTankWreckSteps, bakeWreckDebris, wreckPool } from './wrecks.ts';
+import { bakeTankWreck, bakeTankWreckSteps, bakeWreckDebris } from './wrecks.ts';
+import { WRECK_DONOR_IDS, wreckDonorsFor } from './wreckRoster.ts';
+import { buildWreckDebris } from './wreckDebris.ts';
 
-assert.ok(wreckPool('modern').length >= 14, 'modern wreck pool spans the first-party fleet');
-assert.deepEqual(wreckPool('ww2'), ['kv2', 'jpz_e100_x'],
-  'historical wrecks use the retained public vehicles, never retired donors');
-assert.ok(wreckPool('cold-war').includes('m60a1'), 'Cold War wreck pool uses period vehicles');
-assert.ok(wreckPool('next-generation').includes('kf51'), 'next-generation maps retain current wreck language');
+// (wrecks-270) each map's cast (maps/wreckCasts.ts): its place's and year's armour, from the public fleet
+assert.ok(WRECK_DONOR_IDS.length >= 60, 'the casts span the first-party fleet');
+assert.equal(wreckDonorsFor('verdant')[0], 'kv2', 'Kursk keeps its KV-2, never a retired donor');
+assert.ok(wreckDonorsFor('winter').includes('pt91a_twardy'), 'a Second World War front takes today\'s armour of its nations');
+assert.deepEqual(wreckDonorsFor('moon'), [], 'the Moon carries none');
+assert.ok(wreckDonorsFor('skybridge').includes('m60a1'), 'Cold War maps use period vehicles');
+assert.ok(wreckDonorsFor('mars').includes('kf51_evo'), 'the next-generation map retains its prototypes');
 
 // Static wreck construction must remain browser-independent. A rendered tank
 // needs Canvas2D to paint its PBR maps; this exact production wreck bake runs
 // with no document at all, proving the discarded texture pipeline is absent.
 assert.equal(typeof globalThis.document, 'undefined', 'test begins without a DOM/canvas surface');
-await ensureTankBuilder('m1a2');
-const tankWreck = bakeTankWreck(null, 'm1a2', { seed: 91234, pop: true });
+await ensureTankBuilder('m1a1_abrams_hc');
+const tankWreck = bakeTankWreck(null, 'm1a1_abrams_hc', { seed: 91234, state: 'turret_blown_off' });
 assert.ok(tankWreck, 'geometry-only production tank wreck bakes without Canvas2D');
 assert.ok(tankWreck.tris > 30000, 'wreck retains the authored tank silhouette and running gear');
 assert.equal(tankWreck.geo.index?.count ?? tankWreck.geo.attributes.position.count, tankWreck.tris * 3,
@@ -34,8 +38,7 @@ function attributeHash(attribute, index) {
   const hash = createHash('sha256');
   if (!index) return hash.update(bytes).digest('hex');
   const stride = attribute.itemSize * array.BYTES_PER_ELEMENT;
-  // Test-only bounded reconstruction: hash original corner bits, not compact
-  // storage order. The independent pre-indexing goldens below stay unchanged.
+  // Test-only bounded reconstruction: hash corner bits, not compact storage order.
   const block = Buffer.alloc(stride * 1024);
   let used = 0;
   for (let i = 0; i < index.count; i++) {
@@ -58,56 +61,37 @@ function assertPainterBranches(colors) {
   assert.ok(char && rust, 'original fixture exercises both char and rust color branches');
 }
 
-function assertBakeFingerprint(baked, expected) {
-  assert.ok(baked, `${expected.specId}: real geometry-only bake succeeds`);
-  assert.deepEqual([baked.tris, baked.hx, baked.hz, baked.h], expected.bounds);
-  assert.deepEqual(Object.keys(baked.geo.attributes).sort(), ['color', 'normal', 'position']);
-  assert.deepEqual(Object.keys(baked.shadowGeo.attributes), ['position']);
-  assert.equal(baked.shadowGeo.index, null);
+// 2026-10-01 (frozen pins retired): the m1a1/type10 bake fixtures pinned triangle counts, bounds, byte capacities and
+// stream sha256s captured from the original tuple-returning painter (re-pinned at every track, fill or camo change).
+// The bake is now held to its live contracts: render-ready streams, a seated finite envelope, storage no larger than
+// the expanded corners, both painter branches, a byte-identical rebuild from the same seed, and sync/step parity.
+const bakeFixtures = [{ specId: 'm1a1', seed: 2002 }, { specId: 'type10_tk_x', seed: 2133 }];
+function bakeStreams(baked) {
   const attributes = ['position', 'normal', 'color'].map(name => baked.geo.attributes[name]);
   attributes.push(baked.shadowGeo.attributes.position);
   const indices = [baked.geo.index, baked.geo.index, baked.geo.index, null];
-  assert.deepEqual(attributes.map((attribute, i) =>
-    (indices[i]?.count ?? attribute.count) * attribute.itemSize * attribute.array.BYTES_PER_ELEMENT), expected.bytes);
+  return { attributes, indices, hashes: attributes.map((attribute, i) => attributeHash(attribute, indices[i])) };
+}
+function assertBakeContract(baked, fixture) {
+  assert.ok(baked, `${fixture.specId}: real geometry-only bake succeeds`);
+  assert.ok(baked.tris > 10000 && [baked.hx, baked.hz, baked.h].every(value => Number.isFinite(value) && value > 1),
+    `${fixture.specId}: a complete seated tank envelope`);
+  assert.equal(baked.geo.index?.count ?? baked.geo.attributes.position.count, baked.tris * 3, 'every ordered triangle corner');
+  assert.deepEqual(Object.keys(baked.geo.attributes).sort(), ['color', 'normal', 'position']);
+  assert.deepEqual(Object.keys(baked.shadowGeo.attributes), ['position']);
+  assert.equal(baked.shadowGeo.index, null);
+  const { attributes, indices } = bakeStreams(baked);
+  const expanded = attributes.map((attribute, i) =>
+    (indices[i]?.count ?? attribute.count) * attribute.itemSize * attribute.array.BYTES_PER_ELEMENT);
   assert.ok(attributes.reduce((sum, attribute) => sum + attribute.array.byteLength, 0)
-    + (baked.geo.index?.array.byteLength ?? 0) <= expected.bytes.reduce((sum, bytes) => sum + bytes, 0),
+    + (baked.geo.index?.array.byteLength ?? 0) <= expanded.reduce((sum, bytes) => sum + bytes, 0),
   'compaction never increases retained geometry storage');
   assert.deepEqual(attributes.map(attribute => [attribute.itemSize, attribute.normalized]),
     [[3, false], [3, false], [3, false], [3, false]]);
-  assert.deepEqual(attributes.map((attribute, i) => attributeHash(attribute, indices[i])), expected.hashes,
-    `${expected.specId}: original bake attribute bytes`);
+  for (const attribute of attributes) assert.ok(attribute.array.every(Number.isFinite), `${fixture.specId}: finite streams`);
   assertPainterBranches(baked.geo.attributes.color.array);
 }
 
-// Immutable receipts captured from the original tuple-returning production
-// painter (wrecks.ts SHA256 3c8f7b23732bbecec720728cfc7e572394c01c15f50796716c45f0021134ec4a).
-// These independently cover two real vehicle families, all color branches,
-// posed geometry, normals, shadow geometry and exact bounds—not a copy of the
-// new arithmetic or a source-fragment mock.
-const originalBakeFixtures = [
-  {
-    specId: 'm1a1', seed: 2002,
-    bounds: [38560, 4.026729702949524, 3.9549999237060547, 2.698679208755493],
-    bytes: [1388160, 1388160, 1388160, 6984],
-    hashes: [
-      'c7be121d447b2bddf5d88f6b579901fe323065788c9de318a4885f88ef233a9d',
-      '5ea7f62746c7930f2e0277f663452e232ceb2ed046de61f10a27528082a6b0f0',
-      '9a253e2b9379abad4482ba3625049f042e7e385207db5bf24e8b4541eafd0ad8',
-      'c6fceff4985f5bc2f0f996528717780d69bac42d9a1c54b7621b75c2f66bcaf4',
-    ],
-  },
-  {
-    specId: 'type10', seed: 2133,
-    bounds: [31508, 4.445803761482239, 3.807588815689087, 3.2575206756591797],
-    bytes: [1134288, 1134288, 1134288, 7704],
-    hashes: [
-      '7dc124d0b0974b63befce24621cb79c162178ebfc99f26bac4c2d3a091d6c3e6',
-      '7fbadb5d3ee04f5b5b69145c38be94beeffa5bf54d56398c3a838c872e235da2',
-      '822d7bcf793202ef2677fac6de7cbb937bdb9647d10dc51e8ef80d2be62049ff',
-      'ca8a28e323d0ac81a158deb7c69ad329581bbf69c80a53a79bcb53dcbb771b44',
-    ],
-  },
-];
 function storageFingerprint(baked) {
   const shape = geometry => geometry && ({
     attributes: Object.entries(geometry.attributes).map(([name, attribute]) =>
@@ -119,31 +103,34 @@ function storageFingerprint(baked) {
   });
   return { visible: shape(baked.geo), shadow: shape(baked.shadowGeo) };
 }
-const storageControls = new Map();
-for (const fixture of originalBakeFixtures) {
+const storageControls = new Map(), streamControls = new Map();
+for (const fixture of bakeFixtures) {
   await ensureTankBuilder(fixture.specId);
-  const baked = bakeTankWreck(null, fixture.specId, { seed: fixture.seed, pop: true });
+  const baked = bakeTankWreck(null, fixture.specId, { seed: fixture.seed, state: 'turret_blown_off' });
+  const again = bakeTankWreck(null, fixture.specId, { seed: fixture.seed, state: 'turret_blown_off' });
   try {
-    assertBakeFingerprint(baked, fixture);
+    assertBakeContract(baked, fixture);
+    const hashes = bakeStreams(baked).hashes;
+    assert.deepEqual(bakeStreams(again).hashes, hashes, `${fixture.specId}: a rebuild from the same seed is byte-identical`);
+    assert.deepEqual([again.tris, again.hx, again.hz, again.h], [baked.tris, baked.hx, baked.hz, baked.h]);
     storageControls.set(fixture.specId, storageFingerprint(baked));
+    streamControls.set(fixture.specId, hashes);
     const color = baked.geo.attributes.color.array;
     const original = color[0];
     color[0] = original + 0.05;
-    assert.throws(() => assertBakeFingerprint(baked, fixture), /original bake attribute bytes/,
-      'a changed RGB value must fail even with geometry, normals and capacity unchanged');
+    assert.notDeepEqual(bakeStreams(baked).hashes, hashes,
+      'a changed RGB value must change the stream fingerprint even with geometry, normals and capacity unchanged');
     color[0] = original;
-    assertBakeFingerprint(baked, fixture);
+    assert.deepEqual(bakeStreams(baked).hashes, hashes);
   } finally {
-    baked?.geo.dispose();
-    baked?.shadowGeo?.dispose();
+    for (const result of [baked, again]) { result?.geo.dispose(); result?.shadowGeo?.dispose(); }
   }
 }
 
-// Suspend two real production hierarchies simultaneously. Existing independent
-// pre-change fingerprints certify the streams; sync/steps also retain the exact
-// compact storage/index selection, not merely equivalent expanded triangles.
-const pending = originalBakeFixtures.map(fixture => ({ fixture,
-  steps: bakeTankWreckSteps(null, fixture.specId, { seed: fixture.seed, pop: true }),
+// Suspend two real production hierarchies simultaneously. The stepped bakes must reproduce the synchronous streams
+// and the exact compact storage/index selection, not merely equivalent expanded triangles.
+const pending = bakeFixtures.map(fixture => ({ fixture,
+  steps: bakeTankWreckSteps(null, fixture.specId, { seed: fixture.seed, state: 'turret_blown_off' }),
   result: null, checkpoints: 0,
 }));
 try {
@@ -161,7 +148,8 @@ try {
       }
       assert.ok(next.value);
       job.result = next.value;
-      assertBakeFingerprint(job.result, job.fixture);
+      assertBakeContract(job.result, job.fixture);
+      assert.deepEqual(bakeStreams(job.result).hashes, streamControls.get(job.fixture.specId), 'stepped bake equals the synchronous streams');
       assert.deepEqual(storageFingerprint(job.result), storageControls.get(job.fixture.specId));
       assert.ok(job.checkpoints > 20, 'large real bakes expose intermediate work');
     }
@@ -186,4 +174,17 @@ assert.ok(first.geo.boundingBox.min.x >= -8 && first.geo.boundingBox.max.x <= 8,
 first.geo.dispose();
 second.geo.dispose();
 
-console.log('wrecks.selftest: deterministic debris and exact original two-family wreck bytes preserved with reusable color scratch');
+// 248 (the owner: "fix our double guns that are visible from wrecks of certain tanks"): the hulk keeps its own roof gun
+// on its turret, so the debris round it lays none; every piece is one of the hull's own kinds of parts
+const PART_KINDS = new Set(['track', 'wheel', 'plate', 'skirt', 'bin', 'lid', 'drum']);
+for (const modern of [true, false]) {
+  for (let seed = 0; seed < 400; seed++) {
+    const debris = buildWreckDebris(17001 + seed * 97, { modern });
+    for (const piece of debris.pieces) {
+      assert.ok(PART_KINDS.has(piece.kind), `seed ${seed}: a debris ${piece.kind} beside the hulk (no gun: the hulk keeps its own)`);
+      piece.geo.dispose();
+    }
+  }
+}
+
+console.log('wrecks.selftest: deterministic gunless debris and two-family wreck bakes (seated, compact, deterministic, sync/step parity) with reusable color scratch');

@@ -6,6 +6,11 @@ import { alignFjordNorthernRoadGrades, alignCopperNorthernRoadGrades, minimumRoa
 import { createLayout, createHeightField } from './terrain.ts';
 import { MAP_IDS, getMapConfig } from './maps/index.ts';
 import { originalExitConfig } from '../../tools/road-authored-exit-fixture.mjs';
+// The extracted terrain source calls the authority's deterministic math through terrain.ts's module-level import
+// (src/sim/detMath.ts, the 2026-10-25 pinned-math ruling); a receipt that evaluates that text outside the module lends
+// the same import to its scope.
+import * as detMath from '../sim/detMath.ts';
+globalThis.detMath ??= detMath;
 
 const boundedMaps = ['alpine', 'reservoir', 'monsoon', 'blackglass', 'titan_gorge', 'skybridge', 'badlands'];
 const borderURL = new URL('./maps/roadBorderCorridor.ts', import.meta.url);
@@ -96,8 +101,44 @@ for (const id of MAP_IDS) {
     assert.deepEqual(after, oldProfile, `${id}: no other-map profile change`); unchangedStampMaps++;
   }
 }
-assert.equal(unchangedStampMaps, 29);
-const skyConfig = getMapConfig('skybridge');
+// Every battlefield but Skybridge keeps the unchanged construction stamp (Mars joined 2026-09-19, moon and cliffbridge
+// with 0e5fc79e2): the count follows the registry instead of a literal.
+assert.equal(unchangedStampMaps, MAP_IDS.filter(id => id !== 'skybridge').length,
+  'every battlefield but Skybridge keeps the unchanged construction stamp');
+// The map-borders lane (2026-10-03): the retained failure is a bank on the CLASSIC rim (the S-curve the stamp was
+// written against); the border landform lowers that rim at the road's exit, so both the predecessor and the current
+// stamp are replayed on the classic border (terrain.border.classic) and the gate is checked on the landform as well.
+// The maps-and-layouts lane (2026-10-03): the retained failure is also the OLD Skybridge's ground, its north ridge's end
+// where the north road leaves the map; the redesign's shoulders stand elsewhere, so the predecessor and the current stamp
+// are replayed on PR #9's head's (0bbb0cddc) Skybridge ground and deployments, frozen here.
+const SKYBRIDGE_PR9 = {
+  terrain: {
+    hillScale: 0.80, microScale: 0.82, rimH: 58, softLakes: true,
+    mesas: { amp: 18, thr0: 0.76, thr1: 0.82, wallWidth: 0.64, corridorFloor: 0.34 },
+    marshes: [],
+    lakes: [{ x: -34, z: 62, r: 92, depth: 2.2 }, { x: 36, z: 146, r: 88, depth: 2.2 }],
+    village: { x0: -176, x1: 186, z0: -170, z1: 196, cx: 8, cz: 16, feather: 54, flatten: 0.72, relief: 0.28 },
+    roads: { paths: [
+      [[-430, -450], [-350, -314], [-278, -172], [-208, -30], [-132, 118], [-58, 268], [24, 454]],
+      [[-116, -458], [-72, -318], [-18, -178], [42, -42], [116, 92], [198, 230], [292, 354], [380, 456]],
+      [[356, -454], [294, -310], [236, -166], [170, -22], [92, 116], [16, 252], [-78, 376], [-164, 466]],
+      [[-382, -126], [-246, -92], [-116, -118], [18, -80], [148, -112], [282, -82], [394, -104]],
+      [[-326, 252], [-204, 210], [-82, 238], [42, 204], [168, 238], [292, 208]],
+    ] },
+    landforms: [
+      { kind: 'ridge', x: -286, z: 24, length: 770, width: 126, height: 18.8, yawDeg: -3, corridorScale: 0.40 },
+      { kind: 'ridge', x: 294, z: 18, length: 770, width: 128, height: 19.2, yawDeg: 4, corridorScale: 0.40 },
+      { kind: 'ridge', x: -10, z: 318, length: 360, width: 100, height: 12.5, yawDeg: 86, corridorScale: 0.44 },
+      { kind: 'knoll', x: -132, z: -246, rx: 118, rz: 76, height: 8.8, yawDeg: 20, corridorScale: 0.46 },
+      { kind: 'basin', x: 10, z: 84, rx: 170, rz: 144, height: -7.8, yawDeg: -8, corridorScale: 0.72 },
+      { kind: 'knoll', x: 174, z: -230, rx: 104, rz: 68, height: 8.0, yawDeg: -20, corridorScale: 0.46 },
+    ],
+  },
+  spawns: { player: { x: -332, z: -396 }, enemies: [{ x: -242, z: 392 }, { x: -164, z: 428 }, { x: -84, z: 384 },
+    { x: -2, z: 424 }, { x: 82, z: 382 }, { x: 166, z: 418 }, { x: 252, z: 376 }] },
+};
+const skyLandform = getMapConfig('skybridge');
+const skyConfig = { ...skyLandform, spawns: SKYBRIDGE_PR9.spawns, terrain: { ...SKYBRIDGE_PR9.terrain, border: { classic: true } } };
 const oldSky = oldCreateHeightField(1337, skyConfig), newSky = createHeightField(1337, skyConfig);
 assert.deepEqual(newSky._layout, oldSky._layout, 'profile does not change road/layout/station ownership');
 assert.deepEqual(Object.keys(newSky), Object.keys(oldSky), 'no retained owner or grid field');
@@ -107,9 +148,13 @@ function peakSlope(field) {
     - field.getHeightAt(peak.x - peak.nx, peak.z - peak.nz)) / 2;
 }
 const oldPeak = peakSlope(oldSky), newPeak = peakSlope(newSky);
-assert.equal(oldPeak, 2.008386024307697, 'actual predecessor reproduces the retained48m failure');
+// negative control: the frozen predecessor still fails at the retained peak. Re-measured on the frozen ground (was
+// 2.008386024307697 while Skybridge still took the inherited rim-anchored node grades, roadEndpoints.ts; the redesign
+// grades its roads with the default junction blend, and the replay runs the code it ships with).
+assert.equal(oldPeak, 2.109824824520782, 'actual predecessor reproduces the retained48m failure');
 assert.ok(oldPeak > 2, 'old constant core fails the unchanged bank gate');
 assert.ok(newPeak <= 2, 'fixed retained peak must pass; whole-bank gates remain separate');
+assert.ok(peakSlope(createHeightField(1337, skyLandform)) <= 2, 'the retained peak passes on the border landform too');
 assert.equal(minimumRoadSegmentRadius([300, -100], [100, -300]), 200, 'inward x=-z crossing owns the minimum');
 assert.equal(minimumRoadSegmentRadius([100, -300], [300, -100]), 200, 'reversing the route preserves the bound');
 assert.equal(minimumRoadSegmentRadius([100, 300], [300, 100]), 200, 'x=z crossing is also checked');
@@ -120,7 +165,9 @@ assert.equal(roadBorderCorridorStart('alpine',
   [[[400, 350], [400, 400], [100, 100], [100, 512]]],
   [[[400, 350], [400, 400]]], 0, 1024), 68, 'the actual bent added polyline, not its endpoint chord, owns admission');
 const bounds = {};
-for (const [id, expected, historical] of [['fjord', 430, false], ['alpine', 378, true],
+// 2026-10-03 (the Glacier Pass redesign): alpine's historical extrapolated exits follow its new interiors
+// (tools/road-authored-exit-fixture.mjs), so its historical opening is 314 (was 378); the authored opening stays 448.
+for (const [id, expected, historical] of [['fjord', 430, false], ['alpine', 314, true],
   ['reservoir', 311.8490566037736, true], ['alpine', 448, false], ['reservoir', 448, false]]) {
   const cfg = historical ? originalExitConfig(getMapConfig(id)) : getMapConfig(id);
   const layout = createLayout(cfg), grid = new Float32Array(257 * 257);
@@ -273,9 +320,21 @@ for (const edge of [18, 64]) {
 const constraintSource = terrainSource.slice(terrainSource.indexOf('  function applyHeightConstraints('),
   terrainSource.indexOf('  function heightAt(', terrainSource.indexOf('  function applyHeightConstraints(')));
 const constraintFactory = new Function('fixture', `
-  const { GN, gRoadDist, gRoadElev, sampleHeightGridCell, composeLakeHeight,
+  const { cfg = { id: 'alpine' }, GN, gRoadDist, gRoadElev, sampleHeightGridCell, composeLakeHeight,
     _LAKES, lakeLevels, liquidLakeBanks, continuousLakeAprons, lakeHeightResult,
-    padPts, padYs, smoothstep, waterRampStart, waterRampEnd, noi } = fixture;
+    padPts, padYs, smoothstep, waterRampStart, waterRampEnd, noi,
+    // round 61: the road-plane blend yields under a bridge deck (bridgeTermsAt); this fixture authors none
+    bridgeDecks = [], bridgeTermsAt = () => ({ span: 0, approach: 0, deckY: 0 }),
+    // 0e5fc79e2: a dry viaduct (T.bridges, Aegis Crossing) cuts shoulder noise flush with its deck; none authored here
+    T = {}, bridgeDeckOver = () => null,
+    // (2026-10-07, the map-revival lane: a styled path's crowned bank, RoadPathStyle.crownLiftM) this fixture lifts none
+    gRoadLift = null, gRoadCrest = null,
+    // the map-revival lane (2026-10-08, Skybridge round 6): the lakes a point can reach (lakeCandidateIndex.ts); no lakes
+    // are authored here, so every point reads the plain loop (null)
+    lakesNear = () => null,
+    // (2026-10-21, the ground lane: level water held in its banks, waterBank.ts) the bank law the lakes compose by and
+    // the hold that grades the banks from the water's top; this fixture authors no liquid water (no law, no hold)
+    lakeBankLaw = null, liquidDepthM = 0, liquidSurfaces = null, holdWaterInBanks = (_x, _z, h) => h } = fixture;
   ${stripTypeScriptTypes(constraintSource)}
   return applyHeightConstraints;
 `);

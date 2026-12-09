@@ -6,7 +6,7 @@ export const VEHICLE_MARKING_SEAT_SCHEMA_VERSION = 1;
 import type { VehicleMarkingSeatRecord } from '../vehicleMarkingSeatRegistry.ts';
 
 export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRecord>> = Object.freeze({
-  "challenger1_x": {
+  "challenger1_mk3": {
     "schemaVersion": 1,
     "seats": [
       {
@@ -14,44 +14,44 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "turret",
         "size": 0.24,
         "pos": [
-          -0.9224367,
-          0.2634011,
-          -1.5868824
+          -1.4295211,
+          0.2897412,
+          0.3232946
         ],
         "quaternion": [
           0,
-          -0.7896496,
+          -0.7075781,
           0,
-          0.6135581
+          0.7066352
         ],
         "surfaceMesh": "turret",
-        "anchorProfile": "challenger1_x",
+        "anchorProfile": "challenger1_mk3",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0
+        "maximumSurfaceErrorM": 0.010388
       },
       {
         "kind": "designation",
         "parent": "turret",
         "size": 0.24,
         "pos": [
-          -1.286101,
-          0.2634011,
-          0.215623
+          -1.4248066,
+          0.1858497,
+          0.9994288
         ],
         "quaternion": [
           0,
-          -0.7948778,
+          -0.7015295,
           0,
-          0.6067695
+          0.7126404
         ],
         "surfaceMesh": "turret",
-        "anchorProfile": "challenger1_x",
+        "anchorProfile": "challenger1_mk3",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0040801
+        "maximumSurfaceErrorM": 0.0066847
       }
     ]
   }

@@ -1,6 +1,7 @@
 import { ROAD_ENDPOINT_INTENTS, type RoadPoint } from './roadEndpoints.ts';
 import type { MapId } from './catalog.ts';
 
+import * as detMath from '../../sim/detMath.ts';
 function smooth(a: number, b: number, value: number): number {
   const t = Math.max(0, Math.min(1, (value - a) / (b - a)));
   return t * t * (3 - 2 * t);
@@ -47,14 +48,29 @@ export function alignCopperNorthernRoadGrades(mapId: string | undefined,
   alignNorthernRoadPlane(roads, elevations);
 }
 
-function alignNorthernRoadPlane(roads: readonly (readonly RoadPoint[])[], elevations: number[][]): void {
-  const a = roads[1], b = roads[2], ea = elevations[1], eb = elevations[2];
+/** Polders' two northeast causeways share a narrow bank near the boundary.
+ * Their independently smoothed levels formerly differed by 8m across the
+ * nearest-road partition. Grade one shared plane after the 398..430 tie-in,
+ * preserving both road centrelines and their existing boundary directions. */
+export function alignPoldersNorthernRoadGrades(mapId: string | undefined,
+  roads: readonly (readonly RoadPoint[])[], elevations: number[][]): void {
+  if (mapId !== 'polders') return;
+  const a = roads[2], b = roads[3];
+  if (a?.[a.length - 1]?.[1] !== 512 || b?.[b.length - 1]?.[1] !== 512
+    || !hasRoadAnchor(a, 320, 458) || !hasRoadAnchor(b, 376, 456)) {
+    throw new Error('Polders northern grade ownership changed');
+  }
+  alignNorthernRoadPlane(roads, elevations, 2, 3);
+}
+
+function alignNorthernRoadPlane(roads: readonly (readonly RoadPoint[])[], elevations: number[][], first = 1, last = 2): void {
+  const a = roads[first], b = roads[last], ea = elevations[first], eb = elevations[last];
   const ai = a.length - 1, bi = b.length - 1;
   const gradeA = (ea[ai] - ea[ai - 1]) / (a[ai][1] - a[ai - 1][1]);
   const gradeB = (eb[bi] - eb[bi - 1]) / (b[bi][1] - b[bi - 1][1]);
   const grade = Math.max(-.12, Math.min(.12, (gradeA + gradeB) * .5));
   const level = (ea[ai] + eb[bi]) * .5;
-  for (let route = 1; route <= 2; route++) {
+  for (let route = first; route <= last; route++) {
     const nodes = roads[route], row = elevations[route];
     for (let index = 0; index < nodes.length; index++) {
       const z = nodes[index][1];
@@ -133,7 +149,7 @@ function stampPortal(corridor: Float32Array, size: number, mapSize: number,
   anchor: RoadPoint, inward: RoadPoint, width: number, border: number, fullWidth: boolean): void {
   const half = mapSize / 2, step = mapSize / (size - 1);
   const dx = anchor[0] - inward[0], dz = anchor[1] - inward[1];
-  const length = Math.hypot(dx, dz), ux = dx / length, uz = dz / length;
+  const length = detMath.hypot(dx, dz), ux = dx / length, uz = dz / length;
   if (!length) throw new Error('Degenerate road border corridor');
   // Skybridge's tall bank needs the full smooth transition, not a redundant
   // constant-CW core. Pavement independently owns its 3.8m flat road surface.

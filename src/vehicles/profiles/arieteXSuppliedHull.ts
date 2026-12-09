@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { KIT } from './kit.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
+import { arieteC2TubSections } from './arieteC2Tub.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 const { box, cylX } = KIT;
 type Station = readonly [z: number, bottom: number, roof: number];
@@ -13,10 +14,10 @@ function stock(rows: readonly Station[], left: number, right: number) {
   })));
 }
 
-function lowerTub(P: TankBuilderPort): void {
+function lowerTub(P: TankBuilderPort, modern: boolean): void {
   // Rear and lower-glacis fold locations are separate from the shoulder
   // shell: there is no broad filled slab over either end wheel.
-  P.add('hull', stock([
+  P.add('hull', modern ? sectionSolid(arieteC2TubSections()) : stock([
     [-3.157488, .990815, 1.200249], [-2.763854, .402046, 1.200249],
     [2.657875, .402046, 1.200249], [3.035, .69896, 1.1873],
     [3.329914, .931097, 1.02028], [3.400566, .990, .9918],
@@ -42,8 +43,11 @@ function bearingDeck(P: TankBuilderPort): void {
     .map(([r, y]) => new THREE.Vector2(r, y)), 64);
   // Concealed 0.8 mm bearing contact is inferred; the visible well stays open.
   P.add('hull', ring, 0, 0, .328029);
+  // Release 240 (the owner: "make sure all tank turrets are clear of hulls"; the older C1s "clitch through hull"): the
+  // engine deck's rise starts at -1.60 and meets its 1.498 plate at -1.99 (the service cap's fore edge), out of the sweep
+  // of the turret's front armour (bottom 1.419, 1.83 m off the axis, frame metres), which ran into the old ramp from -0.86.
   P.add('hull', stock([[-3.157488, 1.199, 1.497999],
-    [-1.497157, 1.199, 1.497999], [-.862968, 1.199, 1.347441]], -.878, .878));
+    [-1.99, 1.199, 1.497999], [-1.60, 1.199, 1.347441], [-.862968, 1.199, 1.347441]], -.878, .878));
   P.add('hull', stock([[1.760422, 1.199, 1.346614],
     [2.935438, 1.198, 1.23305], [3.035, 1.17, 1.1873]], -.878, .878));
 }
@@ -69,11 +73,14 @@ function shoulders(P: TankBuilderPort, side: -1 | 1): void {
   }
 }
 
-function thinSkirts(P: TankBuilderPort, side: -1 | 1): void {
+function thinSkirts(P: TankBuilderPort, side: -1 | 1, modern: boolean): void {
   const x = side < 0 ? -1.521549 : 1.521970;
   // The thin outside return joins the skirt hinge to the shoulder wall. It
   // sits OUTSIDE the track envelope; do not fill the raised wheel-well roof.
-  P.add('hull', box(.047, .054, 3.092), side * 1.5105, 1.063, -1.62);
+  // C2's wider links need20.16mm more room at this concealed inner face.
+  // Retain the original outer face and the closed29mm load-bearing strip.
+  P.add('hull', box(modern ? .029 : .047, .054, 3.092),
+    side * (modern ? 1.5195 : 1.5105), 1.063, -1.62);
   P.addExternalArmor('hull', box(.0155, .209434, .548397), x, .971891, -2.890019);
   for (const [a, b] of [[-2.61582, -1.697339], [-1.687246, -.776335],
     [-.770447, .141305], [.148875, 1.059786], [1.06315, 1.974061],
@@ -111,9 +118,9 @@ function heavySkirts(P: TankBuilderPort, side: -1 | 1): void {
   P.addExternalArmor('hull', box(.300, .2942, .30532), side * 1.654, 1.186043, -.23004);
 }
 
-export function addArieteXSuppliedHull(P: TankBuilderPort): void {
-  lowerTub(P); bearingDeck(P);
+export function addArieteXSuppliedHull(P: TankBuilderPort, modern = false): void {
+  lowerTub(P, modern); bearingDeck(P);
   for (const side of [-1, 1] as const) {
-    shoulders(P, side); thinSkirts(P, side); heavySkirts(P, side);
+    shoulders(P, side); thinSkirts(P, side, modern); heavySkirts(P, side);
   }
 }

@@ -1,4 +1,5 @@
-import { Vector3, type Object3D, type PerspectiveCamera } from 'three';
+import { Vector3, type Camera, type Object3D, type PerspectiveCamera } from 'three';
+import { foliageSeeThrough } from './foliageSeeThrough.ts';
 
 interface WorldFrameEntity {
   state?: object | null;
@@ -14,20 +15,24 @@ interface WorldFrameRig {
 
 interface WorldFrameTarget {
   setSniperFade(active: number, immediate: boolean, fov: number, aimDistance: number): void;
+  setFoliageSeeThrough(on: boolean): void;
   update(
     dtSeconds: number,
     cameraPosition: Vector3,
     cameraForward: Vector3,
     occlusionFocus: Vector3 | null,
+    viewCamera?: Camera | null,
   ): void;
 }
 
-export interface WorldFramePresentationRuntimeOptions {
+interface WorldFramePresentationRuntimeOptions {
   camera: PerspectiveCamera;
   rig: WorldFrameRig;
   getWorld(): WorldFrameTarget | null;
   isWorldDormant(): boolean;
   getCameraFocus(): WorldFrameEntity | null;
+  /** Settings' See-through foliage (foliageSeeThrough.ts; a receipt passes its own). */
+  seeThroughFoliage?(): boolean;
 }
 
 export interface WorldFramePresentationRuntime {
@@ -45,6 +50,7 @@ export function createWorldFramePresentationRuntime({
   getWorld,
   isWorldDormant,
   getCameraFocus,
+  seeThroughFoliage = () => foliageSeeThrough.get(),
 }: WorldFramePresentationRuntimeOptions): WorldFramePresentationRuntime {
   const forward = new Vector3();
   const occlusionFocus = new Vector3();
@@ -54,6 +60,8 @@ export function createWorldFramePresentationRuntime({
       const world = getWorld();
       if (!world || isWorldDormant()) return;
 
+      // item 259: off (the default), no foliage clears for the camera (the world keeps the choice; a repeat is free)
+      world.setFoliageSeeThrough(seeThroughFoliage());
       world.setSniperFade(
         rig.mode === 'SNIPER' ? 1 : 0,
         false,
@@ -71,7 +79,8 @@ export function createWorldFramePresentationRuntime({
         occlusionFocus.y += (entity.spec?.dims?.heightM ?? 0) * 0.75;
         focus = occlusionFocus;
       }
-      world.update(dtSeconds, camera.position, forward, focus);
+      // trees perf (2026-10-07): the camera itself, so the near tree pools cull to its view
+      world.update(dtSeconds, camera.position, forward, focus, camera);
     },
   };
 }

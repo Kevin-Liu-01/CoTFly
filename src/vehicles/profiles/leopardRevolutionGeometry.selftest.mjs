@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { notCamouflage } from '../camouflageBounds.test-support.mjs';
 
 // Independent source probes are documented in the owner-source packet. These
 // assertions inspect generated vertices, triangles and instance transforms;
@@ -11,10 +13,6 @@ const tank = createTank('leo2_revolution', null, {
   quality: 'high',
 });
 
-const near = (actual, expected, tolerance, label) => {
-  assert.ok(Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,
-    `${label}: ${actual.toFixed(4)} m; source ${expected} ± ${tolerance} m`);
-};
 const bounds = (object) => new THREE.Box3().setFromObject(object);
 const mesh = (name) => {
   const found = tank.root.getObjectByName(name);
@@ -33,7 +31,7 @@ try {
   const turret = tank.root.getObjectByName('rig_turret');
   const gun = tank.root.getObjectByName('rig_gun');
   assert.ok(hull && turret && gun, 'independent Revolution keeps the canonical three-part rig');
-  assert.equal(gun.parent, turret, 'the cannon pitches inside the yawing turret');
+  assert.ok(gun.parent === turret, 'the cannon pitches inside the yawing turret');
   const body = mesh('hull');
   const bodyPoints = worldVertices(body);
   const bowPoints = bodyPoints.filter((point) => Math.abs(point.z - 3.86) < 0.0001);
@@ -78,8 +76,10 @@ try {
   // These openings must not become filler plates merely to satisfy a
   // body-continuity raster whose silhouette used to include the cage.
   const visibleMeshes = [];
+  // camouflage excluded on the coordinator's ruling (2026-10-11): a real vehicle's geometry never includes its nets
+  // and garnish; do not re-add it (camouflageBounds.test-support.mjs)
   tank.root.traverse((object) => {
-    if (!object.isMesh || /shadow/i.test(object.name)) return;
+    if (!object.isMesh || /shadow/i.test(object.name) || !notCamouflage(object)) return;
     const material = Array.isArray(object.material) ? object.material[0] : object.material;
     if (material?.colorWrite === false) return;
     for (let parent = object; parent; parent = parent.parent) if (!parent.visible) return;
@@ -109,8 +109,11 @@ try {
     [1.9, 2.042, 1.675],
   ];
   // The owner's large EMES window is recessed nearly a metre, not a dark
-  // sticker. Rays through its mouth must hit the rear bulkhead; the floor
-  // and outer reveal still close the structural armor around that void.
+  // sticker (removed by the 2026-09-13 symmetry pass, restored 2026-09-15:
+  // "bring back its negative space windows on the front of the turret").
+  // Rays through its mouth must hit the rear bulkhead; the floor and outer
+  // reveal still close the structural armor around that void, and the outer
+  // chine stays the mirror of the -X cheek.
   const pocketBack = new THREE.Raycaster(new THREE.Vector3(0.65, 1.95, 3),
     new THREE.Vector3(0, 0, -1), 0, 3).intersectObject(shell, false)[0];
   assert.ok(pocketBack, 'EMES pocket has a solid rear bulkhead');
@@ -120,6 +123,10 @@ try {
     new THREE.Vector3(1, 0, 0), 0, 1).intersectObject(shell, false)[0];
   assert.ok(pocketWall && pocketWall.point.x > 0.92 && pocketWall.point.x < 0.98,
     'EMES opening is enclosed by its full-height outer armor reveal');
+  for (const z of [1.2, 1.5, 1.75]) {
+    near(shellRay(1.25, z), shellRay(-1.25, z), 0.02, `outer cheek roof symmetric at z=${z}`);
+    near(shellRay(1.25, z, true), shellRay(-1.25, z, true), 0.02, `outer cheek chin symmetric at z=${z}`);
+  }
   for (const x of [-0.95, 0.95]) {
     for (const [z, roof, chin] of sourceSections) {
       near(shellRay(x, z), roof, 0.065, `closed roof at x=${x}, z=${z}`);
@@ -213,7 +220,7 @@ try {
   const shoes = mesh('gearTrackPads');
   assert.ok(shoes.isInstancedMesh && shoes.count >= 160,
     'the single native course carries moving linked shoes on both sides');
-  assert.equal(tank.root.getObjectByName('gearTrackInnerLinks'), undefined,
+  assert.ok(tank.root.getObjectByName('gearTrackInnerLinks') === undefined,
     'no second static connector course duplicates the smart track');
 
   const muzzle = tank.root.getObjectByName('rig_muzzle');

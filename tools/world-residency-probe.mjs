@@ -9,6 +9,7 @@
 // residency acquisition". Both processes must receive that exact manifest.
 // Optional statistical retained allocations (never a heap-gate adjustment):
 //   --diagnostics-dir=/tmp/allocations --allocation-start-at=0:verdant --allocation-stop-at=1:verdant
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +17,9 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { createServer, preview } from 'vite';
 import puppeteer from 'puppeteer';
-import { acquireCaptureLock, refreshCaptureLock, releaseCaptureLock } from './capture-lock.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
+import { cotEvidencePath } from './durable-paths.mjs';
+let hold; // the capture hold (tools/capture-hold.mjs openCaptureHold: refresh, cap, signals, release at exit)
 import { sampleRenderedFrames } from './render-frame-sampler.mjs';
 import { evaluateWorldResidency, RESIDENCY_SCHEMA } from './world-residency-policy.mjs';
 import { RESIDENCY_TERRAIN_PROTOCOL, settleResidencyTerrain } from './world-residency-acquisition.mjs';
@@ -32,11 +35,12 @@ import {
   collectResidencyPrograms, writeResidencyPrograms,
   residencyAllocationPlan, createResidencyAllocationSampler,
 } from './world-residency-diagnostics.mjs';
+import { BOOT_LOADED_EXPRESSION } from './game-readiness.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback) => args.find(arg => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 const root = path.resolve(option('root', process.cwd()));
-const output = path.resolve(option('out', '/private/tmp/cot-world-residency.json'));
+const output = path.resolve(option('out', cotEvidencePath('cot-world-residency.json')));
 const baselinePath = option('baseline', '');
 const baseline = baselinePath ? JSON.parse(fs.readFileSync(path.resolve(baselinePath), 'utf8')) : null;
 // Optional instrumentation changes the diagnostic scenario, never the default
@@ -182,11 +186,9 @@ async function verifiedCameraState(page, expectedCamera, before = null) {
   return state;
 }
 
-let server, browser, lockRefresher, allocationSampler;
+let server, browser, allocationSampler;
 try {
-  await acquireCaptureLock(30 * 60 * 1000);
-  lockRefresher = setInterval(refreshCaptureLock, 60_000);
-  lockRefresher.unref();
+  hold = await openCaptureHold({ label: 'world-residency-probe', timeoutMs: 30 * 60 * 1000 });
   // Vite's project warmup resolves relative to cwd even with an explicit root.
   process.chdir(root);
   server = production
@@ -196,7 +198,7 @@ try {
   if (!production) await server.listen();
   const address = server.httpServer.address();
   const url = `http://127.0.0.1:${address.port}/?tier=${tier}&gfxreset=1&nosplash=1`;
-  browser = await puppeteer.launch({ headless: 'new', protocolTimeout: 600_000,
+  browser = await launchGuardedBrowser(puppeteer, { headless: 'new', protocolTimeout: 600_000,
     args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage', '--js-flags=--expose-gc'] });
   report.metadata.browserVersion = await browser.version();
   const page = await browser.newPage();
@@ -223,7 +225,7 @@ try {
     report.allocationSampling = allocationSampler.receipt;
   }
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180_000 });
-  await page.waitForFunction(() => window.__GAME_READY === true && window.__DEBUG?.renderer && window.__SHOTS?.set);
+  await page.waitForFunction(`${BOOT_LOADED_EXPRESSION} && !!window.__DEBUG?.renderer && !!window.__SHOTS?.set`);
   await page.evaluate(configurePinnedScene, PINNED_SCENE);
   if (diagnosticsDir) await page.evaluate(installResidencyGeometryTracker);
   report.metadata.gpuRenderer = await page.evaluate(() => {
@@ -279,8 +281,7 @@ try {
   if (browser) await browser.close();
   if (server?.close) await server.close();
   else if (server) await new Promise(resolve => server.httpServer.close(resolve));
-  clearInterval(lockRefresher);
-  releaseCaptureLock();
+  await hold?.release();
 }
 report.evaluation = evaluateWorldResidency(report, baseline);
 report.ok = report.evaluation.pass;

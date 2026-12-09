@@ -1,5 +1,5 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
-import { createLazyRuntimeOwner } from '../app/lazyRuntimeOwner.ts';
+import { createLazyRuntimeOwner } from '../lazy/lazyRuntimeOwner.ts';
 import type {
   SoloBattleDeploymentRuntime,
   SoloBattleDeploymentRuntimeOptions,
@@ -11,7 +11,7 @@ type DeploymentModule = Pick<
   'createSoloBattleDeploymentRuntime'
 >;
 
-export interface SoloBattleDeploymentAccess extends SoloBattleDeploymentRuntime {
+interface SoloBattleDeploymentAccess extends SoloBattleDeploymentRuntime {
   preload(): Promise<SoloBattleDeploymentRuntime>;
   readonly current: SoloBattleDeploymentRuntime | null;
 }

@@ -1,16 +1,20 @@
 #!/usr/bin/env node
-import { acquireCaptureLock as acquireLock, refreshCaptureLock, releaseCaptureLock as releaseLock } from './capture-lock.mjs';
-// audio-probe.mjs — auditable verification for the SOUND overhaul.
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
+// audio-probe.mjs — auditable verification for the sound engine
+// (src/audio/audioEngine.ts and its __COT_AUDIO debug surface).
 //
 // Boots the game headless (own vite on a 7xxx port — NEVER 5001/5002), enters
 // a battle, then drives the full event → sound matrix through window.__DEBUG
-// while recording the REAL master output via the __COT_AUDIO PCM tap
-// (src/audio/audio.ts debug surface). Writes the recordings as .wav files
-// under shots/audio-probe/ so the mix can be listened to, and asserts:
-//   - zero page console errors
+// while recording the REAL master output via the __COT_AUDIO PCM tap. Writes
+// the recordings as .wav files under shots/audio-probe/ so the mix can be
+// listened to, and asserts:
+//   - zero page console errors and zero asset decode failures
 //   - no digital clipping (peak < 0 dBFS on every capture; warn above -1)
 //   - every canonical combat event reaches its intended audio route
-//   - crew voice lines actually trigger on their events (voiceLog)
+//   - the occupied hull runs its powertrain rig and the map plays its scene
+//   - the M1A2's crew speaks American English, and every crew voice line
+//     triggers on its event (voiceLog)
 //   - channel buses respond to the settings mix (combat/voice sliders)
 // Exit 0 = green. Shares the FIFO capture lock with tools/screenshot.mjs so
 // parallel harnesses never contend for the GPU.
@@ -19,8 +23,9 @@ import { acquireCaptureLock as acquireLock, refreshCaptureLock, releaseCaptureLo
 
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 // --- FIFO capture lock (same protocol/dirs as tools/screenshot.mjs) ---------
 
@@ -64,15 +69,16 @@ function analyze(i16) {
   };
 }
 
-await acquireLock(20 * 60 * 1000);
-process.on('exit', releaseLock);
-const lockRefresher = setInterval(() => { refreshCaptureLock(); }, 60 * 1000);
-lockRefresher.unref();
+const hold = await openCaptureHold({ label: 'audio-probe', timeoutMs: 20 * 60 * 1000 });
 
 // --- server (own 7xxx port per the SOUND agent mandate) ----------------------
 const port = 7100 + Math.floor(Math.random() * 500);
+// A private dep cache: node_modules (and its .vite) can be shared between checkouts.
+const viteCacheDir = resolve('/tmp', `cot-audio-probe-vite-${process.pid}`);
+process.on('exit', () => rmSync(viteCacheDir, { recursive: true, force: true }));
 const server = await createServer({
   root: process.cwd(),
+  cacheDir: viteCacheDir,
   logLevel: 'error',
   server: { port, strictPort: false, hmr: false, watch: { ignored: ['**/*'] } },
   optimizeDeps: {
@@ -95,7 +101,7 @@ const LAUNCH_ARGS = [
   '--autoplay-policy=no-user-gesture-required',
 ];
 
-let browser = await puppeteer.launch({ headless: 'new', args: LAUNCH_ARGS });
+let browser = await launchGuardedBrowser(puppeteer, { headless: 'new', args: LAUNCH_ARGS });
 let page;
 const consoleErrors = [];
 async function openPage() {
@@ -108,7 +114,7 @@ async function openPage() {
   for (let attempt = 0; ; attempt++) {
     try {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
-      await page.waitForFunction('window.__GAME_READY === true', { timeout: 90000 });
+      await waitForBootLoaded(page, { timeout: 90000 });
       break;
     } catch (err) {
       if (attempt >= 1) throw err;
@@ -127,10 +133,12 @@ async function startRealBattleEntry() {
   await page.mouse.click(640, 360);
   await sleep(300);
   await page.evaluate(() => {
-    window.__AUDIO_PROBE_ENTRY = window.__DEBUG.beginBattleEntry('m1a2', 'desert');
+    window.__AUDIO_PROBE_ENTRY = window.__DEBUG.beginBattleEntry('m1a1_abrams_hc', 'desert');
   });
   await page.waitForFunction(
-    'window.__COT_AUDIO && window.__COT_AUDIO.ctx && window.__COT_AUDIO.loadingActive',
+    // (2026-11-02 audit F11, round 2) the bed sounding, not only wanted: loadingActive is the engine's intent since the
+    // wanted-loop change, which opens before a cold bed has decoded (loadingSounding is the bed itself)
+    'window.__COT_AUDIO && window.__COT_AUDIO.ctx && window.__COT_AUDIO.loadingSounding',
     { timeout: 30000 },
   );
 }
@@ -153,7 +161,7 @@ try {
   if (!clockOk) {
     console.warn('[audio-probe] headless AudioContext clock stalled — relaunching headful');
     await browser.close();
-    browser = await puppeteer.launch({ headless: false, args: LAUNCH_ARGS });
+    browser = await launchGuardedBrowser(puppeteer, { headless: false, args: LAUNCH_ARGS });
     consoleErrors.length = 0;
     await openPage();
     await startRealBattleEntry();
@@ -193,18 +201,18 @@ try {
   // Capture the actual loading transition before the entry promise resolves.
   // This proves the real master bus produces PCM while terrain, roster and GPU
   // warm-up work is still underway—not merely that loadingOn(true) was called.
-  const loadingActiveDuring = await page.evaluate(() => window.__COT_AUDIO.loadingActive);
+  const loadingSoundingDuring = await page.evaluate(() => window.__COT_AUDIO.loadingSounding);
   await tapStart();
   await sleep(1200);
   const loadingPcm = await tapStopAndFetch();
   const loadingAudio = capReport('battle-loading', loadingPcm);
-  if (!loadingActiveDuring || loadingAudio.rms < 0.0005) {
+  if (!loadingSoundingDuring || loadingAudio.rms < 0.0005) {
     failed = true;
-    report.errors.push(`battle loading bed inaudible (active=${loadingActiveDuring}, rms=${loadingAudio.rms.toFixed(6)})`);
+    report.errors.push(`battle loading bed inaudible (sounding=${loadingSoundingDuring}, rms=${loadingAudio.rms.toFixed(6)})`);
   }
   await page.evaluate(() => window.__AUDIO_PROBE_ENTRY);
   const loadingStopped = await page.evaluate(() => !window.__COT_AUDIO.loadingActive);
-  report.loading = { activeDuring: loadingActiveDuring, stoppedAfterEntry: loadingStopped };
+  report.loading = { soundingDuring: loadingSoundingDuring, stoppedAfterEntry: loadingStopped };
   if (!loadingStopped) {
     failed = true;
     report.errors.push('battle loading bed remained active after the battle entry completed');
@@ -215,6 +223,30 @@ try {
     .catch(() => console.warn('[audio-probe] voices not loaded within 15 s — continuing'));
   console.log(`[audio-probe] context up (sr=${sampleRate}), voices loaded=` +
     `${await page.evaluate(() => window.__COT_AUDIO.voicesLoaded)}`);
+  // The engine state the event matrix runs against.
+  const engineView = await page.evaluate(() => ({
+    crewLanguage: window.__COT_AUDIO.crewLanguage,
+    snapshot: window.__COT_AUDIO.snapshot,
+    ambience: window.__COT_AUDIO.ambientState(),
+    engines: window.__COT_AUDIO.engineState(),
+    library: window.__COT_AUDIO.library(),
+  }));
+  report.engine = engineView;
+  console.log(`[audio-probe] crew=${engineView.crewLanguage} snapshot=${engineView.snapshot} ` +
+    `bed=${engineView.ambience.bed} rigs=${engineView.engines.map((e) => `${e.id}:${e.family}:${e.lod}`).join(',')}`);
+  if (engineView.crewLanguage !== 'en-US') {
+    failed = true;
+    report.errors.push(`M1A2 crew speaks ${engineView.crewLanguage}, expected en-US`);
+  }
+  const ownRig = engineView.engines.find((e) => e.own);
+  if (!ownRig || ownRig.family !== 'turbine_agt') {
+    failed = true;
+    report.errors.push(`occupied M1A2 rig missing or wrong powertrain (${ownRig ? ownRig.family : 'none'})`);
+  }
+  if (!engineView.ambience.bed) {
+    failed = true;
+    report.errors.push('no ambience bed playing in battle');
+  }
 
   // In-page helpers for scripted events.
   await page.evaluate(() => {
@@ -277,18 +309,20 @@ try {
   await emit('shell:expired', `{shellId:9007, pos:window.__P.pos(6,-2,24), hitTerrain:true}`);
   await sleep(900);
   // Terrain impact + tank-on-tank ram + sapling crush + track snap.
-  await emit('tank:impact', `{id:window.__P.playerId, specId:'m1a2', isPlayer:true, speedMps:9.5, pos:window.__P.pos(2,-1,4)}`);
+  await emit('tank:impact', `{id:window.__P.playerId, specId:'m1a1_abrams_hc', isPlayer:true, speedMps:9.5, pos:window.__P.pos(2,-1,4)}`);
   await sleep(900);
   await emit('tank:ram', `{aId:window.__P.playerId, bId:window.__P.enemyId, aIsPlayer:true, bIsPlayer:false, closingMps:8.5, dmgA:42, dmgB:75, pos:window.__P.pos(-2,-1,5)}`);
   await sleep(1000);
-  await emit('prop:crushed', `{id:window.__P.playerId, specId:'m1a2', isPlayer:true, speedMps:6, kind:'tree', h:7, pos:window.__P.pos(3,-2,5), dir:[0,0,1]}`);
+  await emit('prop:crushed', `{id:window.__P.playerId, specId:'m1a1_abrams_hc', isPlayer:true, speedMps:6, kind:'tree', h:7, pos:window.__P.pos(3,-2,5), dir:[0,0,1]}`);
   await sleep(1000);
   await emit('module:state', `{id:window.__P.enemyId, module:'trackR', state:'red'}`);
   await sleep(1100);
   // Destruction (player kill → sting + "Target destroyed").
-  await emit('tank:destroyed', `{id:window.__P.enemyId, specId:'t90m', pos:window.__P.pos(0,0,35), killerId:window.__P.playerId, cause:'shot'}`);
+  await emit('tank:destroyed', `{id:window.__P.enemyId, specId:'t90am', pos:window.__P.pos(0,0,35), killerId:window.__P.playerId, cause:'shot'}`);
   await sleep(3200);
   capReport('combat-oneshots', await tapStopAndFetch());
+  // The route log is bounded; read it before the live battle below rotates it.
+  const earlyRoutes = await page.evaluate(() => window.__COT_AUDIO.soundLog.map((entry) => entry.type));
 
   // ---- capture 2: alarms + crew voices --------------------------------------
   // Freeze the sim and let earlier combat chatter drain. Without this clean
@@ -315,8 +349,13 @@ try {
   await sleep(2600);
   await emit('tank:fire', `{id:window.__P.playerId, burning:false}`);
   await sleep(1400);
-  await emit('player:reload', `{t:0, total:7, done:true}`);
-  await sleep(1500);
+  // "Loaded!" is called on 80 % of reloads (3 s line cooldown): retry a few cycles.
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await emit('player:reload', `{t:0, total:7, kind:'shell', caliberMm:120, progress:1, done:true}`);
+    await sleep(1500);
+    if (await page.evaluate(() => window.__COT_AUDIO.voiceLog.some((v) => v.id === 'reloaded'))) break;
+    await sleep(1800);
+  }
   // Critical HP → heartbeat pulse window (settings alarmHeartbeat default on).
   await page.evaluate(() => {
     const p = window.__DEBUG.game.player;
@@ -397,7 +436,7 @@ try {
   capReport('battle-mix', await tapStopAndFetch());
 
   // ---- canonical gameplay event route assertions ---------------------------
-  const soundLog = await page.evaluate(() => window.__COT_AUDIO.soundLog.map((entry) => entry.type));
+  const soundLog = [...earlyRoutes, ...await page.evaluate(() => window.__COT_AUDIO.soundLog.map((entry) => entry.type))];
   const mustRoute = ['shell:fired', 'shell:hit', 'shell:expired', 'tank:impact',
     'tank:ram', 'prop:crushed', 'tank:destroyed', 'tank:fire'];
   const missingRoutes = mustRoute.filter((type) => !soundLog.includes(type));
@@ -414,9 +453,13 @@ try {
   // ---- voice trigger assertions ----------------------------------------------
   const voiceLog = await page.evaluate(() => window.__COT_AUDIO.voiceLog.map((v) => v.id));
   report.voice.played = voiceLog;
+  // A spot is called by bearing ("tank, front/left/right/rear") or plain.
+  const SPOTTED = ['enemy_spotted', 'spotted_front', 'spotted_left', 'spotted_right', 'spotted_rear', 'spotted_multiple'];
   const mustHave = ['target_destroyed', 'enemy_spotted', 'ammo_rack', 'track_gone',
     'bounced_us', 'were_hit', 'fire', 'reloaded'];
-  const missing = mustHave.filter((id) => !voiceLog.includes(id));
+  const missing = mustHave.filter((id) => (id === 'enemy_spotted'
+    ? !voiceLog.some((v) => SPOTTED.includes(v))
+    : !voiceLog.includes(id)));
   report.voice.missing = missing;
   if (await page.evaluate(() => window.__COT_AUDIO.voicesLoaded)) {
     if (missing.length) {
@@ -435,6 +478,12 @@ try {
   // everything else fails the probe.
   const KNOWN_UNRELATED = /syncFromState|multiplyQuaternions|tankFactory\.ts/;
   const audioErrors = consoleErrors.filter((e) => !KNOWN_UNRELATED.test(e));
+  const finalLibrary = await page.evaluate(() => window.__COT_AUDIO.library());
+  report.library = finalLibrary;
+  if (finalLibrary.failed) {
+    failed = true;
+    report.errors.push(`${finalLibrary.failed} audio assets failed to decode`);
+  }
   const quarantined = consoleErrors.filter((e) => KNOWN_UNRELATED.test(e));
   if (quarantined.length) {
     report.quarantinedErrors = [...new Set(quarantined)].slice(0, 3);
@@ -451,8 +500,7 @@ try {
   writeFileSync(join(outDir, 'report.json'), JSON.stringify(report, null, 2));
   try { await browser.close(); } catch (_) { /* fine */ }
   try { await server.close(); } catch (_) { /* fine */ }
-  clearInterval(lockRefresher);
-  releaseLock();
+  await hold.release();
 }
 
 if (report.errors.length) {

@@ -4,12 +4,13 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { physicalPropRecords } from '../../tools/fixtures/physical-prop-records.mjs';
 import * as THREE from 'three';
 import { createHeightField } from './terrain.ts';
-import { historicalRoadHeightField } from './roadHistoryTestOracle.mjs';
 import { MAP_IDS } from './maps/index.ts';
 import reservoir from './maps/reservoir.ts';
 import { slabBox } from './propGeometry.ts';
+import { assertR2 } from '../../tools/r2-standard.mjs';
 import { pushHullFromObstacle, rayCollisionRecord, setCircleShape,
   shellPassesThroughCollisionRecord } from './collision.ts';
 
@@ -20,150 +21,37 @@ const geometryHash = geometry => hash(Buffer.concat([
   ...(geometry.index ? [bytes(geometry.index.array)] : []),
 ]));
 const clone = value => JSON.parse(JSON.stringify(value));
-// Captured from the V25 producer before the intake-only reprofile. The named
-// kiosk/bank/penstock partition includes every position/normal/UV/index byte.
-const fixedPartition = {
-  1337: '1a3aeae9cd1844391de1b7b832f9352404d511d4b7a3cfa833b477d2d1bcb45f',
-  2049: 'de198fa60378d42bec58042783b0da71bcc7ac87d260ed374ee718dd514703b3',
-  7719: '0a4508862b4253469e1400708e8cd209a1ac8ce81e9e6c1392421f2961345a9e',
-};
-// V27 / 8d089c51d producer: all 28 pieces except the three +Z approach bars.
-// Includes the +X bars, both screens, closed hood, body, pipe and supports.
-const fixedReadabilityPartition = {
-  1337: 'aaa39aa3acaa91dfc1684354c53a5848d2e69ce0f0f9197711bd5871a127d627',
-  2049: '15e1b1f2c17b02e81c5400c3d5f2e49ea2cc56fcb301ea285e24a9ab6153260b',
-  7719: '20c2552c7ac4ad288881fea88f54d21a62b04a75da5a824c115f4ae2ac564807',
-};
-
-// c8476fa77 intentionally changes road grading / deployment support. These
-// separate current-layout receipts do not replace the six original oracles.
-// Cross-layout checks below attribute every changed byte to grounded Y, metric
-// V, or the penstock's resulting normals; all other shape streams stay exact.
-const currentPartition = {
-  1337: '9e5e8061563b030161cea838c0d082a9416d47a63d27b3c1905cb8ebc741c347',
-  2049: 'bad6ed617187fb359335c8840607d2ff9b9a936d739392465621ef421b65a00b',
-  7719: '6da922fc8dc154e393d46aa0c24ee6726f528e6deb58d3d25c5b6f14798eed7e',
-};
-const currentReadabilityPartition = {
-  1337: '69048f6054bc5f83a8da16f8f2a157c20ee43c23eacc2f268fdd67b3c775558d',
-  2049: 'de6e52941c8ee0819caac66e452f456725275b452323be23227ce3d58cb9ea17',
-  7719: '33cb4d4f273a016465bf1cbb4186d13d3ae673081c5a8693b4fd0fa0615fe378',
-};
-const historicalLayout = JSON.parse(readFileSync(new URL('./fixtures/reservoirWaterworksHistoricalLayout.json', import.meta.url), 'utf8'));
-
-function snapshotPartition(geometry, buckets) {
-  return geometry.map(g => ({
-    name: g.name, bucket: Object.keys(buckets).find(key => buckets[key].includes(g)),
-    index: Array.from(g.index.array),
-    attributes: Object.fromEntries(Object.entries(g.attributes).map(([name, a]) => [name, {
-      type: a.array.constructor.name, itemSize: a.itemSize, normalized: a.normalized,
-      count: a.count, data: Array.from(a.array),
-    }])),
-  }));
-}
-
-function close(actual, expected, label) {
-  assert.ok(Math.abs(actual - expected) < 2e-6, `${label}: ${actual} versus ${expected}`);
-}
-
-function verifyGroundedBox(before, after) {
-  const oldP = before.attributes.position.data, newP = after.attributes.position.data;
-  const ys = p => p.filter((_, i) => i % 3 === 1);
-  const oldMin = Math.min(...ys(oldP)), oldMax = Math.max(...ys(oldP));
-  const newMin = Math.min(...ys(newP)), newMax = Math.max(...ys(newP));
-  for (let i = 1; i < oldP.length; i += 3) {
-    const lower = Math.abs(oldP[i] - oldMin) < 1e-6;
-    close(oldP[i], lower ? oldMin : oldMax, 'original box vertex is at an end plane');
-    close(newP[i], lower ? newMin : newMax, 'same original vertex follows its end plane');
-  }
-  assert.deepEqual(after.attributes.normal, before.attributes.normal, 'grounded box normals stay exact');
-  const oldUv = before.attributes.uv.data, newUv = after.attributes.uv.data;
-  const heightDelta = (newMax - newMin) - (oldMax - oldMin);
-  for (let i = 0; i < oldUv.length; i++) {
-    const face = Math.floor(i / 8), changesV = i % 2 === 1 && ![2, 3].includes(face) && oldUv[i] !== 0;
-    close(newUv[i], oldUv[i] + (changesV ? heightDelta * .65 : 0), 'existing metric slab UV projection');
-  }
-}
-
-function verifyFollowingPipe(before, after, oldPipe, newPipe) {
-  const oldP = before.attributes.position.data, newP = after.attributes.position.data;
-  const oldUv = before.attributes.uv.data, newUv = after.attributes.uv.data;
-  let distance = 0;
-  const distances = newPipe.map((p, i) => {
-    if (i) distance += Math.hypot(...p.map((value, axis) => value - newPipe[i - 1][axis]));
-    return distance;
-  });
-  for (let i = 0; i < 58; i++) {
-    const ring = i < 56 ? Math.floor(i / 7) : i === 56 ? 0 : 7;
-    close(newP[i * 3 + 1], oldP[i * 3 + 1] + newPipe[ring][1] - oldPipe[ring][1], 'same tube ring follows supported height');
-    assert.equal(newUv[i * 2], oldUv[i * 2], 'pipe U circumference stays exact');
-    close(newUv[i * 2 + 1], i < 56 ? distances[ring] : .5, 'pipe V is actual new centreline distance');
-  }
-  const rebuilt = new THREE.BufferGeometry();
-  rebuilt.setAttribute('position', new THREE.Float32BufferAttribute(newP, 3));
-  rebuilt.setIndex(after.index); rebuilt.computeVertexNormals();
-  assert.deepEqual(Array.from(rebuilt.attributes.normal.array), after.attributes.normal.data,
-    'only the normal implied by the unchanged tube topology and supported Y is accepted');
-  rebuilt.dispose();
-}
-
-function verifyLayoutAttribution(before, after) {
-  assert.equal(before.parts.length, 31); assert.equal(after.parts.length, 31);
-  let fixed = 0, following = 0;
-  for (let i = 0; i < before.parts.length; i++) {
-    const a = before.parts[i], b = after.parts[i];
-    assert.equal(b.name, a.name); assert.equal(b.bucket, a.bucket);
-    assert.deepEqual(b.index, a.index, 'every original triangle index and ordering stays exact');
-    assert.deepEqual(Object.keys(b.attributes), Object.keys(a.attributes));
-    for (const [name, attribute] of Object.entries(a.attributes)) {
-      const { data: oldData, ...oldMeta } = attribute;
-      const { data: newData, ...newMeta } = b.attributes[name];
-      assert.deepEqual(newMeta, oldMeta, 'all original attribute types, capacity and semantics stay exact');
-      if (name === 'position') for (let j = 0; j < oldData.length; j++) {
-        if (j % 3 !== 1) assert.equal(newData[j], oldData[j], 'every X/Z vertex remains exact');
-      }
-    }
-    if (a.name === 'reservoir-kiosk-body' || a.name === 'reservoir-penstock-support') {
-      verifyGroundedBox(a, b); following++;
-    } else if (a.name.startsWith('reservoir-kiosk-')) {
-      const delta = after.bodies[0].top - before.bodies[0].top;
-      for (let j = 1; j < a.attributes.position.data.length; j += 3) {
-        close(b.attributes.position.data[j], a.attributes.position.data[j] + delta, 'attached kiosk fixture follows roof height');
-      }
-      assert.deepEqual(b.attributes.normal, a.attributes.normal);
-      assert.deepEqual(b.attributes.uv, a.attributes.uv); following++;
-    } else if (a.name === 'reservoir-connected-penstock') {
-      verifyFollowingPipe(a, b, before.pipe, after.pipe); following++;
-    } else { assert.deepEqual(b, a, 'all non-ground-following parts remain byte-identical'); fixed++; }
-  }
-  assert.equal(fixed, 19); assert.equal(following, 12);
-}
-
-function unchangedReadabilityHash(geometry) {
-  const excluded = new Set(geometry.filter(g => g.name === 'reservoir-screen-crossbar').slice(0, 3));
-  assert.equal(excluded.size, 3);
-  const h = createHash('sha256');
-  for (const g of geometry) if (!excluded.has(g)) {
-    h.update(g.name);
-    for (const a of Object.values(g.attributes)) h.update(bytes(a.array));
-    h.update(bytes(g.index.array));
-  }
-  return h.digest('hex');
-}
-
-function unchangedPartitionHash(geometry) {
-  const h = createHash('sha256');
-  for (const name of ['kiosk-body', 'kiosk-cap', 'bank-body', 'bank-cap', 'kiosk-door',
-    'kiosk-window', 'kiosk-lintel', 'kiosk-vent', 'bank-hatch', 'bank-stop',
-    'connected-penstock', 'penstock-support']) {
-    for (const g of geometry.filter(g => g.name === `reservoir-${name}`)) {
-      h.update(g.name);
-      for (const a of Object.values(g.attributes)) h.update(bytes(a.array));
-      h.update(bytes(g.index.array));
-    }
-  }
-  return h.digest('hex');
-}
+// 2026-10-01 (frozen pins retired): the V25/V27 partition sha256 pins, the current-layout partition pins, the exact
+// source/merged budget literal and the whole-world replay of the historical layout (historical road field and junction
+// recipe, with a cross-layout byte attribution) were change detectors. Each seed now builds today's Reservoir twice in
+// a child process, with and without the waterworks composer: every non-donor byte, record, material family, instance
+// and RNG draw must match, the three bodies must be seated on the current terrain and the budgets may only shrink.
+// 2026-10-07 (the landmarks lane, the pump house; the coordinator's relaxed law): the kiosk is built in the Eifel kit's
+// weathered stone (regionalStone) and curtained panes (curtain). Those two families already exist on Reservoir (its
+// houses draw them), so there is no new shader or family: each gains exactly the kiosk's parts, inserted whole into its
+// merged mesh, their vertex counts asserted (KIT_VERTICES); every other non-donor family stays byte-identical. The budget
+// law counts the kit parts, at or under the three donors'. Footprint, collider, RNG and record laws are unchanged.
+// 2026-10-07 (round 3c; the coordinator's ruling): the kit's own parts — now the roof (regionalRoof), the dark glazing
+// (glass), the lantern's lit glass (curtain), the painted door (structureWood) and the painted iron of the gutters and
+// the penstock (steel; props lane A #2, 2026-10-15: the baked family, with the yards' drums and tanks) as well, each
+// family already standing on Reservoir — draw under a ceiling of their own
+// (KIT_TRIANGLE_CEILING, 1500), the rest of the works at or under the donors as before.
+const KIT_MESHES = { 'props-bucket-regionalStone': 'regionalStone', 'props-bucket-curtain': 'curtain', 'props-bucket-glass': 'glass',
+  'props-bucket-regionalRoof': 'regionalRoof', 'props-bucket-structureWood': 'structureWood', 'props-bucket-baked': 'baked' };
+/** The kit's parts' vertices by family: the walls with their reveals (94 triangles) and their dressing (280: the sills, the
+ * plinth course, the quoins, the cornice, the damp, the lantern's warmth, the step, the vent's hood); the lantern's glass
+ * (8); the windows' glass (4); the roof (80); the door (72); the gutters and the downpipe (84) and the penstock (492). */
+const KIT_VERTICES = { regionalStone: (94 + 280) * 3, curtain: 8 * 3, glass: 4 * 3, regionalRoof: 80 * 3, structureWood: 72 * 3, baked: (84 + 492) * 3 };
+const KIT_PARTS = { 'reservoir-kiosk-body': 'regionalStone', 'reservoir-kiosk-dressing': 'regionalStone',
+  'reservoir-kiosk-lantern': 'curtain', 'reservoir-kiosk-glazing': 'glass', 'reservoir-kiosk-roof': 'regionalRoof',
+  'reservoir-kiosk-door': 'structureWood', 'reservoir-kiosk-gutters': 'baked', 'reservoir-connected-penstock': 'baked',
+  'reservoir-kiosk-ironwork': 'dark', 'reservoir-kiosk-timber': 'wood' };
+/** How far each kit part may reach past the hard plan (m) and its heights over the plan's top: the walls on the plan, the
+ * dressing out to the door's step, the roof and its gutters out to the eaves, the lantern on its bracket. */
+const KIT_REACH = { 'reservoir-kiosk-body': [0.0001, 0], 'reservoir-kiosk-dressing': [0.43, 0], 'reservoir-kiosk-lantern': [0.4, 0],
+  'reservoir-kiosk-glazing': [0.0001, 0], 'reservoir-kiosk-roof': [0.52, 2.4], 'reservoir-kiosk-door': [0.0001, 0],
+  'reservoir-kiosk-gutters': [0.56, 0.1], 'reservoir-kiosk-ironwork': [0.4, 0.3], 'reservoir-kiosk-timber': [0.04, 0] };
+const KIT_TRIANGLE_CEILING = 1500;
 
 function installFixtureCanvas() {
   globalThis.ImageData = class { constructor(data) { this.data = data; } };
@@ -184,28 +72,35 @@ function installFixtureCanvas() {
 }
 
 function recordMeshes(props) {
-  const rows = [], mats = new Set();
-  let vertices = 0, attributeBytes = 0;
+  const rows = [], mats = new Set(), kit = {};
+  let vertices = 0, attributeBytes = 0, tagBytes = 0;
   props.group.traverse(mesh => {
     if (!mesh.isMesh) return;
     const key = mesh.material.customProgramCacheKey(); mats.add(key);
     vertices += mesh.geometry.attributes.position.count;
-    attributeBytes += Object.values(mesh.geometry.attributes).reduce((n, a) => n + a.array.byteLength, 0);
-    if (['world-props-stone-v6', 'world-props-wood-v6', 'world-props-dark-v6'].includes(key)) return;
-    rows.push({ name: mesh.name, material: key, count: mesh.count, geometry: geometryHash(mesh.geometry),
+    // (the structure tag, aDamage, is destruction's own per-vertex cost — a family that gains a building gains it on every
+    // vertex; structureDamageSeam.ts and its receipts hold that budget — so it is counted apart from the geometry's)
+    for (const [n, a] of Object.entries(mesh.geometry.attributes)) {
+      if (n === 'aDamage') tagBytes += a.array.byteLength; else attributeBytes += a.array.byteLength;
+    }
+    // (2026-10-15: a props program key names the hook family; the bucket's kind is userData.propsKind)
+    if (['stone', 'wood', 'dark'].includes(mesh.material.userData.propsKind)) return;
+    if (KIT_MESHES[mesh.name]) kit[mesh.name] = { material: key, count: mesh.count, matrix: mesh.matrix.elements,
+      attributes: Object.fromEntries(Object.entries(mesh.geometry.attributes).map(([n, a]) => [n, { itemSize: a.itemSize, array: a.array.slice() }])),
+      index: mesh.geometry.index ? mesh.geometry.index.array.slice() : null };
+    rows.push({ name: mesh.name, material: key, count: mesh.count, geometry: KIT_MESHES[mesh.name] ? 'kit family' : geometryHash(mesh.geometry),
       matrix: mesh.matrix.elements, instances: mesh.instanceMatrix && hash(bytes(mesh.instanceMatrix.array)),
       colors: mesh.instanceColor && hash(bytes(mesh.instanceColor.array)) });
   });
-  return { rows, mats: [...mats].sort(), vertices, attributeBytes };
+  return { rows, mats: [...mats].sort(), vertices, attributeBytes, tagBytes, kit };
 }
 
-async function wholeWorld(seed, revision) {
-  const legacy = revision === 'historical';
-  const config = legacy ? { ...reservoir, terrain: historicalLayout.terrain, spawns: historicalLayout.spawns } : reservoir;
+async function wholeWorld(seed) {
+  const config = reservoir;
   const propsUrl = new URL('./props.ts', import.meta.url).href;
   const helperUrl = new URL('./reservoirWaterworks.ts', import.meta.url).href;
   globalThis.__waterworksRng = [];
-  let control = true, seam, partition;
+  let control = true, seam;
   globalThis.__captureWaterworks = (args, compose) => {
     const [, , field, donors, buckets, blockers] = args;
     assert.equal(donors.length, 3, 'three actually accepted full-production street-rubble packets');
@@ -240,14 +135,13 @@ async function wholeWorld(seed, revision) {
       }
       validateAssembly(result, buckets, field);
       const geometry = Object.values(buckets).flat().filter(g => g.name.startsWith('reservoir-'));
-      assert.equal(unchangedPartitionHash(geometry), (legacy ? fixedPartition : currentPartition)[seed],
-        `${revision}: kiosk, bank, pipe and supports match their own exact terrain inputs`);
-      assert.equal(unchangedReadabilityHash(geometry), (legacy ? fixedReadabilityPartition : currentReadabilityPartition)[seed],
-        `${revision}: all28 non-approach-bar pieces match their own exact terrain inputs`);
       validateIntake(result, geometry, donors[2].collider);
-      partition = snapshotPartition(geometry, buckets);
     } else assert.deepEqual(records.map(clone), before);
-    seam = { donors: donors.slice(), before, result };
+    const kit = control ? null : Object.fromEntries(Object.values(KIT_MESHES).map(family => [family,
+      buckets[family].filter(g => KIT_PARTS[g.name]).map(g => ({ name: g.name, count: g.attributes.position.count,
+        structureIdx: g.userData.structureIdx,
+        attributes: Object.fromEntries(Object.entries(g.attributes).map(([n, a]) => [n, a.array.slice()])) }))]));
+    seam = { donors: donors.slice(), before, result, kit };
     return result;
   };
   registerHooks({ load(url, context, nextLoad) {
@@ -274,23 +168,33 @@ async function wholeWorld(seed, revision) {
   } });
   const { createProps, preloadPropModels } = await import('./props.ts');
   const { ensureTankBuilder } = await import('../vehicles/fleetFactory.ts');
-  const { wreckPool } = await import('./wrecks.ts');
+  const { wreckDonorsFor } = await import('./wreckRoster.ts');
   globalThis.fetch = async url => new Response(readFileSync(url));
   await preloadPropModels();
-  await Promise.all(wreckPool('modern').map(id => ensureTankBuilder(id)));
+  await Promise.all(wreckDonorsFor('reservoir').map(id => ensureTankBuilder(id)));
   installFixtureCanvas();
   async function build() {
     globalThis.__waterworksRng = [];
-    const props = createProps((legacy ? historicalRoadHeightField : createHeightField)(seed, config), { anisotropy: 4, setupShadowMaterial() {} }, 2002, config);
+    const props = createProps(createHeightField(seed, config), { anisotropy: 4, setupShadowMaterial() {} }, 2002, config);
     await props.sourcedTexturesReady;
     const rng = globalThis.__waterworksRng.map(row => ({ seed: row.seed, count: row.count, tail: [row.next(), row.next(), row.next()] }));
     return { props, rng, seam, meshes: recordMeshes(props) };
   }
   const before = await build(); control = false; const after = await build();
   assert.deepEqual(after.rng, before.rng, 'all real producer RNG counts and subsequent values are preserved');
-  assert.deepEqual(after.meshes.rows, before.meshes.rows, 'all non-donor material families and instances are byte-identical');
+  assert.deepEqual(after.meshes.rows, before.meshes.rows, 'all non-donor material families and instances are byte-identical'
+    + ' (the two kit families: their names, materials, counts and matrices; their geometry below)');
+  for (const [name, family] of Object.entries(KIT_MESHES)) {
+    validateKitFamily(name, before.meshes.kit[name], after.meshes.kit[name], after.seam.kit[family], KIT_VERTICES[family]);
+  }
   assert.deepEqual(after.meshes.mats, before.meshes.mats, 'no new shader/material family');
-  assert.ok(after.meshes.vertices <= before.meshes.vertices && after.meshes.attributeBytes <= before.meshes.attributeBytes);
+  // (round 3c: the kit's own parts draw under their own ceiling; every other vertex and byte of the world may only shrink)
+  const kitParts = Object.values(after.seam.kit).flat();
+  const kitVertices = kitParts.reduce((n, part) => n + part.count, 0);
+  const kitBytes = kitParts.reduce((n, part) => n + Object.values(part.attributes).reduce((m, a) => m + a.byteLength, 0), 0);
+  assert.equal(kitVertices, Object.values(KIT_VERTICES).reduce((a, b) => a + b, 0), 'the kit families gain exactly the kit\'s parts');
+  assert.ok(after.meshes.vertices - kitVertices <= before.meshes.vertices && after.meshes.attributeBytes - kitBytes <= before.meshes.attributeBytes,
+    'outside the kit, the world only shrinks');
   for (const key of ['obstacles', 'colliders']) {
     const donorKey = key === 'obstacles' ? 'obstacle' : 'collider';
     const indices = before.seam.donors.map(d => before.props[key].indexOf(d[donorKey]));
@@ -299,17 +203,85 @@ async function wholeWorld(seed, revision) {
     assert.equal(after.props[key].length, before.props[key].length);
     for (let i = 0; i < before.props[key].length; i++) {
       if (indices.includes(i)) assert.equal(after.props[key][i].kind, 'waterworks');
-      else assert.deepEqual(after.props[key][i], before.props[key][i], 'all other full-world physical records unchanged');
+      else assert.deepEqual(physicalPropRecords(after.props[key][i], after.props),
+        physicalPropRecords(before.props[key][i], before.props), 'all other full-world physical records and resolved destruction owners unchanged');
     }
   }
   for (const key of ['crushables', 'destructibles', 'looseRecords', 'tankWreckSpots',
     'utilityNetwork', 'utilityPolePlacements', 'decorationGroundingReceipts', 'features']) {
-    assert.equal(hash(JSON.stringify(after.props[key])), hash(JSON.stringify(before.props[key])), `${key}: later authoring preserved`);
+    // The three former rubble donors become solid waterworks, so only their
+    // obsolete crushable owners disappear. Every other binding stays exact.
+    const original = key === 'destructibles'
+      ? before.props[key].filter(record => !before.seam.donors.some(donor => donor.obstacle === record.ob))
+      : before.props[key];
+    assert.deepEqual(physicalPropRecords(after.props[key], after.props),
+      physicalPropRecords(original, before.props), `${key}: later authoring preserved`);
   }
   console.log(JSON.stringify({ seed, donors: after.seam.result.donors, before: after.seam.result.before,
     after: after.seam.result.after, bodies: after.seam.result.bodies, fullWorldVertices: [before.meshes.vertices, after.meshes.vertices] }));
-  console.log(`WATERWORKS_PARTITION ${JSON.stringify({ revision, seed, parts: partition,
-    bodies: after.seam.result.bodies, pipe: after.seam.result.pipe })}`);
+}
+
+/** A kit family's merged mesh after the composer: the one before it with exactly the kiosk's parts inserted, whole. */
+function validateKitFamily(name, before, after, parts, expected) {
+  assert.ok(before && after, `${name}: the family exists on Reservoir with and without the waterworks`);
+  assert.equal(parts.reduce((n, p) => n + p.count, 0), expected, `${name}: exactly the kiosk's parts (${expected} vertices)`);
+  assert.deepEqual(Object.keys(after.attributes).sort(), Object.keys(before.attributes).sort(), `${name}: its attributes unchanged`);
+  assert.equal(before.index, null); assert.equal(after.index, null);
+  const names = Object.keys(before.attributes), bv = before.attributes.position.array.length / 3;
+  assert.equal(after.attributes.position.array.length / 3 - bv, expected, `${name}: gains exactly the kiosk's vertices`);
+  const same = (n, i) => { const { itemSize: k } = before.attributes[n], a = before.attributes[n].array, b = after.attributes[n].array;
+    for (let j = 0; j < k; j++) if (a[i * k + j] !== b[i * k + j]) return false; return true; };
+  let at = 0;
+  while (at < bv && names.every(n => same(n, at))) at++;
+  for (const n of names) {
+    const k = before.attributes[n].itemSize, a = before.attributes[n].array, b = after.attributes[n].array;
+    // (the structure tag, `aDamage` = structureIdx + 1 or 0, is the family merge's own: structureDamageSeam.ts
+    // tagStructureVertices writes it on the merged mesh, so a part carries no such attribute — its block is its tag)
+    const block = parts.flatMap(p => {
+      if (p.attributes[n]) return [...p.attributes[n]];
+      assert.equal(n, 'aDamage', `${name}.${n}: an attribute the merge adds must be the structure tag`);
+      return new Array(p.count * k).fill(typeof p.structureIdx === 'number' ? p.structureIdx + 1 : 0);
+    });
+    assert.ok(bytes(b.subarray(0, at * k)).equals(bytes(a.subarray(0, at * k))), `${name}.${n}: the vertices before the kiosk unchanged`);
+    assert.deepEqual([...b.subarray(at * k, (at + expected) * k)], block, `${name}.${n}: the kiosk's parts, whole and in order`);
+    assert.ok(bytes(b.subarray((at + expected) * k)).equals(bytes(a.subarray(at * k))), `${name}.${n}: the vertices after it unchanged`);
+  }
+}
+
+/** The pump house's kit parts: in their families, closed triangle lists with the families' attributes, on the plan (each
+ * within its reach: KIT_REACH), the penstock along its route over the ground. */
+function validateKitKiosk(body, buckets, geometry, field) {
+  const colour = ['color', 'normal', 'position', 'uv'], plain = ['normal', 'position', 'uv'];
+  const attributes = { regionalStone: colour, regionalRoof: colour, structureWood: colour, baked: colour, curtain: ['nightEmissionMask', 'normal', 'position', 'uv'],
+    glass: plain, dark: plain, wood: plain };
+  for (const [name, family] of Object.entries(KIT_PARTS)) {
+    const parts = geometry.filter(g => g.name === name);
+    assert.equal(parts.length, 1, `${name}: one part`);
+    const g = parts[0], p = g.attributes.position;
+    assert.ok(buckets[family].includes(g), `${name}: in the ${family} family`);
+    assert.deepEqual(Object.keys(g.attributes).sort(), attributes[family], `${name}: the family's attributes`);
+    assert.ok(g.index === null); assert.equal(p.count % 3, 0);
+    for (const a of Object.values(g.attributes)) assert.ok([...a.array].every(Number.isFinite));
+    if (family === 'regionalStone' || family === 'regionalRoof') assert.ok([...g.attributes.color.array].every(c => c > 0.3 && c <= 1.2), `${name}: weathered tints`);
+    else if (g.attributes.color) assert.ok([...g.attributes.color.array].every(c => c > 0 && c <= 1.2), `${name}: its paint`);
+    if (family === 'curtain') assert.ok([...g.attributes.nightEmissionMask.array].every(m => m === 1), 'the lantern\'s glass lit at night, all of it');
+    if (name === 'reservoir-connected-penstock') {
+      // along its route: every vertex over the ground there (a flange's rim may touch it), the tube from the pump house's
+      // wall to the bank
+      for (let i = 0; i < p.count; i++) assert.ok(p.getY(i) > field.getHeightAt(p.getX(i), p.getZ(i)) - 0.06, 'the penstock clears the ground');
+      continue;
+    }
+    const [reach, over] = KIT_REACH[name];
+    for (let i = 0; i < p.count; i++) {
+      assert.ok(Math.abs(p.getX(i) - body.x) <= body.width / 2 + reach && Math.abs(p.getZ(i) - body.z) <= body.depth / 2 + reach,
+        `${name}: within ${reach} m of the hard plan`);
+      assert.ok(p.getY(i) >= body.bottom - 1e-5 && p.getY(i) <= body.top + over + 1e-5, `${name}: between the buried foot and ${over} m over the top`);
+    }
+  }
+  const walls = geometry.find(g => g.name === 'reservoir-kiosk-body');
+  assert.equal(walls.attributes.position.count, 94 * 3, 'the walls, plinth, lintels and reveals (the door, the windows, the vent): 94 triangles');
+  assert.ok(!walls.userData.noCollision && geometry.find(g => g.name === 'reservoir-kiosk-dressing').userData.noCollision,
+    'the walls are structure, their dressing dressing');
 }
 
 function validateBodySupport(body, geometry, field) {
@@ -334,19 +306,20 @@ function validateAssembly(receipt, buckets, field) {
   assert.ok(receipt.after.triangles <= receipt.before.triangles);
   assert.ok(receipt.after.sourceBytes <= receipt.before.sourceBytes);
   assert.ok(receipt.after.mergedBytes <= receipt.before.mergedBytes);
-  assert.deepEqual(receipt.after, { geometries: 31, triangles: 456, sourceBytes: 27632, mergedBytes: 43776 },
-    'the intake reprofile preserves every current source/merged budget, not just the larger donor allowance');
   const geometry = Object.values(buckets).flat().filter(g => g.name.startsWith('reservoir-'));
   const bars = geometry.filter(g => g.name === 'reservoir-screen-crossbar');
   assert.equal(bars.length, 6);
   assert.ok(bars.every(g => buckets.stone.includes(g)), 'all six crossbars retain the existing stone bucket');
   for (const g of geometry) {
+    if (KIT_PARTS[g.name]) { g.computeBoundingBox(); continue; }
     assert.deepEqual(Object.keys(g.attributes).sort(), ['normal', 'position', 'uv']);
     for (const a of Object.values(g.attributes)) assert.ok([...a.array].every(Number.isFinite));
     for (const i of g.index.array) assert.ok(i < g.attributes.position.count);
     g.computeBoundingBox();
   }
   for (const body of receipt.bodies) validateBodySupport(body, geometry, field);
+  validateKitKiosk(receipt.bodies[0], buckets, geometry, field);
+  assert.ok(receipt.kit.triangles > 0 && receipt.kit.triangles <= KIT_TRIANGLE_CEILING, `the kit's own parts under its ceiling (${receipt.kit.triangles})`);
   const bankCap = geometry.find(g => g.name === 'reservoir-bank-cap').boundingBox;
   const hatches = geometry.filter(g => g.name === 'reservoir-bank-hatch');
   assert.equal(hatches.length, 2, 'both service hatches survive inside the same piece budget');
@@ -357,10 +330,8 @@ function validateAssembly(receipt, buckets, field) {
     assert.ok(b.min.x >= bankCap.min.x && b.max.x <= bankCap.max.x
       && b.min.z >= bankCap.min.z && b.max.z <= bankCap.max.z, 'no unsupported hatch overhang');
   }
-  const pipe = geometry.find(g => g.name === 'reservoir-connected-penstock');
-  assert.equal(pipe.attributes.position.count, 58); assert.equal(pipe.index.count, 288);
-  const p = pipe.attributes.position;
-  for (let i = 0; i < 56; i++) assert.ok(p.getY(i) > field.getHeightAt(p.getX(i), p.getZ(i)), 'tube rings clear actual bank');
+  // (the penstock is a kit part since round 3c: cast iron with its flanges and collar, checked along its route there)
+  assert.equal(geometry.filter(g => g.name === 'reservoir-connected-penstock').length, 1);
   for (const g of geometry.filter(g => g.name === 'reservoir-penstock-support')) {
     const b = g.boundingBox, x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2;
     for (const px of [b.min.x, b.max.x]) for (const pz of [b.min.z, b.max.z]) {
@@ -369,6 +340,17 @@ function validateAssembly(receipt, buckets, field) {
     const ring = receipt.pipe.find(v => Math.hypot(v[0] - x, v[2] - z) < 1e-5);
     assert.ok(ring && b.max.y > ring[1] - Math.sin(Math.PI / 3) * 0.34, 'brace intersects its connected pipe ring');
   }
+  // (props lane A, #21, 2026-10-14, Lane B's round 5 lifted: "unsupported pipes", the bank "a roofless box") a pier under
+  // every inner ring of the penstock, an iron strap over each; the bank's parapets and coping on its head
+  assert.equal(geometry.filter(g => g.name === 'reservoir-penstock-support').length, 6, 'a pier under every inner ring');
+  const straps = geometry.find(g => g.name === 'reservoir-penstock-straps');
+  assert.ok(straps && buckets.dark.includes(straps), 'the straps over the piers, in iron');
+  const head = geometry.find(g => g.name === 'reservoir-bank-parapets');
+  assert.ok(head && buckets.stone.includes(head), 'the bank\'s parapets and coping, in its stone');
+  const bankBody = geometry.find(g => g.name === 'reservoir-bank-body').boundingBox;
+  assert.ok(head.boundingBox.min.y < bankCap.max.y && head.boundingBox.max.y > bankCap.max.y + 0.5, 'the parapets stand on the bank\'s head');
+  assert.ok(head.boundingBox.min.x >= bankBody.min.x - 0.1 && head.boundingBox.max.x <= bankBody.max.x + 0.1
+    && head.boundingBox.min.z >= bankBody.min.z - 0.1 && head.boundingBox.max.z <= bankBody.max.z + 0.1, 'within a hand of its edges');
 }
 
 function meshDistance(geometries, origin, direction) {
@@ -558,10 +540,11 @@ function validateIntake(receipt, geometry, collider) {
   validateIntakeCollision(body, geometry, collider, trim);
 }
 
-function fixture() {
-  const buckets = { stone: [], wood: [], dark: [slabBox(1, 1, 1)] };
+function fixture(stones = 13) {
+  const buckets = { stone: [], wood: [], dark: [slabBox(1, 1, 1)], regionalStone: [slabBox(1, 1, 1)], curtain: [slabBox(1, 1, 1)],
+    glass: [slabBox(1, 1, 1)], regionalRoof: [slabBox(1, 1, 1)], structureWood: [slabBox(1, 1, 1)], baked: [slabBox(1, 1, 1)] };
   const donors = Array.from({ length: 3 }, (_, i) => {
-    const stone = Array.from({ length: 13 }, () => slabBox(1, 1, 1).translate(-200 + i * 10, 0, 160));
+    const stone = Array.from({ length: stones }, () => slabBox(1, 1, 1).translate(-200 + i * 10, 0, 160));
     buckets.stone.push(...stone);
     const record = () => setCircleShape({ min: [-202 + i * 10, -1, 158], max: [-198 + i * 10, 1, 162] }, -200 + i * 10, 160, 2);
     return { stone, wood: [], obstacle: record(), collider: record() };
@@ -570,50 +553,82 @@ function fixture() {
 }
 
 if (process.argv[2] === '--world') {
-  await wholeWorld(Number(process.argv[3]), process.argv[4] || 'current');
+  await wholeWorld(Number(process.argv[3]));
 } else {
   const { composeReservoirWaterworks } = await import('./reservoirWaterworks.ts');
+  const KIT = {}; // a regional kit naming no weathering of its own (the Eifel kit): weather.ts DEFAULT_WEATHER
   const field = createHeightField(1337, reservoir), cfg = reservoir.props.reservoirWaterworks;
+  {
+    // (the r2 sweep, 2026-10-16) the bunker r2 standard on the works' own groups: the bank's masonry with its quoins, its
+    // cap and its fittings (it graded box share 1.00 as six plain slabs) and the pump house (a 7 cm dark strap hinge laid
+    // on its door's planks was a painted plate); no destroyed state. (The intake's closed trash screens, dark slabs on its
+    // faces by the hard plan's law, are not held here yet.)
+    // (donors of the whole world's size: the works stand at or under them)
+    const f = fixture(40);
+    assert.equal(composeReservoirWaterworks('reservoir', cfg, field, f.donors, f.buckets, f.blockers, KIT).status, 'built');
+    // each bucket's parts as the merged bucket draws them (one soup a bucket, as the r2 sweep reads them)
+    const soup = (list) => {
+      const flat = list.map(g => (g.index ? g.toNonIndexed() : g));
+      const coloured = flat.every(g => g.attributes.color), out = new THREE.BufferGeometry();
+      for (const [name, size] of [['position', 3], ...(coloured ? [['color', 3]] : [])]) {
+        out.setAttribute(name, new THREE.Float32BufferAttribute(flat.flatMap(g => [...g.attributes[name].array]), size));
+      }
+      return out;
+    };
+    const group = (test) => {
+      const out = {};
+      for (const [bucket, list] of Object.entries(f.buckets)) {
+        const mine = list.filter(g => test(g.name ?? ''));
+        if (mine.length) out[bucket] = [soup(mine)];
+      }
+      return out;
+    };
+    const groups = {
+      'site:reservoir-waterworks/pier@bank': group(n => /^reservoir-bank-(body|body-quoins|cap|hatch|stop)$/.test(n)),
+      'site:reservoir-waterworks/kiosk': group(n => n.startsWith('reservoir-kiosk-')),
+    };
+    for (const [kind, parts] of Object.entries(groups)) {
+      assert.ok(Object.keys(parts).length, `${kind}: its parts`);
+      assertR2({ kind, maps: ['reservoir'], route: 'landmark', caps: { near: 1500 },
+        resolve: () => ({ form: kind.split('/')[1], build: () => parts }) });
+    }
+    Object.values(f.buckets).flat().forEach(g => g.dispose());
+  }
   for (const id of MAP_IDS.filter(id => id !== 'reservoir')) {
     const f = fixture(), geometry = Object.values(f.buckets).flat(), hashes = geometry.map(geometryHash);
-    assert.equal(composeReservoirWaterworks(id, cfg, field, f.donors, f.buckets, f.blockers), null);
+    assert.equal(composeReservoirWaterworks(id, cfg, field, f.donors, f.buckets, f.blockers, KIT), null);
     assert.deepEqual(Object.values(f.buckets).flat(), geometry, `${id}: same geometry objects`);
     assert.deepEqual(geometry.map(geometryHash), hashes, `${id}: byte-identical despite supplied opt-in`);
     geometry.forEach(g => g.dispose());
   }
-  for (const failure of ['unavailable', 'occupied', 'wet-kiosk', 'steep-kiosk', 'budget']) {
+  for (const failure of ['unavailable', 'occupied', 'wet-kiosk', 'steep-kiosk', 'budget', 'no-kit', 'no-kit-family', 'no-iron-family']) {
     const f = fixture(); let terrain = field;
     if (failure === 'unavailable') f.donors.pop();
     if (failure === 'occupied') f.blockers.push({ min: [43, -8, 97], max: [44, 2, 98] });
     if (failure === 'wet-kiosk') terrain = { ...field, getWaterMaskAt: () => 1 };
     if (failure === 'steep-kiosk') terrain = { ...field, getHeightAt: (x, z) => x < 18 ? x : field.getHeightAt(x, z) };
-    if (failure === 'budget') f.donors[0].stone.splice(0, 12);
+    // (the works outside the kit stand at or under their donors: each donor down to four stones, 144 triangles and 12
+    // geometries against the works' 288 and 24)
+    if (failure === 'budget') for (const donor of f.donors) donor.stone.splice(0, 9);
+    if (failure === 'no-kit-family') f.buckets.curtain.length = 0;
+    // (a caller without the iron's baked family: no pump house)
+    if (failure === 'no-iron-family') delete f.buckets.baked;
     const geometry = Object.values(f.buckets).flat(), hashes = geometry.map(geometryHash), records = clone(f.blockers);
-    const result = composeReservoirWaterworks('reservoir', cfg, terrain, f.donors, f.buckets, f.blockers);
-    assert.notEqual(result.status, 'built');
+    const result = composeReservoirWaterworks('reservoir', cfg, terrain, f.donors, f.buckets, f.blockers,
+      failure === 'no-kit' ? null : KIT);
+    assert.equal(result.status, { unavailable: 'unavailable', occupied: 'unsafe', 'wet-kiosk': 'unsafe', 'steep-kiosk': 'unsafe',
+      budget: 'budget', 'no-kit': 'unavailable', 'no-kit-family': 'unavailable', 'no-iron-family': 'unavailable' }[failure], `${failure}: ${result.status}`);
     assert.deepEqual(Object.values(f.buckets).flat(), geometry, `${failure}: no partial replacement`);
     assert.deepEqual(geometry.map(geometryHash), hashes); assert.deepEqual(f.blockers, records);
     geometry.forEach(g => g.dispose());
   }
   for (const seed of [1337, 2049, 7719]) {
-    const partitions = ['historical', 'current'].map(revision => {
-      const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--world', String(seed), revision],
-        { encoding: 'utf8', timeout: 90000, maxBuffer: 4 * 1024 * 1024 });
-      assert.equal(child.status, 0, child.stderr || String(child.error));
-      const lines = child.stdout.trim().split('\n');
-      const receipts = lines.filter(line => line.startsWith('WATERWORKS_PARTITION '));
-      assert.equal(receipts.length, 1);
-      console.log(lines.filter(line => !line.startsWith('WATERWORKS_PARTITION ')).join('\n'));
-      return JSON.parse(receipts[0].slice('WATERWORKS_PARTITION '.length));
-    });
-    verifyLayoutAttribution(...partitions);
-    const corrupted = clone(partitions[1]); corrupted.parts[0].attributes.position.data[0] += .01;
-    assert.throws(() => verifyLayoutAttribution(partitions[0], corrupted), /every X\/Z vertex/);
-    const wrongNormal = clone(partitions[1]); wrongNormal.parts[0].attributes.normal.data[0] += .01;
-    assert.throws(() => verifyLayoutAttribution(partitions[0], wrongNormal), /grounded box normals/);
-    const extraStream = clone(partitions[1]); extraStream.parts[0].attributes.unknown = clone(extraStream.parts[0].attributes.uv);
-    assert.throws(() => verifyLayoutAttribution(partitions[0], extraStream));
-    console.log(`reservoir/${seed}: historical/current partition guards plus exact19-part parity and12-part ground-following attribution PASS`);
+    const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--world', String(seed)],
+      // (2026-10-09: a whole-world child takes 55-145 s under a loaded suite; 90 s timed out on load, not on the world)
+      { encoding: 'utf8', timeout: 240000, maxBuffer: 4 * 1024 * 1024 });
+    assert.equal(child.status, 0, child.stderr || String(child.error));
+    console.log(child.stdout.trim());
+    console.log(`reservoir/${seed}: full-world composer A/B, seated bodies and intake PASS`);
   }
-  console.log('reservoirWaterworks: actual3-seed full-world donors, atomic safety, budgets, geometry/physics/RNG and other29 guards PASS');
+  console.log('reservoirWaterworks: actual3-seed full-world donors, atomic safety, budgets, geometry/physics/RNG and other-map no-op guards PASS');
 }

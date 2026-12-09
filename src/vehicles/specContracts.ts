@@ -1,5 +1,6 @@
 import type { ArmorEnvelope, ShellSpec } from './specHelpers.ts';
 import type { RuntimeValue } from '../runtimeTypes.ts';
+import type { LauncherMuzzle } from '../sim/launcherPolicy.ts';
 
 export interface AimBloom {
   move: number;
@@ -26,12 +27,21 @@ export interface AutoloaderSpec {
   magazineSize: number;
   intraClipS: number;
   fullReloadS?: number;
+  /** A rotary gun (a Gatling's barrel cluster): its rounds may cycle once a tick, below every other gun's 0.05 s
+   * (sim/fireCycleFloor.ts). Default off. */
+  rotary?: boolean;
 }
 
 export interface FleetGunSpec extends Record<string, RuntimeValue> {
   autoloader?: AutoloaderSpec;
+  /** Guided rack salvo: short cycling inside a group, then its normal reload. */
+  launcherSalvo?: { rounds: number; intervalS: number };
   /** Visual-only radial tessellation for unusually small cannon mouths. */
   muzzleBoreSegments?: number;
+  /** Missile canister mouths select a launch origin without a cannon stroke. */
+  fixedLaunchCanisters?: boolean;
+  /** Native launch exits; each names its owner frame and optional weapon bank. */
+  launcherMuzzles?: LauncherMuzzle[];
   caliberMm: number;
   reloadS: number;
   baseAccuracy: number;
@@ -58,6 +68,8 @@ export interface FleetVisualSpec extends Record<string, RuntimeValue> {
   /** Optional authoring override; painters retain their established family
    * default when omitted. */
   camoScale?: number;
+  /** An export livery's own insignia (vehicleMarkings.ts painters), drawn in place of its nation's. */
+  insignia?: string;
 }
 
 /** Combat-authoritative fields shared by every registered fleet row. Family
@@ -71,6 +83,9 @@ export interface FleetTankSpec extends Record<string, RuntimeValue> {
   /** A separately modeled but combat-equivalent row must not give its donor
    * a second vote in peer medians. The audit verifies equality, not this hint. */
   balancePeerOf?: string;
+  /** Optional audit-only cohort for platforms whose role is mechanically
+   * shared but whose intended balance envelope is categorically different. */
+  balanceCohort?: string;
   hp: number;
   enginePowerHp: number;
   weightTons: number;
@@ -83,6 +98,8 @@ export interface FleetTankSpec extends Record<string, RuntimeValue> {
   gunPitchDegS: number;
   gunElevationDeg: number;
   gunDepressionDeg: number;
+  /** Minimum pitch by absolute hull-relative yaw, as ordered degree pairs. */
+  gunPitchByYawDeg?: readonly (readonly [number, number])[];
   hydropneumaticAim?: HydropneumaticAim;
   gun: FleetGunSpec;
   dims: FleetDimensions;

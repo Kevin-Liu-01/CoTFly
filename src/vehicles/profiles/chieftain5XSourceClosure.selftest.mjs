@@ -7,12 +7,12 @@ import { addChieftain5XSourceClosure, chieftain5SourceClothRoll } from './chieft
 import { addChieftain5XSourceHull } from './chieftain5XSourceHull.ts';
 import { addChieftain5XSourceHullEquipment } from './chieftain5XSourceHullEquipment.ts';
 import { addChieftain5XSourceTurretEquipment } from './chieftain5XSourceTurretEquipment.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Fixed original-source witnesses, not camera bins or candidate-derived targets.
 // Canonical SHA2a781a79…268e79 retains all eleven owners. Only concealed case
 // and inner-web roots are continued into the permanent native receiving skin.
-const near = (a, b, e, label) => assert.ok(Number.isFinite(a) && Math.abs(a - b) <= e,
-  `${label}: ${a}, source ${b} ±${e}`);
 const hit = (objects, p, d, far = 5) => new THREE.Raycaster(new THREE.Vector3(...p),
   new THREE.Vector3(...d).normalize(), 0, far).intersectObjects(objects, false)[0];
 function collect(build) {
@@ -22,7 +22,7 @@ function collect(build) {
     m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.updateMatrixWorld(true); pieces.push(m);
   };
   build({ add, addEquipment: add, addExternalArmor: add, addHatch: add,
-    addMudguard: (_name, ...args) => add(...args) });
+    addMudguard: (_name, ...args) => add(...args), hangMudguard: (_name, ...args) => add(...args) });
   return { pieces, dispose() { for (const m of pieces) m.geometry.dispose(); material.dispose(); } };
 }
 function contact(a, b, point, direction, label) {
@@ -63,7 +63,7 @@ function fixedHull(all) {
   assert.equal(hit(all, [.95, 1.175, 3.04], [0, 1, 0], .4), undefined, 'air above inclined web remains open');
 }
 function movingRoll(tank, all) {
-  const p = CHIEFTAIN5_X_DATUMS.chieftain5_x.turretPivot;
+  const p = CHIEFTAIN5_X_DATUMS.chieftain5.turretPivot;
   const frame = tank.root.getObjectByName('rig_turret').matrixWorld.clone()
     .multiply(new THREE.Matrix4().makeTranslation(-p[0], -p[1], -p[2]));
   const cast = (point, direction, far) => hit(all, new THREE.Vector3(...point).applyMatrix4(frame).toArray(),
@@ -103,10 +103,11 @@ function webAndShoes(tank) {
 }
 receivingContacts();
 for (const quality of ['high', 'low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   let gear; const original = KIT.buildRunningGear;
   KIT.buildRunningGear = (...args) => { gear = original(...args); return gear; };
   let tank;
-  try { tank = createTank('chieftain5_x', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false }); }
+  try { tank = createTank('chieftain5', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false }); }
   finally { KIT.buildRunningGear = original; }
   try {
     const all = [];

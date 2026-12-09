@@ -3,14 +3,14 @@ import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
 import {registerProfiledBuilders} from '../tankFactoryCore.ts';
 import {buildStrv122X} from './strv122XPhotoDraft.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Preserve the photo-draft contract without qualifying the supplied-file ID.
-registerProfiledBuilders({strv122_x:buildStrv122X});
+registerProfiledBuilders({strv122:buildStrv122X});
 
 // These are photo-led assembly/air contracts, not millimetric measurements
 // invented from a photograph. Primary FMV envelope tests remain separate.
-const near=(a,b,eps,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=eps,
-  `${label}: ${a} versus ${b} ± ${eps}`);
 function cast(meshes,origin,direction,far=20,matrix=new THREE.Matrix4()) {
   return new THREE.Raycaster(new THREE.Vector3(...origin).applyMatrix4(matrix),
     new THREE.Vector3(...direction).transformDirection(matrix),0,far).intersectObjects(meshes,false)[0];
@@ -34,13 +34,14 @@ function roofAir(meshes,turret) {
   }
 }
 for(const quality of ['high','low']) {
-  const tank=createTank('strv122_x',null,{proceduralOnly:true,quality,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('strv122',null,{proceduralOnly:true,quality,geometryReceipt:true,batchStatic:false});
   try {
     tank.root.updateMatrixWorld(true);
     const meshes=[];tank.root.traverse(m=>{if(m.isMesh&&!m.name.startsWith('procShadow_')&&!m.userData.vehicleMarking)meshes.push(m);});
     const hull=tank.root.getObjectByName('hull'),turret=tank.root.getObjectByName('rig_turret');
     const gun=tank.root.getObjectByName('rig_gun'),mount=tank.root.getObjectByName('gunMount');
-    assert.equal(mount.parent,gun,'entire rounded boot and cast support belong to gun pitch');
+    assert.ok(mount.parent === gun,'entire rounded boot and cast support belong to gun pitch');
     for(const side of [-1,1]) {
       const heights=[1.1,1.35,1.6,1.8].map(x=>cast([hull],[side*x,3,2.9],[0,-1,0],3)?.point.y);
       for(const y of heights)assert.ok(y>1.48&&y<1.52,'shared shoulder/glacis section has no missing span or slab step');

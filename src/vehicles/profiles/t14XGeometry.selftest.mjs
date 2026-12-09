@@ -2,14 +2,12 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { sourceCornerZ } from './t14XCorner.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near = (actual, expected, tolerance, label) => assert.ok(
-  Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,
-  `${label}: ${actual} vs ${expected} ± ${tolerance}`,
-);
 const hit = (mesh, origin, direction) => new THREE.Raycaster(
   new THREE.Vector3(...origin), new THREE.Vector3(...direction), 0, 12,
-).intersectObject(mesh, false)[0]?.point;
+).intersectObject(mesh, true)[0]?.point;
 
 function sourceFixtureChecks(root) {
   const detail = root.getObjectByName('turretDetail');
@@ -20,7 +18,7 @@ function sourceFixtureChecks(root) {
   // the tall optic head. An oversized cylinder passes outer silhouette IoU.
   near(hit(detail, [-2, 2.95, -1.254], [1, 0, 0])?.x, -.60075, .003, 'actual upper optic radius');
   for (const [y, z] of [[2.9, -1.47542], [3.1, -1.59968], [3.14, -1.62631]]) {
-    near(hit(detail, [.14, y, 0], [0, 0, -1])?.z, z, .004, 'sloping RWS fork face');
+    near(hit(root.getObjectByName('armataXRemoteMachineGun'), [.14, y, 0], [0, 0, -1])?.z, z, .004, 'sloping RWS fork face');
   }
   for (const [x, z, y] of [[-.60, 1.80, 1.68108], [.60, 1.60, 1.68877]]) {
     near(hit(deck, [x, 2, z], [0, -1, 0])?.y, y, .004, 'staggered source crew hatch seat');
@@ -163,8 +161,8 @@ function sightCavityChecks(root) {
 function cornerPartitionChecks(turret) {
   const triangles = (turret.geometry.index?.count ?? turret.geometry.attributes.position.count) / 3;
   assert.ok(triangles < 5000, 'active source facets must not expand into the former82k redundant structural triangles');
-  // This is an implementation-invariance check, not the source-fidelity
-  // oracle: the independent fixed source rays above remain authoritative.
+  // This is an implementation-invariance check, not the fidelity
+  // check: the independent fixed rays above remain authoritative.
   // Stop before the separately retained outboard return can occlude the cell.
   for (const side of [-1, 1]) for (let a = 0; a <= 16; a++) for (let b = 0; b <= 16; b++) {
     const x = .995 + a / 16 * .315, y = 2.025 + b / 16 * .270;
@@ -173,11 +171,12 @@ function cornerPartitionChecks(turret) {
   }
 }
 
-// Independent scalar oracle, from the owner's source study (not builder
-// metadata). Material-fused source nodes cannot support honest component
+// Independent fixed scalar datums (not builder
+// metadata). Material-fused nodes cannot support honest component
 // silhouette masks, so explicit occupied/empty-space probes are essential.
 for (const quality of ['high', 'low']) {
-  const tank = createTank('t14_x', null, { quality, proceduralOnly: true, geometryReceipt: true });
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('t14_armata', null, { quality, proceduralOnly: true, geometryReceipt: true });
   const structuralGeometry = tank.root.getObjectByName('turret')?.geometry;
   let structuralDisposals = 0;
   structuralGeometry?.addEventListener('dispose', () => { structuralDisposals++; });
@@ -193,9 +192,11 @@ for (const quality of ['high', 'low']) {
     near(shoes.geometry.boundingBox.getSize(new THREE.Vector3()).y, .06829, .002,
       'source-measured radial shoe web and guide extent');
     const shoeBounds = new THREE.Box3().setFromObject(shoes);
-    near(shoeBounds.min.z, -3.27183, .025, 'source rear wrap extent without oversized pitch radius');
-    near(shoeBounds.max.z, 3.82843, .025, 'source front wrap extent');
-    near(shoeBounds.max.y, 1.16572, .025, 'source return course height');
+    // 2026-09-17: the 28 mm fleet band (was 68 mm) and the fleet grouser height put the shoe envelope 35 mm inside the
+    // source's thick-track silhouette at the drive; the band centreline stays on the measured datum + 0.045.
+    near(shoeBounds.min.z, -3.2372, .025, 'rear wrap extent on the fleet band, centreline on the measured datum');
+    near(shoeBounds.max.z, 3.7937, .025, 'front wrap extent on the fleet band, centreline on the measured datum');
+    near(shoeBounds.max.y, 1.1383791841306674, .025, 'source return course height');
     const hull = tank.root.getObjectByName('hull');
     const turret = tank.root.getObjectByName('turret');
     assert.ok(hull?.isMesh && turret?.isMesh, 'independently authored structural meshes');
@@ -237,11 +238,11 @@ for (const quality of ['high', 'low']) {
     }
     const gun = tank.root.getObjectByName('rig_gun');
     const yaw = tank.root.getObjectByName('rig_turret');
-    assert.equal(gun.parent, yaw, 'cannon pitch follows turret yaw');
+    assert.ok(gun.parent === yaw, 'cannon pitch follows turret yaw');
     near(gun.getWorldPosition(new THREE.Vector3()).y, 2.051, .001, 'physical cannon bore');
     near(new THREE.Box3().setFromObject(gun).max.z, 5.64301, .008, 'source cannon muzzle');
     const rws = tank.root.getObjectByName('armataXRemoteMachineGun');
-    assert.equal(rws.parent, yaw, 'roof weapon is mounted to rotating assembly');
+    assert.ok(rws.parent === yaw, 'roof weapon is mounted to rotating assembly');
     assert.equal(rws.userData.firingAxis, '+Z', 'level collinear receiver and barrel');
     near(new THREE.Box3().setFromObject(rws).max.z, -.70595, .005, 'exposed source roof-MG muzzle');
     const local = rws.position.clone();

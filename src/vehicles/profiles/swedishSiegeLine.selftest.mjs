@@ -6,9 +6,10 @@ import { tankTier } from '../tier.ts';
 import { NATIVE_FAMILY_ORDER } from '../fleetOrder.ts';
 import { createTankState, SIM_DT, updateTank } from '../../sim/movement.ts';
 import { SPECIAL_ACTION_KINDS, specialActionKind } from '../../sim/specialActions.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const LINE = ['udes03', 'strv103a', 'strv103'];
-const TIERS = [8, 9, 10];
+const LINE = ['udes03', 'strv103a', 'strv103b'];
+const TIERS = [1, 2, 2]; // 258: matchmaking reads the shown tier (the 257 capability re-tier)
 const MIN_HP = [1400, 1800, 2400];
 const MIN_ALPHA = [400, 420, 440];
 const MIN_PEN = [300, 320, 350];
@@ -18,7 +19,7 @@ const MAX_AIM_TIME_S = [1.4, 1.25, 1.05];
 
 const specs = LINE.map(getSpec);
 assert.deepEqual(LINE.map(tankTier), TIERS,
-  'Swedish siege TDs progress through tiers VIII, IX and X');
+  'Swedish siege TDs match at their shown tiers I, II and II');
 assert.deepEqual(NATIVE_FAMILY_ORDER.sweden.slice(1, 4), LINE,
   'garage progression keeps UDES 03 directly ahead of both S-Tanks');
 
@@ -54,6 +55,7 @@ for (let i = 0; i < LINE.length; i++) {
 
 const flatTerrain = { getHeightAt: () => 0, getGroundType: () => 'hard' };
 for (const spec of specs) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const state = createTankState(spec, new THREE.Vector3(), 0);
   const reachableAim = new THREE.Vector3(0, 28, 180);
   const entity = {
@@ -116,6 +118,38 @@ for (const spec of specs) {
     `${spec.id}: hydraulic aim reaches a pronounced nose-down posture`);
 }
 
+// Physics lane round 5: on a grade the hull holds a posture over its tracks (movement.ts state._hold, the weight its tracks
+// hold), and that posture is part of the attitude the hydraulic aim lays the hull with, the server fires along and the
+// renderer draws: the visible fixed bore still converges on the sight. A posture held in the rendered rock alone laid the
+// bore a degree off it, and on flat ground the aim's own nose-up posture read as a grade (0.69 degree).
+{
+  const spec = getSpec('udes03');
+  const grade = 0.25;
+  const slope = { getHeightAt: (_x, z) => grade * z, getGroundType: () => 'hard' };
+  const state = createTankState(spec, new THREE.Vector3(), 0);
+  const aim = new THREE.Vector3(0, grade * 180 + 4, 180);
+  const entity = {
+    spec, state,
+    input: { throttle: 0, steer: 0, brake: true, fire: false, shellSlot: 0, aimPoint: aim },
+  };
+  state.suspensionAim = true;
+  for (let frame = 0; frame < 480; frame++) updateTank(entity, slope, SIM_DT);
+  const visual = createTank(spec.id, null, { proceduralOnly: true, geometryReceipt: true });
+  visual.setGroundSampler((_x, z) => grade * z);
+  for (let frame = 0; frame < 48; frame++) visual.syncFromState(state, SIM_DT);
+  visual.root.updateMatrixWorld(true);
+  const muzzle = visual.root.getObjectByName('rig_muzzle');
+  const muzzlePos = muzzle.getWorldPosition(new THREE.Vector3());
+  const boreDir = new THREE.Vector3(0, 0, 1).transformDirection(muzzle.matrixWorld);
+  const aimDir = aim.clone().sub(muzzlePos).normalize();
+  const boreErrorDeg = THREE.MathUtils.radToDeg(Math.acos(THREE.MathUtils.clamp(boreDir.dot(aimDir), -1, 1)));
+  assert.ok(boreErrorDeg <= 0.25,
+    `udes03: on a grade the visible fixed bore tracks the requested aim (${boreErrorDeg.toFixed(3)} deg error)`);
+  const holdDeg = THREE.MathUtils.radToDeg(state._hold?.p ?? 0);
+  assert.ok(holdDeg > 0.3, `udes03: squats onto its tail up a 14-degree grade (${holdDeg.toFixed(2)} deg)`);
+  visual.dispose();
+}
+
 const udes = createTank('udes03', null, { proceduralOnly: true, geometryReceipt: true });
 const udesHull = udes.root.getObjectByName('rig_hull');
 const udesWheels = udes.root.getObjectByName('gearRoadWheelTires');
@@ -126,6 +160,7 @@ assert.ok(udes.root.getObjectByName('gearTrackBandL'), 'UDES 03 has one deformab
 assert.ok(udes.root.getObjectByName('gearTrackBandR'), 'UDES 03 has one deformable right track band');
 
 for (const spec of specs) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const visual = createTank(spec.id, null, { proceduralOnly: true, geometryReceipt: true });
   const state = createTankState(spec, new THREE.Vector3(), 0);
   const wheels = visual.root.getObjectByName('gearRoadWheelTires');
@@ -157,7 +192,7 @@ for (const spec of specs) {
     `${spec.id}: the loaded track run visibly reshapes with the hydraulic suspension`);
 }
 
-const hillSpec = getSpec('strv103');
+const hillSpec = getSpec('strv103b');
 const hillState = createTankState(hillSpec, new THREE.Vector3(), 0);
 const hillEntity = {
   spec: hillSpec,
@@ -172,4 +207,28 @@ for (let frame = 0; frame < 240; frame++) updateTank(hillEntity, hill, SIM_DT);
 assert.ok(hillState.visualPitch >= THREE.MathUtils.degToRad(11),
   'the S-Tank settles into the real hill slope instead of staying visually flat');
 
-console.log('swedishSiegeLine.selftest: tier balance, hydraulic authority and track deformation passed');
+// (strv-track-plates) The external track plates lie on the track prisms the build measured (combatAnatomy.ts
+// seatPlatesOnTrack, from the calibration's rig on every driver): the drawn track's outer face over its run, and the prisms
+// take their armour from them. Authored at 0.88 of the half-width over the hull's length they stood off the drawn track,
+// the anatomy dropped them (notDrawn) and the prisms fell back to 20 mm (trackShapes.ts trackShapeForSide).
+const TRACK_MM = { udes03: 20, strv103a: 25, strv103b: 30, strv103b_net: 30, strv103e: 30, strv152: 30 };
+for (const [id, trackMm] of Object.entries(TRACK_MM)) {
+  const spec = getSpec(id);
+  const plates = spec.armor.hullPlates.filter((plate) => plate.name === 'track_R' || plate.name === 'track_L');
+  assert.deepEqual(plates.map((plate) => plate.name).sort(), ['track_L', 'track_R'],
+    `${id}: the hit model carries both external track plates`);
+  for (const plate of plates) {
+    const shape = spec.armor.trackShapes?.find((track) => track.module === plate.moduleLink);
+    assert.ok(shape, `${id}: ${plate.name} has its measured track prism`);
+    const face = shape.module === 'trackR' ? shape.x1 : shape.x0;
+    const zs = shape.poly.map((point) => point[0]);
+    for (const vert of plate.verts) assert.equal(vert[0], face, `${id}: ${plate.name} lies on its prism's outer face (${face})`);
+    assert.deepEqual([Math.min(...plate.verts.map((v) => v[2])), Math.max(...plate.verts.map((v) => v[2]))],
+      [Math.min(...zs), Math.max(...zs)], `${id}: ${plate.name} spans the drawn run, not the hull`);
+    assert.equal(plate.physicalMm, trackMm, `${id}: ${plate.name} keeps its authored ${trackMm} mm`);
+    assert.deepEqual([shape.plate.physicalMm, shape.plate.keMm, shape.plate.ceMm],
+      [plate.physicalMm, plate.keMm, plate.ceMm], `${id}: the ${shape.module} prism carries ${plate.name}'s armour`);
+  }
+}
+
+console.log('swedishSiegeLine.selftest: tier balance, hydraulic authority, track deformation and track plates passed');

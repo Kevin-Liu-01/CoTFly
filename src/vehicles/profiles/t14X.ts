@@ -1,7 +1,10 @@
+import { captureAuxiliaryStock } from './auxiliaryStation.ts';
+import { antennaPart } from './antennaPart.ts';
 // New first-party Armata X: authored from scalar source measurements and
 // neutral source views, not the old T-14 builder or source topology.
 import * as THREE from 'three';
 import { markVehicleNightLens } from '../vehicleNightLighting.ts';
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
 import { KIT, FITTINGS, orientedSlab } from './kit.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
@@ -12,6 +15,8 @@ import { t14XReturnRollers } from './t14XReturnRollers.ts';
 const { box, cylY, cylZ, torus } = KIT;
 const RING_Y = 1.69;
 const RING_Z = -.22;
+/** The ring datum the T-14 152 (profiles/t14_152X.ts) builds its 2A83 gun house on. */
+export const T14X_RING = Object.freeze({ y: RING_Y, z: RING_Z });
 const localY = (worldY: number) => worldY - RING_Y;
 const localZ = (worldZ: number) => worldZ - RING_Z;
 
@@ -25,7 +30,8 @@ function tubSection(z: number, width: number, roof: number, bottom: number): Sol
     [-width + .10, roof], [-width, roof - .035], [-width, step], [-inner, step]] };
 }
 
-function addHull(P: TankBuilderPort): void {
+/** The Armata hull and running gear, shared by the T-14 and the T-14 152 (profiles/t14_152X.ts). */
+export function addHull(P: TankBuilderPort): void {
   P.add('hull', sectionSolid([
     tubSection(-3.878, 1.34, 1.66, 1.423),
     tubSection(-3.8052, 1.60, 1.67, 1.20),
@@ -83,8 +89,9 @@ function addSternFittings(P: TankBuilderPort): void {
     P.addEquipment('hullDetail', box(.30, .14, .06), side * .62, 1.06, -3.77);
     KIT.towCable(P, [[side * .30, 1.34, -3.90], [side * 1.05, 1.31, -3.87],
       [side * 1.17, 1.10, -3.79], [side * .90, .81, -3.67], [side * .46, .85, -3.72]], .022);
-    for (let i = 0; i < 4; i++) P.addEquipment('hullDark', box(.19, .08, .065),
-      side * .14, .94 + i * .10, -3.77 - i * .045);
+    // each step is seated on the raked stern plate behind it (owner 2026-10-19 sweep: 3-5 cm off it)
+    for (let i = 0; i < 4; i++) P.snapGroup('t14-stern-step', () => P.addEquipment('hullDark', box(.19, .08, .065),
+      side * .14, .94 + i * .10, -3.77 - i * .045), { reachM: .06 });
   }
 }
 
@@ -164,6 +171,9 @@ function addRearLattice(P: TankBuilderPort, side: number): void {
     for (let j = 0; j < 5; j++) {
       P.addEquipment('hullOpenLattice', box(.86, .022, .025), side * 1.08, 1.15 + j * .12, -4.27);
     }
+    // 2026-10-19 (owner float sweep): the two lowest slats of the stern lattice stood 20-91 mm clear of everything; two
+    // stiles tie all five slats together, so the low ones hang from the upper ones on the stern fixtures.
+    for (const x of [.665, 1.495]) P.addEquipment('hullOpenLattice', box(.035, .53, .025), side * x, 1.39, -4.27);
 }
 
 function addSideFixtures(P: TankBuilderPort, side: number): void {
@@ -223,7 +233,8 @@ function addGlacisPanels(P: TankBuilderPort): void {
 function addGlacisServiceFittings(P: TankBuilderPort): void {
   // Source's asymmetric low hatch and hinge lie on the broad central plate.
   glacisPanel(P,-.44632,-.10105,2.93907,3.14507,1.5602,1.5052,.043);
-  P.addEquipment('hullDetail',cylZ(.01945,.19714,12),-.27368,1.57488,3.15888,0,Math.PI/2);
+  // 2026-10-19 (owner float sweep): the hinge pin stood 52 mm over the plate; it is seated on it.
+  P.snapGroup('t14-hatch-hinge',()=>P.addEquipment('hullDetail',cylZ(.01945,.19714,12),-.27368,1.57488,3.15888,0,Math.PI/2),{reachM:.06});
   P.addEquipment('hullDetail',box(.043,.049,.105),-.372,1.522,2.876,Math.atan(.27));
   glacisPanel(P,.63899,.9201,2.55943,2.68812,1.62486,1.596,.14);
   for (const x of [-.736,-.368,0,.368,.7315]) {
@@ -422,7 +433,9 @@ function addSightCavity(P: TankBuilderPort): void {
   P.addEquipment('turretDetail', cylZ(.065, .025674, 20), .80, localY(2.29), localZ(.664163));
 }
 
-function addTurret(P: TankBuilderPort): void {
+/** The unmanned turret. `gun152` (the T-14 152, profiles/t14_152X.ts): the 2A83's larger mantlet takes more of the gun
+ * opening, so the upper lintel starts higher (under its gun house) and the lower bearing sits lower. */
+export function addTurret(P: TankBuilderPort, gun152 = false): void {
   P.add('turret', cylY(.98, .98, .14, 48), 0, .055, 0);
   // Narrow structural core does not fill the APS space underneath the shroud.
   P.add('turret', sectionSolid([
@@ -440,8 +453,8 @@ function addTurret(P: TankBuilderPort): void {
   ]));
   // Central gun opening has a real upper lintel and lower armored bearing,
   // leaving the moving mantlet unobstructed instead of building a front box.
-  frontPanel(P, 1, -.40, .40, 2.32, 2.51, .42);
-  P.add('turret', box(.78, .085, .68), 0, localY(1.84), localZ(.94));
+  frontPanel(P, 1, -.40, .40, gun152 ? 2.40 : 2.32, 2.51, .42);
+  P.add('turret', box(.78, .085, .68), 0, localY(gun152 ? 1.775 : 1.84), localZ(.94));
   frontPanel(P, -1, .39, .48, 1.98, 2.50, .46);
   for (const [x0, x1] of [[.48, .70], [.70, .90], [.90, .99]]) {
     frontPanel(P, -1, x0, x1, 1.98, 2.25, .46);
@@ -469,27 +482,36 @@ function addTurret(P: TankBuilderPort): void {
     }
     P.addEquipment('turretDetail', box(.11, .11, .09), side * 1.292, localY(2.40), localZ(-.14), 0, side * .38);
     P.addEquipment('turretGlass', box(.04, .045, .01), side * 1.31, localY(2.40), localZ(-.095), 0, side * .38);
+    // 2026-10-19 (owner float sweep): the forward launcher block runs 70 mm further inboard (outer face kept) so both
+    // rows of caps stand on it (the inner row hung over open air, 1 m above the hull)
     for (let i = 0; i < 3; i++) {
-      P.addEquipment('turretDetail', box(.14, .43, .61), side * 1.145, localY(2.34), localZ(-1.05 - i * .65));
+      P.addEquipment('turretDetail', box(i === 0 ? .21 : .14, .43, .61), side * (i === 0 ? 1.11 : 1.145), localY(2.34), localZ(-1.05 - i * .65));
       for (const y of [2.19, 2.48]) P.addEquipment('turretDark', cylZ(.012, .018, 8), side * 1.225, localY(y), localZ(-1.04 - i * .65), 0, side * Math.PI / 2);
     }
+    // each launcher cap stands on the roof or box top under it (owner 2026-10-19 sweep: they hovered 1-21 cm over it)
     for (let row = 0; row < 2; row++) for (let col = 0; col < 6; col++) {
-      P.addEquipment('turretDark', cylY(.039, .039, .013, 12), side * (1.04 - row * .105), localY(2.57), localZ(-.91 - col * .105));
+      P.snapGroup('t14-roof-cap', () => P.addEquipment('turretDark', cylY(.039, .039, .013, 12), side * (1.16 - row * .105), localY(2.57), localZ(-.91 - col * .105)), { reachM: .25, mode: 'down' });
     }
     P.addEquipment('turretDetail', box(.45, .32, .12), side * 1.015, localY(2.68), localZ(-.48));
     for (let row = 0; row < 3; row++) for (let col = 0; col < 4; col++) {
-      P.addEquipment('turretDark', cylZ(.039, .01, 12), side * (1.015 + (col - 1.5) * .094), localY(2.59 + row * .091), localZ(-.41));
+      // the soft-kill grenade mouths (Afganit), marked as launchers (271, Main: the salvo is the drawn mouths, no decor pair)
+      P.addEquipment('turretDark', markSmokeTube(cylZ(.039, .01, 12)), side * (1.015 + (col - 1.5) * .094), localY(2.59 + row * .091), localZ(-.418));   // 3 mm into the box face (5 mm off it)
     }
   }
 }
 
-function addRoofEquipment(P: TankBuilderPort): void {
+/** The roof stations. `gun152`: the 2A83's gun house takes the centre column of roof panels. */
+export function addRoofEquipment(P: TankBuilderPort, gun152 = false): void {
   for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
+    if (gun152 && col === 1) continue;
     const x = (col - 1) * .48, z = .12 - row * .49;
-    P.addEquipment('turretDetail', box(.46, .017, .465), x, localY(2.563), localZ(z));
-    for (const dx of [-.18, .18]) for (const dz of [-.17, .17]) {
-      P.addEquipment('turretDark', cylY(.011, .011, .012, 6), x + dx, localY(2.578), localZ(z + dz));
-    }
+    // each roof panel and its bolts lie on the roof under them (owner 2026-10-19 sweep: up to 5 cm over it)
+    P.snapGroup('t14-roof-panel', () => {
+      P.addEquipment('turretDetail', box(.46, .017, .465), x, localY(2.563), localZ(z));
+      for (const dx of [-.18, .18]) for (const dz of [-.17, .17]) {
+        P.addEquipment('turretDark', cylY(.011, .011, .012, 6), x + dx, localY(2.574), localZ(z + dz));
+      }
+    }, { reachM: .06, mode: 'down' });
   }
   // Source rear roof station: drum-shaped panoramic bearing, tall armored
   // remote gun support beside it, level MG rigidly attached to that cradle.
@@ -506,15 +528,17 @@ function addRoofEquipment(P: TankBuilderPort): void {
   for (const [x, y] of [[.14243, 3.16535], [-.64682, 3.16265]]) {
     P.addEquipment('turretDark', cylY(.0164, .0164, .0338, 12), x, localY(y), localZ(-1.698));
   }
+  const finishRws=captureAuxiliaryStock(P,'armataXRemoteMachineGun');
   addRwsCradle(P);
-  const weapon = FITTINGS.pintleMG({ mats: P.mats, cls: 'mag', scale: 1.50,
+  finishRws();
+  const weapon = FITTINGS.pintleMG({ mats: P.mats, cls: 'mag', scale: 1.50, remoteControlled: true, ridingCradle: true,
     tone: 'two-tone', elev: 0, ammo: true, shield: false, ring: false, barrelBridge: true, seed: 260905 });
   weapon.name = 'armataXRemoteMachineGun';
   weapon.position.set(-.087, localY(2.718), localZ(-1.7115));
   P.turretG.add(weapon);
   for (const [x, z, height] of [[-.712, .156, .760], [.815, -2.346, 1.128]]) {
     P.addEquipment('turretDetail', cylY(.044, .055, .09, 14), x, localY(2.60), localZ(z));
-    P.addEquipment('turretDark', cylY(.009, .013, height, 10), x, localY(2.64 + height / 2), localZ(z));
+    P.addEquipment('turretDark', antennaPart(cylY(.009, .013, height, 10)), x, localY(2.64 + height / 2), localZ(z));
   }
   P.addEquipment('turretDetail', cylY(.031, .040, .44, 12), .703, localY(2.771), localZ(.232));
   P.addEquipment('turretDark', box(.05, .060, .045), .703, localY(3.018), localZ(.232));
@@ -537,8 +561,16 @@ function addRwsCradle(P: TankBuilderPort): void {
   };
   // Source front slope retreats from Z−1.384 at Y2.60 to −1.626 at
   // Y3.14. Only the fork walls extend above the receiver-bearing floor.
-  section(-.210, .110, 2.568, 2.87, -1.79, -1.377, -1.844, -1.463);
-  for (const x of [-.210, .110]) {
+  // Release 230 (the owner's field-equipment standard: nothing that moves passes through what does not): the 1.5-scale
+  // MAG's can swept through the negative-X fork wall at every pitch (to X -0.264) and its receiver's rear into the
+  // floor from 34 degrees of elevation (to Y 2.798), and the gun's trunnion side (to X 0.044) and the cradle's pin
+  // turned inside the positive-X support. The negative-X wall stands outboard of the can's sweep on a floor widened to
+  // carry it, the floor's crown comes down under the receiver's sweep (Y 2.785, its front on the source slope) and each
+  // wall rises from it, and the support is relieved round the trunnion (its inner face at X 0.052 from Y 2.99 to 3.11,
+  // where the trunnion side turns). The source's positive-X wall and the support's front slope are unchanged.
+  section(-.330, .110, 2.568, 2.785, -1.79, -1.377, -1.832, -1.439);
+  for (const x of [-.330, .110]) {
+    section(x, x + .058, 2.785, 2.87, -1.832, -1.439, -1.844, -1.463);
     section(x, x + .058, 2.87, 2.96, -1.844, -1.463, -1.844, -1.507);
     section(x, x + .058, 2.96, 3.150, -1.844, -1.507, -1.766, -1.633);
     P.addEquipment('turretDark', cylZ(.025, .016, 12), x + .029, localY(3.055), localZ(-1.842));
@@ -548,7 +580,9 @@ function addRwsCradle(P: TankBuilderPort): void {
   // not an empty fork across this entire width. The narrow negative-X gap
   // and forward receiver clearance remain genuinely open.
   section(-.001210, .161313, 2.898874, 2.973030, -1.844, -1.474581, -1.843788, -1.515167);
-  section(-.001210, .161313, 2.973030, 3.144819, -1.843788, -1.515167, -1.768057, -1.629514);
+  section(-.001210, .161313, 2.973030, 2.99, -1.843788, -1.515167, -1.836307, -1.526463);
+  section(.052, .161313, 2.99, 3.11, -1.836307, -1.526463, -1.783407, -1.606337);
+  section(-.001210, .161313, 3.11, 3.144819, -1.783407, -1.606337, -1.768057, -1.629514);
   section(-.001210, .161708, 3.144819, 3.150478, -1.768057, -1.629514, -1.758765, -1.640078);
 }
 
@@ -560,6 +594,8 @@ function addCannon(P: TankBuilderPort): void {
     [-.33126, .15], [-.33126, -.151]];
   P.addGunExtra(sectionSolid([{ z: -.5232, ring }, { z: .035, ring }]));
   P.addGunExtra(cylZ(.1906, .13, 28, .17), 0, 0, .086);
+  // The tube runs to the measured muzzle face, Z5.64301 world (t14XGeometry). It ended 20 mm short (5.623) once the
+  // carved cannon bores (a28e4d8e6) stopped adding the factory's seated lip after buildGun's short tube.
   KIT.buildGun(P, { len: 4.643, r: .085, baseR: .17, sleeve: true, collar: true });
   P.addEquipment('gunMount', box(.21, .045, .31), .055, .208, .23);
   // Muzzle-reference bracket and its short electrical guide: separate
@@ -582,4 +618,4 @@ export function buildT14X(P: TankBuilderPort): void {
   P.topY = localY(3.18);
 }
 
-export const T14_X_PROFILES = { t14_x: { build: buildT14X } };
+export const T14_X_PROFILES = { t14_armata: { build: buildT14X } };

@@ -4,6 +4,8 @@ import { registerNightLightEmitters, type NightLightEmitter } from '../engine/ni
 import { installNightEmissionMask } from '../engine/nightEmissionMaterial.ts';
 
 export const WORLD_LAMP_ACTIVE_ATTRIBUTE = 'nightFixtureActive';
+/** A street lamp's pooled point light (candela): its pool reads on the pavement and the facade beside it (228: the s228 calibration, 45 / 90 / 180 cd). */
+export const STREET_LAMP_CANDELA = 150;
 
 /** Call after the world's ordinary CSM/grime hooks have been installed. */
 export function configureWorldLampMaterial(material: MeshStandardMaterial): void {
@@ -66,6 +68,11 @@ export function registerWorldNightLighting(
   mesh.geometry.setAttribute(WORLD_LAMP_ACTIVE_ATTRIBUTE, active);
   const matrix = new Matrix4();
   const lens = new Vector3();
+  // (a shot-out lamp's form has no glass and no seat for a light: it stays dark)
+  const lensAt = (mesh.geometry.userData.lampLens === undefined ? [0.98, 3.895, 0] : mesh.geometry.userData.lampLens) as [number, number, number] | null;
+  if (!lensAt) return;
+  // (228 r2) the form's own candela where it names one (a map's gas lantern), else the street lamp's
+  const candela = typeof mesh.geometry.userData.lampCandela === 'number' ? mesh.geometry.userData.lampCandela as number : STREET_LAMP_CANDELA;
   const emitters: NightLightEmitter[] = [];
   for (const record of records) {
     if (record.kind !== 'lamp') continue;
@@ -73,13 +80,17 @@ export function registerWorldNightLighting(
       throw new RangeError('Streetlamp light requires its authored instance slot');
     }
     mesh.getMatrixAt(record.slot, matrix);
-    // bLamp lens center transformed with the actual scale and terrain tilt.
-    lens.set(0.98, 3.895, 0).applyMatrix4(matrix);
+    // the lamp form's lens centre (props lane A #14: each map's lamp says where its glass is; bLamp's by default)
+    // transformed with the actual scale and terrain tilt.
+    lens.set(lensAt[0], lensAt[1], lensAt[2]).applyMatrix4(matrix);
     emitters.push({
       kind: 'building', position: [lens.x, lens.y, lens.z],
       // Restrain nearby facade spill from the existing unshadowed point.
       // The visible bulb keeps its original radiance and physical seat.
-      color: 0xffc889, intensity: 6, range: 17,
+      // (the looks lane, 228: at 6 cd a lamp lit 0.4 lux under itself, a twentieth of a headlight's pool, and no
+      // pool showed at any pose) the lamp's pool reads on the pavement beside a headlight's; its range still bounds the
+      // unshadowed spill to the lamp's own stretch of street
+      color: 0xffc889, intensity: candela, range: 17,
       emission: { material, color: 0xffffff, intensity: 3 },
       isActive: () => {
         const enabled = record.state === 0 ? 1 : 0;

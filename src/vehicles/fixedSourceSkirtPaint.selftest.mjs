@@ -1,15 +1,18 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
 import * as T from 'three';
 import {createTank} from './tankFactory.ts';
 import {getSpec} from './specs.ts';
 import {installCanvasFixture} from './canvasFixture.test-support.mjs';
-import {FIXED_SOURCE_SKIRTS,verifyHistoricalFixedSkirtSource,withHistoricalFixedSkirtFinish} from './fixedSourceSkirtPaint.test-support.mjs';
+import {FIXED_SOURCE_SKIRTS,withHistoricalFixedSkirtFinish} from './fixedSourceSkirtPaint.test-support.mjs';
+import {CAMO_UV_REPEATS_PER_M} from './camoWorldScale.ts';
+import { geometryHash as kitGeometryHash } from '../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
+// 2026-10-01 (owner: retire frozen pins): the pinned pre-finish profile source digests are gone. The live
+// differential stays: the same build with only the declared fixed sheets returned to the rubber bucket
+// (withHistoricalFixedSkirtFinish, which also counts them) must match the painted build triangle for triangle.
 const changed=new Set(['hullRubber','hullFixedPaintedBodywork']);
-function geometryHash(g){const h=createHash('sha256');
-  for(const name of Object.keys(g.attributes).sort()){const a=g.attributes[name];h.update(name).update(String(a.itemSize)).update(String(a.normalized));h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));}
-  if(g.index)h.update(Buffer.from(g.index.array.buffer,g.index.array.byteOffset,g.index.array.byteLength));return h.digest('hex');}
+const geometryHash=g=>kitGeometryHash(g,{layout:true});
 function other(root){const rows=[];root.updateMatrixWorld(true);root.traverse(o=>{if(!o.isMesh||changed.has(o.name))return;
   rows.push([o.name,geometryHash(o.geometry),o.matrixWorld.elements,o.material.name,o.count??null,
     o.instanceMatrix?Array.from(o.instanceMatrix.array):null,o.userData.combatHitboxRole]);});return rows;}
@@ -19,11 +22,12 @@ function skinCloud(root){const rows=[];root.updateMatrixWorld(true);root.travers
     rows.push([0,1,2].map(j=>[corners[j],corners[(j+1)%3],corners[(j+2)%3]].join('|')).sort()[0]);}
   });return rows.sort();}
 function paint(tank,id){const skin=tank.root.getObjectByName('hullFixedPaintedBodywork'),hull=tank.root.getObjectByName('hull');
-  assert.ok(skin?.isMesh);assert.equal(skin.material,hull.material);assert.ok(skin.material.map?.isTexture);
+  assert.ok(skin?.isMesh);assert.ok(skin.material === hull.material);assert.ok(skin.material.map?.isTexture);
   assert.equal(skin.parent.name,'rig_hull','retains the previous rubber skin full-distance coverage');
   assert.equal(skin.userData.combatHitboxRole,'nonArmor');assert.equal(skin.userData.appearanceRole,'armorPaint');
   assert.equal(skin.userData.materialOnlyPaintSourceBucket,'hullRubber');assert.equal(skin.userData.materialOnlyPaintMigration,true);
-  const p=skin.geometry.attributes.position,n=skin.geometry.attributes.normal,uv=skin.geometry.attributes.uv,scale=getSpec(id).visual.camoScale??.34;
+  // round 35 (2026-09-21): every hull projects camo at the fleet constant; the authored camoScale is a recipe knob now
+  const p=skin.geometry.attributes.position,n=skin.geometry.attributes.normal,uv=skin.geometry.attributes.uv,scale=CAMO_UV_REPEATS_PER_M;
   for(let i=0;i<p.count;i++){const nx=Math.abs(n.getX(i)),ny=Math.abs(n.getY(i)),nz=Math.abs(n.getZ(i));
     const u=ny>=nx&&ny>=nz?p.getX(i):nx>=nz?p.getZ(i):p.getX(i),v=ny>=nx&&ny>=nz?p.getZ(i):p.getY(i);
     assert.equal(uv.getX(i),Math.fround(u*scale));assert.equal(uv.getY(i),Math.fround(v*scale));}
@@ -31,8 +35,8 @@ function paint(tank,id){const skin=tank.root.getObjectByName('hullFixedPaintedBo
 }
 const restore=installCanvasFixture();let checks=0;
 try{for(const id of Object.keys(FIXED_SOURCE_SKIRTS)){
-  verifyHistoricalFixedSkirtSource(id);
   for(const quality of ['high','low'])for(const camoPattern of ['factory','winter']){
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
     const build=()=>createTank(id,null,{quality,camoPattern,materialMode:'rendered',proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
     const before=withHistoricalFixedSkirtFinish(id,build),after=build();
     try{
@@ -53,4 +57,4 @@ try{for(const id of Object.keys(FIXED_SOURCE_SKIRTS)){
     }finally{before.dispose();after.dispose();}
   }
 }}finally{restore();}
-console.log(`fixedSourceSkirtPaint: three authenticated source profiles, ${checks} posed/depleted whole-model differentials PASS; native visual review remains separate`);
+console.log(`fixedSourceSkirtPaint: two fixed-skirt profiles, ${checks} posed/depleted whole-model differentials PASS; native visual review remains separate`);

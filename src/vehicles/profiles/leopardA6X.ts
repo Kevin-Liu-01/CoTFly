@@ -1,13 +1,20 @@
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
+import { antennaPart } from './antennaPart.ts';
 // Independent plain Leopard 2A6 source-study build. Scalar dimensions describe
 // authored solids; no donor builder, source topology, or source asset is loaded.
 import { markFixedPaintedPanel } from './fixedPaintedPanel.ts';
 import * as THREE from 'three';
 import { markVehicleNightLens } from '../vehicleNightLighting.ts';
 import { KIT } from './kit.ts';
+import { onBore, type BorePlace } from '../factoryGeometry.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
+import { LEOPARD_A6_CHEEKS, leopardA6CheekFloor, leopardA6CheekOuter, leopardA6CheekRoof, leopardA6CheekStations,
+  type LeopardA6Cheek } from '../leopardXWedges.ts';
 import { sourceMachineGun } from './sourceMachineGun.ts';
+import { libraryStationGun } from './libraryRoofMg.ts';
+import { stationFromDrawnGun } from './auxiliaryStation.ts';
 import { addLeopardA6XFittings } from './leopardA6XFittings.ts';
-import { leopardA6WheelSolids } from './leopardA6XWheels.ts';
+import { LEOPARD_2_RUNNING_GEAR as G, leopardA6WheelSolids } from './leopardA6XWheels.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 
 const { box, cylX, cylY, cylZ, torus } = KIT;
@@ -15,7 +22,7 @@ type Point = readonly [number, number, number];
 type Row = readonly [z: number, left: number, right: number, floor: number, roof: number];
 
 export const LEOPARD_A6_X_DATUMS = Object.freeze({
-  leo2a6_x: {
+  leo2a6: {
     dims: { hullLengthM: 7.63049, overallLengthM: 10.9547999, widthM: 3.80991006, heightM: 2.43111 },
     structuralRoofY: 2.43111,
     fixedOpticHeightM: 2.89810,
@@ -27,7 +34,7 @@ export const LEOPARD_A6_X_DATUMS = Object.freeze({
     muzzleZ: 7.139555,
   },
 });
-const D = LEOPARD_A6_X_DATUMS.leo2a6_x;
+const D = LEOPARD_A6_X_DATUMS.leo2a6;
 
 function local(geometry: THREE.BufferGeometry, origin: Point): THREE.BufferGeometry {
   return geometry.translate(-origin[0], -origin[1], -origin[2]);
@@ -105,8 +112,8 @@ function rearHullFolds(P: TankBuilderPort): void {
 function runningGear(P: TankBuilderPort): void {
   const wheels = leopardA6WheelSolids();
   P.gear = KIT.buildRunningGear(P, {
-    style: 'rubber', wheelR: .34531, wheelW: .3484, wheelY: .4182,
-    wheelZs: [-2.239845, -1.357925, -.483615, .398305, 1.127355, 1.899555, 2.715785],
+    style: 'rubber', wheelR: G.wheelR, wheelW: .3484, wheelY: G.wheelY,
+    wheelZs: [...G.wheelZs],
     wheelTireBands: [-.10442, .10442].map(centerM => ({ centerM,
       widthM: .13956, innerRadiusM: .31624 })),
     wheelCoreGeometry: { disc: wheels.core },
@@ -118,13 +125,13 @@ function runningGear(P: TankBuilderPort): void {
     // puts the native pad/web skin within 3 mm of that source span. The
     // 2.4 mm tangent-corner allowance keeps every rigid shoe above ground
     // without moving an axle or overlapping the wheel rest height .07289.
-    xc: 1.32814, trackW: .63558, trackTh: .024, topY: 1.199, botY: .0564,
+    xc: 1.32814, trackW: .63558, trackTh: .024, topY: G.topY, botY: G.botY,
     trackShoeDimensions: { padHeight: .032, grouserHeight: .014, webHeight: .030, hornHeight: .10 },
-    sprocket: { z: -3.058845, y: .82369, r: .3175, trackR: .306,
+    sprocket: { ...G.sprocket,
       axleOutsetM: .0025545, axialScaleLeft: .90119701, axialScaleRight: .90119701 },
-    idler: { z: 3.365775, y: .8399, r: .26407, trackR: .285,
+    idler: { ...G.idler,
       axleOutsetM: -.063095, axialScaleLeft: .83454832, axialScaleRight: .83454832 },
-    rollers: [-1.819725, -.162095, 1.578445, 2.368575].map(z => ({ z, y: 1.07755, r: .084665 })),
+    rollers: G.rollerZs.map(z => ({ z, y: G.rollerY, r: G.rollerR })),
     returnRollerWidthM: .12906, returnRollerInsetM: .1737,
     suspensionDimensions: {
       // Each source end is only 69.62 mm thick. The apparent 165.59 mm
@@ -189,8 +196,10 @@ function skirtSupports(P: TankBuilderPort, side: number): void {
 function thinSkirtRows(P: TankBuilderPort, side: number): void {
   for (let i = 0; i < 6; i++) {
     const z = 1.124 - i * .874;
-    P.addExternalArmor('hull', box(.0354, i === 5 ? .2226 : .41069, .82275),
-      side * 1.7232, i === 5 ? 1.18644 : 1.092395, z);
+    // tops 1.325 and inner faces 1.6905, into the fender edge (1.695) over them (owner 2026-10-19 sweep: they stopped
+    // 24 mm under it and 11 mm outboard)
+    P.addExternalArmor('hull', box(.0504, i === 5 ? .2503 : .43839, .82275),
+      side * 1.7157, i === 5 ? 1.19999 : 1.10624, z);
     for (const dz of [-.33, .33]) P.addEquipment('hullDetail', cylX(.015, .012, 8),
       side * 1.748, 1.247, z + dz);
   }
@@ -243,7 +252,9 @@ function bowFurniture(P: TankBuilderPort, side: number): void {
     P.addEquipment('hullDetail', openConnector(.11759, .225), side * absoluteX, 1.284375, 3.355885, -.813);
   }
   P.addEquipment('hullDetail', openConnector(.11759, .225), side * .38272, 1.139655, 3.507075, -.813);
-  for (const [y, z] of [[1.1587735, 3.5457855], [1.301956, 3.3917025]]) {
+  // 2026-10-19 (owner float sweep): the two plates (and their ribs) stood 23 mm off the glacis; moved 25 mm along its
+  // normal onto it.
+  for (const [y, z] of [[1.1405735, 3.5285855], [1.283756, 3.3745025]]) {
     P.addEquipment('hullDetail', box(.23937, .048, .220), side * .14926, y, z, .758);
     for (const dx of [-.070, .070]) P.addEquipment('hullDark', box(.024, .052, .19),
       side * .14926 + dx, y + .012, z + .012, .758);
@@ -277,34 +288,16 @@ function turretCheeks(P: TankBuilderPort): void {
   // Broad surfaces use independently measured plane normals. The leading
   // cheeks fall outward as well as forward; a level rectangular wedge would
   // erase that medium-scale form. Neither half crosses the real gun throat.
-  cheek(P, 1, .259, 1.393745, 1.176925);
-  cheek(P, -1, .196995, 1.491045, 1.274225);
+  // (Their numbers live in leopardXWedges.ts, which fits their wedge plates too.)
+  for (const c of LEOPARD_A6_CHEEKS) cheek(P, c);
 }
 
-function cheekRoof(side: number, x: number, z: number): number {
-  if (side > 0) return Math.min(
-    (2.41496517 - .02096949 * x - .02873983 * z) / .99936695,
-    (3.11507045 - .26781475 * x - .40417141 * z) / .87459747,
-    (2.23276603 - .86978401 * x - .03448941 * z) / .49222582);
-  return Math.min(
-    (2.43833975 + .02484870 * x - .03993549 * z) / .99889324,
-    (3.12201470 + .27490637 * x - .41942070 * z) / .86516632,
-    (2.31739595 + .86978401 * x - .03448941 * z) / .49222582);
-}
-
-function cheek(P: TankBuilderPort, side: number, inner: number, broad: number, shoulder: number): void {
-  const turn = side > 0 ? 1.904985 : 1.833575;
-  const stations = [1.095, 1.5634, turn, 2.24, 2.413, 2.616, 3.1427];
-  const sections = stations.map(z => {
-    let outer = broad;
-    if (z > 1.5634 && z <= turn) outer = THREE.MathUtils.lerp(broad, broad - .018,
-      (z - 1.5634) / (turn - 1.5634));
-    if (z > turn && z <= 2.413) outer = THREE.MathUtils.lerp(broad - .018, shoulder,
-      (z - turn) / (2.413 - turn));
-    if (z > 2.413) outer = THREE.MathUtils.lerp(shoulder, inner + .002,
-      (z - 2.413) / (3.1452 - 2.413));
+function cheek(P: TankBuilderPort, c: LeopardA6Cheek): void {
+  const { side, inner, shoulder } = c;
+  const sections = leopardA6CheekStations(c).map(z => {
+    const outer = leopardA6CheekOuter(c, z);
     const shoulderX = Math.min(shoulder, outer - .0003);
-    const floor = 1.69774 + Math.max(0, z - 1.905) * .229;
+    const floor = leopardA6CheekFloor(z);
     const xs = [inner, Math.min(.4777, outer - .0007), Math.min(.9707, outer - .0005), shoulderX, outer];
     // Corresponding narrow strips keep the port EMES floor recessed while
     // both adjacent armor reveals and the forward lip remain closed solids.
@@ -314,7 +307,7 @@ function cheek(P: TankBuilderPort, side: number, inner: number, broad: number, s
     const rows: SolidSection[] = sections.map(({ z, floor, xs }) => {
       const a = xs[strip], b = Math.max(a + .0001, xs[strip + 1]);
       const top = (value: number) => {
-        let y = cheekRoof(side, side * value, z);
+        let y = leopardA6CheekRoof(side, side * value, z);
         if (side < 0 && strip === 1 && z < 2.616) {
           y = Math.min(y, (2.60381611 - .10226206 * value - .15453040 * z) / .98268145);
         }
@@ -373,7 +366,7 @@ function cupolasAndSight(P: TankBuilderPort): void {
   for (const x of [-.88017, .91495]) {
     equipment(P, 'turretDetail', cylY(.0335, .0335, .10156, 16), x, 2.46655, -1.8698);
     const path = new THREE.LineCurve3(new THREE.Vector3(x, 2.5116, -1.873), new THREE.Vector3(x, 4.1563, -2.1022));
-    P.addEquipment('turretDetail', local(new THREE.TubeGeometry(path, 2, .0086, 6, false), D.turretPivot));
+    P.addEquipment('turretDetail', antennaPart(local(new THREE.TubeGeometry(path, 2, .0086, 6, false), D.turretPivot)));
   }
 }
 
@@ -384,7 +377,7 @@ function smokeTube(P: TankBuilderPort, mouth: Point, direction: Point): void {
   const body = new THREE.CylinderGeometry(.0437, .0437, .2142, 16, 1, true);
   body.applyQuaternion(rotation).translate(...center.toArray());
   P.addEquipment('turretDetail', local(body, D.turretPivot));
-  const rim = new THREE.RingGeometry(.0305, .0437, 16);
+  const rim = markSmokeTube(new THREE.RingGeometry(.0305, .0437, 16));
   rim.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis));
   rim.translate(...mouth);
   P.addEquipment('turretDetail', local(rim, D.turretPivot));
@@ -395,7 +388,7 @@ function smokeTube(P: TankBuilderPort, mouth: Point, direction: Point): void {
   // Small original saddle joins the measured stock to the permanent flank.
   // Its concealed root is a construction allowance, not a source landmark.
   const root = back.clone();
-  root.x = mouth[0] < 0 ? -1.262 : 1.165;
+  root.x = mouth[0] < 0 ? -1.12 : 1.165;                                         // 2026-10-19 (owner float sweep): left roots ended 21-89 mm off the flank (was -1.262)
   const path = new THREE.LineCurve3(root, back);
   P.addEquipment('turretDetail', local(new THREE.TubeGeometry(path, 1, .024, 8, false), D.turretPivot));
 }
@@ -426,35 +419,42 @@ function smokeAndRearGear(P: TankBuilderPort): void {
 }
 
 function weapons(P: TankBuilderPort): void {
-  const [gx, gy, gz] = D.trunnion;
+  const [gx, , gz] = D.trunnion;
   P.muzzleZ = D.muzzleZ - gz;
-  const barrel = (radius: number, back: number, front: number, y = gy) =>
-    P.add('gun', cylZ(radius, front - back, 32), -gx, y - gy, (back + front) / 2 - gz);
+  const barrel = (radius: number, back: number, front: number) =>
+    P.add('gun', cylZ(radius, front - back, 32), -gx, 0, (back + front) / 2 - gz);
   barrel(.1413, 2.6038, 3.35);
-  const shoulder = new THREE.CylinderGeometry(.17423, .1413, .102, 32);
-  shoulder.rotateX(Math.PI / 2);
-  P.add('gun', shoulder, 0, .01497, 3.40 - gz);
-  barrel(.17423, 3.45, 3.88, 2.00048);
+  // gun-collar-fleet-280: the shoulder cone and the evacuator stood 15 / 30 mm over the bore; the Rh-120 L55's
+  // evacuator bulges evenly round the tube (Leo2A6M_li.jpg), so both sit on it at their own radii (depression floors,
+  // elevation ceilings and mount conflicts unchanged; gun clearance unchanged).
+  const onTube: BorePlace = (g, x, y, z) => P.add('gun', g, x, y, z);
+  onBore(onTube, .17423, .102, 3.40 - gz, 32, .1413);
+  onBore(onTube, .17423, 3.88 - 3.45, (3.45 + 3.88) / 2 - gz, 32);
   barrel(.14, 3.88, 4.08);
   barrel(.11821, 4.08, 6.72);
   barrel(.13034, 6.72, 6.88);
   const muzzle = new THREE.CylinderGeometry(.10160, .10160, D.muzzleZ - 6.88, 32, 1, true);
   muzzle.rotateX(Math.PI / 2);
   P.add('gun', muzzle, 0, 0, (6.88 + D.muzzleZ) / 2 - gz);
-  const bore = new THREE.CylinderGeometry(.060, .060, .25, 32, 1, true);
-  bore.rotateX(Math.PI / 2);
-  P.add('gunDark', bore, 0, 0, P.muzzleZ - .125);
-  const rim = new THREE.RingGeometry(.060, .10160, 32);
-  P.add('gun', rim, 0, 0, P.muzzleZ);
-  P.add('gunDark', cylZ(.060, .007, 32), 0, 0, P.muzzleZ - .251);
+  // Fleet mouth standard (2026-09-11): the shared edge-seated lining draws
+  // the dark bore and its lip; the source's 250 mm open throat and floor are
+  // gone. Owner 2026-09-22 ("the point of adding holes instead of carving them
+  // into the barrel is that we save on triangles"): the tube's own end face is
+  // one flat cap across the whole jacket. Until then an .080 annulus left the
+  // open jacket as a 0.2596 m recess back to the 6.88 course behind the
+  // lining, which hid it entirely; the depth stays recorded here.
+  const cap = new THREE.CircleGeometry(.10160, 32);
+  P.add('gun', cap, 0, 0, P.muzzleZ);
   muzzleReference(P);
   movingMantlet(P);
   const mg = sourceMachineGun(P, D.turretPivot);
   mg.add('turretDetail', box(.19, .10, .25), .8823, 2.577, -.1265);
-  mg.add('turretDark', box(.08, .055, .18), .9349, 2.6331, -.155);
-  mg.add('turretDark', cylZ(.01985, .31484, 20), .9349, 2.63313, -.007705);
-  mg.add('turretDark', cylZ(.006, .007, 16), .9349, 2.63313, .150);
-  mg.finish();
+  // Owner 2026-10-28 ("... show actual machine guns that need to be actual machine guns of current dimensions"): the
+  // loader's MG3 is the fleet's MG3 in its crew form at true length (libraryRoofMg.ts libraryStationGun: grips, sight
+  // and its belt box) on the drawn bore, in place of the drawn 18 cm receiver and 31 cm rod
+  libraryStationGun(mg, { cls: 'mg3', x: .9349, boreY: 2.63313, pivotZ: -.075, crew: true });
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): the exact gun is a working station (auxiliaryStation.ts)
+  stationFromDrawnGun(mg.finish(), { name: 'leopardA6XLoaderMg', caliberMm: 7.62 });
 }
 
 function muzzleReference(P: TankBuilderPort): void {
@@ -503,6 +503,9 @@ export function buildLeopard2A6X(P: TankBuilderPort): void {
   P.turretG.position.set(...D.turretPivot);
   P.gunG.position.set(...D.trunnion.map((v, i) => v - D.turretPivot[i]) as [number, number, number]);
   P.topY = 2.43111 - D.turretPivot[1];
+  // 274 fix2: the seat reads this turret's foot off its shell alone (turretSeatRace.ts), so the UA's Kontakt-1 kit built
+  // on it (leopardA6Ua.ts) seats the same shell as the 2A6's
+  P.turretG.userData.turretSeatFootShell = true;
   hull(P);
   runningGear(P);
   skirts(P);
@@ -516,4 +519,4 @@ export function buildLeopard2A6X(P: TankBuilderPort): void {
   weapons(P);
 }
 
-export const LEOPARD_A6_X_PROFILES = Object.freeze({ leo2a6_x: { build: buildLeopard2A6X } });
+export const LEOPARD_A6_X_PROFILES = Object.freeze({ leo2a6: { build: buildLeopard2A6X } });

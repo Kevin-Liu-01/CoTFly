@@ -28,18 +28,33 @@
 //    list entirely, so battle frames never cull or draw any of this.
 import * as THREE from 'three';
 import {
-  mulberry32, canvasTexture, dither, makeSignTexture, makeHazardTexture, SIGN_FONT,
+  mulberry32, canvasTexture, makeHazardTexture,
 } from '../ui/garageStage.ts';
 import { FEATURED_SHOTS } from '../ui/featuredShots.ts';
+import { createLazyChunk } from '../lazy/lazyChunk.ts';
+import { GARAGE_SLIDESHOW_GLASS_BULGE, GARAGE_VERDANT_SLIDESHOW, garageSlideshowPose } from '../ui/garageSlideshowPlacement.ts';
+import { buildGarageVerdantKit } from '../ui/garageVerdantKit.ts';
+import {
+  createGarageDecalMaterial, createGarageDisplayMaterial, garageDisplayRectHasAlpha, garageDisplaySignRect, garageDisplayRect,
+  armGarageDisplayAtlas,
+} from '../ui/garageDisplayAtlas.ts';
+import { KitBuilder, kitRandom } from '../ui/garageKitGeometry.ts';
+import { garageKitSkin } from '../ui/garageKitSkins.ts';
+import { buildShadowBoard } from '../ui/garageWallKit.ts';
 import { DECOR_KITS } from '../vehicles/decorations.ts';
-import { optimizeGarageDressing } from './garageDressingOptimization.ts';
-import { getGarageVariant } from './garageVariants.ts';
+import { optimizeGarageDressingSteps } from './garageDressingOptimization.ts';
+import { getGarageVariant, type GarageVariant } from './garageVariants.ts';
 import { VERDANT_GANTRY } from './garageGantry.ts';
+import { GARAGE_HERO_HEADING_RAD, GARAGE_PLATFORM_GEOMETRY } from './garagePresentationPose.ts';
 import { auditGarageWallBays, garageWallTransform } from './garageWallLayout.ts';
 import {
   ABRAMS_FLAMMABLE_BAY_OFFSET,
+  ABRAMS_WELDING_BAY_PLACEMENT,
   BURLAK_SCAFFOLD_CLEARANCE_OFFSET,
+  getAbramsWeldingBayPlacement,
+  GARAGE_SHELTER_FINISHES,
   getGarageWorkshopLayoutPose,
+  LEOPARD_MOBILITY_BAY_LOCAL,
   LEOPARD_MOBILITY_BAY_OFFSET,
 } from './garageWorkshopLayout.ts';
 
@@ -95,6 +110,20 @@ export interface GarageDressingRuntime {
 type Scale3 = number | [number, number, number];
 type TrackedResource = { dispose(): void };
 
+/** The workshop optimization's slice between task turns (ms; optimizeWorkshopDisplays). */
+const OPTIMIZE_SLICE_MS = 8;
+
+/** One task turn back to the browser: scheduler.yield where it exists, else a message-channel task (unthrottled hidden). */
+function yieldTurn(): Promise<void> {
+  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
+  if (typeof scheduler?.yield === 'function') return scheduler.yield();
+  return new Promise((resolve) => {
+    const channel = new MessageChannel();
+    channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
+    channel.port2.postMessage(0);
+  });
+}
+
 function countWorkshopTriangles(root: THREE.Object3D): number {
   let triangles = 0;
   root.traverse((object) => {
@@ -107,7 +136,7 @@ function countWorkshopTriangles(root: THREE.Object3D): number {
 }
 
 const WORKSHOP_FLEET_IDS = Object.freeze([
-  't90a_burlak', 'm1a2', 'leo2a5_a5nl', 't90m', 'k2',
+  't90a_burlak_proto', 'm1a1_abrams_hc', 'leo2a4m', 't90am', 'xk2_black_panther',
 ] as const);
 const WORKSHOP_FLEET_ID_SET = new Set<string>(WORKSHOP_FLEET_IDS);
 const WORKSHOP_PRESENTATION_OPTIONS = Object.freeze({
@@ -122,7 +151,7 @@ const WORKSHOP_PRESENTATION_OPTIONS = Object.freeze({
   deferStaticBatch: true,
 } as const);
 const WORKSHOP_CHUNK_VEHICLE_IDS = Object.freeze([
-  null, 't90a_burlak', 'm1a2', 'leo2a5_a5nl', 't90m', 'k2', null, null,
+  null, 't90a_burlak_proto', 'm1a1_abrams_hc', 'leo2a4m', 't90am', 'xk2_black_panther', null, null,
 ] as const);
 const WORKSHOP_CHUNK_LABELS = Object.freeze([
   'core', 'burlak-bay', 'abrams-bay', 'leopard-a5nl-bay', 't90m-bay', 'k2-bay',
@@ -131,19 +160,32 @@ const WORKSHOP_CHUNK_LABELS = Object.freeze([
 const SHARED_MAINTENANCE_BAY_IDS = Object.freeze([
   'burlak_gantry', 'abrams_welding', 't90m_relikt', 'rolled_k2',
 ] as const);
-const SHARED_MAINTENANCE_BAY_QUADRANTS = Object.freeze([
-  'north-east', 'south-east', 'south-west', 'north-west',
-] as const);
+// The Abrams bay's quadrant follows its destination placement
+// (garageWorkshopLayout.ts): Verdant's half-turned canister station in the
+// south-east, the outdoor packs' station on the north floor (the bays' own
+// compass: +x north).
+const SHARED_MAINTENANCE_BAY_QUADRANTS = Object.freeze({
+  verdant: Object.freeze(['north-east', 'south-east', 'south-west', 'north-west'] as const),
+  outdoor: Object.freeze(['north-east', 'north', 'south-west', 'north-west'] as const),
+});
 
-// The workshop monitor is a field archive, not a location preview. Reuse the
-// canonical player-facing captures so filenames cannot drift from disk, but
-// keep the rotation compact: only one current and one incoming texture are
-// resident at a time.
+// The slideshow is a field archive, not a location preview. Reuse the canonical player-facing captures so filenames
+// cannot drift from disk. Every captured battlefield still with a map (garage r9: the slideshow opens on its own Garage's map still, so the
+// rotation carries all of them); one current and, for the crossfade only, one incoming texture are resident.
 const GARAGE_BATTLE_SCREEN_SHOTS = Object.freeze(
-  FEATURED_SHOTS.filter((shot) => shot.maps?.length).slice(0, 6),
+  FEATURED_SHOTS.filter((shot) => shot.maps?.length),
 );
+// (2026-11-11, owner: "we can also add all 78 to the galleries and other image areas") After them the owner's whole
+// loading-screen gallery (src/ui/galleryShots.ts, all seventy-eight, each with its battlefield), loaded when the screen
+// first starts, so its rows never join a boot chunk; a Garage whose battlefield has a gallery opener (GALLERY_OPENERS)
+// opens on it, the rest on their featured still. Without the gallery the featured stills carry the screen alone.
+interface BattleScreenShot { readonly img: string; readonly maps?: readonly string[] }
+const galleryShotsChunk = createLazyChunk(() => import('../ui/galleryShots.ts'));
 const BATTLE_SCREEN_HOLD_MS = 6_500;
 const BATTLE_SCREEN_SCROLL_MS = 720;
+const BATTLE_SCREEN_PANEL_W = 5.86;
+const BATTLE_SCREEN_DECODE_W = 1024;
+const BATTLE_SCREEN_DECODE_H = 576;
 
 /** Load only the real fleet families used by the optional workshop. */
 export async function prepareGarageDressing(
@@ -224,7 +266,6 @@ export function createGarageDressing(
     disposables.push(o);
     return o;
   };
-  const signTextures: THREE.Texture[] = [];
   const workshopVisuals: GarageWorkshopVisual[] = [];
   const workshopFleet = existing.workshopFleet;
   const preparedVehicleIds = new Set<string>();
@@ -233,6 +274,21 @@ export function createGarageDressing(
   let preparedVisual: { specId: string; visual: GarageWorkshopVisual } | null = null;
   let pendingTankReveal: THREE.Object3D | null = null;
   let abramsServiceFloorRoot: THREE.Group | null = null;
+  let abramsBayRoot: THREE.Group | null = null;
+  // The slideshow panel stands in Verdant's hall only (2026-10-11, the redesign; waves 393 and 398: "a battle-footage
+  // monitor on stands in every yard", "blank navy wall panels"): its own owner, shown there. One panel since garage r9.
+  const battleScreenOwner = new THREE.Group();
+  battleScreenOwner.name = 'garage_battle_archive_displays';
+  // Verdant's workshop furniture that the outdoor yards replace with their own kit (2026-10-11, waves 398 and 402: "the
+  // same red box and drawer cabinet in every yard"): each piece sits in its bay, on its own owner, shown in Verdant only.
+  const verdantKitOwners: THREE.Group[] = [];
+  const verdantKit = (name: string): THREE.Group => {
+    const owner = new THREE.Group();
+    owner.name = `garage_verdant_kit_${name}`;
+    legacyVerdantRoot.add(owner);
+    verdantKitOwners.push(owner);
+    return owner;
+  };
   const hidePendingTankReveal = (): void => {
     if (pendingTankReveal) pendingTankReveal.visible = false;
   };
@@ -308,75 +364,6 @@ export function createGarageDressing(
   // --- tiny canvas textures ---------------------------------------------------
   // pegboard: dark board, peg-hole grid, painted hanging-tool silhouettes —
   // one textured quad reads as a whole wall of wrenches/hammers/pliers.
-  function makePegboardTexture(): HTMLCanvasElement {
-    const W = 256, H = 160;
-    const c = document.createElement('canvas');
-    c.width = W; c.height = H;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#2e3236';
-    g.fillRect(0, 0, W, H);
-    g.strokeStyle = '#1a1d20';
-    g.lineWidth = 6;
-    g.strokeRect(3, 3, W - 6, H - 6);
-    g.fillStyle = 'rgba(14,16,18,0.8)';
-    for (let y = 14; y < H - 8; y += 12) {
-      for (let x = 12; x < W - 8; x += 12) g.fillRect(x, y, 2.4, 2.4);
-    }
-    // painted tool shadows first (slight offset), then the tools
-    const tool = (draw: () => void): void => {
-      g.save(); g.translate(2, 3); g.strokeStyle = 'rgba(0,0,0,0.45)'; g.fillStyle = 'rgba(0,0,0,0.45)'; draw(); g.restore();
-      g.strokeStyle = '#83898f'; g.fillStyle = '#83898f'; draw();
-    };
-    g.lineWidth = 5;
-    // open-end wrenches (angled bars with C heads)
-    for (const [x, y, l, a] of [[30, 26, 52, 0.12], [58, 24, 66, 0.06], [86, 28, 46, 0.16]]) {
-      tool(() => {
-        g.beginPath();
-        g.moveTo(x, y); g.lineTo(x + Math.sin(a) * 14, y + l);
-        g.stroke();
-        g.beginPath(); g.arc(x, y - 3, 6, 0.6, Math.PI * 1.6); g.stroke();
-      });
-    }
-    // hammer
-    tool(() => {
-      g.fillRect(120, 22, 8, 56);
-      g.fillRect(108, 18, 32, 12);
-    });
-    // pliers (two arcs)
-    tool(() => {
-      g.beginPath(); g.moveTo(160, 26); g.quadraticCurveTo(154, 60, 150, 82); g.stroke();
-      g.beginPath(); g.moveTo(166, 26); g.quadraticCurveTo(172, 60, 176, 82); g.stroke();
-      g.beginPath(); g.arc(163, 24, 7, 0, Math.PI * 2); g.stroke();
-    });
-    // hand saw
-    tool(() => {
-      g.beginPath();
-      g.moveTo(196, 30); g.lineTo(240, 30); g.lineTo(238, 44); g.lineTo(196, 40);
-      g.closePath(); g.fill();
-      g.fillRect(190, 26, 8, 22);
-    });
-    // hex keys + screwdrivers row
-    g.lineWidth = 3.5;
-    for (let i = 0; i < 7; i++) {
-      const x = 34 + i * 14;
-      tool(() => {
-        g.beginPath(); g.moveTo(x, 104); g.lineTo(x, 128 + (i % 3) * 6); g.stroke();
-      });
-    }
-    // coiled air hose
-    tool(() => {
-      g.lineWidth = 4;
-      for (let i = 0; i < 3; i++) { g.beginPath(); g.arc(196, 116, 14 - i * 4, 0, Math.PI * 2); g.stroke(); }
-    });
-    // grime
-    for (let i = 0; i < 240; i++) {
-      g.fillStyle = rng() < 0.6 ? 'rgba(12,14,16,0.25)' : 'rgba(140,148,156,0.08)';
-      g.fillRect(rng() * W, rng() * H, 1 + rng() * 2, 1 + rng() * 2);
-    }
-    dither(g, W, H, rng, 0.05);
-    return c;
-  }
-
   // soft radial pool for faked lamp light / under-bay work light
   function makePoolTexture(
     r0 = 'rgba(255,236,200,0.26)',
@@ -391,30 +378,6 @@ export function createGarageDressing(
     grad.addColorStop(1, 'rgba(255,236,200,0)');
     g.fillStyle = grad;
     g.fillRect(0, 0, 128, 128);
-    return c;
-  }
-
-  // worn dashed white paint box — the side-bay floor outline decal
-  function makeBayOutlineTexture(): HTMLCanvasElement {
-    const S = 256;
-    const c = document.createElement('canvas');
-    c.width = c.height = S;
-    const g = c.getContext('2d')!;
-    g.strokeStyle = 'rgba(206,210,214,0.5)';
-    g.lineWidth = 7;
-    g.setLineDash([26, 18]);
-    g.strokeRect(10, 10, S - 20, S - 20);
-    g.setLineDash([]);
-    // corner Ls painted heavier
-    g.lineWidth = 10;
-    for (const [x, y, dx, dy] of [[10, 10, 1, 1], [S - 10, 10, -1, 1], [10, S - 10, 1, -1], [S - 10, S - 10, -1, -1]]) {
-      g.beginPath();
-      g.moveTo(x + dx * 34, y); g.lineTo(x, y); g.lineTo(x, y + dy * 34);
-      g.stroke();
-    }
-    for (let i = 0; i < 200; i++) { // chip the paint
-      g.clearRect(rng() * S, rng() * S, 1 + rng() * 4, 1 + rng() * 2);
-    }
     return c;
   }
 
@@ -434,11 +397,140 @@ export function createGarageDressing(
     return c;
   }
 
+  // Triple-A garage program (2026-09-15): the floor remembers the tanks that rolled onto
+  // the turntable. One decal — a scuffed apron hugging the platform base (rubber and grit
+  // ground into the concrete where tracks pivot), two faded tread lanes along the hero
+  // heading (the way in and out), a few drips by the ramp. Everything stays OUTSIDE the
+  // painted ring: the deck itself is masked clean, so the pedestal read is untouched.
+  function makePedestalWearTexture(spanM: number): HTMLCanvasElement {
+    const c = document.createElement('canvas');
+    const N = 1024;
+    c.width = N; c.height = N;
+    const g = c.getContext('2d')!;
+    const px = N / spanM; // texture px per metre
+    const cx = N / 2, cy = N / 2;
+    const baseR = GARAGE_PLATFORM_GEOMETRY.baseRadiusM * px;
+    const wearRng = mulberry32(0x5eed);
+    // scuffed apron: a soft annulus that fades outward
+    const apron = g.createRadialGradient(cx, cy, baseR, cx, cy, baseR + 1.6 * px);
+    apron.addColorStop(0, 'rgba(14,16,18,0.26)');
+    apron.addColorStop(0.45, 'rgba(14,16,18,0.13)');
+    apron.addColorStop(1, 'rgba(14,16,18,0)');
+    g.fillStyle = apron;
+    g.beginPath();
+    g.arc(cx, cy, baseR + 1.6 * px, 0, Math.PI * 2);
+    g.fill();
+    // grit arcs: short rotational streaks where tracks turned on the spot
+    g.lineCap = 'round';
+    for (let i = 0; i < 140; i++) {
+      const r = baseR + (0.1 + wearRng() * 1.2) * px;
+      const a0 = wearRng() * Math.PI * 2;
+      const len = (0.15 + wearRng() * 0.6) / (r / px);
+      g.strokeStyle = `rgba(10,12,14,${(0.05 + wearRng() * 0.12).toFixed(3)})`;
+      g.lineWidth = 1 + wearRng() * 2.2;
+      g.beginPath();
+      g.arc(cx, cy, r, a0, a0 + len);
+      g.stroke();
+    }
+    // two heavier pivot scuffs
+    for (const a of [0.9, 4.1]) {
+      g.strokeStyle = 'rgba(12,13,15,0.16)';
+      g.lineWidth = 0.34 * px;
+      g.beginPath();
+      g.arc(cx, cy, baseR + 0.55 * px, a, a + 0.85);
+      g.stroke();
+    }
+    // tread lanes along the texture's vertical axis, through the platform, masked out later
+    const gauge = 2.85 * px, laneW = 0.62 * px;
+    const laneEnd = spanM / 2 * px - 6;
+    for (const sx of [-1, 1]) {
+      const x = cx + sx * gauge / 2;
+      const fade = g.createLinearGradient(0, cy - laneEnd, 0, cy + laneEnd);
+      fade.addColorStop(0, 'rgba(16,18,20,0)');
+      fade.addColorStop(0.2, 'rgba(16,18,20,0.14)');
+      fade.addColorStop(0.5, 'rgba(16,18,20,0.2)');
+      fade.addColorStop(0.8, 'rgba(16,18,20,0.14)');
+      fade.addColorStop(1, 'rgba(16,18,20,0)');
+      g.fillStyle = fade;
+      g.fillRect(x - laneW / 2, cy - laneEnd, laneW, laneEnd * 2);
+      // tread bars
+      g.fillStyle = 'rgba(10,12,14,0.16)';
+      for (let y = cy - laneEnd; y < cy + laneEnd; y += 0.27 * px) {
+        const d = Math.abs(y - cy) / laneEnd;
+        if (wearRng() < 0.35 + d * 0.5) continue;
+        g.fillRect(x - laneW / 2 + 2, y, laneW - 4, 0.09 * px);
+      }
+    }
+    // drips by the approach edge
+    for (const [dx, dy, r] of [[-0.6, baseR / px + 1.1, 0.22], [0.35, baseR / px + 1.7, 0.16], [1.1, -(baseR / px + 1.3), 0.19]]) {
+      const drip = g.createRadialGradient(cx + dx * px, cy + dy * px, 0, cx + dx * px, cy + dy * px, r * px);
+      drip.addColorStop(0, 'rgba(8,9,11,0.42)');
+      drip.addColorStop(1, 'rgba(8,9,11,0)');
+      g.fillStyle = drip;
+      g.beginPath();
+      g.arc(cx + dx * px, cy + dy * px, r * px, 0, Math.PI * 2);
+      g.fill();
+    }
+    // the deck and its painted rim stay clean
+    g.globalCompositeOperation = 'destination-out';
+    g.fillStyle = '#000';
+    g.beginPath();
+    g.arc(cx, cy, baseR + 1.5, 0, Math.PI * 2);
+    g.fill();
+    g.globalCompositeOperation = 'source-over';
+    return c;
+  }
+
   const poolTex = track(canvasTexture(makePoolTexture()));
   const poolMat = track(new THREE.MeshBasicMaterial({
     map: poolTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     opacity: 0.5,
   }));
+  // Heavy-bay grime: the oil, hydraulic fluid and tyre-dust a working service square collects, drawn once and laid
+  // under the bays (2026-10-10: the floor under the Burlak gantry read as a blown-out clean slab).
+  let bayGrimeMaterial: THREE.MeshBasicMaterial | null = null;
+  function makeBayGrimeTexture(): HTMLCanvasElement {
+    const S = 512;
+    const c = document.createElement('canvas');
+    c.width = c.height = S;
+    const g = c.getContext('2d')!;
+    // a private stream: the shared workshop rng keeps its sequence for every other authored placement
+    const grimeRng = mulberry32(20261010);
+    const blot = (x: number, y: number, r: number, a0: number, a1: number, squash: number): void => {
+      g.save(); g.translate(x, y); g.rotate(grimeRng() * Math.PI); g.scale(1, squash);
+      const grad = g.createRadialGradient(0, 0, 0, 0, 0, r);
+      grad.addColorStop(0, `rgba(16,15,14,${a0})`); grad.addColorStop(0.6, `rgba(18,17,15,${a1})`); grad.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = grad; g.beginPath(); g.arc(0, 0, r, 0, Math.PI * 2); g.fill(); g.restore();
+    };
+    // fewer, fainter broad blots (waves 408 and 419: "large soft dark blotches that read as dirty shadow artifacts"); the
+    // small drips below carry the oil
+    for (let i = 0; i < 70; i++) {
+      const a = grimeRng() * Math.PI * 2, d = Math.sqrt(grimeRng()) * S * 0.36;
+      blot(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, 18 + grimeRng() * 46, 0.14 + grimeRng() * 0.08, 0.05, 0.5 + grimeRng() * 0.5);
+    }
+    for (let i = 0; i < 26; i++) {
+      const a = grimeRng() * Math.PI * 2, d = Math.sqrt(grimeRng()) * S * 0.3;
+      blot(S / 2 + Math.cos(a) * d, S / 2 + Math.sin(a) * d, 6 + grimeRng() * 22, 0.5, 0.22, 0.6 + grimeRng() * 0.4);
+    }
+    g.save();
+    g.globalCompositeOperation = 'destination-in';
+    const edge = g.createRadialGradient(S / 2, S / 2, S * 0.3, S / 2, S / 2, S * 0.5);
+    edge.addColorStop(0, 'rgba(0,0,0,1)'); edge.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = edge; g.fillRect(0, 0, S, S);
+    g.restore();
+    return c;
+  }
+  function addBayGrime(parent: THREE.Object3D, x: number, z: number, sizeM: number, ry: number): void {
+    bayGrimeMaterial ||= track(new THREE.MeshBasicMaterial({
+      map: track(canvasTexture(makeBayGrimeTexture())), transparent: true, depthWrite: false,
+    }));
+    const grime = new THREE.Mesh(track(new THREE.PlaneGeometry(sizeM, sizeM)), bayGrimeMaterial);
+    grime.name = 'garage_bay_grime';
+    grime.rotation.set(-Math.PI / 2, 0, ry);
+    grime.position.set(x, 0.019, z);
+    grime.renderOrder = 1;
+    parent.add(grime);
+  }
   const stainC = makePoolTexture('rgba(13,13,15,0.5)', 'rgba(13,13,15,0.2)');
   const stainMat = track(new THREE.MeshBasicMaterial({
     map: track(canvasTexture(stainC)), transparent: true, depthWrite: false,
@@ -449,8 +541,6 @@ export function createGarageDressing(
     box1: track(new THREE.BoxGeometry(1, 1, 1)),
     cyl: track(new THREE.CylinderGeometry(1, 1, 1, 14)),
     drum: track(new THREE.CylinderGeometry(0.42, 0.42, 1.15, 16)),
-    shellBody: track(new THREE.CylinderGeometry(0.062, 0.062, 0.72, 10)),
-    shellTip: track(new THREE.CylinderGeometry(0.004, 0.058, 0.22, 10)),
     caster: track(new THREE.CylinderGeometry(0.07, 0.07, 0.05, 10)),
     lampShade: track(new THREE.CylinderGeometry(0.14, 0.72, 0.52, 18)),
     lampGlow: track(new THREE.CylinderGeometry(0.56, 0.56, 0.05, 18)),
@@ -481,34 +571,12 @@ export function createGarageDressing(
   }
 
   /** worn steel workbench with clutter (vice, welder box, grinder, cans). */
-  function workbench(x: number, z: number, ry: number): THREE.Group {
-    const b = new THREE.Group();
-    b.position.set(x, 0, z);
-    b.rotation.y = ry;
-    group.add(b);
-    put(track(new THREE.BoxGeometry(3.1, 0.11, 0.95)), mat.timber, 0, 0.98, 0, 0, 0, 0, 1, b);
-    put(track(new THREE.BoxGeometry(3.0, 0.07, 0.85)), mat.steelDark, 0, 0.5, 0, 0, 0, 0, 1, b); // lower shelf
-    const legG = track(new THREE.BoxGeometry(0.09, 0.98, 0.09));
-    for (const [lx, lz] of [[-1.42, -0.38], [1.42, -0.38], [-1.42, 0.38], [1.42, 0.38]]) {
-      put(legG, mat.steelMid, lx, 0.49, lz, 0, 0, 0, 1, b);
-    }
-    // vice: base + jaw blocks + spindle
-    put(track(new THREE.BoxGeometry(0.16, 0.1, 0.22)), mat.steelDark, -1.05, 1.09, 0.18, 0, 0, 0, 1, b);
-    put(track(new THREE.BoxGeometry(0.22, 0.18, 0.14)), mat.blueSteel, -1.05, 1.22, 0.18, 0, 0, 0, 1, b);
-    put(track(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 8)), mat.steelBright, -1.05, 1.2, 0.34, 0, Math.PI / 2, 0, 1, b);
-    // stick welder box w/ dial + handle
-    put(track(new THREE.BoxGeometry(0.52, 0.34, 0.4)), mat.redCab, 0.15, 1.21, -0.05, 0.15, 0, 0, 1, b);
-    put(track(new THREE.CylinderGeometry(0.06, 0.06, 0.03, 12)), mat.steelBright, 0.15, 1.27, 0.17, 0, 1.42, 0, 1, b);
-    // angle grinder on its side
-    put(track(new THREE.CylinderGeometry(0.055, 0.065, 0.34, 10)), mat.blueSteel, 0.95, 1.09, 0.22, 0, 0, Math.PI / 2, 1, b);
-    put(track(new THREE.CylinderGeometry(0.11, 0.11, 0.018, 14)), mat.steelBright, 1.18, 1.09, 0.22, 0, 0.2, Math.PI / 2, 1, b);
-    // oil can + rag pile
-    put(track(new THREE.CylinderGeometry(0.07, 0.08, 0.2, 10)), mat.olive, 1.32, 1.14, -0.18, 0, 0, 0, 1, b);
-    put(track(new THREE.BoxGeometry(0.3, 0.05, 0.24)), mat.timberDark, -0.42, 1.07, -0.24, 0.5, 0, 0, 1, b);
-    return b;
-  }
-
-  /** pegboard quad + backing plate flush against a wall. */
+  // the shadow boards' one vertex-colour material (the Verdant kit's key), made with the first board
+  let shadowBoardMaterial: THREE.MeshStandardMaterial | null = null;
+  /**
+   * A shadow tool board flush against a wall (garage r9 K2, replacing the flat canvas pegboards): its backing plate and
+   * the kit's board, each tool hung in its own painted outline, built through the shared KitBuilder.
+   */
   function pegboard(
     x: number,
     y: number,
@@ -518,20 +586,21 @@ export function createGarageDressing(
     h = 1.55,
     wallBayId = '',
   ): void {
-    const tex = track(canvasTexture(makePegboardTexture(), { aniso }));
-    const m = track(shadowMat(new THREE.MeshStandardMaterial({
-      map: tex, roughness: 0.7, metalness: 0.15,
-      emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.05,
-    })));
     const back = put(track(new THREE.BoxGeometry(w + 0.1, h + 0.1, 0.05)), mat.steelDark, x, y, z, ry, 0, 0, 1, group, false);
     back.castShadow = false;
     back.userData.wallBayId = wallBayId;
-    const boardGeo = track(new THREE.PlaneGeometry(w, h));
-    const board = new THREE.Mesh(boardGeo, m);
+    const builder = new KitBuilder(kitRandom(0x5bd + wallBayId.length * 97), garageKitSkin('field_shed'));
+    buildShadowBoard(builder, w, h);
+    const built = builder.build(-10); // a wall piece: no ground AO
+    shadowBoardMaterial ||= track(shadowMat(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.08 })));
+    const board = new THREE.Mesh(track(built.solid), shadowBoardMaterial);
+    built.display?.dispose(); built.decal?.dispose();
     board.position.set(x, y, z);
     board.rotation.y = ry;
-    board.translateZ(0.032);
+    board.translateZ(0.04);
     board.userData.wallBayId = wallBayId;
+    board.castShadow = false;
+    board.receiveShadow = true;
     group.add(board);
   }
 
@@ -567,10 +636,40 @@ export function createGarageDressing(
     for (const [wx, wz] of [[-0.46, -0.24], [0.46, -0.24], [-0.46, 0.24], [0.46, 0.24]]) {
       put(G.caster, mat.steelDark, wx, 0.07, wz, 0, 0, Math.PI / 2, 1, t, false);
     }
+    // The back and ends are working faces too (2026-10-10, waves 338 and 357: "a blank maroon box"): a push bar across
+    // the back, louvred end panels with a side handle, and a bench vice and a tray of sockets on the lid.
+    const louvre = track(new THREE.BoxGeometry(0.02, 0.025, 0.42));
+    for (const side of [-1, 1]) {
+      for (let k = 0; k < 6; k++) put(louvre, trimMat, side * 0.585, 0.98 - k * 0.075, 0, 0, 0, 0, 1, t, false);
+      put(track(new THREE.BoxGeometry(0.03, 0.03, 0.34)), mat.steelBright, side * 0.62, 1.08, 0, 0, 0, 0, 1, t, false);
+    }
+    const pushBar = track(new THREE.CylinderGeometry(0.018, 0.018, 1.0, 8));
+    put(pushBar, mat.steelBright, 0, 1.12, -0.38, 0, 0, Math.PI / 2, 1, t, false);
+    for (const side of [-1, 1]) {
+      put(track(new THREE.BoxGeometry(0.03, 0.03, 0.08)), mat.steelBright, side * 0.48, 1.12, -0.34, 0, 0, 0, 1, t, false);
+    }
+    put(track(new THREE.BoxGeometry(0.9, 0.012, 0.03)), mat.lamp, 0, 0.95, -0.312, 0, 0, 0, 1, t, false);
+    put(track(new THREE.BoxGeometry(0.16, 0.1, 0.14)), mat.steelDark, -0.38, 1.38, 0.08, 0, 0, 0, 1, t, false);
+    put(track(new THREE.BoxGeometry(0.4, 0.04, 0.22)), mat.steelDark, 0.2, 1.35, 0.02, 0, 0, 0, 1, t, false);
+    const socket = track(new THREE.CylinderGeometry(0.016, 0.016, 0.05, 6));
+    for (let k = 0; k < 8; k++) put(socket, mat.steelBright, 0.04 + (k % 4) * 0.1, 1.39, -0.04 + Math.floor(k / 4) * 0.1, 0, 0, 0, 1, t, false);
     return t;
   }
 
-  /** wall sign: steel plate + stencil board (garageStage language). */
+  // the plates' one DISPLAY-LIT material (the wall signs' program key), made with the first plate
+  let signMaterial: THREE.MeshStandardMaterial | null = null;
+  function signDisplayMaterial(): THREE.MeshStandardMaterial {
+    signMaterial ||= track(createGarageDisplayMaterial((material) => { shadowMat(material); }));
+    return signMaterial;
+  }
+  // a bay numeral is paint with alpha: the decal material lays it on the dark plate
+  let signDecal: THREE.MeshBasicMaterial | null = null;
+  function signDecalMaterial(): THREE.MeshBasicMaterial {
+    signDecal ||= track(createGarageDecalMaterial());
+    return signDecal;
+  }
+
+  /** wall sign: a steel plate carrying its atlas pictogram (garageStage language). */
   function wallSign(
     text: string,
     x: number,
@@ -581,32 +680,47 @@ export function createGarageDressing(
     h = 1.0,
     wallBayId = '',
     parent: THREE.Object3D = group,
+    freestanding = parent === legacyVerdantRoot,
   ): void {
-    const tex = track(canvasTexture(makeSignTexture(rng, text), { aniso }));
-    signTextures.push(tex);
-    const m = track(shadowMat(new THREE.MeshStandardMaterial({
-      map: tex, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.13,
-      roughness: 0.6, metalness: 0.2,
-    })));
+    // the plate's picture is a pictogram, numeral or readout of the Garages' one display atlas (garage r9 K3: "less
+    // text, more pictograms"; type comes from the atlas generator, never the browser's canvas). The old canvas plate drew
+    // its wear from this dressing's random stream and its 1,300 draws are still spent; the r9 shadow boards draw nothing
+    // where the canvas pegboards drew some 42k, so the pieces placed after them (drum yaws, stains) take the r9 layout's
+    // draws, not the pre-r9 ones. Deterministic either way.
+    for (let draw = 0; draw < 1300; draw += 1) rng();
+    const rectName = garageDisplaySignRect(text);
+    const rect = garageDisplayRect(rectName);
+    const painted = garageDisplayRectHasAlpha(rectName);
+    const m = painted ? signDecalMaterial() : signDisplayMaterial();
     const mount = new THREE.Group();
     mount.position.set(x, 0, z);
     mount.rotation.y = ry;
-    mount.name = parent === legacyVerdantRoot
+    mount.name = freestanding
       ? `garage_freestanding_service_sign_${text.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`
       : `garage_wall_sign_${wallBayId || 'panel'}`;
-    mount.userData.mountMode = parent === legacyVerdantRoot
+    mount.userData.mountMode = freestanding
       ? 'grounded-freestanding-frame'
       : 'wall-supported';
     parent.add(mount);
-    const back = put(track(new THREE.BoxGeometry(w + 0.12, h + 0.12, 0.05)), mat.steelDark,
+    // the picture at its own aspect inside the w x h bay, and the plate fitted round it with a narrow steel margin (garage
+    // r9 g3, the blind critic: a square pictogram centred on a full-width plate read as a dark blank panel)
+    const aspect = (rect.u1 - rect.u0) / (rect.v1 - rect.v0) * 2;
+    const fitW = Math.min(w * 0.94, h * 0.9 * aspect), fitH = fitW / aspect;
+    const plateW = fitW + 0.12;
+    const back = put(track(new THREE.BoxGeometry(plateW, fitH + 0.12, 0.05)), mat.steelDark,
       0, y, 0, 0, 0, 0, 1, mount, false);
     back.userData.wallBayId = wallBayId;
-    const board = new THREE.Mesh(track(new THREE.PlaneGeometry(w, h)), m);
+    const boardGeometry = track(new THREE.PlaneGeometry(fitW, fitH));
+    const uv = boardGeometry.getAttribute('uv') as THREE.BufferAttribute;
+    for (let i = 0; i < uv.count; i += 1) uv.setXY(i, rect.u0 + uv.getX(i) * (rect.u1 - rect.u0), rect.v0 + uv.getY(i) * (rect.v1 - rect.v0));
+    const board = new THREE.Mesh(boardGeometry, m);
+    armGarageDisplayAtlas(board, aniso);
+    if (painted) board.renderOrder = 2;
     board.position.set(0, y, 0.032);
     board.translateZ(0.032);
     board.userData.wallBayId = wallBayId;
     mount.add(board);
-    if (parent === legacyVerdantRoot) {
+    if (freestanding) {
       // These three labels used to borrow Verdant's wall even when the shared
       // fleet graph moved outdoors. Two posts, feet, a lower tie and diagonal
       // braces make each sign a self-contained yard fixture in all ten
@@ -615,7 +729,7 @@ export function createGarageDressing(
       const postGeometry = track(new THREE.BoxGeometry(0.10, postHeight, 0.10));
       const footGeometry = track(new THREE.BoxGeometry(0.62, 0.08, 0.46));
       const braceGeometry = track(new THREE.BoxGeometry(0.08, 1.18, 0.08));
-      const supportOffset = Math.max(0.38, w / 2 - 0.22);
+      const supportOffset = Math.max(0.38, plateW / 2 - 0.28);
       for (const side of [-1, 1]) {
         const post = put(postGeometry, mat.steelDark,
           side * supportOffset, postHeight / 2, 0, 0, 0, 0, 1, mount, false);
@@ -627,7 +741,7 @@ export function createGarageDressing(
           side * (supportOffset - 0.16), 0.72, 0, 0, 0, side * 0.24, 1, mount, false);
         brace.name = 'garage_service_sign_connected_brace';
       }
-      const tie = put(track(new THREE.BoxGeometry(w - 0.18, 0.10, 0.10)), mat.steelMid,
+      const tie = put(track(new THREE.BoxGeometry(supportOffset * 2 + 0.10, 0.10, 0.10)), mat.steelMid,
         0, Math.max(0.48, postHeight * 0.42), 0, 0, 0, 0, 1, mount, false);
       tie.name = 'garage_service_sign_lower_tie';
       mount.userData.supportConnections = 9;
@@ -705,40 +819,281 @@ export function createGarageDressing(
     return object;
   }
 
-  function halfTurnAuthoredServiceBay(
+  // Carry the complete Abrams welding bay owner to its destination placement
+  // (garageWorkshopLayout.ts): the owner's half-turned canister station in
+  // Verdant, the station beside the camera in the nine outdoor packs. The
+  // owner is its own static display owner, so the shared optimization keeps
+  // it movable while the other bays merge into the shared root.
+  function placeAbramsBay(variant: GarageVariant): void {
+    if (!abramsBayRoot) return;
+    const placement = getAbramsWeldingBayPlacement(variant);
+    const verdant = placement === ABRAMS_FLAMMABLE_BAY_OFFSET;
+    abramsBayRoot.position.set(placement.x, 0, placement.z);
+    abramsBayRoot.rotation.y = placement.rotationRad;
+    abramsBayRoot.updateMatrix();
+    abramsBayRoot.userData.layoutRotationRad = placement.rotationRad;
+    abramsBayRoot.userData.inwardAdvanceM = Number(Math.hypot(placement.x, placement.z).toFixed(2));
+    abramsBayRoot.userData.serviceLandmark = verdant ? 'east-flammable-canisters' : 'west-center-hoist';
+    if (verdant) {
+      abramsBayRoot.userData.canisterCenterSeparationM = ABRAMS_FLAMMABLE_BAY_OFFSET.canisterCenterSeparationM;
+      abramsBayRoot.userData.swappedWith = 'rolled_k2';
+      delete abramsBayRoot.userData.heroSilhouettePx;
+    } else {
+      abramsBayRoot.userData.heroSilhouettePx = ABRAMS_WELDING_BAY_PLACEMENT.heroSilhouettePx;
+      delete abramsBayRoot.userData.canisterCenterSeparationM;
+      delete abramsBayRoot.userData.swappedWith;
+    }
+  }
+
+  function placeAuthoredServiceBay(
     firstChildIndex: number,
     bayId: 'abrams_welding' | 'rolled_k2',
-    sourceVehicleId: 'm1a2' | 'k2',
+    sourceVehicleId: 'm1a1_abrams_hc' | 'xk2_black_panther',
   ): THREE.Group {
     const authoredChildren = legacyVerdantRoot.children.slice(firstChildIndex);
     const bayRoot = markModernPart(
       new THREE.Group(), sourceVehicleId, `${bayId}_service_bay`,
     );
+    // The Abrams follows its destination placement (placeAbramsBay); K2 keeps
+    // its half-turn into the Abrams's authored quadrant and its small
+    // perimeter-crane clearance correction. Both are complete owner transforms
+    // so tools and supports cannot drift away from the hull.
+    bayRoot.userData.perimeterCraneClearance = true;
+    for (const child of authoredChildren) bayRoot.add(child);
+    legacyVerdantRoot.add(bayRoot);
+    if (bayId === 'abrams_welding') {
+      bayRoot.name = 'garage_abrams_welding_service_bay';
+      abramsBayRoot = bayRoot;
+      placeAbramsBay(currentVariant);
+      return bayRoot;
+    }
     bayRoot.name = `garage_${bayId}_half_turn`;
     bayRoot.rotation.y = Math.PI;
-    // The Abrams follows Verdant's east canister service station while K2
-    // keeps its small perimeter-crane clearance correction. Both are complete
-    // owner transforms so tools and supports cannot drift away from the hull.
-    const offset = bayId === 'abrams_welding'
-      ? ABRAMS_FLAMMABLE_BAY_OFFSET : { x: -0.35, z: -0.35 };
+    const offset = { x: -0.35, z: -0.35 };
     bayRoot.position.set(offset.x, 0, offset.z);
     bayRoot.userData.layoutRotationRad = Math.PI;
     bayRoot.userData.inwardAdvanceM = Number(Math.hypot(offset.x, offset.z).toFixed(2));
-    if (bayId === 'abrams_welding') {
-      bayRoot.userData.canisterCenterSeparationM =
-        ABRAMS_FLAMMABLE_BAY_OFFSET.canisterCenterSeparationM;
-      bayRoot.userData.serviceLandmark = 'east-flammable-canisters';
-    }
-    bayRoot.userData.perimeterCraneClearance = true;
-    bayRoot.userData.swappedWith = bayId === 'abrams_welding' ? 'rolled_k2' : 'abrams_welding';
-    for (const child of authoredChildren) bayRoot.add(child);
-    legacyVerdantRoot.add(bayRoot);
+    bayRoot.userData.swappedWith = 'abrams_welding';
     bayRoot.updateMatrix();
     return bayRoot;
   }
 
+  // Work in progress without people (the owner, 2026-10-11: "remove the people, just make the garages (all of them)
+  // redesigned to look a ton better"). A bay keeps only the kit that reads on its own: a rolling stand beside a hull, a
+  // hot-work screen and a parked welding set, a pulled power pack on its stand. Each kit stands in its exhibit's floor
+  // frame and is added before the bay owner captures its children, so it moves with its bay.
+  function bayKitRoot(name: string, frame: Readonly<{ x: number; z: number; yaw: number }>,
+    parent: THREE.Object3D): THREE.Group {
+    const root = new THREE.Group();
+    root.name = `garage_bay_kit_${name}`;
+    root.position.set(frame.x, 0, frame.z);
+    root.rotation.y = frame.yaw;
+    parent.add(root);
+    return root;
+  }
+
+  /** A rolling work stand with an open tool tray on its deck rail side (kit frame of `root`). */
+  function addStandWithTray(root: THREE.Object3D, x: number, z: number, deckY: number): void {
+    addWorkStand(root, x, z, 0, deckY);
+    const tray = put(track(new THREE.BoxGeometry(0.46, 0.09, 0.24)), mat.redCab,
+      x + 0.24, deckY + 0.045, z + 0.42, 0, 0, 0, 1, root);
+    tray.name = 'garage_stand_tool_tray';
+    put(track(new THREE.BoxGeometry(0.3, 0.02, 0.05)), mat.steelBright,
+      x + 0.24, deckY + 0.1, z + 0.42, 0.3, 0, 0, 1, root, false);
+  }
+
+  /**
+   * A rolling work stand (the kind every armour workshop pushes beside a hull): a grated deck on four posts with
+   * casters, guard rails on three sides and a four-tread stair, all connected; `deckY` is the standing surface.
+   */
+  function addWorkStand(parent: THREE.Object3D, x: number, z: number, yaw: number, deckY: number): void {
+    const stand = new THREE.Group();
+    stand.name = 'garage_work_stand';
+    stand.position.set(x, 0, z);
+    stand.rotation.y = yaw;
+    stand.userData.supportMode = 'connected-rolling-work-stand';
+    stand.userData.deckY = deckY;
+    parent.add(stand);
+    const W = 1.0, L = 1.3, post = 0.06, rail = 0.95;
+    put(track(new THREE.BoxGeometry(W, 0.05, L)), mat.steelMid, 0, deckY - 0.025, 0, 0, 0, 0, 1, stand)
+      .name = 'garage_work_stand_deck';
+    const postGeometry = track(new THREE.BoxGeometry(post, deckY, post));
+    const railPostGeometry = track(new THREE.BoxGeometry(0.045, rail, 0.045));
+    for (const [px, pz] of [[-W / 2 + 0.05, -L / 2 + 0.05], [W / 2 - 0.05, -L / 2 + 0.05], [-W / 2 + 0.05, L / 2 - 0.05], [W / 2 - 0.05, L / 2 - 0.05]]) {
+      put(postGeometry, mat.safety, px, deckY / 2, pz, 0, 0, 0, 1, stand);
+      put(G.caster, mat.rubber, px, 0.06, pz, 0, 0, Math.PI / 2, 0.9, stand, false);
+      if (px > 0 || pz !== -L / 2 + 0.05) put(railPostGeometry, mat.safety, px, deckY + rail / 2, pz, 0, 0, 0, 1, stand);
+    }
+    const sideRail = track(new THREE.BoxGeometry(0.045, 0.045, L - 0.1));
+    const endRail = track(new THREE.BoxGeometry(W - 0.1, 0.045, 0.045));
+    for (const y of [deckY + rail, deckY + rail * 0.5]) {
+      put(sideRail, mat.safety, W / 2 - 0.05, y, 0, 0, 0, 0, 1, stand);
+      put(endRail, mat.safety, 0, y, L / 2 - 0.05, 0, 0, 0, 1, stand);
+    }
+    const braceGeometry = track(new THREE.BoxGeometry(0.04, 0.04, Math.hypot(L - 0.1, deckY * 0.8)));
+    for (const px of [-W / 2 + 0.05, W / 2 - 0.05]) {
+      put(braceGeometry, mat.steelDark, px, deckY * 0.45, 0, 0, Math.atan2(deckY * 0.8, L - 0.1), 0, 1, stand);
+    }
+    const treadGeometry = track(new THREE.BoxGeometry(W - 0.12, 0.04, 0.24));
+    for (let step = 1; step <= 4; step++) {
+      put(treadGeometry, mat.steelMid, 0, deckY * step / 5, -L / 2 - 0.12 - (4 - step) * 0.22,
+        0, 0, 0, 1, stand);
+    }
+    const stringerLength = Math.hypot(deckY, 0.95);
+    const stringerGeometry = track(new THREE.BoxGeometry(0.05, 0.08, stringerLength));
+    for (const px of [-W / 2 + 0.08, W / 2 - 0.08]) {
+      put(stringerGeometry, mat.safety, px, deckY / 2, -L / 2 - 0.47, 0, -Math.atan2(deckY, 0.95), 0, 1, stand);
+    }
+  }
+
+  /**
+   * A MIG welding set on its trolley: the power unit with dials and a wire-feed door, a shielding-gas bottle strapped
+   * to the back, the torch lead leaving the front. Every welding cable in the workshop starts at one.
+   */
+  function addWeldingSet(parent: THREE.Object3D, x: number, z: number, yaw: number): THREE.Group {
+    const set = new THREE.Group();
+    set.name = 'garage_welding_set';
+    set.position.set(x, 0, z);
+    set.rotation.y = yaw;
+    parent.add(set);
+    put(track(new THREE.BoxGeometry(0.62, 0.05, 0.9)), mat.steelDark, 0, 0.16, 0, 0, 0, 0, 1, set);
+    put(track(new THREE.BoxGeometry(0.5, 0.62, 0.68)), mat.blueSteel, 0, 0.5, 0.04, 0, 0, 0, 1, set);
+    put(track(new THREE.BoxGeometry(0.42, 0.24, 0.02)), mat.steelDark, 0, 0.62, 0.39, 0, 0, 0, 1, set, false);
+    for (const dx of [-0.11, 0.11]) {
+      put(track(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 10)), mat.steelBright, dx, 0.66, 0.405,
+        0, Math.PI / 2, 0, 1, set, false);
+    }
+    put(track(new THREE.CylinderGeometry(0.11, 0.11, 1.15, 12)), mat.bottleGreen, 0, 0.75, -0.42, 0, 0, 0, 1, set);
+    put(track(new THREE.CylinderGeometry(0.035, 0.05, 0.12, 8)), mat.brass, 0, 1.38, -0.42, 0, 0, 0, 1, set, false);
+    put(track(new THREE.BoxGeometry(0.05, 0.05, 0.36)), mat.steelMid, 0.2, 1.0, -0.26, 0, 0, 0, 1, set, false);
+    for (const [cx, cz] of [[-0.25, 0.36], [0.25, 0.36], [-0.25, -0.36], [0.25, -0.36]]) {
+      put(G.caster, mat.rubber, cx, 0.07, cz, 0, 0, Math.PI / 2, 1, set, false);
+    }
+    set.userData.servicePurpose = 'welding-power-and-gas';
+    return set;
+  }
+
+  /** An air impact wrench and its coiled hose on the floor, with a tray of road-arm bolts beside it. */
+  function addImpactWrenchKit(parent: THREE.Object3D, x: number, z: number, yaw: number): void {
+    const kit = new THREE.Group();
+    kit.name = 'garage_impact_wrench_kit';
+    kit.position.set(x, 0, z);
+    kit.rotation.y = yaw;
+    parent.add(kit);
+    put(track(new THREE.BoxGeometry(0.62, 0.07, 0.4)), mat.redCabDark, 0, 0.035, 0, 0, 0, 0, 1, kit);
+    const bolt = track(new THREE.CylinderGeometry(0.022, 0.022, 0.12, 6));
+    for (let i = 0; i < 9; i++) {
+      put(bolt, mat.steelBright, -0.22 + (i % 3) * 0.2, 0.09, -0.12 + Math.floor(i / 3) * 0.12,
+        0, 0, Math.PI / 2, 1, kit, false);
+    }
+    put(track(new THREE.BoxGeometry(0.1, 0.14, 0.24)), mat.steelDark, 0.62, 0.07, 0.1, 0.4, 0, 0, 1, kit);
+    put(track(new THREE.CylinderGeometry(0.03, 0.03, 0.2, 8)), mat.steelMid, 0.62, 0.09, -0.08, 0.4, Math.PI / 2, 0, 1, kit, false);
+    const hose = new THREE.TorusGeometry(0.22, 0.014, 5, 22);
+    for (let loop = 0; loop < 3; loop++) {
+      put(track(hose), mat.rubber, 1.05 + loop * 0.03, 0.016 + loop * 0.028, 0.32 - loop * 0.02,
+        0, Math.PI / 2, 0, 1, kit, false);
+    }
+  }
+
+  let leopardDiscFillGeometry: THREE.BufferGeometry | null = null;
+  /** A Leopard 2 road-wheel disc (axle along X) to fill the fleet wheel's tyre round its hub. */
+  function leopardDiscFill(): THREE.BufferGeometry {
+    if (!leopardDiscFillGeometry) {
+      // a closed disc between the tyre's inner lip and the hub (axle along X, like the fleet wheel geometry): to the 264
+      // wheel's tyre lip (r 0.3187), inside its 0.348 tread
+      leopardDiscFillGeometry = track(new THREE.CylinderGeometry(0.32, 0.32, 0.26, 20, 1, false).rotateZ(Math.PI / 2));
+    }
+    return leopardDiscFillGeometry;
+  }
+
+  /**
+   * A welding set parked at a bay with nobody on the torch (2026-10-11: hot work needs a welder, so no arc, glow or
+   * light): the MIG set, its lead across the floor and up to the torch laid on a stand deck. Points are in the frame of
+   * `parent`; `torchAxis` runs from the torch's handle toward its nozzle.
+   */
+  function addParkedWeldingSet(
+    parent: THREE.Object3D, weldSet: THREE.Vector3, weldSetYaw: number, via: readonly THREE.Vector3[],
+    torchRest: THREE.Vector3, torchAxis: THREE.Vector3,
+  ): void {
+    addWeldingSet(parent, weldSet.x, weldSet.z, weldSetYaw);
+    const cableMaterial = track(shadowMat(new THREE.MeshStandardMaterial({
+      color: 0x141618, roughness: 0.88, metalness: 0.05,
+    })));
+    const cable = new THREE.CatmullRomCurve3([new THREE.Vector3(weldSet.x, 0.28, weldSet.z), ...via, torchRest]);
+    const cableMesh = new THREE.Mesh(track(new THREE.TubeGeometry(cable, 32, 0.033, 7)), cableMaterial);
+    cableMesh.name = 'verdant_original_welding_cable';
+    cableMesh.castShadow = true;
+    parent.add(cableMesh);
+    const axis = torchAxis.clone().normalize();
+    const along = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
+    const handle = put(track(new THREE.CylinderGeometry(0.03, 0.034, 0.24, 10)), mat.rubber,
+      torchRest.x + axis.x * 0.12, torchRest.y, torchRest.z + axis.z * 0.12, 0, 0, 0, 1, parent);
+    handle.quaternion.copy(along);
+    const nozzle = put(track(new THREE.CylinderGeometry(0.016, 0.022, 0.12, 8)), mat.brass,
+      torchRest.x + axis.x * 0.3, torchRest.y, torchRest.z + axis.z * 0.3, 0, 0, 0, 1, parent, false);
+    nozzle.quaternion.copy(along);
+  }
+
+  /**
+   * A pulled tank power pack on its service stand: engine block with its exhaust manifolds and air cleaner, the
+   * transmission at one end, two cooling-fan shrouds on top, all on a four-leg stand (scene frame of `root`).
+   */
+  function addPowerPackOnStand(root: THREE.Object3D, x: number, z: number, yaw: number): void {
+    const pack = new THREE.Group();
+    pack.name = 'garage_power_pack_stand';
+    pack.position.set(x, 0, z);
+    pack.rotation.y = yaw;
+    pack.userData.servicePurpose = 'power-pack-service';
+    root.add(pack);
+    const legGeometry = track(new THREE.BoxGeometry(0.1, 0.46, 0.1));
+    for (const [lx, lz] of [[-1.05, -0.5], [1.05, -0.5], [-1.05, 0.5], [1.05, 0.5]]) {
+      put(legGeometry, mat.safety, lx, 0.23, lz, 0, 0, 0, 1, pack);
+      put(track(new THREE.BoxGeometry(0.28, 0.03, 0.28)), mat.steelDark, lx, 0.015, lz, 0, 0, 0, 1, pack);
+    }
+    for (const lz of [-0.5, 0.5]) put(track(new THREE.BoxGeometry(2.3, 0.1, 0.12)), mat.steelMid, 0, 0.48, lz, 0, 0, 0, 1, pack);
+    put(track(new THREE.BoxGeometry(1.55, 0.72, 0.95)), mat.olive, -0.2, 0.9, 0, 0, 0, 0, 1, pack);
+    put(track(new THREE.BoxGeometry(0.62, 0.66, 1.05)), mat.steelDark, 0.88, 0.87, 0, 0, 0, 0, 1, pack);
+    for (const lz of [-0.5, 0.5]) {
+      put(track(new THREE.CylinderGeometry(0.07, 0.07, 1.4, 10)), mat.steelBright, -0.2, 1.1, lz * 1.06,
+        0, 0, Math.PI / 2, 1, pack);
+    }
+    put(track(new THREE.BoxGeometry(0.5, 0.3, 0.6)), mat.steelMid, -0.55, 1.41, 0, 0, 0, 0, 1, pack);
+    for (const fx of [0.12, 0.62]) {
+      put(track(new THREE.CylinderGeometry(0.26, 0.26, 0.12, 18)), mat.steelDark, fx, 1.32, 0, 0, 0, 0, 1, pack);
+      put(track(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 14)), mat.rubber, fx, 1.39, 0, 0, 0, 0, 1, pack, false);
+    }
+    put(track(new THREE.TorusGeometry(0.16, 0.025, 6, 14)), mat.rubber, -1.02, 0.95, 0.2, 0, Math.PI / 2, 0, 1, pack);
+  }
+
+  /** A welding curtain on its frame: two posts on feet, a top rail, an orange screen (scene frame of `root`). */
+  function addWeldCurtain(root: THREE.Object3D, x: number, z: number, yaw: number,
+    screen: readonly [number, number] = [2.0, 1.95]): void {
+    const frame = new THREE.Group();
+    frame.name = 'garage_weld_curtain';
+    frame.position.set(x, 0, z);
+    frame.rotation.y = yaw;
+    frame.userData.servicePurpose = 'hot-work-screen';
+    root.add(frame);
+    const [W, H] = screen;
+    for (const px of [-W / 2, W / 2]) {
+      put(track(new THREE.BoxGeometry(0.045, H, 0.045)), mat.steelDark, px, H / 2, 0, 0, 0, 0, 1, frame);
+      put(track(new THREE.BoxGeometry(0.06, 0.04, 0.62)), mat.steelDark, px, 0.02, 0, 0, 0, 0, 1, frame);
+    }
+    put(track(new THREE.BoxGeometry(W, 0.04, 0.04)), mat.steelDark, 0, H, 0, 0, 0, 0, 1, frame);
+    const curtain = new THREE.Mesh(track(new THREE.PlaneGeometry(W - 0.08, H - 0.22)), track(shadowMat(
+      new THREE.MeshStandardMaterial({
+        color: 0xd2621c, emissive: 0x3a1404, roughness: 0.6, metalness: 0,
+        transparent: true, opacity: 0.72, side: THREE.DoubleSide, depthWrite: false,
+      }))));
+    curtain.name = 'garage_weld_curtain_screen';
+    curtain.position.set(0, H / 2 + 0.08, 0);
+    curtain.castShadow = false;
+    curtain.receiveShadow = true;
+    frame.add(curtain);
+  }
+
   async function createLegacyVisual(
-    specId: 't90a_burlak' | 'm1a2' | 'leo2a5_a5nl' | 't90m' | 'k2',
+    specId: 't90a_burlak_proto' | 'm1a1_abrams_hc' | 'leo2a4m' | 't90am' | 'xk2_black_panther',
     camoSeed: number,
   ): Promise<GarageWorkshopVisual> {
     if (preparedVisual?.specId === specId) return preparedVisual.visual;
@@ -770,6 +1125,47 @@ export function createGarageDressing(
 
   function requireGarageWork(stillValid: () => boolean): void {
     if (disposed || !stillValid()) throw pausedWork;
+  }
+
+  /**
+   * A barrel stand under a turret's gun (2026-10-10, wave 357: "its long gun barrel unsupported"): a splayed A-frame
+   * on a base plate with a rubber-lined V-block under the barrel at `along` of its length, painted the Garage's
+   * safety colour. Built in the workshop frame from the gun's own world pose.
+   */
+  function addBarrelStand(gunRoot: THREE.Object3D | undefined, along: number, name: string): void {
+    if (!gunRoot) return;
+    legacyVerdantRoot.updateMatrixWorld(true);
+    const origin = gunRoot.getWorldPosition(new THREE.Vector3());
+    const axis = new THREE.Vector3(0, 0, 1).transformDirection(gunRoot.matrixWorld);
+    const bounds = new THREE.Box3().setFromObject(gunRoot);
+    if (bounds.isEmpty()) return;
+    // the barrel's reach along its axis: the farthest bounds corner
+    let reach = 0;
+    for (const x of [bounds.min.x, bounds.max.x]) for (const y of [bounds.min.y, bounds.max.y]) {
+      for (const z of [bounds.min.z, bounds.max.z]) reach = Math.max(reach, new THREE.Vector3(x, y, z).sub(origin).dot(axis));
+    }
+    if (reach < 1.5) return;
+    const atWorld = origin.clone().addScaledVector(axis, reach * along);
+    const at = legacyVerdantRoot.worldToLocal(atWorld.clone());
+    const top = at.y - 0.1;
+    if (top < 0.4) return;
+    const stand = new THREE.Group();
+    stand.name = name;
+    stand.position.set(at.x, 0, at.z);
+    const axisLocal = legacyVerdantRoot.worldToLocal(atWorld.clone().add(axis)).sub(at);
+    stand.rotation.y = Math.atan2(axisLocal.x, axisLocal.z);
+    stand.userData.supportMode = 'a-frame-barrel-stand';
+    legacyVerdantRoot.add(stand);
+    put(track(new THREE.BoxGeometry(0.62, 0.04, 0.44)), mat.steelDark, 0, 0.02, 0, 0, 0, 0, 1, stand);
+    const leg = track(new THREE.BoxGeometry(0.07, Math.hypot(top - 0.08, 0.24), 0.07));
+    for (const side of [-1, 1]) {
+      put(leg, mat.safety, side * 0.12, (top - 0.04) / 2, 0, 0, 0, side * Math.atan2(0.24, top - 0.08), 1, stand);
+    }
+    put(track(new THREE.BoxGeometry(0.34, 0.06, 0.08)), mat.safety, 0, top * 0.45, 0, 0, 0, 0, 1, stand);
+    for (const side of [-1, 1]) {
+      put(track(new THREE.BoxGeometry(0.14, 0.05, 0.12)), mat.steelMid, side * 0.07, top - 0.01, 0, 0, 0, side * -0.6, 1, stand);
+    }
+    put(track(new THREE.BoxGeometry(0.1, 0.02, 0.1)), mat.rubber, 0, top + 0.01, 0, 0, 0, 0, 1, stand);
   }
 
   function placeGunRig(
@@ -806,7 +1202,7 @@ export function createGarageDressing(
     x: number,
     seed: number,
   ): THREE.Group {
-    const sourceId = variant === 'dshk' ? 't90m' : 'm1a2';
+    const sourceId = variant === 'dshk' ? 't90am' : 'm1a1_abrams_hc';
     const component = variant === 'dshk' ? 'dshk_service_mount' : 'm2_service_mount';
     const mg = markModernPart(new THREE.Group(), sourceId, component);
     mg.position.set(x, 1.02, 0);
@@ -824,39 +1220,116 @@ export function createGarageDressing(
     return mg;
   }
 
+  // The Garage's one slideshow (garage r9, 2026-10-17; the owner: "remove that screen glitching through the floor ... we
+  // already have one"): the old primary archive monitor stood inside Verdant's back-wall mezzanine, its deck slicing the
+  // picture, so it is not built at all; the west-wall screen the owner kept is the only display and owns the driver. It is
+  // a CRT again (garage 231; the owner, 2026-10-21: "make it a crt screen like the one we removed"): bulged glass, the
+  // picture barrel-warped into rounded corners, raster lines, a slow hum bar and vignetted corners, in the kit's CRT
+  // housing (garageDisplayKit.ts buildSlideshowFrame), still dimmed and drained toward grey (the re-judge, 2026-10-15).
+  // Its stills are decoded at 1024 x 576 (createImageBitmap resize, a canvas where that is missing): 3.1 MB resident
+  // each instead of 10.55 MB, the current image alone at rest and the next one only for the 720 ms crossfade.
   let battleScreenMaterial: THREE.ShaderMaterial | null = null;
   let battleScreenMesh: THREE.Mesh | null = null;
-  let battleScreenSecondaryMaterial: THREE.ShaderMaterial | null = null;
-  let battleScreenSecondaryMesh: THREE.Mesh | null = null;
+  // Verdant's screen root (its CRT housing is Verdant's kit's) and the yard mount the outdoor Garages hang the same screen
+  // on, at the pose their pack builds its housing (garageSlideshowPlacement.ts): one screen, one material, one driver
+  let battleScreenVerdantRoot: THREE.Group | null = null;
+  const battleScreenYardRoot = new THREE.Group();
+  battleScreenYardRoot.name = 'garage_slideshow_yard_mount';
+  battleScreenYardRoot.visible = false;
+  group.add(battleScreenYardRoot);
+  let battleScreenShown = false;
   let battleScreenFallbackTexture: THREE.Texture | null = null;
   let battleScreenCurrentTexture: THREE.Texture | null = null;
   let battleScreenNextTexture: THREE.Texture | null = null;
-  let battleScreenSecondaryTexture: THREE.Texture | null = null;
   let battleScreenTimer: number | null = null;
   let battleScreenFrame: number | null = null;
   let battleScreenGeneration = 0;
   let battleScreenIndex = 0;
   let battleScreenLoading = false;
   let battleScreenTransitionStartedAt = 0;
-  const battleScreenLoader = new THREE.TextureLoader();
+  // the arriving Garage's own still, taken the moment the screen is free (an arrival during a load or a crossfade used to
+  // leave the previous Garage's still up for a whole hold and then cycle past its own)
+  let battleScreenWanted: number | null = null;
+  // the rotation: the featured stills, and the gallery's once it has loaded (with its openers' places in the rotation)
+  let battleScreenShots: readonly BattleScreenShot[] = GARAGE_BATTLE_SCREEN_SHOTS;
+  let battleScreenOpeners: ReadonlyMap<string, number> = new Map();
+
+  /** The gallery joins the rotation (once); a failed load leaves the featured stills, and the next start asks again. */
+  async function joinGalleryToBattleScreen(): Promise<void> {
+    if (battleScreenShots !== GARAGE_BATTLE_SCREEN_SHOTS) return;
+    const gallery = await galleryShotsChunk.load().catch(() => null);
+    if (!gallery || battleScreenShots !== GARAGE_BATTLE_SCREEN_SHOTS) return;
+    const first = GARAGE_BATTLE_SCREEN_SHOTS.length;
+    const index = new Map(gallery.GALLERY_SHOTS.map((shot, n) => [shot.id, first + n]));
+    battleScreenShots = Object.freeze([...GARAGE_BATTLE_SCREEN_SHOTS,
+      ...gallery.GALLERY_SHOTS.map((shot) => ({ img: shot.img, maps: [shot.map] }))]);
+    battleScreenOpeners = new Map(Object.entries(gallery.GALLERY_OPENERS).flatMap(([map, id]) => {
+      const at = index.get(id);
+      return at === undefined ? [] : [[map, at] as const];
+    }));
+    group.userData.battleScreenImageCount = battleScreenShots.length;
+  }
+
+  function disposeBattleScreenTexture(texture: THREE.Texture | null): void {
+    if (!texture || texture === battleScreenFallbackTexture) return;
+    const image = texture.image as { close?: () => void } | null;
+    texture.dispose();
+    if (image && typeof image.close === 'function') image.close();
+  }
+
+  function decodeBattleScreenImage(src: string): Promise<THREE.Texture | null> {
+    const finish = (texture: THREE.Texture): THREE.Texture => {
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.anisotropy = Math.min(4, aniso);
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      texture.magFilter = THREE.LinearFilter;
+      texture.generateMipmaps = true;
+      texture.userData.archiveSource = src;
+      texture.needsUpdate = true;
+      return texture;
+    };
+    const viaCanvas = (): Promise<THREE.Texture | null> => new Promise((resolve) => {
+      const image = new Image();
+      image.decoding = 'async';
+      image.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = BATTLE_SCREEN_DECODE_W;
+        canvas.height = BATTLE_SCREEN_DECODE_H;
+        const context = canvas.getContext('2d');
+        if (!context) { resolve(null); return; }
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        resolve(finish(new THREE.CanvasTexture(canvas)));
+      };
+      image.onerror = () => resolve(null);
+      image.src = src;
+    });
+    if (typeof createImageBitmap !== 'function' || typeof fetch !== 'function') return viaCanvas();
+    return fetch(src)
+      .then((response) => (response.ok ? response.blob() : Promise.reject(new Error(`archive ${response.status}`))))
+      .then((blob) => createImageBitmap(blob, {
+        resizeWidth: BATTLE_SCREEN_DECODE_W,
+        resizeHeight: BATTLE_SCREEN_DECODE_H,
+        resizeQuality: 'high',
+        imageOrientation: 'flipY',
+      }))
+      .then((bitmap) => {
+        const texture = new THREE.Texture(bitmap as unknown as HTMLImageElement);
+        texture.flipY = false; // flipped at decode
+        return finish(texture);
+      })
+      .catch(() => viaCanvas());
+  }
 
   function loadBattleScreenTexture(index: number): Promise<THREE.Texture | null> {
-    const shot = GARAGE_BATTLE_SCREEN_SHOTS[index];
+    const shot = battleScreenShots[index];
     if (!shot) return Promise.resolve(null);
     const generation = battleScreenGeneration;
-    return new Promise((resolve) => {
-      battleScreenLoader.load(shot.img, (texture) => {
-        if (generation !== battleScreenGeneration) {
-          texture.dispose();
-          resolve(null);
-          return;
-        }
-        texture.colorSpace = THREE.SRGBColorSpace;
-        texture.anisotropy = Math.min(4, aniso);
-        texture.minFilter = THREE.LinearMipmapLinearFilter;
-        texture.magFilter = THREE.LinearFilter;
-        resolve(texture);
-      }, undefined, () => resolve(null));
+    return decodeBattleScreenImage(shot.img).then((texture) => {
+      if (texture && generation !== battleScreenGeneration) {
+        disposeBattleScreenTexture(texture);
+        return null;
+      }
+      return texture;
     });
   }
 
@@ -868,40 +1341,36 @@ export function createGarageDressing(
       // The garage phase owner removes this whole root from the scene during
       // battle. Stop here instead of polling; onBeforeRender restarts the
       // archive on the first garage-return frame, preserving zero battle cost.
-      if (!group.parent || !group.visible || document.hidden) return;
+      if (!group.parent || !group.visible || !battleScreenShown || document.hidden) return;
       void advanceBattleScreen();
     }, delay);
   }
 
   function finishBattleScreenTransition(nextIndex: number): void {
     if (!battleScreenMaterial || !battleScreenNextTexture) return;
-    const previousCurrent = battleScreenCurrentTexture;
-    if (battleScreenSecondaryTexture
-        && battleScreenSecondaryTexture !== battleScreenFallbackTexture
-        && battleScreenSecondaryTexture !== previousCurrent
-        && battleScreenSecondaryTexture !== battleScreenNextTexture) {
-      battleScreenSecondaryTexture.dispose();
-    }
-    battleScreenSecondaryTexture = previousCurrent;
+    disposeBattleScreenTexture(battleScreenCurrentTexture);
     battleScreenCurrentTexture = battleScreenNextTexture;
     battleScreenNextTexture = null;
     battleScreenIndex = nextIndex;
     battleScreenMaterial.uniforms.uImageA.value = battleScreenCurrentTexture;
     battleScreenMaterial.uniforms.uImageB.value = battleScreenCurrentTexture;
     battleScreenMaterial.uniforms.uTransition.value = 0;
-    if (battleScreenSecondaryMaterial && battleScreenSecondaryTexture) {
-      battleScreenSecondaryMaterial.uniforms.uImageA.value = battleScreenSecondaryTexture;
-      battleScreenSecondaryMaterial.uniforms.uImageB.value = battleScreenSecondaryTexture;
-      battleScreenSecondaryMaterial.uniforms.uTransition.value = 0;
-    }
     battleScreenFrame = null;
-    group.userData.battleScreenResidentImageCount = battleScreenSecondaryTexture ? 2 : 1;
-    group.userData.battleScreenCurrentImage =
-      GARAGE_BATTLE_SCREEN_SHOTS[battleScreenIndex]?.img || '';
-    group.userData.battleScreenSecondaryImage =
-      GARAGE_BATTLE_SCREEN_SHOTS[(battleScreenIndex - 1 + GARAGE_BATTLE_SCREEN_SHOTS.length)
-        % GARAGE_BATTLE_SCREEN_SHOTS.length]?.img || '';
-    if (group.parent && group.visible && !document.hidden) scheduleBattleScreenAdvance();
+    group.userData.battleScreenResidentImageCount = 1;
+    group.userData.battleScreenCurrentImage = battleScreenShots[battleScreenIndex]?.img || '';
+    if (group.parent && group.visible && !document.hidden && !takeWantedBattleScreen()) scheduleBattleScreenAdvance();
+  }
+
+  /** The screen is free: show the arriving Garage's still now (true), or carry on the cycle (false). */
+  function takeWantedBattleScreen(): boolean {
+    const wanted = battleScreenWanted;
+    if (wanted === null || wanted === battleScreenIndex) {
+      battleScreenWanted = null;
+      return false;
+    }
+    if (battleScreenTimer !== null) { window.clearTimeout(battleScreenTimer); battleScreenTimer = null; }
+    void advanceBattleScreen(wanted); // which clears the wanted still as it takes it
+    return true;
   }
 
   function animateBattleScreenTransition(now: number, nextIndex: number): void {
@@ -925,20 +1394,23 @@ export function createGarageDressing(
     });
   }
 
-  async function advanceBattleScreen(): Promise<void> {
+  async function advanceBattleScreen(targetIndex: number | null = null): Promise<void> {
     if (!battleScreenMaterial || !battleScreenCurrentTexture
         || battleScreenFrame !== null || battleScreenLoading
-        || GARAGE_BATTLE_SCREEN_SHOTS.length < 2) return;
-    const nextIndex = (battleScreenIndex + 1) % GARAGE_BATTLE_SCREEN_SHOTS.length;
+        || battleScreenShots.length < 2) return;
+    const nextIndex = targetIndex ?? battleScreenWanted ?? (battleScreenIndex + 1) % battleScreenShots.length;
+    const takesWanted = nextIndex === battleScreenWanted;
+    if (takesWanted) battleScreenWanted = null;
     battleScreenLoading = true;
     const texture = await loadBattleScreenTexture(nextIndex);
     battleScreenLoading = false;
     if (!texture || !battleScreenMaterial) {
+      if (takesWanted && battleScreenWanted === null) battleScreenWanted = nextIndex; // the retry tries it again
       if (group.parent && group.visible && !document.hidden) scheduleBattleScreenAdvance(1_500);
       return;
     }
     battleScreenNextTexture = texture;
-    group.userData.battleScreenResidentImageCount = battleScreenSecondaryTexture ? 3 : 2;
+    group.userData.battleScreenResidentImageCount = 2;
     battleScreenMaterial.uniforms.uImageB.value = texture;
     battleScreenTransitionStartedAt = performance.now();
     battleScreenFrame = window.requestAnimationFrame((time) => {
@@ -946,28 +1418,80 @@ export function createGarageDressing(
     });
   }
 
+  /**
+   * The slideshow opens on its Garage's own battlefield still, then cycles: the gallery's opener for that battlefield
+   * (GALLERY_OPENERS) once the gallery has joined, else its first still with that map (FEATURED_SHOTS' maps field).
+   */
+  function battleScreenStartIndex(mapId: string): number {
+    const opener = battleScreenOpeners.get(mapId);
+    if (opener !== undefined) return opener;
+    const index = battleScreenShots.findIndex((shot) => shot.maps?.includes(mapId));
+    return index >= 0 ? index : 0;
+  }
+
   async function startBattleScreen(fallback: THREE.Texture): Promise<void> {
-    if (!battleScreenMaterial || !battleScreenSecondaryMaterial
-        || !GARAGE_BATTLE_SCREEN_SHOTS.length) return;
+    if (!battleScreenMaterial || !battleScreenShots.length) return;
     battleScreenCurrentTexture = fallback;
+    // an arrival while the gallery loads waits as the wanted still (openSlideshowOnGarage), as during a texture load
     battleScreenLoading = true;
-    const texture = await loadBattleScreenTexture(0);
+    await joinGalleryToBattleScreen();
+    if (!battleScreenMaterial) { battleScreenLoading = false; return; }
+    battleScreenWanted = null; // the start below is the current Garage's, in the rotation as it now stands
+    battleScreenIndex = battleScreenStartIndex(currentVariant.mapId);
+    group.userData.battleScreenWantedImage = battleScreenShots[battleScreenIndex].img;
+    battleScreenLoading = true;
+    const texture = await loadBattleScreenTexture(battleScreenIndex);
     battleScreenLoading = false;
     if (!texture || !battleScreenMaterial) return;
     battleScreenCurrentTexture = texture;
     battleScreenMaterial.uniforms.uImageA.value = texture;
     battleScreenMaterial.uniforms.uImageB.value = texture;
     group.userData.battleScreenResidentImageCount = 1;
-    group.userData.battleScreenCurrentImage = GARAGE_BATTLE_SCREEN_SHOTS[0].img;
-    const secondaryIndex = Math.floor(GARAGE_BATTLE_SCREEN_SHOTS.length / 2);
-    const secondaryTexture = await loadBattleScreenTexture(secondaryIndex);
-    if (secondaryTexture && battleScreenSecondaryMaterial) {
-      battleScreenSecondaryTexture = secondaryTexture;
-      battleScreenSecondaryMaterial.uniforms.uImageA.value = secondaryTexture;
-      battleScreenSecondaryMaterial.uniforms.uImageB.value = secondaryTexture;
-      group.userData.battleScreenResidentImageCount = 2;
-      group.userData.battleScreenSecondaryImage =
-        GARAGE_BATTLE_SCREEN_SHOTS[secondaryIndex]?.img || '';
+    group.userData.battleScreenCurrentImage = battleScreenShots[battleScreenIndex].img;
+    if (!takeWantedBattleScreen()) scheduleBattleScreenAdvance();
+  }
+
+  /** Hang the one screen on Verdant's panel, or on the yard mount at an outdoor Garage's slideshow pose. */
+  function placeSlideshowScreen(isVerdant: boolean): boolean {
+    const pose = isVerdant ? null : garageSlideshowPose(currentVariant.architecture);
+    if (battleScreenMesh) {
+      if (pose) {
+        battleScreenYardRoot.position.set(pose.position[0], pose.position[1], pose.position[2]);
+        battleScreenYardRoot.rotation.set(0, pose.yaw, 0);
+        battleScreenYardRoot.add(battleScreenMesh);
+        battleScreenMesh.position.set(0, 0, 0);
+        battleScreenMesh.scale.setScalar(pose.width / BATTLE_SCREEN_PANEL_W);
+      } else if (battleScreenVerdantRoot) {
+        battleScreenVerdantRoot.add(battleScreenMesh);
+        battleScreenMesh.position.set(0, 0, GARAGE_VERDANT_SLIDESHOW.glassZ);
+        battleScreenMesh.scale.setScalar(1);
+      }
+      // the workshop optimizer freezes every static matrix under the dressing (matrixAutoUpdate off): a moved mount
+      // and screen write their own
+      battleScreenYardRoot.updateMatrix();
+      battleScreenMesh.updateMatrix();
+    }
+    battleScreenYardRoot.visible = pose !== null;
+    group.userData.battleScreenPlacement = pose ? 'yard-pose' : isVerdant ? 'verdant-west-wall' : 'none';
+    return isVerdant || pose !== null;
+  }
+
+  /**
+   * On arriving in a Garage the slideshow opens on that Garage's own map still, then cycles. During a load or a crossfade
+   * the still waits as the wanted one and is taken the moment the screen is free.
+   */
+  function openSlideshowOnGarage(): void {
+    const start = battleScreenStartIndex(currentVariant.mapId);
+    group.userData.battleScreenWantedImage = battleScreenShots[start]?.img || '';
+    if (battleScreenFrame !== null || battleScreenLoading) {
+      battleScreenWanted = start;
+      return;
+    }
+    battleScreenWanted = null;
+    if (start !== battleScreenIndex) {
+      if (battleScreenTimer !== null) { window.clearTimeout(battleScreenTimer); battleScreenTimer = null; }
+      void advanceBattleScreen(start);
+      return;
     }
     scheduleBattleScreenAdvance();
   }
@@ -976,24 +1500,38 @@ export function createGarageDressing(
     currentVariant = getGarageVariant(variantId);
     group.userData.garageVariantId = currentVariant.id;
     group.userData.garageMapId = currentVariant.mapId;
-    mat.safety.color.setHex(currentVariant.accent);
+    // Verdant keeps its hall's own paint; outdoors the exhibit's frames take the pack's shelter paint and one safety
+    // yellow, so the bays and the facility around them read as one construction (wave 357: "three-colour tangles").
+    if (currentVariant.id === 'verdant_motor_pool') {
+      mat.safety.color.setHex(currentVariant.accent);
+      // Verdant's hall steel in a neutral works grey, not navy (2026-10-11, wave 402: "drowned in a flat dark-navy cast")
+      mat.blueSteel.color.setHex(0x4b504e);
+    } else {
+      const finish = GARAGE_SHELTER_FINISHES[currentVariant.architecture] ?? GARAGE_SHELTER_FINISHES.field_shed;
+      mat.safety.color.setHex(0xa8862c);
+      mat.blueSteel.color.setHex(finish.frame);
+    }
     bayFill.color.setHex(currentVariant.lightTint);
     const [layoutX, layoutZ, layoutYaw] = getGarageWorkshopLayoutPose(currentVariant);
     legacyVerdantRoot.position.set(layoutX, 0, layoutZ);
     legacyVerdantRoot.rotation.y = layoutYaw;
     legacyVerdantRoot.updateMatrix();
     const isVerdant = currentVariant.id === 'verdant_motor_pool';
+    placeAbramsBay(currentVariant);
     // One demand-loaded four-bay exhibit is shared by every Garage. The four
     // diagonally opposed service stations already fill all quadrants, while
     // this tiny layout pose shifts/rotates the complete set against each
     // environment's landmark. Verdant alone keeps wall-mounted interior
     // clutter because only its enclosed shell provides real supporting walls;
-    // the freestanding archive display and all four authored service bays are
-    // part of this shared root and remain visible in every Garage.
+    // all four authored service bays are part of this shared root and remain
+    // visible in every Garage. The slideshow panel stands in Verdant only.
     legacyVerdantRoot.visible = true;
     verdantInteriorRoot.visible = isVerdant;
-    group.userData.battleScreenVisible = true;
-    if (battleScreenCurrentTexture) scheduleBattleScreenAdvance();
+    battleScreenOwner.visible = isVerdant;
+    for (const owner of verdantKitOwners) owner.visible = isVerdant;
+    battleScreenShown = placeSlideshowScreen(isVerdant);
+    group.userData.battleScreenVisible = battleScreenShown;
+    if (battleScreenShown && battleScreenCurrentTexture) openSlideshowOnGarage();
     group.userData.verdantOriginalVisible = legacyVerdantRoot.children.length > 0;
     group.userData.workshopTriangleCount = group.userData.verdantOriginalTriangleCount || 0;
     group.userData.activeWorkshopTriangleCount =
@@ -1001,7 +1539,13 @@ export function createGarageDressing(
     group.userData.workshopExhibitCount = 5;
     group.userData.sharedMaintenanceBayCount = 4;
     group.userData.sharedMaintenanceBayIds = [...SHARED_MAINTENANCE_BAY_IDS];
-    group.userData.sharedMaintenanceBayQuadrants = [...SHARED_MAINTENANCE_BAY_QUADRANTS];
+    group.userData.sharedMaintenanceBayQuadrants = [
+      ...SHARED_MAINTENANCE_BAY_QUADRANTS[isVerdant ? 'verdant' : 'outdoor'],
+    ];
+    // Verdant's Abrams and K2 bays exchange quadrants as two half-turned owners;
+    // outdoors only the K2 keeps that swap.
+    group.userData.swappedServiceBayIds = isVerdant ? ['abrams_welding', 'rolled_k2'] : ['rolled_k2'];
+    group.userData.abramsServiceLandmark = isVerdant ? 'east-flammable-canisters' : 'west-center-hoist';
     group.userData.workshopOrbitCoverageDegrees = 360;
     group.userData.workshopSceneMode = isVerdant
       ? 'verdant-workshop' : 'environment-service-exhibits';
@@ -1015,10 +1559,15 @@ export function createGarageDressing(
   ): void {
     if (turret) turret.visible = false;
     if (hull) {
+      // The tracks and road wheels come off before a hull goes in the rotisserie (wave 393: "its road wheels still
+      // bolted on along both edges, which no depot would do"); the suspension arms, hubs, idlers and sprockets stay, so
+      // the hull keeps its anatomy (wave 377: "an anonymous dark-green box"). The wheels lie stacked beside the rig and
+      // the shoes on their pallet.
       const removedGear: THREE.Object3D[] = [];
       hull.traverse((object) => {
-        if (object.userData.runningGear
-            || /^(gear|hullRunningGear|k2_track_rubber)/.test(object.name || '')) {
+        const name = object.name || '';
+        if (/^(gearTrack|gearThrownLinks|gearShadow|hullRunningGearTrack|k2_track_rubber)/.test(name)
+          || (/^gearRoadWheel/.test(name) && !/Hub/.test(name))) {
           removedGear.push(object);
         }
       });
@@ -1031,6 +1580,76 @@ export function createGarageDressing(
     tank.traverse((object) => {
       if (object.userData.authoredShadowProxy) object.visible = false;
     });
+  }
+
+  /**
+   * The rolled K2 reads as a stripped hull, not a slab (2026-10-10, wave 357: "a featureless dark-green slab with a few
+   * knobs"): with its tracks off and its wheels on, the hull shows what a teardown exposes, in the hull's own frame so
+   * it rolls with it: the engine deck lifted off with the bay open and its harnesses hanging, the driver's hatch swung
+   * open and the belly escape hatch out, and the bolt rows where the mine plate came off.
+   */
+  function addK2StrippedAnatomy(tank: THREE.Object3D, hull: THREE.Object3D | undefined): void {
+    if (!hull) return;
+    tank.updateMatrixWorld(true);
+    const inverse = tank.matrixWorld.clone().invert();
+    const box = new THREE.Box3();
+    const local = new THREE.Box3();
+    hull.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.visible || !mesh.geometry) return;
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      local.copy(mesh.geometry.boundingBox!).applyMatrix4(inverse.clone().multiply(mesh.matrixWorld));
+      box.union(local);
+    });
+    if (box.isEmpty()) return;
+    const anatomy = markModernPart(new THREE.Group(), 'xk2_black_panther', 'stripped_hull_anatomy');
+    anatomy.name = 'k2_stripped_hull_anatomy';
+    tank.add(anatomy);
+    const halfWidth = (box.max.x - box.min.x) / 2;
+    const cx = (box.max.x + box.min.x) / 2;
+    const top = box.max.y;
+    const belly = box.min.y;
+    const front = box.max.z;
+    const rear = box.min.z;
+    const length = front - rear;
+    // the engine deck lifted off: a dark open bay with its frame, the radiator core and hanging harnesses
+    const bayLength = Math.min(2.2, length * 0.3);
+    const bayZ = rear + bayLength / 2 + 0.25;
+    put(track(new THREE.BoxGeometry(halfWidth * 1.5, 0.02, bayLength)), mat.rubber, cx, top + 0.005, bayZ, 0, 0, 0, 1, anatomy);
+    for (const sx of [-1, 1]) {
+      put(track(new THREE.BoxGeometry(0.08, 0.06, bayLength)), mat.steelMid, cx + sx * halfWidth * 0.76, top + 0.03, bayZ,
+        0, 0, 0, 1, anatomy);
+    }
+    for (const sz of [-1, 1]) {
+      put(track(new THREE.BoxGeometry(halfWidth * 1.6, 0.06, 0.08)), mat.steelMid, cx, top + 0.03, bayZ + sz * bayLength / 2,
+        0, 0, 0, 1, anatomy);
+    }
+    put(track(new THREE.BoxGeometry(halfWidth * 1.1, 0.12, 0.5)), mat.steelDark, cx, top + 0.07, bayZ - bayLength * 0.25,
+      0, 0, 0, 1, anatomy);
+    const harness = track(new THREE.CylinderGeometry(0.018, 0.018, 0.55, 6));
+    for (let lead = 0; lead < 4; lead++) {
+      put(harness, lead % 2 ? mat.rubber : mat.extRed, cx - halfWidth * 0.5 + lead * halfWidth * 0.32, top + 0.25,
+        bayZ + bayLength * 0.2, 0.2 * lead, 0.5 + lead * 0.15, 0, 1, anatomy);
+    }
+    // the driver's hatch swung open on its hinge, the belly escape hatch out beside its ring
+    const hatch = track(new THREE.CylinderGeometry(0.32, 0.32, 0.05, 18));
+    put(hatch, mat.olive, cx + halfWidth * 0.35, top + 0.3, front - 0.85, 0, 0, 1.2, 1, anatomy);
+    put(track(new THREE.TorusGeometry(0.33, 0.03, 6, 20).rotateX(Math.PI / 2)), mat.steelDark,
+      cx + halfWidth * 0.1, top + 0.01, front - 0.85, 0, 0, 0, 1, anatomy);
+    put(track(new THREE.CylinderGeometry(0.3, 0.3, 0.03, 18)), mat.rubber, cx - halfWidth * 0.2, belly - 0.012,
+      (front + rear) / 2 + 0.6, 0, 0, 0, 1, anatomy);
+    put(track(new THREE.TorusGeometry(0.31, 0.025, 6, 20).rotateX(Math.PI / 2)), mat.steelMid, cx - halfWidth * 0.2,
+      belly - 0.02, (front + rear) / 2 + 0.6, 0, 0, 0, 1, anatomy);
+    // belly bolt rows where the add-on mine plate came off
+    const bolt = track(new THREE.CylinderGeometry(0.018, 0.018, 0.03, 6));
+    for (let row = 0; row < 2; row++) {
+      for (let k = 0; k < 14; k++) {
+        put(bolt, mat.steelBright, cx + (row ? 1 : -1) * halfWidth * 0.62, belly - 0.012,
+          rear + length * (0.15 + k * 0.05), 0, 0, 0, 1, anatomy, false);
+      }
+    }
+    anatomy.userData.exposed = ['open-engine-bay', 'hanging-harnesses', 'open-drivers-hatch', 'belly-escape-hatch',
+      'mine-plate-bolt-rows'];
   }
 
   function addK2RoadWheelStacks(
@@ -1050,12 +1669,12 @@ export function createGarageDressing(
     }
     const wheelTires = markModernPart(
       new THREE.InstancedMesh(tires.geometry, tires.material, wheelPositions.length),
-      'k2',
+      'xk2_black_panther',
       'road_wheel_tires',
     );
     const wheelDiscs = markModernPart(
       new THREE.InstancedMesh(discs.geometry, discs.material, wheelPositions.length),
-      'k2',
+      'xk2_black_panther',
       'road_wheel_discs',
     );
     const wheelRotation = new THREE.Euler(0, 0, Math.PI / 2);
@@ -1076,7 +1695,7 @@ export function createGarageDressing(
 
   function addServiceRoadWheelDolly(
     parent: THREE.Object3D,
-    sourceVehicleId: 't90a_burlak' | 'm1a2',
+    sourceVehicleId: 't90a_burlak_proto' | 'm1a1_abrams_hc',
     tires: THREE.Mesh | undefined,
     discs: THREE.Mesh | undefined,
     x: number,
@@ -1147,7 +1766,7 @@ export function createGarageDressing(
 
   function addK2TrackShoePallet(pads: THREE.Mesh | undefined): void {
     if (!pads?.geometry) return;
-    const pallet = markModernPart(new THREE.Group(), 'k2', 'track_shoe_pallet');
+    const pallet = markModernPart(new THREE.Group(), 'xk2_black_panther', 'track_shoe_pallet');
     pallet.position.set(-21.15, 0, -13.45);
     pallet.rotation.y = -0.12;
     legacyVerdantRoot.add(pallet);
@@ -1155,7 +1774,7 @@ export function createGarageDressing(
       0, 0.06, 0, 0, 0, 0, 1, pallet);
     const shoes = markModernPart(
       new THREE.InstancedMesh(pads.geometry, pads.material, 8),
-      'k2',
+      'xk2_black_panther',
       'track_shoes',
     );
     const shoeRotation = new THREE.Euler();
@@ -1192,31 +1811,24 @@ export function createGarageDressing(
       put(post, mat.safety, px, 0.62, -0.3, 0, 0, 0, 1, rack);
       put(post, mat.safety, px, 0.62, 0.3, 0, 0, 0, 1, rack);
     }
-    const bodies = new THREE.InstancedMesh(G.shellBody, mat.olive, 12);
-    const tips = new THREE.InstancedMesh(G.shellTip, mat.brass, 12);
-    const matrix = new THREE.Matrix4();
-    let index = 0;
-    for (const rackZ of [-0.18, 0.18]) {
-      for (let column = 0; column < 6; column++) {
-        const shellX = -0.95 + column * 0.38 + (rng() - 0.5) * 0.05;
-        matrix.makeTranslation(shellX, 0.46, rackZ);
-        bodies.setMatrixAt(index, matrix);
-        matrix.makeTranslation(shellX, 0.93, rackZ);
-        tips.setMatrixAt(index, matrix);
-        index++;
+    // The rounds stay in their sealed transport containers (2026-10-10, wave 357: "live shells stand in an open rack
+    // under a FLAMMABLE sign"): green ammunition boxes with latches and rope handles on both shelves, a stencil band,
+    // and the empty pallet beside the rack.
+    const ammoBox = track(new THREE.BoxGeometry(0.98, 0.28, 0.3));
+    const latch = track(new THREE.BoxGeometry(0.06, 0.08, 0.02));
+    const handle = track(new THREE.BoxGeometry(0.16, 0.025, 0.03));
+    const band = track(new THREE.BoxGeometry(0.4, 0.06, 0.004));
+    for (const shelfY of [0.24, 0.79]) {
+      for (const [boxX, boxZ] of [[-0.52, -0.16], [0.52, -0.16], [-0.52, 0.17], [0.52, 0.17]] as const) {
+        put(ammoBox, mat.olive, boxX, shelfY, boxZ, 0, 0, 0, 1, rack);
+        for (const lx of [-0.3, 0.3]) put(latch, mat.steelMid, boxX + lx, shelfY + 0.02, boxZ + 0.152, 0, 0, 0, 1, rack, false);
+        put(handle, mat.rubber, boxX, shelfY + 0.155, boxZ, 0, 0, 0, 1, rack, false);
+        put(band, mat.safety, boxX, shelfY - 0.06, boxZ + 0.152, 0, 0, 0, 1, rack, false);
       }
     }
-    bodies.castShadow = tips.castShadow = true;
-    rack.add(bodies, tips);
-    track(bodies);
-    track(tips);
-    // Two loose rounds lie on a pallet beside the rack.
+    rack.userData.storage = 'sealed-ammunition-containers';
     put(track(new THREE.BoxGeometry(1.1, 0.1, 0.8)), mat.timberDark,
       0.2, 0.05, 0.95, 0.2, 0, 0, 1, rack);
-    put(G.shellBody, mat.olive,
-      0.05, 0.16, 0.95, 0.2, 0, Math.PI / 2, 1, rack);
-    put(G.shellBody, mat.olive,
-      0.35, 0.16, 1.02, 0.35, 0, Math.PI / 2, 1, rack);
   }
 
   const chunks: Array<(stillValid: () => boolean) => void | Promise<void>> = [];
@@ -1225,50 +1837,25 @@ export function createGarageDressing(
   // CHUNK 1 — static workshop clutter on every wall + floor decals
   // ==========================================================================
   function buildBattleArchiveMonitors(): number {
-    // One freestanding field-record monitor scrolls through the canonical
-    // battle archive in every Garage. It is centered on the hero's local -Z
-    // axis, so the tank rear points physically toward it while the camera sees
-    // the glacis. A shader moves two resident textures; it never uploads a
-    // canvas every frame, and the timer sleeps completely while the garage is
-    // detached for battle.
+    // The Garage's one slideshow screen (garage r9). The old primary stood at (0, 4.15, -18.25) inside the back-wall
+    // mezzanine, whose deck, column and rails cut through its picture (the owner's screenshot, 2026-10-17): it is not
+    // built, so neither its parts nor the static merge's copies of them exist. The west-hall screen the owner kept stands
+    // free of the wall, its lit face turned back into the yard (+X) toward the hero; since garage 231 it is a CRT's
+    // bulged glass in the CRT housing Verdant's kit builds on its stand (the slideshow clearance receipt keeps every
+    // deck, rail and column out of it). A shader crossfades two resident textures; it never uploads a canvas every
+    // frame, and the timer sleeps completely while the garage is detached for battle.
     const screenRoot = new THREE.Group();
-    screenRoot.name = 'garage_battle_archive_monitor';
-    screenRoot.position.set(0, 4.15, -18.25);
-    screenRoot.rotation.y = 0;
-    screenRoot.userData.mountMode = 'freestanding-shared';
-    legacyVerdantRoot.add(screenRoot);
-
-    put(track(new THREE.BoxGeometry(6.8, 3.82, 0.22)), mat.steelDark,
-      0, 0, 0, 0, 0, 0, 1, screenRoot, false);
-    put(track(new THREE.BoxGeometry(6.26, 3.50, 0.08)), mat.rubber,
-      -0.22, 0, 0.13, 0, 0, 0, 1, screenRoot, false);
-    put(track(new THREE.BoxGeometry(2.35, 0.14, 0.07)), mat.safety,
-      -1.65, 1.74, 0.17, 0, 0, 0, 1, screenRoot, false);
-    put(track(new THREE.BoxGeometry(0.42, 2.92, 0.10)), mat.steelMid,
-      3.04, 0, 0.14, 0, 0, 0, 1, screenRoot, false);
-    for (const y of [0.95, 0.38, -0.19, -0.76]) {
-      put(track(new THREE.BoxGeometry(0.22, 0.08, 0.05)), mat.steelBright,
-        3.04, y, 0.22, 0, 0, 0, 1, screenRoot, false);
-    }
-    const statusLedMaterial = track(new THREE.MeshBasicMaterial({ color: 0x78d891 }));
-    for (const y of [1.38, -1.25]) {
-      put(track(new THREE.SphereGeometry(0.055, 8, 6)), statusLedMaterial,
-        3.04, y, 0.22, 0, 0, 0, 1, screenRoot, false);
-    }
-    // Connected legs, crossbar, feet and rear braces make this an honest
-    // outdoor installation instead of a wall panel floating in scene packs.
-    const displayPostGeometry = track(new THREE.BoxGeometry(0.18, 2.45, 0.18));
-    for (const x of [-2.65, 2.65]) {
-      put(displayPostGeometry, mat.steelMid,
-        x, -3.04, -0.02, 0, 0, 0, 1, screenRoot);
-      put(track(new THREE.BoxGeometry(1.15, 0.14, 1.05)), mat.steelDark,
-        x, -4.08, -0.02, 0, 0, 0, 1, screenRoot);
-      const brace = put(track(new THREE.BoxGeometry(0.13, 2.55, 0.13)), mat.steelDark,
-        x, -3.05, -0.48, 0, 0.38, 0, 1, screenRoot);
-      brace.castShadow = true;
-    }
-    put(track(new THREE.BoxGeometry(5.55, 0.16, 0.20)), mat.steelMid,
-      0, -1.86, -0.02, 0, 0, 0, 1, screenRoot);
+    screenRoot.name = 'garage_slideshow_panel';
+    screenRoot.position.set(-18.35, 4.15, 2.4);
+    // Local +Z is the lit face. The west-side installation must point that face back into the service yard (+X),
+    // otherwise the camera sees only the housing and the screen reads as a black slab.
+    screenRoot.rotation.y = Math.PI / 2;
+    screenRoot.userData.mountMode = 'freestanding-west';
+    screenRoot.userData.displayFacing = 'inward-to-hero';
+    group.userData.battleScreenFacing = 'inward-to-hero';
+    legacyVerdantRoot.add(battleScreenOwner);
+    battleScreenOwner.add(screenRoot);
+    battleScreenVerdantRoot = screenRoot;
 
     const fallbackTexture = track(new THREE.DataTexture(
       new Uint8Array([10, 20, 18, 255]), 1, 1, THREE.RGBAFormat,
@@ -1277,7 +1864,6 @@ export function createGarageDressing(
     fallbackTexture.colorSpace = THREE.SRGBColorSpace;
     fallbackTexture.needsUpdate = true;
     battleScreenMaterial = track(new THREE.ShaderMaterial({
-      side: THREE.DoubleSide,
       toneMapped: false,
       uniforms: {
         uImageA: { value: fallbackTexture },
@@ -1289,10 +1875,7 @@ export function createGarageDressing(
         varying vec2 vUv;
         void main() {
           vUv = uv;
-          vec3 curved = position;
-          vec2 centered = uv * 2.0 - 1.0;
-          curved.z += (1.0 - dot(centered, centered) * 0.45) * 0.065;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(curved, 1.0);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
         }
       `,
       fragmentShader: `
@@ -1302,115 +1885,73 @@ export function createGarageDressing(
         uniform float uTime;
         varying vec2 vUv;
 
-        vec2 bendUv(vec2 uv) {
-          vec2 centered = uv * 2.0 - 1.0;
-          centered *= 1.0 + dot(centered, centered) * 0.035;
-          return centered * 0.5 + 0.5;
-        }
-
-        vec3 screenSample(sampler2D image, vec2 uv) {
-          float inside = step(0.0, uv.x) * step(uv.x, 1.0)
-            * step(0.0, uv.y) * step(uv.y, 1.0);
-          return texture2D(image, clamp(uv, 0.001, 0.999)).rgb * inside;
+        // Each still is exposed for the panel by its own mean (its smallest mip, one texel): a night street or a
+        // furnace salvo lifts toward the bright fields shots instead of reading as a dark slab (the r9 blind critic: "a
+        // dark urban-street frame, much less legible than the bright tank still"); a bright still is left as it is.
+        vec3 exposed(sampler2D image, vec2 uv) {
+          vec3 mean = texture2D(image, vec2(0.5), 16.0).rgb;
+          float lift = clamp(log(0.2) / log(clamp(dot(mean, vec3(0.2126, 0.7152, 0.0722)), 0.01, 0.99)), 0.6, 1.0);
+          return pow(texture2D(image, uv).rgb, vec3(lift));
         }
 
         void main() {
-          vec2 uv = bendUv(vUv);
-          vec2 outgoingUv = uv + vec2(0.0, uTransition);
-          vec2 incomingUv = uv + vec2(0.0, uTransition - 1.0);
-          vec3 color = screenSample(uImageA, outgoingUv)
-            + screenSample(uImageB, incomingUv);
-
-          float scanline = 0.92 + 0.08 * sin(gl_FragCoord.y * 3.14159);
-          float grille = 0.975 + 0.025 * sin(gl_FragCoord.x * 2.0944);
-          float flicker = 0.992 + 0.008 * sin(uTime * 33.0);
-          float rollY = fract(vUv.y + uTime * 0.055);
-          float rollDistance = (rollY - 0.5) * 15.0;
-          float rollingGlow = exp(-(rollDistance * rollDistance)) * 0.06;
-          vec2 centered = vUv * 2.0 - 1.0;
-          float vignette = 1.0 - smoothstep(0.45, 1.45, dot(centered, centered)) * 0.48;
-          color *= scanline * grille * flicker * vignette;
-          color += color * rollingGlow;
-          color *= vec3(0.95, 1.02, 0.98);
+          // the tube's face: the picture bows with the glass (a barrel warp) and rounds off at its corners into dark glass
+          vec2 c = vUv * 2.0 - 1.0;
+          c *= 1.0 + dot(c, c) * 0.04;
+          vec2 uv = clamp(c * 0.5 + 0.5, 0.001, 0.999);
+          float d = length(max(abs(c) * vec2(1.778, 1.0) - vec2(1.658, 0.88), 0.0)) - 0.12;
+          vec3 color = mix(exposed(uImageA, uv), exposed(uImageB, uv), uTransition);
+          // raster lines and the phosphor stripes, each fading to its mean before it can alias (far, or on a phone)
+          float y = uv.y * 180.0, x = uv.x * 320.0;
+          color *= 1.0 + 0.3 * (1.0 - smoothstep(0.3, 0.7, fwidth(y))) * cos(6.2832 * y);
+          color *= 1.0 + 0.1 * (1.0 - smoothstep(0.3, 0.7, fwidth(x))) * cos(6.2832 * (x - vec3(0.0, 0.333, 0.667)));
+          // a slow hum bar rolling up the picture (20 s a pass) and the tube's darker corners
+          float r = (fract(uv.y - uTime * 0.05) - 0.5) * 5.0;
+          color *= (1.0 + 0.05 * exp(-r * r)) * (1.0 - 0.32 * smoothstep(0.3, 2.2, dot(c, c)));
+          // dimmed and drained toward grey beside the hero (the re-judge, 2026-10-15: the screens were "the brightest
+          // and most saturated rectangles in the frame after the tank")
+          float luma = dot(color, vec3(0.299, 0.587, 0.114));
+          color = mix(vec3(luma), color, 0.55) * 0.62;
+          // the unlit glass round the picture (its edge a pixel soft; never a zero-width smoothstep), its sheen high left
+          float aa = max(fwidth(d), 1e-4);
+          color = mix(vec3(0.012, 0.016, 0.015), color, 1.0 - smoothstep(-aa, aa, d));
+          color += 0.018 * (1.0 - smoothstep(0.0, 0.42, length((vUv - vec2(0.28, 0.78)) * vec2(1.6, 1.0))));
           gl_FragColor = vec4(color, 1.0);
           #include <colorspace_fragment>
         }
       `,
     }));
-    const screenGeometry = track(new THREE.PlaneGeometry(5.70, 3.20, 24, 14));
+    battleScreenMaterial.name = 'garage_slideshow_material';
+    // 16:9 at 5.86 x 3.296 m: the CRT's glass, its 48 triangles bowed out to 1.5 % of its width at the centre and
+    // flush with the housing's face plane at its edges (garageSlideshowPlacement.ts GARAGE_SLIDESHOW_GLASS_BULGE)
+    const screenGeometry = track(new THREE.PlaneGeometry(BATTLE_SCREEN_PANEL_W, BATTLE_SCREEN_PANEL_W * 9 / 16, 6, 4));
+    const glass = screenGeometry.getAttribute('position') as THREE.BufferAttribute;
+    for (let i = 0; i < glass.count; i++) {
+      const u = glass.getX(i) / (BATTLE_SCREEN_PANEL_W / 2), v = glass.getY(i) / (BATTLE_SCREEN_PANEL_W * 9 / 32);
+      glass.setZ(i, (1 - u * u) * (1 - v * v) * GARAGE_SLIDESHOW_GLASS_BULGE * BATTLE_SCREEN_PANEL_W);
+    }
+    screenGeometry.computeBoundingSphere();
     battleScreenMesh = put(screenGeometry, battleScreenMaterial,
-      -0.22, 0, 0.20, 0, 0, 0, 1, screenRoot, false);
-    battleScreenMesh.name = 'garage_battle_archive_screen';
+      0, 0, GARAGE_VERDANT_SLIDESHOW.glassZ, 0, 0, 0, 1, screenRoot, false);
+    battleScreenMesh.name = 'garage_slideshow_screen';
     battleScreenMesh.userData.keepWorkshopMesh = true;
-    battleScreenMesh.userData.mountMode = 'freestanding-shared';
+    battleScreenMesh.userData.mountMode = 'freestanding-west';
     battleScreenMesh.onBeforeRender = () => {
-      if (!battleScreenMaterial) return;
-      battleScreenMaterial.uniforms.uTime.value = performance.now() * 0.001;
+      // the hum bar's clock, wrapped at 1,000 s (fifty whole passes, so the wrap never jumps)
+      if (battleScreenMaterial) battleScreenMaterial.uniforms.uTime.value = (performance.now() % 1e6) * 1e-3;
       if (battleScreenTimer === null && battleScreenFrame === null
           && group.userData.battleScreenCurrentImage) scheduleBattleScreenAdvance();
     };
-
-    // A second archive stands on the opposite service-yard wall. It shows the
-    // previous/offset campaign frame while the primary screen advances, so two
-    // different battle stories are visible without a second slideshow timer.
-    // Both displays share the same bounded two-image steady-state lifecycle;
-    // the transition peak is three resident images for only 720 ms.
-    battleScreenSecondaryMaterial = track(battleScreenMaterial.clone());
-    battleScreenSecondaryMaterial.name = 'garage_battle_archive_secondary_material';
-    const secondaryRoot = new THREE.Group();
-    secondaryRoot.name = 'garage_battle_archive_monitor_secondary';
-    secondaryRoot.position.set(-18.35, 4.15, 2.4);
-    // Local +Z is the illuminated CRT face. The west-side installation must
-    // point that face back into the service yard (+X), otherwise the camera
-    // sees only the steel rear casing and the live shader reads as a black
-    // panel in outdoor environments.
-    secondaryRoot.rotation.y = Math.PI / 2;
-    secondaryRoot.userData.mountMode = 'freestanding-west-shared';
-    secondaryRoot.userData.displayFacing = 'inward-to-hero';
-    group.userData.battleScreenSecondaryFacing = 'inward-to-hero';
-    legacyVerdantRoot.add(secondaryRoot);
-    put(track(new THREE.BoxGeometry(6.8, 3.82, 0.22)), mat.steelDark,
-      0, 0, 0, 0, 0, 0, 1, secondaryRoot, false);
-    put(track(new THREE.BoxGeometry(6.26, 3.50, 0.08)), mat.rubber,
-      -0.22, 0, 0.13, 0, 0, 0, 1, secondaryRoot, false);
-    put(track(new THREE.BoxGeometry(2.35, 0.14, 0.07)), mat.safety,
-      1.38, 1.74, 0.17, 0, 0, 0, 1, secondaryRoot, false);
-    put(track(new THREE.BoxGeometry(0.42, 2.92, 0.10)), mat.steelMid,
-      3.04, 0, 0.14, 0, 0, 0, 1, secondaryRoot, false);
-    for (const y of [0.95, 0.38, -0.19, -0.76]) {
-      put(track(new THREE.BoxGeometry(0.22, 0.08, 0.05)), mat.steelBright,
-        3.04, y, 0.22, 0, 0, 0, 1, secondaryRoot, false);
-    }
-    for (const y of [1.38, -1.25]) {
-      put(track(new THREE.SphereGeometry(0.055, 8, 6)), statusLedMaterial,
-        3.04, y, 0.22, 0, 0, 0, 1, secondaryRoot, false);
-    }
-    for (const x of [-2.65, 2.65]) {
-      put(displayPostGeometry, mat.steelMid,
-        x, -3.04, -0.02, 0, 0, 0, 1, secondaryRoot);
-      put(track(new THREE.BoxGeometry(1.15, 0.14, 1.05)), mat.steelDark,
-        x, -4.08, -0.02, 0, 0, 0, 1, secondaryRoot);
-      put(track(new THREE.BoxGeometry(0.13, 2.55, 0.13)), mat.steelDark,
-        x, -3.05, -0.48, 0, 0.38, 0, 1, secondaryRoot);
-    }
-    put(track(new THREE.BoxGeometry(5.55, 0.16, 0.20)), mat.steelMid,
-      0, -1.86, -0.02, 0, 0, 0, 1, secondaryRoot);
-    battleScreenSecondaryMesh = put(screenGeometry, battleScreenSecondaryMaterial,
-      -0.22, 0, 0.20, 0, 0, 0, 1, secondaryRoot, false);
-    battleScreenSecondaryMesh.name = 'garage_battle_archive_screen_secondary';
-    battleScreenSecondaryMesh.userData.keepWorkshopMesh = true;
-    battleScreenSecondaryMesh.userData.mountMode = 'freestanding-west-shared';
-    battleScreenSecondaryMesh.onBeforeRender = () => {
-      if (!battleScreenSecondaryMaterial) return;
-      battleScreenSecondaryMaterial.uniforms.uTime.value = performance.now() * 0.001;
-    };
     group.userData.mapImageCount = 0;
-    group.userData.battleScreenMode = 'crt-scroll-slideshow';
-    group.userData.battleScreenWallBay = 'dual-freestanding-shared';
-    group.userData.battleScreenDisplayCount = 2;
-    group.userData.battleScreenImageCount = GARAGE_BATTLE_SCREEN_SHOTS.length;
-    group.userData.battleScreenResidentImageLimit = 3;
+    group.userData.battleScreenMode = 'crt-crossfade-slideshow';
+    group.userData.battleScreenWallBay = 'west-freestanding';
+    group.userData.battleScreenDisplayCount = 1;
+    group.userData.battleScreenImageCount = battleScreenShots.length;
+    group.userData.battleScreenResidentImageLimit = 2;
     group.userData.battleScreenResidentImageCount = 0;
+    group.userData.battleScreenDecodeSize = [BATTLE_SCREEN_DECODE_W, BATTLE_SCREEN_DECODE_H];
+    battleScreenShown = placeSlideshowScreen(currentVariant.id === 'verdant_motor_pool');
+    group.userData.battleScreenVisible = battleScreenShown;
     void startBattleScreen(fallbackTexture);
     const interiorChildrenStart = group.children.length;
     return interiorChildrenStart;
@@ -1648,9 +2189,29 @@ export function createGarageDressing(
         }
       }
     };
+    // Each bridge is a welded box girder (GA.05, the critic panel: "crane girders are flat yellow boxes"): two webs with
+    // stiffeners, a top flange and the wide bottom flange the underhung trolleys run on, ending in end carriages whose
+    // wheels ride the runway beams' bottom flanges, a load plate at mid-span.
     const addFactoryCraneBridge = (bridgeId: string, stationZ: number): void => {
-      const bridge = factoryPut(mat.safety, 0, 7.86, stationZ, 42.2, 0.46, 0.54);
+      const half = craneRunwayX - 0.68;
+      const bridge = factoryPut(mat.safety, 0, 8.11, stationZ, half * 2, 0.04, 0.62);
       bridge.name = `verdant_${bridgeId}_crane_bridge`;
+      factoryPut(mat.safety, 0, 7.61, stationZ, half * 2, 0.045, 0.82);
+      for (const side of [-1, 1]) {
+        factoryPut(mat.safety, 0, 7.86, stationZ + side * 0.25, half * 2, 0.46, 0.035);
+        for (let x = -half + 1; x < half - 0.5; x += 2) {
+          factoryPut(mat.safety, x, 7.86, stationZ + side * 0.285, 0.03, 0.42, 0.04, 0, 0, false);
+        }
+      }
+      factoryPut(mat.steelBright, 0, 7.9, stationZ + 0.29, 1.1, 0.26, 0.02, 0, 0, false);
+      for (const end of [-1, 1]) {
+        const x = end * (half + 0.2);
+        factoryPut(mat.steelDark, x, 7.84, stationZ, 0.4, 0.5, 2.6);
+        for (const zOffset of [-1.0, 1.0]) {
+          factoryCylinderPut(mat.steelBright, x + end * 0.3, 7.78, stationZ + zOffset, 0.15, 0.1, 0, Math.PI / 2);
+        }
+        factoryPut(mat.safety, x + end * 0.1, 7.62, stationZ, 0.6, 0.06, 2.7, 0, 0, false); // the buffer plate
+      }
     };
     const addFactoryHoistStation = (
       stationId: string,
@@ -1725,8 +2286,12 @@ export function createGarageDressing(
     for (const [stationId, stationX, stationZ, loadKind] of [
       ['east_front', 12.0, -9.2, 'final-drive'],
       ['east_center', 14.4, 0, 'powerpack'],
-      ['east_rear', 13.2, 9.2, 'turret-basket'],
-      ['west_front', -12.0, -9.2, 'turret-basket'],
+      // every hook carries a load that reads as one (2026-10-10, wave 377: "the crane's turret-lift ring hangs empty",
+      // "the crane chains above the tank hang empty"): the turret-basket rings gave way to a pack and a final drive
+      ['east_rear', 13.2, 9.2, 'powerpack'],
+      // (out along its bridge: at 12 m its load hung 2 m from the Garage camera once it looked down on the hero, owner
+      // 10-26, and filled the frame's top right)
+      ['west_front', -17.0, -9.2, 'final-drive'],
       ['west_center', -14.4, 0, 'final-drive'],
       ['west_rear', -13.2, 9.2, 'powerpack'],
     ] as const) {
@@ -1751,19 +2316,26 @@ export function createGarageDressing(
       factoryPut(mat.steelDark, x, 6.62, 0, 0.34, 0.12, 40.2, 0, 0, false);
       factoryPut(mat.safety, x, 6.72, 0, 0.20, 0.05, 40.0, 0, 0, false);
     }
+    // The junction boxes hang on the wall girts (GA.05, 2026-10-14: they stood 1.5 m out from the walls in the air; the
+    // hall's girts lie 0.05-0.12 m in from the sheeting, garageVerdantHall.ts), clear of the wind posts and columns; each
+    // drop leaves the perimeter tray (1.25 m out) and runs back to its box.
     const junctions = [
-      [-15.8, 4.55, -21.52], [0, 4.55, -21.52], [15.8, 4.55, -21.52],
-      [-15.8, 4.55, 21.52], [0, 4.55, 21.52], [15.8, 4.55, 21.52],
-      [-21.52, 4.55, -7.2], [21.52, 4.55, 7.2],
+      [-15.8, 4.55, -22.74], [1.2, 4.55, -22.74], [15.8, 4.55, -22.74],
+      [-15.8, 4.55, 22.74], [1.2, 4.55, 22.74], [15.8, 4.55, 22.74],
+      [-22.74, 4.55, -7.2], [22.74, 4.55, 7.2],
     ] as const;
     for (const [x, y, z] of junctions) {
-      factoryPut(mat.blueSteel, x, y, z, 0.72, 0.92, 0.28, 0, 0, false);
-      factoryPut(mat.steelBright, x, y + 0.08, z * 0.998,
-        0.44, 0.06, 0.03, 0, 0, false);
+      const onNorthSouth = Math.abs(z) > 22;
+      const trayX = onNorthSouth ? x : Math.sign(x) * 21.75, trayZ = onNorthSouth ? Math.sign(z) * 21.75 : z;
+      factoryPut(mat.blueSteel, x, y, z, onNorthSouth ? 0.72 : 0.28, 0.92, onNorthSouth ? 0.28 : 0.72, 0, 0, false);
+      factoryPut(mat.steelBright, onNorthSouth ? x : x - Math.sign(x) * 0.15, y + 0.08, onNorthSouth ? z - Math.sign(z) * 0.15 : z,
+        onNorthSouth ? 0.44 : 0.03, 0.06, onNorthSouth ? 0.03 : 0.44, 0, 0, false);
+      const outX = onNorthSouth ? x : x - Math.sign(x) * 0.14, outZ = onNorthSouth ? z - Math.sign(z) * 0.14 : z;
       addFactoryCable(`verdant_junction_drop_${x}_${z}`, [
-        new THREE.Vector3(x, 6.62, z),
-        new THREE.Vector3(x, y + 0.65, z),
-        new THREE.Vector3(x, y + 0.30, z),
+        new THREE.Vector3(trayX, 6.56, trayZ),
+        new THREE.Vector3((trayX + outX) / 2, 5.9, (trayZ + outZ) / 2),
+        new THREE.Vector3(outX, y + 0.65, outZ),
+        new THREE.Vector3(outX, y + 0.46, outZ),
       ]);
     }
     addFactoryCable('verdant_power_run_south', [
@@ -1775,31 +2347,31 @@ export function createGarageDressing(
       new THREE.Vector3(7.5, 6.48, -21.42), new THREE.Vector3(19.6, 6.48, -21.42),
     ], mat.blueSteel, 0.038);
     addFactoryCable('verdant_welder_power_drop', [
-      new THREE.Vector3(15.8, 4.82, 21.45), new THREE.Vector3(15.8, 1.10, 21.45),
-      new THREE.Vector3(13.7, 0.18, 20.7), new THREE.Vector3(11.6, 0.16, 19.9),
+      new THREE.Vector3(15.8, 4.1, 22.6), new THREE.Vector3(15.8, 1.10, 22.55),
+      new THREE.Vector3(13.7, 0.18, 20.9), new THREE.Vector3(11.6, 0.16, 19.9),
     ], mat.rubber, 0.042);
     addFactoryCable('verdant_teardown_air_drop', [
-      new THREE.Vector3(-15.8, 4.82, -21.45), new THREE.Vector3(-15.8, 1.25, -21.45),
-      new THREE.Vector3(-16.4, 0.18, -19.8), new THREE.Vector3(-16.2, 0.18, -17.8),
+      new THREE.Vector3(-15.8, 4.1, -22.6), new THREE.Vector3(-15.8, 1.25, -22.55),
+      new THREE.Vector3(-16.4, 0.18, -20.4), new THREE.Vector3(-16.2, 0.18, -17.8),
     ], mat.blueSteel, 0.038);
     addFactoryCable('verdant_center_lamp_feed', [
       new THREE.Vector3(0, 6.78, 21.45), new THREE.Vector3(0, 8.72, 16.0),
       new THREE.Vector3(0, 8.72, 5.0), new THREE.Vector3(0, 8.25, 0),
     ], mat.rubber, 0.038);
     addFactoryCable('verdant_lamp_feed_east', [
-      new THREE.Vector3(21.45, 4.82, 7.2), new THREE.Vector3(21.45, 8.55, 7.2),
+      new THREE.Vector3(22.6, 5.0, 7.2), new THREE.Vector3(22.55, 8.3, 7.2), new THREE.Vector3(21.6, 8.55, 7.2),
       new THREE.Vector3(21.60, 8.55, -7.0), new THREE.Vector3(21.60, 7.72, -7.0),
     ], mat.rubber, 0.036);
     addFactoryCable('verdant_lamp_feed_north', [
-      new THREE.Vector3(0, 4.82, -21.45), new THREE.Vector3(0, 8.48, -21.45),
+      new THREE.Vector3(1.2, 5.0, -22.6), new THREE.Vector3(1.2, 8.3, -22.55),
       new THREE.Vector3(3.20, 8.48, -21.20), new THREE.Vector3(3.20, 7.72, -21.20),
     ], mat.rubber, 0.036);
     addFactoryCable('verdant_lamp_feed_south', [
-      new THREE.Vector3(0, 4.82, 21.45), new THREE.Vector3(0, 8.48, 21.45),
+      new THREE.Vector3(1.2, 5.0, 22.6), new THREE.Vector3(1.2, 8.3, 22.55),
       new THREE.Vector3(5.90, 8.48, 20.70), new THREE.Vector3(5.90, 7.72, 20.70),
     ], mat.rubber, 0.036);
     addFactoryCable('verdant_lamp_feed_welding_bay', [
-      new THREE.Vector3(15.8, 4.82, 21.45), new THREE.Vector3(15.8, 8.42, 21.45),
+      new THREE.Vector3(15.8, 5.0, 22.6), new THREE.Vector3(15.8, 8.3, 22.55),
       new THREE.Vector3(15.9, 8.42, 16.6), new THREE.Vector3(15.9, 7.72, 16.6),
     ], mat.rubber, 0.036);
     for (const [x, z, length] of [
@@ -1870,15 +2442,19 @@ export function createGarageDressing(
         -6.2 + plate * 1.15, 1.30, 19.4, 0.90, 2.15, 0.10,
         0, -0.06 + plate * 0.025, false);
     }
-    for (const x of [3.5, 7.5]) {
+    // the turning rolls and their shell stand east of the roller shutter's sightline from the Garage camera (the
+    // garage critic panel, 2026-10-14: "the shutter doesn't read ... move the screen and bowser off its axis"): seen
+    // from the hero's camera the opening spans x -0.5..4.5 at this depth. The shell is a bare-steel section ending
+    // short of the hero's rear on screen (the iPad critic r2, D18: the 5.55 m olive tube read as a tank behind the hull)
+    for (const x of [5.45, 7.0]) {
       factoryPut(mat.steelMid, x, 0.46, 19.3, 1.05, 0.72, 1.85);
       for (const zOffset of [-0.56, 0.56]) {
         factoryCylinderPut(mat.rubber, x, 0.78, 19.3 + zOffset,
           0.34, 0.56, Math.PI / 2);
       }
     }
-    factoryCylinderPut(mat.olive, 5.5, 1.72, 19.3,
-      1.02, 5.55, 0, Math.PI / 2);
+    factoryCylinderPut(mat.steelMid, 6.22, 1.6, 19.3,
+      0.9, 3.0, 0, Math.PI / 2);
     const cageCenterX = 14.1;
     for (const xOffset of [-2.35, 2.35]) {
       for (const zOffset of [-1.45, 1.45]) {
@@ -1920,7 +2496,7 @@ export function createGarageDressing(
 
   function buildWorkshopClutter(interiorChildrenStart: number): void {
     // --- EAST WALL (left of frame from the hero cam) ------------------------
-    workbench(21.95, -7, -Math.PI / 2);
+    // (garage r9: the bench under the shadow board is the kit's working bench, garageVerdantKit.ts)
     pegboardAt('east_tools');
     workLamp(21.6, -7);
     // steel locker pair
@@ -1928,13 +2504,14 @@ export function createGarageDressing(
       put(track(new THREE.BoxGeometry(0.55, 1.9, 0.95)), mat.olive, 22.35, 0.95, lz, 0, 0, 0, 1);
       put(track(new THREE.BoxGeometry(0.04, 1.7, 0.8)), mat.steelDark, 22.05, 0.95, lz, 0, 0, 0, 1, group, false);
     }
-    // Shell rack: frame + two rows of standing rounds (instanced).
+    // Ammunition rack: the rounds in their sealed containers on two shelves.
     addCoreShellRack();
     wallSignAt('BAY 02', 'east_bay_02');
     extinguisherAt('east_extinguisher');
-    // oil drum cluster (one with a hand pump), plus a tipped drum
+    // oil drum cluster (one with a hand pump), plus a tipped drum; the red drum stands behind the blue one (the iPad
+    // critic r2, D17: red in the gap under the gun read as part of the tank)
     for (const [dx, dz, c] of [
-      [21.3, 7.6, mat.redCabDark], [20.5, 8.2, mat.blueSteel], [21.4, 8.7, mat.olive],
+      [21.3, 7.6, mat.blueSteel], [20.5, 8.2, mat.redCabDark], [21.4, 8.7, mat.olive],
     ] as readonly [number, number, THREE.Material][]) {
       put(G.drum, c, dx, 0.58, dz, rng() * Math.PI);
     }
@@ -2086,10 +2663,9 @@ export function createGarageDressing(
       // drip tray under it
       put(track(new THREE.BoxGeometry(0.8, 0.05, 0.6)), mat.steelDark, 0, 0.03, 1.38, 0, 0, 0, 1, eh);
     }
-    // NORTH wall: second bench + red chest + engine on pallet + lamp
-    workbench(3.2, -21.85, 0);
+    // NORTH wall: the shadow board over the kit's second bench and roll cab (garage r9, garageVerdantKit.ts), the engine
+    // on its pallet, the lamp
     pegboardAt('north_tools');
-    toolChest(6.6, -21.4, 0.15, mat.redCab, mat.redCabDark);
     workLamp(3.2, -21.2);
     {
       put(track(new THREE.BoxGeometry(1.2, 0.11, 0.95)), mat.timberDark, 10.3, 0.06, -20.9, -0.15);
@@ -2103,38 +2679,16 @@ export function createGarageDressing(
     // The NW floor band stays open for the real K2 side-hull teardown in the
     // modern component chunk.
 
-    // --- FLOOR: bay outlines, oil, skids, painted spur lane ------------------
-    const outlineMat = track(new THREE.MeshBasicMaterial({
-      map: track(canvasTexture(makeBayOutlineTexture())), transparent: true, depthWrite: false,
-    }));
-    const addBayOutline = (
-      parent: THREE.Object3D,
-      bx: number,
-      bz: number,
-      ry2: number,
-      w: number,
-      h: number,
-      name: string,
-    ): void => {
-      const q = new THREE.Mesh(track(new THREE.PlaneGeometry(1, 1)), outlineMat);
-      q.name = name;
-      q.rotation.set(-Math.PI / 2, 0, ry2);
-      q.scale.set(w, h, 1);
-      q.position.set(bx, 0.024, bz);
-      parent.add(q);
-    };
-    addBayOutline(group, 16.4, -13.6, -0.55, 9.4, 7.2,
-      'verdant_leopard_mobility_bay_outline');
+    // --- FLOOR: oil and skids (2026-10-10, wave 357: the dashed bay outlines and the painted spur lane read as
+    // "car-park lane dashes" in every Garage, so the floors keep only their working history) ----------------------
     abramsServiceFloorRoot = markModernPart(
-      new THREE.Group(), 'm1a2', 'welding_service_floor',
+      new THREE.Group(), 'm1a1_abrams_hc', 'welding_service_floor',
     );
     abramsServiceFloorRoot.name = 'garage_abrams_welding_service_floor';
     abramsServiceFloorRoot.userData.floorAssetsMoveWithBay = true;
     // Build the outline and stain off-scene. The complete Abrams bay owns its
     // first visible attachment after the async vehicle transfer finishes, so
     // the floor cannot flash at these raw authored coordinates and then jump.
-    addBayOutline(abramsServiceFloorRoot, 15.3, 16.2, -2.03, 9.6, 7.4,
-      'verdant_abrams_welding_bay_outline');
     for (const [sx, sz, ss] of [[17.2, -13.2, 3.2], [15.6, 15.8, 3.6], [21.3, -6.4, 2.0], [11.6, 19.2, 1.7], [-14.2, 19.8, 2.2], [3.4, -20.7, 1.9]]) {
       const stain = new THREE.Mesh(track(new THREE.PlaneGeometry(ss, ss)), stainMat);
       const belongsToAbramsBay = sx === 15.6 && sz === 15.8;
@@ -2155,24 +2709,18 @@ export function createGarageDressing(
       skid.position.set(kx, 0.027, kz);
       group.add(skid);
     }
-    // painted guide spur splitting from the center lane toward bay A
+    // pedestal wear apron and tread lanes (triple-A garage program, 2026-09-15)
     {
-      const laneC = document.createElement('canvas');
-      laneC.width = 256; laneC.height = 32;
-      const lg2 = laneC.getContext('2d')!;
-      lg2.strokeStyle = 'rgba(196,164,44,0.42)';
-      lg2.lineWidth = 12;
-      lg2.setLineDash([30, 20]);
-      lg2.beginPath();
-      lg2.moveTo(0, 16); lg2.lineTo(256, 16);
-      lg2.stroke();
-      const laneMat = track(new THREE.MeshBasicMaterial({
-        map: track(canvasTexture(laneC)), transparent: true, depthWrite: false,
+      const wearSpanM = GARAGE_PLATFORM_GEOMETRY.baseRadiusM * 2 + 16;
+      const wearMat = track(new THREE.MeshBasicMaterial({
+        map: track(canvasTexture(makePedestalWearTexture(wearSpanM))), transparent: true, depthWrite: false,
       }));
-      const lane = new THREE.Mesh(track(new THREE.PlaneGeometry(11, 1.2)), laneMat);
-      lane.rotation.set(-Math.PI / 2, 0, 0.62);
-      lane.position.set(11.2, 0.023, -6.8);
-      group.add(lane);
+      const wear = new THREE.Mesh(track(new THREE.PlaneGeometry(1, 1)), wearMat);
+      wear.name = 'garage_pedestal_wear_apron';
+      wear.rotation.set(-Math.PI / 2, 0, GARAGE_HERO_HEADING_RAD);
+      wear.scale.set(wearSpanM, wearSpanM, 1);
+      wear.position.set(0, 0.023, 0);
+      group.add(wear);
     }
     // The scrolling battle display is already owned by the shared workshop
     // root. Everything authored after it is wall/floor clutter
@@ -2186,7 +2734,23 @@ export function createGarageDressing(
     const interiorChildrenStart = buildBattleArchiveMonitors();
     buildVerdantFactoryArchitecture();
     buildWorkshopClutter(interiorChildrenStart);
+    buildVerdantR9Kit();
   });
+
+  // Verdant's share of the garage r9 kit (garageVerdantKit.ts): column and wordmark banners, the hall of fame's framed
+  // prints, a diagnostics station, the mezzanine finish and the service cells, on its own Verdant-only owner in the
+  // hall's world frame
+  function buildVerdantR9Kit(): void {
+    const owner = new THREE.Group();
+    owner.name = 'garage_verdant_kit_r9';
+    owner.visible = currentVariant.id === 'verdant_motor_pool';
+    const kit = buildGarageVerdantKit({ setupShadowMaterial: shadowMat, anisotropy: aniso });
+    for (const mesh of kit.meshes) { track(mesh.geometry); owner.add(mesh); }
+    for (const material of kit.materials) track(material);
+    group.add(owner);
+    verdantKitOwners.push(owner);
+    group.userData.verdantKitStats = kit.stats;
+  }
 
   // ==========================================================================
   // CHUNK 2 — ORIGINAL VERDANT BAY A: T-90A Burlak on jack stands with its
@@ -2194,9 +2758,9 @@ export function createGarageDressing(
   // ==========================================================================
   chunks.push(async function buildOriginalVerdantBurlakBay(stillValid) {
     const firstBayChildIndex = legacyVerdantRoot.children.length;
-    const visual = await createLegacyVisual('t90a_burlak', 777);
+    const visual = await createLegacyVisual('t90a_burlak_proto', 777);
     requireGarageWork(stillValid);
-    const tank = markModernPart(visual.root, 't90a_burlak', 'gantry_repair_vehicle');
+    const tank = markModernPart(visual.root, 't90a_burlak_proto', 'gantry_repair_vehicle');
     tank.name = 'dressing_tank_a';
     tank.rotation.y = -0.55;
     tank.position.set(17.8, 0.42, -15.5);
@@ -2285,9 +2849,16 @@ export function createGarageDressing(
       0, 4.74, 0, 0, 0, 0, 1, gantry);
     put(track(new THREE.BoxGeometry(0.42, 0.3, 0.5)), mat.steelDark,
       0, 4.6, 0.4, 0, 0, 0, 1, gantry);
-    const chainGeometry = track(new THREE.CylinderGeometry(0.02, 0.02, 0.85, 6));
-    put(chainGeometry, mat.steelBright, -0.16, 4.1, 0.4, 0, 0, 0.12, 1, gantry, false);
-    put(chainGeometry, mat.steelBright, 0.16, 4.1, 0.4, 0, 0, -0.12, 1, gantry, false);
+    // load chains a hand thick, not hairlines (2026-10-10, wave 377: "the lifted turret hangs on two hairlines")
+    const chainGeometry = track(new THREE.CylinderGeometry(0.042, 0.042, 0.85, 8));
+    put(chainGeometry, mat.steelMid, -0.16, 4.1, 0.4, 0, 0, 0.12, 1, gantry);
+    put(chainGeometry, mat.steelMid, 0.16, 4.1, 0.4, 0, 0, -0.12, 1, gantry);
+    for (const side of [-1, 1]) {
+      for (let link = 0; link < 5; link += 1) {
+        put(track(new THREE.TorusGeometry(0.05, 0.016, 5, 10)), mat.steelBright, side * (0.16 - link * 0.02), 4.42 - link * 0.16, 0.4,
+          0, link % 2 ? Math.PI / 2 : 0, side * 0.12, 1, gantry, false);
+      }
+    }
     put(track(new THREE.BoxGeometry(0.3, 0.16, 0.16)), mat.steelDark,
       0, 3.72, 0.4, 0, 0, 0, 1, gantry);
     put(track(new THREE.CylinderGeometry(0.012, 0.012, 2.1, 6)), mat.rubber,
@@ -2297,11 +2868,51 @@ export function createGarageDressing(
     bulb.castShadow = false;
     put(track(new THREE.CylinderGeometry(0.09, 0.07, 0.16, 10)), mat.steelDark,
       0.05, 2.82, -1.4, 0, 0, 0, 1, gantry, false);
+    // The hoist takes the turret's weight (2026-10-10, wave 338: "nothing explains why tanks are lifted"): a hook
+    // under the chain block and four slings down to lifting eyes found on the lifted turret's roof.
+    if (turret) {
+      legacyVerdantRoot.updateMatrixWorld(true);
+      const toAuthored = (world: THREE.Vector3): THREE.Vector3 => legacyVerdantRoot.worldToLocal(world.clone());
+      const hookWorld = gantry.localToWorld(new THREE.Vector3(0, 3.5, 0.4));
+      const hook = toAuthored(hookWorld);
+      put(track(new THREE.BoxGeometry(0.16, 0.22, 0.1)), mat.steelDark, hook.x, hook.y + 0.06, hook.z,
+        -0.55, 0, 0, 1, legacyVerdantRoot);
+      const turretBox = new THREE.Box3().setFromObject(turret);
+      const centreWorld = turretBox.getCenter(new THREE.Vector3());
+      const ray = new THREE.Raycaster();
+      const down = new THREE.Vector3(0, -1, 0);
+      // yellow polyester round slings, the kind every armour workshop lifts turrets with
+      const slingGeometry = track(new THREE.BoxGeometry(0.1, 1, 0.024));
+      const right = gantry.localToWorld(new THREE.Vector3(1, 0, 0)).sub(gantry.localToWorld(new THREE.Vector3()));
+      const forward = gantry.localToWorld(new THREE.Vector3(0, 0, 1)).sub(gantry.localToWorld(new THREE.Vector3()));
+      let slings = 0;
+      for (const [sx, sz] of [[-0.62, -0.7], [0.62, -0.7], [-0.62, 0.75], [0.62, 0.75]] as const) {
+        const origin = centreWorld.clone().addScaledVector(right, sx).addScaledVector(forward, sz);
+        origin.y = turretBox.max.y + 1;
+        ray.set(origin, down);
+        const hit = ray.intersectObject(turret, true).find((candidate) => candidate.object.visible);
+        if (!hit) continue;
+        const eye = toAuthored(hit.point);
+        const delta = new THREE.Vector3().subVectors(eye, hook);
+        const sling = new THREE.Mesh(slingGeometry, mat.safety);
+        sling.name = 'verdant_burlak_turret_sling';
+        sling.position.copy(hook).addScaledVector(delta, 0.5);
+        sling.scale.set(1, delta.length(), 1);
+        sling.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+        sling.castShadow = true;
+        legacyVerdantRoot.add(sling);
+        put(track(new THREE.TorusGeometry(0.04, 0.012, 4, 10)), mat.steelBright, eye.x, eye.y + 0.03, eye.z,
+          0, 0, 0, 1, legacyVerdantRoot, false);
+        slings += 1;
+      }
+      gantry.userData.turretSlings = slings;
+    }
+
     const pool = new THREE.Mesh(track(new THREE.PlaneGeometry(7.5, 7.5)), poolMat);
     pool.rotation.x = -Math.PI / 2;
     pool.position.set(17.4, 0.03, -14.9);
     legacyVerdantRoot.add(pool);
-    toolChest(14.2, -18.6, -0.4, mat.blueSteel, mat.steelDark, 0.9, legacyVerdantRoot);
+    toolChest(14.2, -18.6, -0.4, mat.blueSteel, mat.steelDark, 0.9, verdantKit('burlak_tool_chest'));
     const jack = new THREE.Group();
     jack.name = 'verdant_original_floor_jack';
     jack.position.set(15.2, 0, -12.4);
@@ -2318,9 +2929,13 @@ export function createGarageDressing(
         0, 0, Math.PI / 2, 1, jack, false);
     }
     addServiceRoadWheelDolly(
-      legacyVerdantRoot, 't90a_burlak', roadWheelTires, roadWheelDiscs,
+      legacyVerdantRoot, 't90a_burlak_proto', roadWheelTires, roadWheelDiscs,
       12.4, -15.0, -0.55 + Math.PI / 2,
     );
+
+    addBayGrime(legacyVerdantRoot, 15.6, -13.2, 13, 0.4);
+    // a rolling stand at the turret ring with its tool tray open (2026-10-11: no people; the stand reads on its own)
+    addStandWithTray(bayKitRoot('burlak', { x: 17.8, z: -15.5, yaw: -0.55 }, legacyVerdantRoot), 2.85, -0.45, 1.2);
 
     // This bay used to be six independent root children, which made a safe
     // clearance correction impossible: moving only the tank detached it from
@@ -2328,7 +2943,7 @@ export function createGarageDressing(
     // one owner, then advance it ahead of Verdant's fixed scaffold uprights.
     const burlakBayChildren = legacyVerdantRoot.children.slice(firstBayChildIndex);
     const burlakBayRoot = markModernPart(
-      new THREE.Group(), 't90a_burlak', 'burlak_gantry_service_bay',
+      new THREE.Group(), 't90a_burlak_proto', 'burlak_gantry_service_bay',
     );
     burlakBayRoot.name = 'garage_burlak_gantry_forward';
     burlakBayRoot.position.set(
@@ -2352,13 +2967,18 @@ export function createGarageDressing(
   // ==========================================================================
   chunks.push(async function buildAbramsAndOriginalVerdantBay(stillValid) {
     const firstBayChildIndex = legacyVerdantRoot.children.length;
-    const visual = await createLegacyVisual('m1a2', 1440);
+    const visual = await createLegacyVisual('m1a1_abrams_hc', 1440);
     requireGarageWork(stillValid);
-    const tank = markModernPart(visual.root, 'm1a2', 'skirt_repair_vehicle');
+    const tank = markModernPart(visual.root, 'm1a1_abrams_hc', 'skirt_repair_vehicle');
     tank.name = 'dressing_tank_b';
     tank.rotation.y = -2.03;
     tank.position.set(16.9, 0, 17.7);
     legacyVerdantRoot.add(tank);
+    // Cold work only beside the FLAMMABLE canisters (2026-10-10, wave 338: "welding beside fuel drums and live
+    // rounds"): skirts off, a road-wheel change and a creeper left half under the bow. The welding moved to the rolled
+    // K2's belly.
+    // (the creeper lies half out from under the bow's centre, clear of the front crib stacks)
+    const creeperAt = { x: 13.762, z: 16.037 };
     const roadWheelTires = tank.getObjectByName('gearRoadWheelTires') as
       THREE.Mesh | undefined;
     const roadWheelDiscs = (tank.getObjectByName('gearRoadWheelDiscs')
@@ -2374,8 +2994,10 @@ export function createGarageDressing(
     skirts.rotation.y = -2.03;
     legacyVerdantRoot.add(skirts);
     const plateGeometry = track(new THREE.BoxGeometry(1.7, 0.85, 0.045));
+    // the skirts in the hull's own tan delivery coat, worn (wave 408 read the grey plate lying on the pad as "a dark
+    // square patch" in the floor)
     const plateMaterial = track(shadowMat(new THREE.MeshStandardMaterial({
-      color: 0x3a3d33, roughness: 0.6, metalness: 0.45,
+      color: 0x9c8460, roughness: 0.66, metalness: 0.2,
     })));
     for (const [plateZ, lean] of [[-1.5, 0.34], [0.1, 0.3], [1.6, 0.38]]) {
       const plate = put(plateGeometry, plateMaterial,
@@ -2386,17 +3008,80 @@ export function createGarageDressing(
     const flatPlate = put(plateGeometry, plateMaterial,
       -3.1, 0.03, 0.6, 0, 0, 0, 1, skirts);
     flatPlate.rotation.set(-Math.PI / 2, 0, 0.4);
-    toolChest(12.6, 15.4, 2.6, mat.redCab, mat.redCabDark, 1, legacyVerdantRoot);
-    toolChest(14.0, 20.6, -2.0, mat.olive, mat.steelDark, 0.72, legacyVerdantRoot);
+    toolChest(12.6, 15.4, 2.6, mat.redCab, mat.redCabDark, 1, verdantKit('abrams_tool_chest'));
+    toolChest(14.0, 20.6, -2.0, mat.olive, mat.steelDark, 0.72, verdantKit('abrams_parts_chest'));
     const tray = put(track(new THREE.BoxGeometry(0.5, 0.07, 0.32)), mat.steelBright,
       0.2, 1.72, -2.2, 0.3, 0, 0, 1, skirts);
     tray.castShadow = false;
-    put(track(new THREE.CylinderGeometry(0.28, 0.32, 0.09, 14)), mat.oily,
-      14.9, 0.05, 15.9, 0, 0, 0, 1, legacyVerdantRoot);
+    // The hull on its blocks (2026-10-11, wave 408: "the tan Abrams hull hangs in the air over a loose black jack pad
+    // with nothing between them"): for the road-wheel change the belly plate (0.42 m, measured flat from 2.8 m ahead of
+    // the hull's centre to 2.8 m behind it) rests on timber crib stacks of three crossed courses of 140 mm timbers, two
+    // under the bow where the yard sees them and one under the engine, with a bottle jack between the front pair carrying
+    // it on its saddle, all in the hull's own frame. The round drip tray that read as a loose jack pad is gone.
+    const ABRAMS_BELLY_Y = 0.42;
+    const blocks = new THREE.Group();
+    blocks.name = 'verdant_original_abrams_belly_cribbing';
+    blocks.position.set(16.9, 0, 17.7);
+    blocks.rotation.y = -2.03;
+    blocks.userData.supportMode = 'belly-crib-stacks-and-bottle-jacks';
+    blocks.userData.bellyY = ABRAMS_BELLY_Y;
+    legacyVerdantRoot.add(blocks);
+    const course = ABRAMS_BELLY_Y / 3;
+    const cribStack = (stackX: number, stackZ: number, length: number): void => {
+      const beam = track(new THREE.BoxGeometry(0.14, course, length));
+      const offset = length / 2 - 0.1;
+      for (let layer = 0; layer < 3; layer += 1) {
+        const across = layer % 2 === 0; // timbers spanning the belly, then along it
+        for (const side of [-1, 1]) {
+          put(beam, layer === 1 ? mat.timberDark : mat.timber,
+            stackX + (across ? 0 : side * offset), course / 2 + layer * course, stackZ + (across ? side * offset : 0),
+            across ? Math.PI / 2 : 0, 0, 0, 1, blocks);
+        }
+      }
+    };
+    cribStack(-0.58, 2.5, 0.6);
+    cribStack(0.58, 2.5, 0.6);
+    cribStack(0, -1.95, 0.92);
+    const jackZ = 2.15;
+    put(track(new THREE.BoxGeometry(0.24, 0.025, 0.24)), mat.steelDark, 0, 0.0125, jackZ, 0, 0, 0, 1, blocks);
+    put(track(new THREE.CylinderGeometry(0.075, 0.08, 0.2, 14)), mat.extRed, 0, 0.125, jackZ, 0, 0, 0, 1, blocks);
+    put(track(new THREE.CylinderGeometry(0.042, 0.042, 0.18, 12)), mat.steelBright, 0, 0.31, jackZ, 0, 0, 0, 1, blocks);
+    put(track(new THREE.CylinderGeometry(0.058, 0.05, 0.02, 12)), mat.steelDark, 0, ABRAMS_BELLY_Y - 0.01, jackZ,
+      0, 0, 0, 1, blocks);
+    put(track(new THREE.BoxGeometry(0.13, 0.05, 0.05)), mat.steelDark, 0.12, 0.08, jackZ, 0, 0, 0, 1, blocks);
+    // the hull's own shade on the floor, dark under the belly and gone past the tracks, so the blocks stand in shadow
+    // instead of in open daylight under the bow
+    const shadeCanvas = document.createElement('canvas');
+    shadeCanvas.width = 64;
+    shadeCanvas.height = 128;
+    {
+      const shadeContext = shadeCanvas.getContext('2d')!;
+      const image = shadeContext.createImageData(64, 128);
+      for (let y = 0; y < 128; y += 1) {
+        for (let x = 0; x < 64; x += 1) {
+          const u = ((x + 0.5) / 64) * 2 - 1, v = ((y + 0.5) / 128) * 2 - 1;
+          const reach = Math.pow(Math.pow(Math.abs(u), 4) + Math.pow(Math.abs(v), 4), 0.25);
+          // full under the hull's outline (0.86 of the quad's half-length, 0.76 of its half-width), gone 0.65 m past it
+          const share = Math.max(0, Math.min(1, (1 - reach) / 0.16));
+          const index = (y * 64 + x) * 4;
+          image.data[index] = image.data[index + 1] = image.data[index + 2] = 10;
+          image.data[index + 3] = Math.round(255 * 0.8 * share * share * (3 - 2 * share));
+        }
+      }
+      shadeContext.putImageData(image, 0, 0);
+    }
+    const hullShade = new THREE.Mesh(track(new THREE.PlaneGeometry(4.8, 9.2)), track(new THREE.MeshBasicMaterial({
+      map: track(canvasTexture(shadeCanvas)), transparent: true, depthWrite: false,
+    })));
+    hullShade.name = 'verdant_original_abrams_hull_contact_shade';
+    hullShade.rotation.x = -Math.PI / 2;
+    hullShade.position.set(0, 0.024, 0);
+    hullShade.renderOrder = 2;
+    blocks.add(hullShade);
     const creeper = new THREE.Group();
     creeper.name = 'verdant_original_creeper';
-    creeper.position.set(14.35, 0, 17.1);
-    creeper.rotation.y = 1.1;
+    creeper.position.set(creeperAt.x, 0, creeperAt.z);
+    creeper.rotation.y = -2.03;
     legacyVerdantRoot.add(creeper);
     put(track(new THREE.BoxGeometry(0.55, 0.05, 1.35)), mat.redCabDark,
       0, 0.09, 0, 0, 0, 0, 1, creeper);
@@ -2404,45 +3089,18 @@ export function createGarageDressing(
       put(G.caster, mat.steelDark, wheelX, 0.045, wheelZ,
         0, 0, Math.PI / 2, 0.7, creeper, false);
     }
-    const cableMaterial = track(shadowMat(new THREE.MeshStandardMaterial({
-      color: 0x141618, roughness: 0.88, metalness: 0.05,
-    })));
-    const cable = new THREE.CatmullRomCurve3([
-      new THREE.Vector3(11.6, 0.22, 19.6),
-      new THREE.Vector3(13.2, 0.05, 18.6),
-      new THREE.Vector3(15.4, 0.05, 17.0),
-      new THREE.Vector3(17.35, 0.4, 15.95),
-    ]);
-    const cableMesh = new THREE.Mesh(
-      track(new THREE.TubeGeometry(cable, 24, 0.035, 7)), cableMaterial,
-    );
-    cableMesh.name = 'verdant_original_welding_cable';
-    cableMesh.castShadow = true;
-    legacyVerdantRoot.add(cableMesh);
-    const weldTip = put(track(new THREE.SphereGeometry(0.028, 8, 6)),
-      track(new THREE.MeshBasicMaterial({ color: 0xffe0b0 })),
-      17.4, 0.45, 15.92, 0, 0, 0, 1, legacyVerdantRoot, false);
-    weldTip.castShadow = false;
-    const glowMaterial = track(new THREE.SpriteMaterial({
-      map: track(canvasTexture(makePoolTexture(
-        'rgba(255,208,140,0.5)', 'rgba(255,160,70,0.14)',
-      ))),
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    }));
-    const spark = new THREE.Sprite(glowMaterial);
-    spark.name = 'verdant_original_weld_glow';
-    spark.scale.setScalar(0.7);
-    spark.position.set(17.4, 0.47, 15.92);
-    legacyVerdantRoot.add(spark);
+    // the roof lamp's throw on the floor exists only under Verdant's roof (outdoors it lit the floor under the bow)
     const pool = new THREE.Mesh(track(new THREE.PlaneGeometry(7, 7)), poolMat);
     pool.rotation.x = -Math.PI / 2;
     pool.position.set(15.9, 0.03, 16.6);
-    legacyVerdantRoot.add(pool);
+    verdantKit('abrams_lamp_pool').add(pool);
+    // 2.2 m further along the Abrams bay's flank: in the nine outdoor yards this bay stands beside the camera and the
+    // dolly stood cut by the frame's right edge (the garage critic panel, 2026-10-14: "a trailer is half cut off by the
+    // right frame edge (winter, coastal, monsoon, badlands)"); now it lies wholly outside the frame there, and in
+    // Verdant it keeps its place in the bay's view
     addServiceRoadWheelDolly(
-      legacyVerdantRoot, 'm1a2', roadWheelTires, roadWheelDiscs,
-      12.7, 17.7, -2.03 + Math.PI / 2,
+      legacyVerdantRoot, 'm1a1_abrams_hc', roadWheelTires, roadWheelDiscs,
+      14.5, 19.0, -2.03 + Math.PI / 2,
     );
 
     // This fixture hangs from Verdant's roof. Outdoor environments use the
@@ -2450,7 +3108,8 @@ export function createGarageDressing(
     // The lamp remains an indoor roof fixture, but follows the same bay
     // translation so its cone lands on the moved pad instead of the empty old
     // scaffold square. The interior already supplies the half-turn, hence the
-    // inverse offset in its authored coordinate space.
+    // inverse offset in its authored coordinate space. It exists only in
+    // Verdant, whose Abrams bay stands at the canister station.
     workLamp(
       15.9 - ABRAMS_FLAMMABLE_BAY_OFFSET.x,
       16.6 - ABRAMS_FLAMMABLE_BAY_OFFSET.z,
@@ -2463,10 +3122,11 @@ export function createGarageDressing(
     }
     // Reparent the complete painted square immediately before the bay owner
     // captures its authored children. The outline and oil staining therefore
-    // inherit exactly the same half-turn and FLAMMABLE-wall offset as the tank,
-    // removed skirts, wheel dolly, cable and carts.
+    // inherit exactly the same placement as the tank, removed skirts, wheel
+    // dolly, cable and carts: the half-turn and FLAMMABLE-wall offset in
+    // Verdant, the station beside the camera outdoors.
     legacyVerdantRoot.add(abramsServiceFloorRoot);
-    halfTurnAuthoredServiceBay(firstBayChildIndex, 'abrams_welding', 'm1a2');
+    placeAuthoredServiceBay(firstBayChildIndex, 'abrams_welding', 'm1a1_abrams_hc');
   });
 
   // ==========================================================================
@@ -2475,14 +3135,14 @@ export function createGarageDressing(
   // instead of cloning the neighboring Abrams graph.
   // ==========================================================================
   chunks.push(async function buildLeopardA5NlMobilityTeardown(stillValid) {
-    const visual = await createLegacyVisual('leo2a5_a5nl', 1475);
+    const visual = await createLegacyVisual('leo2a4m', 1475);
     requireGarageWork(stillValid);
     const mobilityTeardownTank = markModernPart(
-      visual.root, 'leo2a5_a5nl', 'mobility_teardown_vehicle',
+      visual.root, 'leo2a4m', 'mobility_teardown_vehicle',
     );
 
     const leopardServiceBayRoot = markModernPart(
-      new THREE.Group(), 'leo2a5_a5nl', 'mobility_teardown_service_bay_owner',
+      new THREE.Group(), 'leo2a4m', 'mobility_teardown_service_bay_owner',
     );
     leopardServiceBayRoot.name = 'garage_leopard_a5nl_independent_service_bay';
     leopardServiceBayRoot.rotation.y = Math.PI;
@@ -2498,11 +3158,11 @@ export function createGarageDressing(
     // Preserve the established square and its complete maintenance story, but
     // source the hull, A5 wedge turret and removed road wheels from A5NL itself.
     const mobilityBay = markModernPart(
-      new THREE.Group(), 'leo2a5_a5nl', 'mobility_teardown_service_bay',
+      new THREE.Group(), 'leo2a4m', 'mobility_teardown_service_bay',
     );
     mobilityBay.name = 'garage_leopard_a5nl_mobility_teardown';
-    mobilityBay.position.set(18.05, 0, -11.95);
-    mobilityBay.rotation.y = -0.55;
+    mobilityBay.position.set(LEOPARD_MOBILITY_BAY_LOCAL.x, 0, LEOPARD_MOBILITY_BAY_LOCAL.z);
+    mobilityBay.rotation.y = LEOPARD_MOBILITY_BAY_LOCAL.yaw;
     leopardServiceBayRoot.add(mobilityBay);
 
     mobilityTeardownTank.name = 'dressing_tank_leo2a5_a5nl_mobility_teardown';
@@ -2530,7 +3190,7 @@ export function createGarageDressing(
     seatVisibleRoot(mobilityTeardownTank, 1.04);
 
     const lift = markModernPart(
-      new THREE.Group(), 'leo2a5_a5nl', 'connected_hull_lift',
+      new THREE.Group(), 'leo2a4m', 'connected_hull_lift',
     );
     lift.name = 'leopard_a5nl_mobility_connected_hull_lift';
     lift.userData.supportMode = 'four-post-connected-mobility-lift';
@@ -2564,7 +3224,7 @@ export function createGarageDressing(
     }
 
     const wheelRack = markModernPart(
-      new THREE.Group(), 'leo2a5_a5nl', 'removed_road_wheel_rack',
+      new THREE.Group(), 'leo2a4m', 'removed_road_wheel_rack',
     );
     wheelRack.name = 'leopard_a5nl_removed_road_wheel_rack';
     wheelRack.position.set(-2.92, 0, 0);
@@ -2592,14 +3252,14 @@ export function createGarageDressing(
         new THREE.InstancedMesh(
           roadWheelTires.geometry, roadWheelTires.material, removedWheelPositions.length,
         ),
-        'leo2a5_a5nl',
+        'leo2a4m',
         'removed_road_wheel_tires',
       );
       const removedDiscs = markModernPart(
         new THREE.InstancedMesh(
           roadWheelDiscs.geometry, roadWheelDiscs.material, removedWheelPositions.length,
         ),
-        'leo2a5_a5nl',
+        'leo2a4m',
         'removed_road_wheel_discs',
       );
       const wheelRotation = new THREE.Euler(0, 0, Math.PI / 2);
@@ -2616,7 +3276,20 @@ export function createGarageDressing(
       wheelRack.add(removedTires, removedDiscs);
       track(removedTires);
       track(removedDiscs);
+      // The fleet Leopard's road-wheel "disc" is only its hub cap (the hull hides the rest on a running tank), so a
+      // removed wheel read as a hollow hoop (wave 338). Fill each with its dished disc in the hub's paint.
+      const fill = markModernPart(new THREE.InstancedMesh(leopardDiscFill(), roadWheelDiscs.material, removedWheelPositions.length),
+        'leo2a4m', 'removed_road_wheel_disc_fill');
+      removedWheelPositions.forEach(([x, y, z], index) => {
+        wheelMatrix.makeRotationFromEuler(wheelRotation).setPosition(x, y, z);
+        fill.setMatrixAt(index, wheelMatrix);
+      });
+      fill.instanceMatrix.needsUpdate = true;
+      fill.castShadow = fill.receiveShadow = true;
+      wheelRack.add(fill);
+      track(fill);
     }
+    addImpactWrenchKit(mobilityBay, -2.25, -3.15, 0.35);
     mobilityBay.userData.wheelServiceMode = 'running-gear-removed-to-connected-rack';
     mobilityBay.userData.paintSquareOccupied = true;
     mobilityBay.userData.finalVerdantCenter = [-16.4, 13.6];
@@ -2628,9 +3301,9 @@ export function createGarageDressing(
   // service rack.
   // ==========================================================================
   chunks.push(async function buildT90AndOriginalVerdantComponents(stillValid) {
-    const visual = await createLegacyVisual('t90m', 1540);
+    const visual = await createLegacyVisual('t90am', 1540);
     requireGarageWork(stillValid);
-    const tank = markModernPart(visual.root, 't90m', 'turret_cradle');
+    const tank = markModernPart(visual.root, 't90am', 'turret_cradle');
     const hull = tank.getObjectByName('rig_hull');
     const turret = tank.getObjectByName('rig_turret');
     const gun = tank.getObjectByName('rig_gun');
@@ -2643,21 +3316,32 @@ export function createGarageDressing(
     legacyVerdantRoot.add(tank);
     seatVisibleRoot(tank, 0.50);
 
-    const cradle = markModernPart(new THREE.Group(), 't90m', 'turret_support');
+    const cradle = markModernPart(new THREE.Group(), 't90am', 'turret_support');
     cradle.position.set(-6.6, 0, 20.5);
     cradle.rotation.y = 2.4;
     legacyVerdantRoot.add(cradle);
-    const blockGeometry = track(new THREE.BoxGeometry(0.68, 0.46, 0.68));
-    for (const [blockX, blockZ] of [[-1.05, -0.84], [1.05, -0.84], [-1.05, 0.84], [1.05, 0.84]]) {
-      put(blockGeometry, mat.timber, blockX, 0.23, blockZ,
-        0, 0, 0, 1, cradle);
+    // Timber cribbing under the turret ring (2026-10-10, wave 357: the old solid blocks read as "plain cardboard
+    // boxes"): four crib stacks of three crossed courses, two 150 mm timbers a course with a gap between them, the
+    // way a turret is set down off its hull; the bearers above carry the ring.
+    const cribTimber = track(new THREE.BoxGeometry(0.15, 0.15, 0.72));
+    for (const [cribX, cribZ] of [[-1.05, -0.84], [1.05, -0.84], [-1.05, 0.84], [1.05, 0.84]]) {
+      for (let course = 0; course < 3; course++) {
+        const across = course % 2 === 1;
+        for (const offset of [-0.21, 0.21]) {
+          put(cribTimber, course === 1 ? mat.timberDark : mat.timber,
+            cribX + (across ? 0 : offset), 0.077 + course * 0.153, cribZ + (across ? offset : 0),
+            across ? Math.PI / 2 : 0, 0, 0, 1, cradle);
+        }
+      }
     }
+    cradle.userData.supportMode = 'timber-crib-stacks';
     const bearerGeometry = track(new THREE.BoxGeometry(2.85, 0.16, 0.28));
     put(bearerGeometry, mat.timberDark, 0, 0.49, -0.70,
       0, 0, 0, 1, cradle);
     put(bearerGeometry, mat.timberDark, 0, 0.49, 0.70,
       0, 0, 0, 1, cradle);
-    placeGunRig(gun, 't90m', 2.75, 1.08, 21.39, 0.92);
+    placeGunRig(gun, 't90am', 2.75, 1.08, 21.39, 0.92);
+    addBarrelStand(gun, 0.62, 'garage_t90m_barrel_stand');
 
     const turretMesh = turret?.getObjectByName('turretCloth') as THREE.Mesh | undefined;
     const reliktMaterial = turretMesh?.material || mat.olive;
@@ -2666,7 +3350,7 @@ export function createGarageDressing(
       [0.47, 0.35, 0.45], [0.48, 0.34, 0.43], [0.40, 0.31, 0.40],
       [0.28, 0.27, 0.34],
     ] as const;
-    const rack = markModernPart(new THREE.Group(), 't90m', 'relikt_service_rack');
+    const rack = markModernPart(new THREE.Group(), 't90am', 'relikt_service_rack');
     rack.position.set(-11.2, 0, 21.15);
     legacyVerdantRoot.add(rack);
     put(track(new THREE.BoxGeometry(2.7, 0.12, 0.90)), mat.timberDark,
@@ -2684,7 +3368,7 @@ export function createGarageDressing(
     const cassetteGeometry = track(new THREE.BoxGeometry(1, 1, 1));
     const cassettes = markModernPart(
       new THREE.InstancedMesh(cassetteGeometry, reliktMaterial, 21),
-      't90m',
+      't90am',
       'relikt_cassettes',
     );
     cassettes.userData.sourceGeometry = 'profiles/t90.ts:Proryv Relikt fan';
@@ -2707,8 +3391,24 @@ export function createGarageDressing(
     cassettes.receiveShadow = true;
     rack.add(cassettes);
     track(cassettes);
+    const cassetteMaterial = Array.isArray(reliktMaterial) ? mat.olive : reliktMaterial;
+    {
+      // the next cassettes waiting on a pallet between the rack and the turret
+      const pallet = new THREE.Group();
+      pallet.name = 'garage_relikt_pallet';
+      pallet.position.set(-10.15, 0, 19.15);
+      pallet.rotation.y = 0.25;
+      legacyVerdantRoot.add(pallet);
+      put(track(new THREE.BoxGeometry(1.2, 0.13, 1.0)), mat.timberDark, 0, 0.065, 0, 0, 0, 0, 1, pallet);
+      const box = track(new THREE.BoxGeometry(0.44, 0.32, 0.4));
+      for (const [bx, by, bz, ry] of [[-0.27, 0.29, -0.22, 0.05], [0.25, 0.29, -0.21, -0.04], [-0.26, 0.29, 0.23, 0.02],
+        [0.24, 0.29, 0.22, 0.06], [-0.02, 0.61, -0.02, 0.18]] as const) {
+        put(box, cassetteMaterial, bx, by, bz, ry, 0, 0, 1, pallet);
+      }
+    }
+    // the bay labels are Verdant's own (round 6; waves 408, 419 and 424: "neon teardown signs repeat in every garage")
     wallSign('T-90M / RELIKT', -8.7, 3.25, 22.86,
-      Math.PI, 2.8, 0.9, '', legacyVerdantRoot);
+      Math.PI, 2.8, 0.9, '', verdantKit('t90m_service_sign'), true);
   });
 
   // ==========================================================================
@@ -2717,9 +3417,9 @@ export function createGarageDressing(
   // ==========================================================================
   chunks.push(async function buildOriginalVerdantK2Teardown(stillValid) {
     const firstBayChildIndex = legacyVerdantRoot.children.length;
-    const visual = await createLegacyVisual('k2', 172);
+    const visual = await createLegacyVisual('xk2_black_panther', 172);
     requireGarageWork(stillValid);
-    const tank = markModernPart(visual.root, 'k2', 'side_hull');
+    const tank = markModernPart(visual.root, 'xk2_black_panther', 'side_hull');
     const hull = tank.getObjectByName('rig_hull');
     const turret = tank.getObjectByName('rig_turret');
     const tires = tank.getObjectByName('gearRoadWheelTires') as THREE.Mesh | undefined;
@@ -2730,59 +3430,137 @@ export function createGarageDressing(
     tank.position.set(-16.25, 0, -16.85);
     tank.rotation.set(0, 0.35, THREE.MathUtils.degToRad(68));
     legacyVerdantRoot.add(tank);
-    seatVisibleRoot(tank, 0.20);
-
-    const cradle = markModernPart(new THREE.Group(), 'k2', 'hull_support');
-    cradle.position.set(-16.25, 0, -16.85);
-    cradle.rotation.y = 0.35;
-    legacyVerdantRoot.add(cradle);
-    cradle.userData.supportMode = 'connected-steel-rollover-cradle';
-    cradle.userData.contactPadCount = 2;
-    const baseRailGeometry = track(new THREE.BoxGeometry(0.28, 0.20, 5.55));
-    const crossmemberGeometry = track(new THREE.BoxGeometry(3.45, 0.18, 0.30));
-    const groundFootGeometry = track(new THREE.BoxGeometry(0.72, 0.08, 0.72));
-    for (const x of [-1.42, 1.42]) {
-      const rail = put(baseRailGeometry, mat.steelDark, x, 0.14, 0,
-        0, 0, 0, 1, cradle);
-      rail.name = 'k2_cradle_base_rail';
-      for (const z of [-2.46, 2.46]) {
-        const foot = put(groundFootGeometry, mat.steelDark, x, 0.04, z,
-          0, 0, 0, 1, cradle);
-        foot.name = 'k2_cradle_ground_foot';
-      }
-    }
-    for (const z of [-2.46, 2.46]) {
-      const crossmember = put(crossmemberGeometry, mat.steelMid, 0, 0.20, z,
-        0, 0, 0, 1, cradle);
-      crossmember.name = 'k2_cradle_crossmember';
-    }
-
-    const frameBraceGeometry = track(new THREE.BoxGeometry(0.20, 1.92, 0.28));
-    const saddleGeometry = track(new THREE.BoxGeometry(1.12, 0.16, 0.50));
-    const contactPadGeometry = track(new THREE.BoxGeometry(0.88, 0.09, 0.42));
-    for (const z of [-1.72, 1.72]) {
-      for (const [x, roll] of [[-0.66, -0.72], [0.66, 0.72]] as const) {
-        const brace = put(frameBraceGeometry, mat.safety, x, 0.88, z,
-          0, 0, roll, 1, cradle);
-        brace.name = 'k2_cradle_a_frame_brace';
-      }
-      const saddle = put(saddleGeometry, mat.steelMid, 0, 1.53, z,
-        0, 0, 0, 1, cradle);
-      saddle.name = 'k2_cradle_contact_saddle';
-      const pad = put(contactPadGeometry, mat.rubber, 0, 1.65, z,
-        0, 0, -0.12, 1, cradle);
-      pad.name = 'k2_cradle_rubber_contact_pad';
-    }
-    const spine = put(track(new THREE.BoxGeometry(0.22, 0.22, 3.72)), mat.steelMid,
-      0, 1.40, 0, 0, 0, 0, 1, cradle);
-    spine.name = 'k2_cradle_connected_spine';
-
     addK2RoadWheelStacks(tires, discs);
     addK2TrackShoePallet(pads);
 
+    // One fixture holds the hull (2026-10-11, wave 398: "the K2 sits in rotisserie rings and on a scissor lift at once;
+    // the rings never clamp"): a two-ring rollover rotisserie. Each ring is sized to the stripped hull's section, its
+    // four clamp arms reach in to the hull's corners and bolt on with pads, and it rides on a floor stand of two
+    // rollers; nothing else touches the hull. The rings and arms are built in the hull's own frame so they roll with it.
+    {
+      tank.updateMatrixWorld(true);
+      const inverse = tank.matrixWorld.clone().invert();
+      const section = new THREE.Box3();
+      const piece = new THREE.Box3();
+      (hull ?? tank).traverse((object) => {
+        const mesh = object as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.geometry) return;
+        for (let p: THREE.Object3D | null = mesh; p && p !== tank; p = p.parent) if (!p.visible) return;
+        if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+        piece.copy(mesh.geometry.boundingBox!).applyMatrix4(inverse.clone().multiply(mesh.matrixWorld));
+        section.union(piece);
+      });
+      const cx = (section.min.x + section.max.x) / 2;
+      const cy = (section.min.y + section.max.y) / 2;
+      const halfW = (section.max.x - section.min.x) / 2;
+      const halfH = (section.max.y - section.min.y) / 2;
+      const length = section.max.z - section.min.z;
+      const tube = 0.13;
+      const ringRadius = Math.hypot(halfW, halfH) + 0.22;
+      // lift the hull so its section centre is the rings' axle, the rings' feet on their rollers
+      const axleY = ringRadius + tube + 0.42;
+      const centreNow = tank.localToWorld(new THREE.Vector3(cx, cy, 0));
+      tank.position.y += legacyVerdantRoot.worldToLocal(new THREE.Vector3(0, axleY, 0)).y
+        - legacyVerdantRoot.worldToLocal(centreNow.clone()).y;
+      tank.updateMatrixWorld(true);
+      // after placing, so the exposed parts sit on the hull where it ends up
+      addK2StrippedAnatomy(tank, hull);
+
+      const rotisserie = markModernPart(new THREE.Group(), 'xk2_black_panther', 'hull_rotisserie');
+      rotisserie.name = 'k2_hull_rotisserie';
+      rotisserie.userData.supportMode = 'two-ring-hull-rotisserie';
+      rotisserie.position.copy(tank.position);
+      rotisserie.rotation.copy(tank.rotation);
+      legacyVerdantRoot.add(rotisserie);
+      // Each ring is a box-section steel hoop, not a tube (wave 402: "a hoop threaded through the K2 hull"), and four heavy
+      // clamp arms brace it to the hull's corners: an arm square to the hull face with a bolted pad, a screw jack at the
+      // ring, and a diagonal gusset back to the ring, so the fixture visibly carries the hull.
+      const SEGMENTS = 40;
+      const ringSegment = track(new THREE.BoxGeometry(2 * Math.PI * ringRadius / SEGMENTS + 0.02, 0.24, 0.34));
+      const stations = [section.min.z + length * 0.24, section.max.z - length * 0.24];
+      for (const station of stations) {
+        const hoop = new THREE.Group();
+        hoop.name = 'k2_rotisserie_ring';
+        hoop.position.set(cx, cy, station);
+        rotisserie.add(hoop);
+        for (let k = 0; k < SEGMENTS; k += 1) {
+          const angle = (k / SEGMENTS) * Math.PI * 2;
+          const segment = put(ringSegment, mat.safety, Math.cos(angle) * ringRadius, Math.sin(angle) * ringRadius, 0,
+            0, 0, angle + Math.PI / 2, 1, hoop);
+          segment.name = 'k2_rotisserie_ring_segment';
+        }
+        // the ring's flanges: thin steel lips either side of the box section
+        for (const lip of [-0.18, 0.18]) {
+          put(track(new THREE.TorusGeometry(ringRadius, 0.035, 6, 64)), mat.steelDark, 0, 0, lip, 0, 0, 0, 1, hoop, false);
+        }
+        for (let arm = 0; arm < 4; arm += 1) {
+          const angle = Math.PI / 4 + arm * (Math.PI / 2);
+          const dx = Math.cos(angle), dy = Math.sin(angle);
+          const reach = Math.min(halfW / Math.abs(dx), halfH / Math.abs(dy));
+          const inner = reach + 0.05, outer = ringRadius - 0.12;
+          const armLength = outer - inner;
+          const mid = (inner + outer) / 2;
+          const clamp = put(track(new THREE.BoxGeometry(0.26, armLength, 0.3)), mat.safety,
+            dx * mid, dy * mid, 0, 0, 0, angle - Math.PI / 2, 1, hoop);
+          clamp.name = 'k2_rotisserie_clamp_arm';
+          // the pad bolted to the hull face: a steel shoe with a rubber face
+          const touchesSide = halfW / Math.abs(dx) <= halfH / Math.abs(dy);
+          const padAngle = touchesSide ? (dx > 0 ? 0 : Math.PI) : (dy > 0 ? Math.PI / 2 : -Math.PI / 2);
+          const pad = put(track(new THREE.BoxGeometry(0.1, 0.62, 0.5)), mat.steelDark,
+            dx * (reach + 0.05), dy * (reach + 0.05), 0, 0, 0, padAngle, 1, hoop);
+          pad.name = 'k2_rotisserie_clamp_pad';
+          put(track(new THREE.BoxGeometry(0.04, 0.56, 0.44)), mat.rubber,
+            dx * (reach + 0.005), dy * (reach + 0.005), 0, 0, 0, padAngle, 1, hoop, false);
+          // the screw jack at the ring end and a gusset from the arm's mid-length back to the ring
+          put(track(new THREE.CylinderGeometry(0.09, 0.09, 0.42, 10)), mat.steelBright,
+            dx * (outer - 0.24), dy * (outer - 0.24), 0, 0, 0, angle - Math.PI / 2, 1, hoop, false);
+          const gussetFrom = new THREE.Vector3(dx * mid, dy * mid, 0);
+          const sideAngle = angle + (arm % 2 ? 0.32 : -0.32);
+          const gussetTo = new THREE.Vector3(Math.cos(sideAngle) * (ringRadius - 0.1), Math.sin(sideAngle) * (ringRadius - 0.1), 0);
+          const gusset = put(track(new THREE.BoxGeometry(0.12, gussetFrom.distanceTo(gussetTo), 0.16)), mat.safety,
+            (gussetFrom.x + gussetTo.x) / 2, (gussetFrom.y + gussetTo.y) / 2, 0, 0, 0, 0, 1, hoop, false);
+          gusset.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), gussetTo.clone().sub(gussetFrom).normalize());
+        }
+      }
+      // each ring's floor stand, in the authored frame: a base frame, two pedestals and the rollers under the ring
+      legacyVerdantRoot.updateMatrixWorld(true);
+      rotisserie.updateMatrixWorld(true);
+      const toAuthored = (local: THREE.Vector3): THREE.Vector3 => legacyVerdantRoot.worldToLocal(rotisserie.localToWorld(local));
+      const axis = toAuthored(new THREE.Vector3(cx, cy, 1)).sub(toAuthored(new THREE.Vector3(cx, cy, 0))).setY(0).normalize();
+      const across = new THREE.Vector3(-axis.z, 0, axis.x);
+      const standYaw = Math.atan2(across.x, across.z);
+      const rollerGeometry = track(new THREE.CylinderGeometry(0.16, 0.16, 0.22, 16));
+      for (const station of stations) {
+        const centre = toAuthored(new THREE.Vector3(cx, cy, station));
+        const stand = markModernPart(new THREE.Group(), 'xk2_black_panther', 'rotisserie_roller_stand');
+        stand.name = 'k2_rotisserie_roller_stand';
+        stand.position.set(centre.x, 0, centre.z);
+        stand.rotation.y = standYaw;
+        legacyVerdantRoot.add(stand);
+        put(track(new THREE.BoxGeometry(0.42, 0.16, 2.1)), mat.steelDark, 0, 0.08, 0, 0, 0, 0, 1, stand);
+        for (const side of [-0.62, 0.62]) {
+          const ringY = centre.y - Math.sqrt(ringRadius * ringRadius - side * side) - tube;
+          const rollerY = ringY - 0.16;
+          put(track(new THREE.BoxGeometry(0.34, Math.max(0.05, rollerY - 0.16), 0.3)), mat.safety,
+            0, 0.16 + (rollerY - 0.16) / 2, side, 0, 0, 0, 1, stand);
+          const roller = put(rollerGeometry, mat.steelMid, 0, rollerY, side, 0, 0, 0, 1, stand);
+          roller.rotation.set(0, 0, Math.PI / 2);
+        }
+      }
+    }
+
+    // The rolled K2's hot-work corner, parked (2026-10-11: no people, so no arc): a rolling stand at the belly with the
+    // torch laid on its deck, the welding set and its lead across the floor, the orange screen behind.
+    const k2Kit = bayKitRoot('xk2_black_panther', { x: -16.25, z: -16.85, yaw: 0.35 }, legacyVerdantRoot);
+    addStandWithTray(k2Kit, 0.62, 0.25, 0.9);
+    addWeldCurtain(k2Kit, 0.95, -1.2, 0);
+    addParkedWeldingSet(k2Kit, new THREE.Vector3(2.35, 0, 0.95), Math.PI / 2,
+      [new THREE.Vector3(1.7, 0.05, 0.75), new THREE.Vector3(1.05, 0.06, 0.55), new THREE.Vector3(0.88, 0.94, 0.5)],
+      new THREE.Vector3(0.72, 0.935, 0.42), new THREE.Vector3(-0.75, 0, -0.66));
+
     const weaponRack = new THREE.Group();
     weaponRack.name = 'dressing_modern_machine_gun_service_rack';
-    weaponRack.userData.sourceVehicleIds = ['m1a2', 't90m'];
+    weaponRack.userData.sourceVehicleIds = ['m1a1_abrams_hc', 't90am'];
     weaponRack.userData.sourceEra = 'modern';
     weaponRack.userData.component = 'machine_gun_service_rack';
     weaponRack.position.set(-6.4, 0, -21.35);
@@ -2798,20 +3576,24 @@ export function createGarageDressing(
     serviceMachineGun(weaponRack, 'dshk', false, 0, 1902);
     serviceMachineGun(weaponRack, 'm2', true, 1.20, 1903);
     wallSign('K2 TEARDOWN', -16.35, 3.20, -22.86,
-      0, 2.5, 0.9, '', legacyVerdantRoot);
+      0, 2.5, 0.9, '', verdantKit('k2_service_sign'), true);
     wallSign('WEAPON SERVICE', -6.4, 2.75, -22.86,
-      0, 2.7, 0.8, '', legacyVerdantRoot);
-    halfTurnAuthoredServiceBay(firstBayChildIndex, 'rolled_k2', 'k2');
+      0, 2.7, 0.8, '', verdantKit('weapon_service_sign'), true);
+    placeAuthoredServiceBay(firstBayChildIndex, 'rolled_k2', 'xk2_black_panther');
   });
 
   // One canonical four-bay service set is shared across all ten environments.
   // Reusing one optimized static graph preserves the real models and complete
   // 360-degree composition without retaining ten copies of their geometry.
   chunks.push(function finalizeSharedMaintenanceBays() {
+    // the pulled power pack on its stand beside the hero, in Verdant only: each outdoor yard sets its own regional kit on
+    // the same floor (garageFacilityDetails.ts addRegionalYardPiece; the garage critic panel, 2026-10-14: "the same black
+    // tool cart sits in the same spot in all nine yards")
+    addPowerPackOnStand(bayKitRoot('yard', { x: 0, z: 0, yaw: 0 }, verdantKit('yard_power_pack')), 3.4, -11.4, 0.55);
     group.userData.verdantOriginalTriangleCount = countWorkshopTriangles(legacyVerdantRoot);
     group.userData.verdantOriginalExhibitCount = 5;
     group.userData.verdantOriginalExhibitIds = [
-      't90a_burlak', 'm1a2', 'leo2a5_a5nl', 't90m', 'k2',
+      't90a_burlak_proto', 'm1a1_abrams_hc', 'leo2a4m', 't90am', 'xk2_black_panther',
     ];
     group.userData.verdantOriginalSetPieces = [
       'dual_field_record_displays', 'multilevel_factory_mezzanine',
@@ -2824,15 +3606,12 @@ export function createGarageDressing(
       'road_wheel_stacks', 'track_shoe_pallet', 'weapon_service_rack',
     ];
     group.userData.workshopForwardCorrectionRad = Math.PI;
-    group.userData.workshopFamilies = ['burlak', 'abrams', 'leopard', 't90', 'k2'];
+    group.userData.workshopFamilies = ['burlak', 'abrams', 'leopard', 't90_1992', 'xk2_black_panther'];
     group.userData.workshopSourceVehicleIds = [
-      't90a_burlak', 'm1a2', 'leo2a5_a5nl', 't90m', 'k2',
+      't90a_burlak_proto', 'm1a1_abrams_hc', 'leo2a4m', 't90am', 'xk2_black_panther',
     ];
     group.userData.sharedMaintenanceBayCount = 4;
     group.userData.sharedMaintenanceBayIds = [...SHARED_MAINTENANCE_BAY_IDS];
-    group.userData.sharedMaintenanceBayQuadrants = [...SHARED_MAINTENANCE_BAY_QUADRANTS];
-    group.userData.swappedServiceBayIds = ['abrams_welding', 'rolled_k2'];
-    group.userData.abramsServiceLandmark = 'east-flammable-canisters';
     group.userData.leopardServiceOwnerIndependent = true;
     group.userData.workshopOrbitCoverageDegrees = 360;
     setVariant(currentVariant.id);
@@ -2840,10 +3619,17 @@ export function createGarageDressing(
 
   // Finalization remains outside first paint and runs only after the complete
   // shared authored set exists.
-  chunks.push(function optimizeWorkshopDisplays() {
+  // (2026-10-27, the room-stalls lane) a step at a time (optimizeGarageDressingSteps), a task turn back between
+  // OPTIMIZE_SLICE_MS slices: in one task the pass held a covered Garage return 206-330 ms (the rooms census). A pause
+  // mid-pass keeps the steps, and the chunk's next run resumes them where they stopped.
+  let optimizeSteps: Generator<void, unknown, void> | null = null;
+  chunks.push(async function optimizeWorkshopDisplays(stillValid) {
     const sourceTriangles = group.userData.verdantOriginalTriangleCount || 0;
-    optimizeGarageDressing(group, {
-      staticDisplayOwners: [legacyVerdantRoot, verdantInteriorRoot],
+    optimizeSteps ??= optimizeGarageDressingSteps(group, {
+      // The Abrams bay owner nests inside the shared root but merges alone, so
+      // each destination can still carry it to its own placement.
+      staticDisplayOwners: [legacyVerdantRoot, verdantInteriorRoot, ...(abramsBayRoot ? [abramsBayRoot] : []),
+        battleScreenOwner, ...verdantKitOwners],
       additionalResourceRoots: [legacyVerdantRoot, verdantInteriorRoot],
       bakedMaterialLifecycle: engineCtx?.setupShadowMaterial && engineCtx.releaseShadowMaterial ? {
         // Variant accents stay on the shared mutable palette.
@@ -2852,6 +3638,14 @@ export function createGarageDressing(
         release: material => { engineCtx.releaseShadowMaterial!(material); },
       } : undefined,
     });
+    let sliceAt = performance.now();
+    for (let step = optimizeSteps.next(); !step.done; step = optimizeSteps.next()) {
+      if (performance.now() - sliceAt < OPTIMIZE_SLICE_MS) continue;
+      await yieldTurn();
+      requireGarageWork(stillValid);
+      sliceAt = performance.now();
+    }
+    optimizeSteps = null;
     const optimizedTriangles = countWorkshopTriangles(legacyVerdantRoot);
     group.userData.optimizedWorkshopTriangleCount = optimizedTriangles;
     group.userData.optimizedWorkshopTriangleParity = optimizedTriangles === sourceTriangles;
@@ -2861,14 +3655,6 @@ export function createGarageDressing(
     // shared material programs incrementally, while the optimization pass
     // above preserves the exact static composition for subsequent variants.
   });
-
-  // sign plates bake before the webfont settles — refresh them once it lands
-  // (same contract as garageStage's own signs)
-  if (document.fonts && !document.fonts.check(SIGN_FONT)) {
-    document.fonts.ready
-      .then(() => { for (const t of signTextures) t.needsUpdate = true; })
-      .catch(() => {});
-  }
 
   let next = 0;
   let pendingPump: Promise<boolean> | null = null;
@@ -2971,25 +3757,19 @@ export function createGarageDressing(
       battleScreenTimer = null;
       battleScreenFrame = null;
       battleScreenLoading = false;
-      const battleScreenTextures = new Set([
-        battleScreenCurrentTexture,
-        battleScreenNextTexture,
-        battleScreenSecondaryTexture,
-      ]);
-      for (const texture of battleScreenTextures) {
-        if (texture && texture !== battleScreenFallbackTexture) texture.dispose();
+      for (const texture of new Set([battleScreenCurrentTexture, battleScreenNextTexture])) {
+        if (!texture || texture === battleScreenFallbackTexture) continue;
+        const image = texture.image as { close?: () => void } | null;
+        texture.dispose();
+        if (image && typeof image.close === 'function') image.close();
       }
       battleScreenCurrentTexture = null;
       battleScreenNextTexture = null;
-      battleScreenSecondaryTexture = null;
       battleScreenFallbackTexture = null;
       group.userData.battleScreenResidentImageCount = 0;
       if (battleScreenMesh) battleScreenMesh.onBeforeRender = () => {};
-      if (battleScreenSecondaryMesh) battleScreenSecondaryMesh.onBeforeRender = () => {};
       battleScreenMesh = null;
-      battleScreenSecondaryMesh = null;
       battleScreenMaterial = null;
-      battleScreenSecondaryMaterial = null;
       for (const visual of workshopVisuals) visual.dispose();
       workshopVisuals.length = 0;
       preparedVisual = null;

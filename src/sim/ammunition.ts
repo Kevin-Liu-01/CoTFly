@@ -3,17 +3,17 @@
  * Counts represent shots remaining, including any round currently ready to fire.
  */
 
-export interface AmmunitionShellSpec {
+interface AmmunitionShellSpec {
   type?: string;
   count?: number | null;
 }
 
-export interface AmmunitionState {
+interface AmmunitionState {
   ammo: number[];
   ammoCapacity: number[];
 }
 
-export interface AmmunitionPickupResult {
+interface AmmunitionPickupResult {
   added: number[];
   totalAdded: number;
 }
@@ -23,7 +23,7 @@ function normalizedCount(value: number | null | undefined): number {
   return Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
 }
 
-export const DEFAULT_AMMUNITION_BY_TYPE: Readonly<Record<string, number>> = Object.freeze({
+const DEFAULT_AMMUNITION_BY_TYPE: Readonly<Record<string, number>> = Object.freeze({
   AP: 24,
   APCR: 20,
   APFSDS: 24,

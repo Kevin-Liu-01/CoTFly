@@ -1,0 +1,854 @@
+// src/world/maps/regional/breton.ts — the Breton granite kit (Saltmere Bay: a granite fishing village and its farms
+// on the Finistère coast). Low longères and two-storey bourg houses of grey granite rubble, some limewashed, with
+// dressed granite quoins and surrounds; steep slate roofs that stop flush at the wall head; gables carried up above
+// the roof as coped parapets on granite kneelers, each with a massive gable-end stack; stone dormers (lucarnes) rising
+// through the eaves on the long front; small casements with painted plank shutters (blue, green, red); granite barns;
+// a chapel with a pierced bell gable.
+import { bretonGranary } from './bretonGranary.ts';
+import {
+  PartSink, faceBox, facePoint, hashSeed, pick, rgb, shade, streamFrom,
+  type Face, type RegionalBucket, type RegionalParts, type Rgb, type Vec3,
+} from './geometry.ts';
+import {
+  buildHouse, emitRoof, holedBox, holedPolygon, recordShaft, roofGeometry, wallPolygon, windowRhythm,
+  type FaceName, type HouseDialect, type HouseFrame, type HouseSpec, type Opening, type RoofSpec,
+} from './house.ts';
+import { doorUnit, gateUnit, windowDressing, windowUnit, type WindowStyle } from './openings.ts';
+import { bench, floweringShrub, wallLantern } from './dressing.ts';
+import { boatHull, bollard, copingRun, hungNet, leantPole, netRack, slipway, trestles } from './waterfront.ts';
+import { ruinHouse, type RuinHead } from './ruinGrammar.ts';
+import type { ArchitectureStyle, RegionalBuildContext, RegionalBuilder } from './types.ts';
+import { hallStalls, timberHalle, type HalleSpec } from './marketHall.ts';
+import { dressedQuoin } from './facade.ts'; // the dressed quoins (facade craft, desktop)
+import { phare } from './phare.ts'; // the light on its keeper's house (props census #5, lane B)
+
+const PAINTS: readonly Rgb[] = [0x3f78a6, 0x4f88aa, 0x3f7a60, 0x9a3a32, 0x7a8890, 0x3e6688].map(rgb);
+const FRAME_WHITE = rgb(0xd2cec4);
+
+interface BretonState {
+  rng: () => number;
+  paint: Rgb;
+  window: WindowStyle;
+  litShare: number;
+  wall: RegionalBucket;
+}
+
+/**
+ * (2026-10-23, the bourg item) The bourg's choices that move a house's envelope — its form (longère, gable to the street
+ * or eaves to it), its storeys and its roof's pitch, so its height and the sight lines over it — and its limewash, drawn
+ * from a key a house shares with its reflection across the map's axis (Saltmere Bay's bourg is mirrored across z = 22, coastal.ts mirrorSite): the two halves
+ * of a mirrored map keep the same skyline, so the variety favours neither team. A map not listed folds nothing.
+ */
+const MIRROR_AXIS_Z: Readonly<Record<string, number>> = Object.freeze({ coastal: 22 });
+function mirrorKey(ctx: RegionalBuildContext, salt: string): () => number {
+  const axis = MIRROR_AXIS_Z[ctx.mapId], z = ctx.z ?? 0;
+  return streamFrom(hashSeed(`breton:${salt}:${ctx.mapId}:${ctx.structureId}`, Math.round(ctx.x ?? 0), Math.round(axis === undefined ? z : Math.abs(z - axis))));
+}
+
+function stateFor(ctx: RegionalBuildContext): BretonState {
+  const rng = ctx.rng;
+  const paint = pick(rng, PAINTS);
+  const shutters = rng() < 0.6;
+  // (2026-10-23) a granite bourg house limewashed about one time in five, cream or a pale grey (the props' wall picker
+  // whitewashes its own share white; its stream stays as it was): a look choice on the kit's own key, a pair alike
+  const wash = mirrorKey(ctx, 'limewash'), limewashed = ctx.wallBucket === 'stone'
+    && ['cottage', 'tavern', 'cornershop'].includes(ctx.structureId) && wash() < 0.2;
+  return {
+    rng, paint,
+    wall: ctx.wallBucket === 'stone' ? (limewashed ? (wash() < 0.55 ? 'plaster2' : 'plaster3') : 'stone') : (ctx.wallBucket as RegionalBucket),
+    window: {
+      frame: FRAME_WHITE, frameWidth: 0.06, frameOut: 0.05, bars: rng() < 0.6 ? 'six' : 'cross',
+      surround: { bucket: 'stone', width: 0.22, out: 0.06, lintel: 0.3 }, sill: { bucket: 'stone', out: 0.1 },
+      shutters: shutters ? { colour: paint, kind: 'plank', closed: 0.15 } : null,
+    },
+    litShare: 0.4,
+  };
+}
+
+function dialect(st: BretonState): HouseDialect {
+  return {
+    window: (sink, face, o, y0) => windowUnit(sink, face, o.u, y0 + o.y0, o.w, o.h,
+      o.kind === 'loft' ? { ...st.window, shutters: null, bars: 'none' } : st.window, st.rng, o.kind === 'loft' ? 0 : st.litShare),
+    // (2026-10-24, the bourg item's blind: a burnt window read as "a dark slot with no glazing bars") the granite surround
+    // and sill outlast the fire: a gutted window keeps them round its charred frame
+    damaged: (sink, face, o, y0) => {
+      if (o.kind === 'window') windowDressing(sink, face, o.u, y0 + o.y0, o.w, o.h, { ...st.window, shutters: null });
+    },
+    door: (sink, face, o, y0, frame) => {
+      if (o.kind === 'gate') {
+        gateUnit(sink, face, o.u, y0 + o.y0, o.w, o.h, shade(st.paint, 0.8), { bucket: 'stone', width: 0.3, out: 0.07 });
+        return;
+      }
+      doorUnit(sink, face, o.u, y0 + o.y0, o.w, o.h, {
+        leaf: st.paint, frame: { bucket: 'stone', width: 0.26, out: 0.06 }, steps: { bucket: 'stone' },
+        leafKind: st.rng() < 0.5 ? 'plank' : 'glazed', transom: false,
+      }, frame.floors[o.storey] + o.y0);
+    },
+  };
+}
+
+function uvOffset(ctx: RegionalBuildContext): [number, number] {
+  return [ctx.rng() * 7.31, ctx.rng() * 5.17];
+}
+
+const slate = (pitch: number): RoofSpec => ({ kind: 'gable', pitchDeg: pitch, eave: 0.1, verge: 0.02, thickness: 0.12, bucket: 'roof', ridge: 'saddle' });
+
+/** A gable-end stack: its gable (0 the street's, +z; 1 the back), its offset across the gable from the apex, its height
+ * over the ridge and its cap's. */
+interface GableStack { end: 0 | 1; dx: number; above: number; cap: number }
+
+/**
+ * Gable parapets: coped granite on the gable walls above the slates, kneelers at the feet, gable-end stacks: `stacks`
+ * of them from the street gable on the apex, or each as planned (a dwelling's own, wave 184).
+ */
+function gableParapets(sink: PartSink, frame: HouseFrame, stacks: number | readonly GableStack[], rng: () => number): void {
+  const rg = frame.roof;
+  const top = frame.bodies[frame.bodies.length - 1];
+  const zF = top.z1, zB = top.z0, s = rg.s;
+  const ends: Array<[number, 1 | -1]> = [[zF, 1], [zB, -1]];
+  ends.forEach(([z, sgn], k) => {
+    const face: Face = { origin: [0, 0, z], u: [sgn, 0, 0], out: [0, 0, sgn], width: 2 * s };
+    for (const side of [-1, 1]) {
+      // coping along the rake, riding 0.16 above the roof surface across the full wall thickness
+      const a = facePoint(face, side * (s + 0.06), rg.eaveY + 0.2, 0), b = facePoint(face, 0, rg.ridgeTopY + 0.12, 0);
+      sink.member('stone', a, b, 0.34, 0.5, face.out, { exposed: true, decor: true }, 0.5);
+      // the kneeler at the foot of the rake
+      faceBox(sink, 'stone', face, side * (s - 0.05), rg.eaveY - 0.05, -0.18, 0.62, 0.42, 0.6, { decor: true });
+    }
+    const stack = typeof stacks === 'number' ? (k < stacks ? { end: k, dx: 0, above: 1.05, cap: 1.2 } : null)
+      : stacks.find((p) => p.end === k) ?? null;
+    if (stack) {
+      // the gable-end stack rises from the gable wall through the coping (off the apex, its foot stays in the wall)
+      const w = 0.95 + rng() * 0.25, dz = 0.62, dx = stack.dx;
+      const zc = z - sgn * dz / 2;
+      const foot = rg.ridgeY - Math.max(1.6, (Math.abs(dx) + w / 2) * rg.tanP + 0.4);
+      sink.span('stone', dx - w / 2, foot, zc - dz / 2, dx + w / 2, rg.ridgeTopY + stack.above, zc + dz / 2);
+      sink.span('stone', dx - w / 2 - 0.08, rg.ridgeTopY + stack.above, zc - dz / 2 - 0.08, dx + w / 2 + 0.08, rg.ridgeTopY + stack.cap, zc + dz / 2 + 0.08);
+      for (const px of [-w * 0.22, w * 0.22]) sink.cylinder('roof', [dx + px, rg.ridgeTopY + stack.cap, zc], 'y', 0.3, 0.09, 6, { decor: true });
+    }
+  });
+}
+
+/**
+ * A stone dormer (lucarne à fronton) rising through the eaves of the +x or -x long face at z = zc, its front wall
+ * carried `foot` below the eaves (less over a window head close under them).
+ */
+function dormer(sink: PartSink, frame: HouseFrame, side: 1 | -1, zc: number, st: BretonState, foot = 0.6): void {
+  const rg = frame.roof, s = rg.s, eave = rg.eaveY;
+  const a = 0.78, hD = 1.55, pitch = 50 * Math.PI / 180;
+  const apex = hD + a * Math.tan(pitch);
+  const face: Face = side > 0
+    ? { origin: [s, 0, 0], u: [0, 0, -1], out: [1, 0, 0], width: 2 * a }
+    : { origin: [-s, 0, 0], u: [0, 0, 1], out: [-1, 0, 0], width: 2 * a };
+  const uc = side > 0 ? -zc : zc;
+  // the front wall continues the facade up into a little gable
+  // (props census E2, lane B 2026-10-14: its window was glass laid on the stone) the window cut through it
+  const hole = { u0: uc - 0.33, u1: uc + 0.33, y0: eave + 0.32, y1: eave + 1.27 };
+  holedPolygon(sink, st.wall, face, [[uc - a, eave - foot], [uc + a, eave - foot], [uc + a, eave + hD], [uc, eave + apex], [uc - a, eave + hD]], [hole], 0.36, 0.22);
+  // its cheeks run back until the main roof swallows them
+  const depth = (apex + 0.2) / rg.tanP + 0.3;
+  for (const dz of [-a + 0.1, a - 0.1]) {
+    const x0 = side > 0 ? s - depth : -s, x1 = side > 0 ? s : -s + depth;
+    sink.span(st.wall, x0, eave - 0.3, zc + dz - 0.1, x1, eave + hD, zc + dz + 0.1);
+  }
+  // its slate roof, a small gable with the ridge running back into the main roof
+  const len = depth + 0.1;
+  const dr: RoofSpec = { kind: 'gable', pitchDeg: 50, eave: 0.08, verge: 0.04, thickness: 0.1, bucket: 'roof', ridge: 'saddle' };
+  const dg = roofGeometry(2 * a, len, eave + hD, dr);
+  sink.placed(Math.PI / 2, side * (s - len / 2 + 0.05), 0, zc, () => emitRoof(sink, dg, dr));
+  sink.recess = 0.22;
+  try {
+    windowUnit(sink, face, uc, eave + 0.32, 0.66, 0.95, { ...st.window, shutters: null }, st.rng, st.litShare);
+  } finally { sink.recess = 0; }
+}
+
+/**
+ * A storey's windows down one face: `n` bays spread irregularly (wave 184: "the same window and shutter layout every
+ * time"): evenly spaced, each moved up to 30 % of its free gap either way, never nearer than half a metre to the
+ * window before it, clear of `avoid` and `margin` in from the corners; a lone window anywhere in the middle of the face.
+ */
+function bays(face: FaceName, storey: number, width: number, n: number, win: { w: number; h: number; sill: number },
+  margin: number, avoid: ReadonlyArray<readonly [number, number]>, vary: () => number): Opening[] {
+  const span = width - 2 * margin;
+  if (n < 1 || span < win.w) return [];
+  const count = Math.min(n, Math.max(1, Math.floor((span + 0.6) / (win.w + 0.6))));
+  const step = count > 1 ? (span - win.w) / (count - 1) : 0, free = Math.max(0, step - win.w - 0.5);
+  const out: Opening[] = [];
+  let last = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const d = vary() - 0.5;
+    const even = count === 1 ? d * Math.max(0, span - win.w) * 0.6 : -span / 2 + win.w / 2 + step * i + d * 0.6 * free;
+    const u = Math.max(-span / 2 + win.w / 2, Math.min(span / 2 - win.w / 2, even));
+    if (u - win.w / 2 < last + 0.5) continue;
+    if (avoid.some(([a, b]) => u + win.w / 2 + 0.25 > a && u - win.w / 2 - 0.25 < b)) continue;
+    out.push({ face, storey, kind: 'window', u, w: win.w, y0: win.sill, h: win.h });
+    last = u + win.w / 2;
+  }
+  return out;
+}
+
+/**
+ * The odd lean-to (an appentis: a wash-house, a sty) against the back gable of a house whose body stops `len` short
+ * of the plot's back: granite under a slate pent roof falling away from the gable, its door in the far end. Built in a
+ * frame turned a quarter, so the pent (which rises toward its own -x) rises toward the house.
+ */
+function leanTo(sink: PartSink, st: BretonState, W: number, plotBack: number, len: number, eaveY: number, vary: () => number): void {
+  const wide = W - 0.9 - vary() * 0.5;
+  // single-storey: its high side tucked under the gable's eaves line (clear of the kneelers), its low side a door high
+  const hi = Math.min(eaveY + 0.1, 3.2);
+  const lo = Math.max(2.05, hi - len * Math.tan((20 + vary() * 8) * Math.PI / 180));
+  const pitchDeg = Math.atan2(hi - lo, len) * 180 / Math.PI;
+  sink.placed(Math.PI / 2, 0, 0, plotBack + len / 2, () => {
+    const frame = buildHouse(sink, {
+      w: len, d: wide, plinth: { h: 0.1, out: 0.03, bucket: 'stone' }, storeys: [{ h: lo - 0.1, wall: 'stone' }],
+      roof: { kind: 'shed', pitchDeg, eave: 0.12, verge: 0.06, thickness: 0.1, bucket: 'roof' }, gableBucket: 'stone',
+      openings: [{ face: 'right', storey: 0, kind: 'door', u: (vary() - 0.5) * Math.max(0, wide - 2.0), w: 0.85, y0: 0, h: 1.8 }],
+      chimneys: [], gutters: null, verge: null, reveal: 0.3,
+    }, dialect({ ...st, rng: vary, litShare: 0 }));
+    // the pent's side walls carried up under it (the house shapes no gable for a pent roof)
+    const rise = len * Math.tan(pitchDeg * Math.PI / 180), s = len / 2;
+    wallPolygon(sink, 'stone', frame.faces.front, [[s, lo], [-s, lo + rise], [-s, lo]], 0.32);
+    wallPolygon(sink, 'stone', frame.faces.back, [[-s, lo], [s, lo], [s, lo + rise]], 0.32);
+  });
+}
+
+/**
+ * The Breton dwelling: a longère (one storey and dormers) or a bourg house, no two alike (wave 184 on Saltmere's bourg:
+ * "identical clone houses, same chimney count and window and shutter layout every time"). A bourg house stands its gable
+ * to the street (two storeys, now and then three) or, as the Léon's bourgs mostly do, its eaves: the long front to the
+ * street with the door and the bays in it, a dormer or two through the street eaves and the stacks on both side gables.
+ * Each house draws its own storey heights (the eaves and ridges step from house to house), window size, bays (two to
+ * four down a long wall, one to three in a gable, irregularly spaced, the upper floor over the lower or not), door place,
+ * one or two gable-end stacks (which gable, on the apex or off it, how tall), dormers and now and then a lean-to against
+ * the back gable. These choices draw from the look stream (ctx.variant), not the build stream; the envelope's (form,
+ * storeys, pitch) from the mirrored key, a house and its reflection alike.
+ */
+function dwelling(ctx: RegionalBuildContext, opts: { longere?: boolean; storeys?: number; eaves?: boolean } = {}): RegionalParts {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const rng = st.rng, vary = ctx.variant;
+  const W = Math.max(5.2, ctx.info.w - 0.3), plot = Math.max(6.8, ctx.info.d - 0.3);
+  // (2026-10-23) the form on the mirrored key: a longère, a bourg house gable to the street, or (on a plot no deeper than
+  // a street house's) one eaves to it
+  const form = mirrorKey(ctx, 'form');
+  const longere = opts.longere ?? form() < 0.5;
+  const eaves = !longere && (opts.eaves ?? true) && plot <= 10.5 && form() < 0.5;
+  // (2026-10-23, the blind critic on Saltmere's high street: "identical house models (same gable and chimneys) repeat
+  // down both sides of the street") a gabled bourg house of three storeys now and then, so the eaves and ridges step by a
+  // storey, not by a hand
+  const envelope = mirrorKey(ctx, 'envelope');
+  const third = envelope() < 0.3;
+  const count = longere ? 1 : (opts.storeys ?? 2) + (third && !eaves ? 1 : 0);
+  // the odd lean-to on a deep plot: the house stands forward and leaves it the back of the plot
+  const lean = !eaves && plot >= 8.2 && vary() < 0.3 ? 1.9 + vary() * 0.6 : 0;
+  const D = plot - lean;
+  // the house's own frame (ridge along its z): an eaves-fronted house is built across the plot and turned a quarter, its
+  // right side (+x) to the street (+z)
+  const hw = eaves ? D : W, hd = eaves ? W : D;
+  const heights = [2.55 + vary() * 0.45, 2.3 + vary() * 0.45];
+  const win = { w: 0.74 + vary() * 0.16, h: 1.05 + vary() * 0.25, sill: 0.88 + vary() * 0.14 };
+  const sts: HouseSpec['storeys'] = [];
+  for (let i = 0; i < count; i++) sts.push({ h: heights[Math.min(i, 1)], wall: st.wall });
+  // the street gable (+z) carries a gabled bourg house's door, in the middle or to one side; a longère's is in its long
+  // side, an eaves-fronted house's in its street front
+  const openings: Opening[] = [];
+  const doorFace = longere || eaves ? 'right' : 'front';
+  const centred = (rng() - 0.5) * W * 0.3;
+  const doorU = eaves ? (vary() < 0.4 ? centred * 0.6 : (vary() < 0.5 ? -1 : 1) * (hd / 2 - 1.6 - vary() * 0.4))
+    : doorFace === 'right' ? (vary() - 0.5) * D * 0.35
+      : vary() < 0.45 ? centred : (vary() < 0.5 ? -1 : 1) * (W / 2 - 1.25 - vary() * 0.3);
+  openings.push({ face: doorFace, storey: 0, kind: 'door', u: doorU, w: 0.95, y0: 0, h: 2.05 });
+  const bayCount: Record<FaceName, number> = eaves
+    // (an eaves-fronted house's side gables, seen end on down the street: a window a floor in most, the stacks over them;
+    // v3's first frames read a blind rendered gable as an unfinished wall)
+    ? { right: hd >= 7 && vary() < 0.45 ? 3 : 2, left: vary() < 0.5 ? 1 : 2, front: vary() < 0.75 ? 1 : 0, back: vary() < 0.75 ? 1 : 0 }
+    : {
+      front: longere ? 0 : W >= 6.3 && vary() < 0.35 ? 3 : vary() < 0.2 ? 1 : 2,
+      back: longere ? 0 : vary() < 0.5 ? 1 : 2,
+      right: 2 + Math.floor(vary() * 3), left: 2 + Math.floor(vary() * 3),
+    };
+  const stacked = vary() < 0.65;
+  for (let i = 0; i < count; i++) {
+    for (const face of ['front', 'right', 'back', 'left'] as const) {
+      if (!bayCount[face] || (lean && face === 'back' && i === 0)) continue;
+      // (a head at least 0.4 m under the storey's top: the granite lintel over it stays in the wall)
+      const w = { ...win, h: Math.min(i === 0 ? win.h : win.h * 0.92, sts[i].h - 0.4 - win.sill) };
+      let row: Opening[];
+      if (i > 0 && stacked) {
+        // the upper floor over the lower: a window over each window below and, as often as not, over the door
+        row = openings.filter((o) => o.face === face && o.storey === 0 && (o.kind === 'window' || (o.kind === 'door' && vary() < 0.5)))
+          .map((o) => ({ face, storey: i, kind: 'window' as const, u: o.u, w: w.w, y0: w.sill, h: w.h }));
+      } else {
+        const avoid = openings.filter((o) => o.face === face && o.storey === i).map((o) => [o.u - o.w / 2, o.u + o.w / 2] as const);
+        row = bays(face, i, face === 'front' || face === 'back' ? hw : hd, bayCount[face], w, 1.0, avoid, vary);
+      }
+      for (const o of row) {
+        if (face === 'back' && rng() < 0.4 && !eaves) continue;
+        openings.push(o);
+      }
+    }
+  }
+  // the gable-end stacks: one or two, the single one in either gable, on the apex or off it, of a height; an
+  // eaves-fronted house's on both its side gables and on their apexes, the Léon's pignons (2026-10-24, the bourg item's
+  // blind: a lone stack off the apex "rises out of the dormer" in front of it)
+  const two = rng() < (eaves ? 0.85 : 0.55);
+  const stack = (end: 0 | 1): GableStack => {
+    const dx = vary() < 0.4 ? (vary() < 0.5 ? -1 : 1) * (0.45 + vary() * 0.4) : 0, above = 0.8 + vary() * 0.55;
+    return { end, dx, above, cap: above + 0.15 };
+  };
+  const stacks = two ? [stack(0), stack(1)] : [stack(vary() < 0.5 ? 0 : 1)];
+  // the dormers: a longère's, now and then a gabled bourg house's in its side eaves, an eaves-fronted house's (the
+  // lucarnes) in its street eaves
+  const dormers = longere ? (vary() < 0.15 ? 0 : D > 8.5 ? 2 : 1)
+    : eaves ? (vary() < 0.2 ? 0 : hd >= 7 && vary() < 0.5 ? 2 : 1)
+      : vary() < 0.35 ? (D > 8.2 && vary() < 0.5 ? 2 : 1) : 0;
+  const dormerSide: 1 | -1 = longere || eaves || vary() < 0.5 ? 1 : -1;
+  // (2026-10-23) the slate's pitch from 42 to 54 degrees, house to house (was 46-52); an eaves-fronted house's span is the
+  // plot's depth, its slates from 40 to 48
+  const pitch = eaves ? 40 + envelope() * 8 : 42 + envelope() * 12;
+  const body = (): void => {
+    const frame = buildHouse(sink, {
+      w: hw, d: hd, plinth: { h: 0.12, out: 0.03, bucket: 'stone' }, storeys: sts,
+      roof: slate(pitch), gableBucket: st.wall, openings, chimneys: [], gutters: rng() < 0.3 ? { colour: rgb(0x5a5e60) } : null, verge: null,
+      reveal: 0.34, soot: 'tongue',
+    }, dialect(st));
+    gableParapets(sink, frame, stacks, rng);
+    // dormers through the eaves, clear of the stacks; a front wall over a window head close under the eaves stops short
+    const top = count - 1, faceName: FaceName = dormerSide > 0 ? 'right' : 'left';
+    for (let k = 0; k < dormers; k++) {
+      // (2026-10-24, the bourg item's blind: a stack "appears to grow out of the dormer") an eaves-fronted house's single
+      // dormer stands at the far end of the ridge from a lone stack (end 0 the +z gable)
+      const away = eaves && stacks.length === 1 && stacks[0].end === 1 ? -1 : 1;
+      const zc = (dormers === 1 ? -hd * 0.15 * away : k === 0 ? -hd * 0.25 : hd * 0.22) + (vary() - 0.5) * 0.6;
+      const uc = dormerSide > 0 ? -zc : zc;
+      let foot = 0.6;
+      for (const o of openings) {
+        if (o.face !== faceName || o.storey !== top || Math.abs(o.u - uc) > o.w / 2 + 0.85) continue;
+        foot = Math.min(foot, frame.eaveY - (frame.floors[top] + o.y0 + o.h) - 0.06);
+      }
+      dormer(sink, frame, dormerSide, zc, longere ? st : { ...st, rng: vary }, Math.max(0.05, foot));
+    }
+    quoins(sink, frame);
+    // the lived-in dressing: a hydrangea by the door (dressing.ts floweringShrub) (blue on the acid granite soil, sometimes pink), a bench
+    const shrub = rng() < 0.6, bloom: Rgb = rng() < 0.7 ? [0.36, 0.46, 0.78] : [0.82, 0.48, 0.62], seat = rng() < 0.3, lantern = rng() < 0.4;
+    // (the shrub draws the build stream: a phone draws it as the desktop does, PartSink.dressing)
+    sink.dressing(ctx.tier === 'mobile', () => {
+      const door = openings[0], face = frame.faces[door.face];
+      const side = door.u > 0 ? -1 : 1;
+      if (shrub && Math.abs(door.u + side * (door.w / 2 + 0.75)) + 0.6 < face.width / 2) floweringShrub(sink, face, door.u + side * (door.w / 2 + 0.75), 0.9, bloom, rng);
+      if (seat && Math.abs(door.u - side * (door.w / 2 + 1.1)) + 0.8 < face.width / 2) bench(sink, face, door.u - side * (door.w / 2 + 1.1), 1.3, [0.42, 0.36, 0.28]);
+      if (lantern && Math.abs(door.u - side * (door.w / 2 + 0.45)) + 0.3 < face.width / 2) wallLantern(sink, face, door.u - side * (door.w / 2 + 0.45), 2.1);
+    });
+    if (lean) leanTo(sink, st, W, -D / 2 - lean, lean, frame.eaveY, vary);
+  };
+  // a house with a lean-to stands forward by its depth: the two together keep to the plot; an eaves-fronted house turns
+  // its right side to the street
+  if (eaves) sink.placed(-Math.PI / 2, 0, 0, 0, body);
+  else if (lean) sink.placed(0, 0, 0, lean / 2, body);
+  else body();
+  return sink.finish();
+}
+
+/** Dressed granite quoins at the corners of a limewashed or rubble body. */
+function quoins(sink: PartSink, frame: HouseFrame): void {
+  const b = frame.bodies[0], top = frame.eaveY;
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+    const x = sx > 0 ? b.x1 : b.x0, z = sz > 0 ? b.z1 : b.z0;
+    for (let y = 0.15, k = 0; y < top - 0.3; y += 0.38, k++) {
+      const long = (k & 1) === 0;
+      const lx = long ? 0.62 : 0.34, lz = long ? 0.34 : 0.62;
+      dressedQuoin(sink, 'stone', sx > 0 ? x - lx : x - 0.035, y, sz > 0 ? z - lz : z - 0.035,
+        sx > 0 ? x + 0.035 : x + lx, y + 0.36, sz > 0 ? z + 0.035 : z + lz, sx, sz, { decor: true });
+    }
+  }
+}
+
+/**
+ * The granite barn: a long body, a cart door in the street gable, a loft door above, slate roof. (The props census #17,
+ * 2026-10-15, the judges: "give the barn a granite plinth sunk to -0.6 m so the ground skirt is laid"; the gerbière was
+ * cut through the gable by lane B's E2.) It stands on its granite plinth now, the gable's loft door over the eave line.
+ */
+const barn: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = { ...stateFor(ctx), wall: 'stone' as RegionalBucket };
+  const W = Math.max(6.8, ctx.info.w - 0.3), D = Math.max(10, ctx.info.d - 0.3);
+  const plinth = 0.3, eave = plinth + 3.3;
+  const frame = buildHouse(sink, {
+    w: W, d: D, plinth: { h: plinth, out: 0.06, bucket: 'stone' }, storeys: [{ h: 3.3, wall: 'stone' }],
+    roof: slate(44 + st.rng() * 4), gableBucket: 'stone',
+    openings: [
+      { face: 'front', storey: 0, kind: 'gate', u: 0, w: 2.6, y0: 0, h: 2.7 },
+      { face: 'right', storey: 0, kind: 'door', u: -D * 0.25, w: 1.0, y0: 0, h: 1.95 },
+      { face: 'right', storey: 0, kind: 'loft', u: D * 0.18, w: 0.55, y0: 1.9, h: 0.6 },
+      { face: 'left', storey: 0, kind: 'loft', u: 0, w: 0.55, y0: 1.9, h: 0.6 },
+    ],
+    chimneys: [], gutters: null, verge: null, reveal: 0.36,
+    // the loft door high in the street gable (props census E2, lane B 2026-10-14: a plank leaf laid flat on the granite),
+    // cut through the gable over its foot
+  }, { ...dialect({ ...st, litShare: 0 }), gableOpenings: (face) => (face.out[2] > 0 ? [{ u0: -0.5, u1: 0.5, y0: eave + 0.06, y1: eave + 1.0 }] : []) });
+  gableParapets(sink, frame, 0, st.rng);
+  // its ledged leaf hung at the back of the reveal, a granite sill and lintel
+  const f = frame.faces.front;
+  sink.recess = frame.gableReveal;
+  try {
+    doorUnit(sink, f, 0, eave + 0.06, 1.0, 0.94, { leaf: shade(st.paint, 0.7), frame: { bucket: 'stone', width: 0.14, out: 0.05 }, steps: null, leafKind: 'plank' });
+  } finally { sink.recess = 0; }
+  faceBox(sink, 'stone', f, 0, eave, 0.04, 1.3, 0.12, 0.16, { decor: true });
+  faceBox(sink, 'stone', f, 0, eave + 1.15, 0.05, 1.5, 0.28, 0.12, { decor: true });
+  quoins(sink, frame);
+  return sink.finish();
+};
+
+/** A small granite outbuilding (the base granary's footprint): bretonGranary.ts, props census #22's. */
+const granary: RegionalBuilder = (ctx) => bretonGranary(ctx, { uvOffset, stateFor, slate, dialect, gableParapets, quoins });
+
+/** The chapel: granite nave, slate roof, a pierced bell gable on the west front, a porch door. */
+const chapel: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = { ...stateFor(ctx), wall: 'stone' as RegionalBucket };
+  const W = Math.max(5.2, ctx.info.w - 0.4), D = Math.max(7.6, ctx.info.d - 0.4);
+  const openings: Opening[] = [{ face: 'front', storey: 0, kind: 'door', u: 0, w: 1.2, y0: 0, h: 2.4 }];
+  for (const face of ['right', 'left'] as const) for (const u of [-D * 0.22, D * 0.22]) openings.push({ face, storey: 0, kind: 'window', u, w: 0.7, y0: 1.5, h: 1.7 });
+  const frame = buildHouse(sink, {
+    w: W, d: D, plinth: { h: 0.25, out: 0.05, bucket: 'stone' }, storeys: [{ h: 3.8, wall: 'stone' }], roof: slate(52),
+    gableBucket: 'stone', openings, chimneys: [], gutters: null, verge: null, reveal: 0.4,
+  }, {
+    ...dialect(st),
+    window: (s, face, o, y0) => windowUnit(s, face, o.u, y0 + o.y0, o.w, o.h, {
+      frame: rgb(0x3a3936), frameWidth: 0.05, frameOut: 0.04, bars: 'six',
+      surround: { bucket: 'stone', width: 0.22, out: 0.08, lintel: 0.3 }, sill: { bucket: 'stone', out: 0.12 }, shutters: null,
+    }, st.rng, 0.2),
+  });
+  gableParapets(sink, frame, 0, st.rng);
+  // the pierced bell gable: a wall slab over the west gable with an arched opening and a bell, a cross on top
+  const rg = frame.roof, z = frame.bodies[0].z1 - 0.25;
+  const top = rg.ridgeTopY;
+  sink.span('stone', -0.95, top - 0.6, z - 0.22, -0.3, top + 1.9, z + 0.22);
+  sink.span('stone', 0.3, top - 0.6, z - 0.22, 0.95, top + 1.9, z + 0.22);
+  sink.span('stone', -0.95, top + 1.9, z - 0.25, 0.95, top + 2.25, z + 0.25);
+  sink.cylinder('dark', [0, top + 0.95, z], 'y', 0.5, 0.26, 8, { decor: true }, 0.12);
+  // the bell's headstock across the opening between the piers (the connectivity sweep: the bell hung on nothing)
+  sink.span('dark', -0.3, top + 1.45, z - 0.07, 0.3, top + 1.6, z + 0.07, { decor: true });
+  sink.span('dark', -0.05, top + 2.25, z - 0.05, 0.05, top + 3.0, z + 0.05, { decor: true });
+  sink.span('dark', -0.28, top + 2.6, z - 0.05, 0.28, top + 2.7, z + 0.05, { decor: true });
+  quoins(sink, frame);
+  return sink.finish();
+};
+
+/** A granite roofless ruin with one gable standing to its stack. */
+const ruin: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const rng = ctx.rng, look = ctx.variant;
+  const W = Math.max(5.4, ctx.info.w - 0.3), D = Math.max(7.4, ctx.info.d - 0.3);
+  const t = 0.55, ridge = 2.8 + (W / 2 - 0.6) * 1.1;
+  // (props census #7, lane B 2026-10-14; the judges: "wallPolygon strips round a dark box through the gable") the ruin
+  // grammar: the granite house's own walls broken down to their lower courses with a gap or two, its door and windows cut
+  // through where they stand; the gable standing to its stack, the hearth against its inside with its firebox cut
+  const openings: Opening[] = [{ face: 'right', storey: 0, kind: 'door', u: (rng() - 0.5) * 2, w: 1.0, y0: 0, h: 1.9 }];
+  for (const face of ['right', 'left'] as const) openings.push({ face, storey: 0, kind: 'window', u: (face === 'right' ? 1 : -1) * D * 0.25, w: 0.8, y0: 0.9, h: 1.0 });
+  const low = (): RuinHead => ({ a: 0.9 + rng() * 2.0, b: 0.9 + rng() * 2.0, at: 0.15 + rng() * 0.7, dip: rng() < 0.5 ? 0.85 : 0.3, ragged: 0.3 });
+  ruinHouse(sink, {
+    w: W, d: D, t, wall: 'stone', plinth: null, storeys: [2.6], openings,
+    heads: { front: { a: 2.8, b: 2.8, at: 0.5, dip: -(ridge - 2.8) / 2.8, ragged: 0.15 }, right: low(), back: low(), left: low() }, stub: 0.4,
+    lintel: { bucket: 'stone' }, roof: { bucket: 'roof', piece: [0.45, 0.3, 0.02] }, timber: rgb(0x2b2621), hearth: { face: 'front', u: 0, w: 1.5 },
+    mobile: ctx.tier === 'mobile',
+  }, rng, look);
+  // the stack on the gable's peak
+  sink.span('stone', -0.5, 2.5, D / 2 - t, 0.5, ridge + 1.2, D / 2);
+  return sink.finish();
+};
+
+/** A granite tower with a slate pyramid cap (the base tower's footprint). */
+const tower: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const S = Math.max(3.2, Math.min(ctx.info.w, ctx.info.d) - 0.4), H = Math.max(6.8, ctx.info.h - 2.4);
+  sink.span('stone', -S / 2 - 0.15, -0.4, -S / 2 - 0.15, S / 2 + 0.15, 0.5, S / 2 + 0.15);
+  // (props census #5, lane B 2026-10-15) the door and the two lights cut through the granite shaft (they were laid on a
+  // solid span), the units at the back of their reveals; the tower recorded as a shaft body under its slate cap
+  const lt = { u0: -0.25, u1: 0.25, y0: H - 2.2, y1: H - 1.2 };
+  holedBox(sink, 'stone', -S / 2, -S / 2, S / 2, S / 2, 0.5, H, { front: [{ u0: -0.475, u1: 0.475, y0: 0.5, y1: 2.5 }, lt], right: [lt] }, 0.4, 0.34);
+  recordShaft(sink, 0, 0, S, H + 0.15 + S * 0.95, 'stone');
+  sink.span('stone', -S / 2 - 0.12, H - 0.1, -S / 2 - 0.12, S / 2 + 0.12, H + 0.15, S / 2 + 0.12);
+  sink.cylinder('roof', [0, H + 0.15, 0], 'y', S * 0.95, S * 0.74, 4, {}, 0.04, true, Math.PI / 4);
+  const st = stateFor(ctx);
+  sink.recess = 0.34;
+  try {
+    for (const [face, k] of [[{ origin: [0, 0, S / 2], u: [1, 0, 0], out: [0, 0, 1], width: S } as Face, 0], [{ origin: [S / 2, 0, 0], u: [0, 0, -1], out: [1, 0, 0], width: S } as Face, 1]] as const) {
+      windowUnit(sink, face, 0, H - 2.2, 0.5, 1.0, { ...st.window, shutters: null }, st.rng, 0.3);
+      if (k === 0) doorUnit(sink, face, 0, 0.5, 0.95, 2.0, { leaf: st.paint, frame: { bucket: 'stone', width: 0.24, out: 0.06 }, steps: { bucket: 'stone' }, leafKind: 'plank' }, 0.5);
+    }
+  } finally { sink.recess = 0; }
+  return sink.finish();
+};
+
+/** A willow lobster pot (casier): a dome of willow over its flat base, its mouth on top. Dressing. */
+function casier(sink: PartSink, x: number, y: number, z: number, rng: () => number): void {
+  const willow = rgb(0x8a7550);
+  sink.cylinder('structureWood', [x, y, z - 0.3], 'z', 0.6, 0.3, 8, { colour: shade(willow, 0.9 + rng() * 0.2), decor: true }, 0.3, true, -Math.PI / 2, Math.PI);
+  sink.span('structureWood', x - 0.3, y, z - 0.3, x + 0.3, y + 0.04, z + 0.3, { colour: shade(willow, 0.8), decor: true });
+}
+
+/**
+ * The boathouse (abri du canot, the boatshed's plot; props census #25, the looks lane 2026-10-15: "a blank box with one
+ * door"): a granite house on its plinth sunk into the shore, dressed quoins at its corners, the water doors in the
+ * gable to the slip (+z) on their strap hinges with the wicket in the left leaf, the gerbière over them (a loft door
+ * cut through the gable, its plank leaf in the reveal), slit vents down both long walls, a side door to the yard and a
+ * light in the back; the slip of setts between its kerbs down from the doors with the runners on it and a granite borne
+ * at its foot; the plate (the harbour's punt) turned over on trestles beside it, the oars against the wall, the pots.
+ */
+const boathouse: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = { ...stateFor(ctx), wall: 'stone' as RegionalBucket };
+  const rng = st.rng, look = ctx.variant, mobile = ctx.tier === 'mobile', bb = ctx.bounds;
+  // the base hall (railKit makeBoatshed): its info is the hall's w + 3 (the dinghy on +x), d + 2.6 (the ramp on +z)
+  const W = Math.max(5.6, Math.min(8.4, ctx.info.w - 3.2)), D = Math.max(8, Math.min(12.5, ctx.info.d - 2.7));
+  const plinth = 0.3, wallH = 3.0, gw = Math.min(3.0, W - 1.9), gh = 2.6;
+  const openings: Opening[] = [
+    { face: 'front', storey: 0, kind: 'gate', u: 0, w: gw, y0: 0, h: gh },
+    { face: 'right', storey: 0, kind: 'door', u: D * 0.3, w: 0.95, y0: 0, h: 1.95 },
+    { face: 'back', storey: 0, kind: 'loft', u: (look() - 0.5) * 1.2, w: 0.5, y0: 1.7, h: 0.6 },
+  ];
+  // the slit vents down the long walls (no glass: the dark of the boat store behind each, a granite lintel and sill)
+  for (const face of ['right', 'left'] as const) {
+    for (const t of [-0.32, -0.02, 0.28]) {
+      const u = t * D;
+      if (face === 'right' && Math.abs(u - D * 0.3) < 1.0) continue;
+      openings.push({ face, storey: 0, kind: 'loft', u, w: 0.16, y0: 1.15, h: 0.85 });
+    }
+  }
+  const base = dialect({ ...st, litShare: 0 });
+  const frame = buildHouse(sink, {
+    w: W, d: D, plinth: { h: plinth, out: 0.05, bucket: 'stone' }, storeys: [{ h: wallH, wall: 'stone' }], roof: slate(45 + rng() * 3),
+    gableBucket: 'stone', openings, chimneys: [], gutters: null, verge: null, reveal: 0.36,
+  }, {
+    ...base,
+    window: (s, face, o, y0, fr) => {
+      if (o.w > 0.3) { base.window(s, face, o, y0, fr); return; }
+      // a slit: its lintel and its sill, the dark of the store behind
+      faceBox(s, 'stone', face, o.u, y0 + o.y0 + o.h + 0.09, 0.03, o.w + 0.34, 0.18, 0.06, { decor: true });
+      faceBox(s, 'stone', face, o.u, y0 + o.y0 - 0.05, 0.05, o.w + 0.26, 0.1, 0.1, { decor: true });
+    },
+    // the gerbière over the water doors, a light high in the back gable: cut through the gable walls
+    gableOpenings: (face) => {
+      const y = plinth + wallH;
+      return face.out[2] > 0 ? [{ u0: -0.45, u1: 0.45, y0: y + 0.25, y1: y + 1.2 }] : [{ u0: -0.22, u1: 0.22, y0: y + 0.9, y1: y + 1.35 }];
+    },
+  });
+  gableParapets(sink, frame, 0, rng);
+  quoins(sink, frame);
+  const f = frame.faces.front, y = plinth + wallH;
+  sink.recess = frame.gableReveal;
+  try {
+    doorUnit(sink, f, 0, y + 0.25, 0.9, 0.95, { leaf: shade(st.paint, 0.75), frame: { bucket: 'stone', width: 0.14, out: 0.05 }, steps: null, leafKind: 'plank' });
+  } finally { sink.recess = 0; }
+  faceBox(sink, 'stone', f, 0, y + 0.19, 0.05, 1.2, 0.12, 0.16, { decor: true });
+  faceBox(sink, 'stone', f, 0, y + 1.34, 0.05, 1.4, 0.26, 0.12, { decor: true });
+  faceBox(sink, 'stone', frame.faces.back, 0, y + 0.86, 0.05, 0.62, 0.08, 0.12, { decor: true });
+  // the slip: setts between kerbs from the doors' sill down to the plot's water edge, the runners on it, a borne at its foot
+  const z0 = D / 2 + 0.05, z1 = Math.max(z0 + 0.8, bb.maxZ - 0.1), sw = gw + 0.3;
+  slipway(sink, 0, sw, z0, z1, plinth, -0.25, rgb(0x5a4a3a), { mobile });
+  sink.dressing(mobile, () => {
+    for (const side of [-1, 1]) bollard(sink, side * (sw / 2 + 0.16), -0.1, z1 - 0.25, 'granite', FRAME_WHITE);
+    // the oars against the wall by the doors, the pots and a buoy by the side door
+    for (const k of [0, 1]) leantPole(sink, f, gw / 2 + 0.55 + k * 0.22, 0.55 + k * 0.08, 3.2, 0.4, shade(rgb(0x8a7258), 0.9 + k * 0.1), true);
+    const r = frame.faces.right;
+    for (let k = 0; k < 3; k++) {
+      const p = facePoint(r, D * 0.3 - 1.1 - (k % 2) * 0.7, 0, 0.55);
+      casier(sink, p[0], Math.floor(k / 2) * 0.3, p[2] + 0.3, look);
+    }
+    // the plate turned over on its trestles in the yard beside the house, its paint the doors'
+    const room = bb.maxX - W / 2;
+    if (room > 1.9) {
+      const bx = W / 2 + Math.min(room / 2, 1.6), bz = -D * 0.15, len = Math.min(4.2, D * 0.45);
+      trestles(sink, [bx, 0, bz], Math.PI / 2, len * 0.55, 0.62, 1.3, rgb(0x6a5a48));
+      boatHull(sink, [bx, 0.62, bz], Math.PI / 2, { length: len, beam: 1.45, depth: 0.55, sheer: 0.16, stern: 'transom', flat: 0.7,
+        colour: st.paint, inside: rgb(0xc9c2b2), gunwale: shade(st.paint, 0.55), thwarts: 2 }, { upturned: true });
+    }
+  });
+  return sink.finish();
+};
+
+/** The farmstead: the longère along z (door and dormers on its -x yard side, like the base porch) and a granite byre
+ * wing on +x under its own slate roof. */
+const farmhouse: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const rng = st.rng;
+  const D = Math.max(8.4, ctx.info.d - 0.3);
+  const W = Math.min(6.6, Math.max(5.8, D * 0.62));
+  const wingL = Math.max(4.0, Math.min(6.0, (ctx.info.w - W) / 1.5));
+  const openings: Opening[] = [{ face: 'left', storey: 0, kind: 'door', u: D * 0.12, w: 0.95, y0: 0, h: 2.05 }];
+  for (const face of ['right', 'left'] as const) {
+    for (const o of windowRhythm(face, 0, D, { w: 0.82, h: 1.15, sill: 0.95, spacing: 2.4, margin: 1.1, avoid: face === 'left' ? [[D * 0.12 - 0.5, D * 0.12 + 0.5]] : [[-D * 0.16 - 2.8, -D * 0.16 + 2.8]] })) openings.push(o);
+  }
+  const frame = buildHouse(sink, {
+    w: W, d: D, plinth: { h: 0.12, out: 0.03, bucket: 'stone' }, storeys: [{ h: 2.8, wall: st.wall }], roof: slate(47 + rng() * 4),
+    gableBucket: st.wall, openings, chimneys: [], gutters: null, verge: null,
+  }, dialect(st));
+  gableParapets(sink, frame, 2, rng);
+  dormer(sink, frame, -1, -D * 0.2, st);
+  if (D > 9.5) dormer(sink, frame, -1, D * 0.28, st);
+  quoins(sink, frame);
+  // the byre wing, ridge along x, its gable (with the cart door) toward +x
+  const ww = Math.min(W * 0.78, 5.0);
+  sink.placed(Math.PI / 2, W / 2 + wingL / 2 - 0.15, 0, -D * 0.16, () => {
+    const wing = buildHouse(sink, {
+      w: ww, d: wingL, plinth: null, storeys: [{ h: 2.5, wall: 'stone' }], roof: slate(46), gableBucket: 'stone',
+      openings: [{ face: 'front', storey: 0, kind: 'gate', u: 0, w: 1.9, y0: 0, h: 2.2 },
+        { face: 'right', storey: 0, kind: 'loft', u: 0.5, w: 0.5, y0: 1.6, h: 0.5 }],
+      chimneys: [], gutters: null, verge: null,
+    }, dialect({ ...st, wall: 'stone', litShare: 0 }));
+    gableParapets(sink, wing, 0, rng);
+  });
+  return sink.finish();
+};
+
+/**
+ * The sardine cannery (conserverie, Douarnenez, Concarneau, Audierne): a long granite hall under slate with a
+ * ventilating ridge lantern, tall windows down both sides, double doors in the quay gable, and at the back the boiler
+ * house under a lean-to with its tall stack (the base fishery's plot; its dock side, +z, is the quay).
+ */
+const cannery: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = { ...stateFor(ctx), wall: 'stone' as RegionalBucket };
+  const rng = st.rng, mobile = ctx.tier === 'mobile', bb = ctx.bounds;
+  // the mill and the boiler house behind it (3.45 m) share the plot's depth, the pair centred on it
+  const W = Math.max(7, Math.min(9.4, ctx.info.w - 7)), D = Math.max(12, Math.min(17.5, ctx.info.d - 0.4 - 3.45));
+  const shift = Math.max(0, Math.min(3.45, ctx.info.d - 0.4 - D) / 2);
+  const openings: Opening[] = [{ face: 'front', storey: 0, kind: 'gate', u: 0, w: 2.6, y0: 0, h: 2.9 }];
+  for (const face of ['right', 'left'] as const) {
+    for (const o of windowRhythm(face, 0, D, { w: 1.0, h: 1.9, sill: 1.05, spacing: 2.3, margin: 1.2 })) openings.push(o);
+  }
+  openings.push({ face: 'right', storey: 0, kind: 'door', u: D * 0.38, w: 1.1, y0: 0, h: 2.2 });
+  sink.placed(0, 0, 0, shift, () => {
+    const frame = buildHouse(sink, {
+      w: W, d: D, plinth: { h: 0.2, out: 0.05, bucket: 'stone' }, storeys: [{ h: 4.1, wall: 'stone' }],
+      roof: slate(36 + rng() * 4), gableBucket: 'stone', openings: openings.filter((o, k, all) =>
+        !all.some((q, j) => j < k && q.face === o.face && Math.abs(q.u - o.u) < (q.w + o.w) / 2 + 0.3)),
+      chimneys: [], gutters: { colour: rgb(0x55595c) }, verge: null, reveal: 0.36,
+    }, { ...dialect({ ...st, window: { ...st.window, shutters: null, bars: 'six' }, litShare: 0.15 }),
+      // the pitching door cut through the quay gable over the doors
+      gableOpenings: (face) => (face.out[2] > 0 ? [{ u0: -0.475, u1: 0.475, y0: 4.3 + 0.3, y1: 4.3 + 1.4 }] : []) });
+    gableParapets(sink, frame, 0, rng);
+    quoins(sink, frame);
+    // the ridge lantern: a raised slate-roofed strip with louvred sides along the middle of the ridge
+    const rg = frame.roof, len = D * 0.55, lw = 0.7, lh = 0.65, y0 = rg.ridgeTopY - 0.25;
+    sink.span('dark', -lw / 2 + 0.03, y0, -len / 2, lw / 2 - 0.03, y0 + lh, len / 2, { decor: true });
+    for (const side of [-1, 1]) {
+      for (let z = -len / 2 + 0.1; z < len / 2; z += 0.22) {
+        sink.span('structureWood', side * lw / 2 - 0.04, y0 + 0.08, z, side * lw / 2 + 0.04, y0 + lh - 0.08, z + 0.1, { colour: rgb(0x4e5154), decor: true });
+      }
+    }
+    const lantern: RoofSpec = { kind: 'gable', pitchDeg: 36, eave: 0.12, verge: 0.06, thickness: 0.08, bucket: 'roof', ridge: 'saddle' };
+    sink.placed(0, 0, 0, 0, () => emitRoof(sink, roofGeometry(lw, len, y0 + lh, lantern), { ...lantern, decor: true }));
+    // the pitching door high in the quay gable over the doors (the loft where the empty tins were stored), its plank leaf
+    // at the back of its reveal, the granite sill and lintel, the hoist beam out over it with its block and fall
+    const f = frame.faces.front, ey = frame.eaveY;
+    sink.recess = frame.gableReveal;
+    try {
+      doorUnit(sink, f, 0, ey + 0.3, 0.95, 1.1, { leaf: shade(st.paint, 0.72), frame: { bucket: 'stone', width: 0.14, out: 0.05 }, steps: null, leafKind: 'plank' });
+    } finally { sink.recess = 0; }
+    faceBox(sink, 'stone', f, 0, ey + 0.24, 0.05, 1.25, 0.12, 0.16, { decor: true });
+    faceBox(sink, 'stone', f, 0, ey + 1.55, 0.05, 1.45, 0.28, 0.12, { decor: true });
+    sink.dressing(mobile, () => {
+      const hb = ey + 1.95;
+      faceBox(sink, 'structureWood', f, 0, hb, 0.55, 0.2, 0.22, 1.1, { colour: rgb(0x4a3e32), decor: true, shadow: true });
+      faceBox(sink, 'structureMetal', f, 0, hb - 0.24, 0.98, 0.14, 0.26, 0.14, { colour: rgb(0x2e2f30), decor: true });
+      faceBox(sink, 'structureMetal', f, 0, (hb - 0.37 + ey + 0.6) / 2, 0.98, 0.022, hb - 0.37 - ey - 0.6, 0.022, { colour: rgb(0x6a5e4c), decor: true, fine: true });
+      faceBox(sink, 'structureMetal', f, 0, ey + 0.55, 0.98, 0.08, 0.12, 0.05, { colour: rgb(0x2e2f30), decor: true, fine: true });
+    });
+    // the boiler house (props census #25: "the flat-box wing outside the plan"): its own granite body on its plinth against
+    // the back gable (-z), quoined, under a slate pent falling away from the hall, its door cut in its end and a light in
+    // its back wall; built in a frame turned a quarter so the pent (which rises toward its own -x) rises toward the hall
+    const bw = Math.min(W - 1.2, 5), bd = 3.2, bz1 = -D / 2, bz0 = bz1 - bd;
+    const hi = 3.3, lo = 2.55, pitchDeg = Math.atan2(hi - lo, bd) * 180 / Math.PI;
+    sink.placed(Math.PI / 2, 0, 0, (bz0 + bz1) / 2, () => {
+      const boiler = buildHouse(sink, {
+        w: bd, d: bw, plinth: { h: 0.2, out: 0.04, bucket: 'stone' }, storeys: [{ h: lo - 0.2, wall: 'stone' }],
+        roof: { kind: 'shed', pitchDeg, eave: 0.18, verge: 0.08, thickness: 0.1, bucket: 'roof' }, gableBucket: 'stone',
+        openings: [{ face: 'front', storey: 0, kind: 'door', u: -bd * 0.12, w: 0.95, y0: 0, h: 1.95 },
+          { face: 'right', storey: 0, kind: 'window', u: bw * 0.18, w: 0.8, y0: 0.9, h: 1.0 }],
+        chimneys: [], gutters: null, verge: null, reveal: 0.3,
+      }, {
+        ...dialect({ ...st, window: { ...st.window, shutters: null, bars: 'six' }, litShare: 0.1 }),
+        // (the integrity check, 2026-10-16: a glazed leaf left the boiler room open to view) its door a ledged plank leaf
+        door: (s2, face, o, y0, fr) => doorUnit(s2, face, o.u, y0 + o.y0, o.w, o.h, {
+          leaf: shade(st.paint, 0.8), frame: { bucket: 'stone', width: 0.26, out: 0.06 }, steps: { bucket: 'stone' }, leafKind: 'plank', transom: false,
+        }, fr.floors[o.storey] + o.y0),
+      });
+      // the pent's end walls carried up under it (the house shapes no gable for a pent roof)
+      const rise = bd * Math.tan(pitchDeg * Math.PI / 180), s2 = bd / 2;
+      wallPolygon(sink, 'stone', boiler.faces.front, [[s2, lo], [-s2, lo + rise], [-s2, lo]], 0.32);
+      wallPolygon(sink, 'stone', boiler.faces.back, [[-s2, lo], [s2, lo], [s2, lo + rise]], 0.32);
+      quoins(sink, boiler);
+    });
+    // the stack beside it: a battered plinth with its dressed course, the square shaft tapering in its courses to a corbelled
+    // cap; recorded as a shaft so it topples as a chimney in its own drums, not with the hall's heap
+    // (the looks lane, 227: the stack stood 5 cm before the boiler house's door, a pocket behind it between the house and
+    // the hall's back gable) the stack on the boiler house's blank side, its plinth in the corner against the hall
+    const sx = -(bw / 2 + 0.8), sz = bz1 - 0.8, h = 12 + rng() * 3, g0 = 1.24, g1 = 0.9;
+    sink.span('stone', sx - 0.8, -0.6, sz - 0.8, sx + 0.8, 0.3, sz + 0.8);
+    sink.span('stone', sx - g0 / 2 - 0.06, 0.3, sz - g0 / 2 - 0.06, sx + g0 / 2 + 0.06, 3.0, sz + g0 / 2 + 0.06);
+    sink.span('stone', sx - g0 / 2 - 0.12, 3.0, sz - g0 / 2 - 0.12, sx + g0 / 2 + 0.12, 3.25, sz + g0 / 2 + 0.12, { decor: true, tint: [1.06, 1.04, 1.0] });
+    sink.cylinder('stone', [sx, 3.25, sz], 'y', h - 3.25, g0 / Math.SQRT2, 4, {}, g1 / Math.SQRT2, true, Math.PI / 4);
+    for (const [y0, out, t] of [[h - 0.55, 0.08, 0.16], [h - 0.35, 0.14, 0.2]] as const) {
+      const half = g1 / 2 + out;
+      sink.span('stone', sx - half, y0, sz - half, sx + half, y0 + t, sz + half, { decor: true, tint: [1.05, 1.03, 1.0] });
+    }
+    sink.span('stone', sx - g1 / 2 - 0.1, h - 0.15, sz - g1 / 2 - 0.1, sx + g1 / 2 + 0.1, h + 0.05, sz + g1 / 2 + 0.1, { decor: true });
+    recordShaft(sink, sx, sz, g0, h, 'stone');
+    // the quay before the doors (+z, the plot's dock side): setts out to a coped edge, iron bollards, a ring in the coping
+    const qz0 = D / 2 + 0.06, qz1 = Math.min(bb.maxZ - 0.1 - shift, qz0 + 3.0);
+    if (qz1 - qz0 > 0.9) {
+      const qa = Math.max(bb.minX + 0.3, -W / 2 - 1.6), qb = Math.min(bb.maxX - 0.3, W / 2 + 1.6);
+      sink.span('stone', qa, -0.6, qz0, qb, 0.12, qz1 - 0.42, { tint: [0.92, 0.92, 0.9] });
+      copingRun(sink, qa, qz1 - 0.21, qb, qz1 - 0.21, 0.2, 0.42, 0.8, rng);
+      sink.dressing(mobile, () => {
+        for (const bx of [qa * 0.62, qb * 0.62]) bollard(sink, bx, 0.12, qz1 - 0.6, 'iron', rgb(0x2a2c2d));
+        // the sardine boxes stacked by the doors, a handcart
+        for (let k = 0; k < 6; k++) {
+          const x = W * 0.18 + (k % 3) * 0.62, yb = 0.12 + Math.floor(k / 3) * 0.2;
+          sink.span('structureWood', x, yb, qz0 + 0.35, x + 0.55, yb + 0.18, qz0 + 0.75, { colour: shade(rgb(0x9a8466), 0.88 + rng() * 0.2), decor: true, shadow: true });
+        }
+      });
+    }
+  });
+  return sink.finish();
+};
+
+/**
+ * The covered market (halles) on the base market plot (props census #23, the looks lane 2026-10-15: "plain unchamfered
+ * dés, a one-slab floor, no rafters, purlins or truss, default destruction"): oak posts on chamfered granite dés,
+ * knee-braced both ways to the wall plates and tie beams, king-post trusses with their purlins and common rafters and the
+ * hip rafters under a steep hipped slate roof that comes down low; a setts floor inside its granite kerb; trestle tables
+ * of Léon cauliflowers and artichokes, baskets, crates, sacks and a beam scale (Le Faouët, Questembert,
+ * Saint-Pol-de-Léon). The frame falls as its posts and its roof (marketHall.ts).
+ */
+const halles: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const look = ctx.variant;
+  const W = Math.max(4.8, Math.min(6.4, ctx.info.w - 0.3)), D = Math.max(3.8, Math.min(5.0, ctx.info.d - 0.3));
+  const spec: HalleSpec = {
+    W: D + 0.2, D: W + 0.2, H: 2.3, roof: { kind: 'hip', pitchDeg: 47, eave: 0.42, verge: 0.42, thickness: 0.12, bucket: 'roof', ridge: 'saddle' },
+    timber: rgb(0x5a4a3a), bays: 2, mobile: ctx.tier === 'mobile', look,
+    produce: [rgb(0xe2dcc4), rgb(0x5d7042), rgb(0x4e5e44), rgb(0xb8452e), rgb(0xc89a42)],
+  };
+  // its length along the plot's longer side (x: the base stall's plot is wider than deep)
+  sink.placed(Math.PI / 2, 0, 0, 0, () => {
+    timberHalle(sink, spec);
+    hallStalls(sink, spec, { tables: 1, scaleZ: 0 });
+  });
+  return sink.finish();
+};
+
+/**
+ * (the looks lane, 2026-10-13; LOOKS-BRIEF section 6: Saltmere Bay's net yards drawn by the generic builder) the net yard
+ * of a Breton harbour (Le Guilvinec's, Saint-Guénolé's): the granite net loft on its plinth under its slate roof, its
+ * plank door in the boat's paint; the drying poles in two rows, round and sunk in the yard, their crossbars and head
+ * rails hung with the bark-tanned nets and the blue ones, the cork floats along their head ropes; the tanning copper on
+ * its granite hearth where the nets are barked; the lobster pots (casiers) of willow stacked by the loft, a pair of
+ * buoys. (Props census #25, the looks lane 2026-10-15: "on collapse the racks and nets are masked away with no pieces of
+ * their own") each row of poles is recorded as its own open frame, so a shot yard brings its racks down as their poles
+ * and rails beside the loft's heap.
+ */
+const netYard: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = { ...stateFor(ctx), wall: 'stone' as RegionalBucket };
+  const rng = st.rng, mobile = ctx.tier === 'mobile', bb = ctx.bounds;
+  const W = bb.maxX - bb.minX, D = bb.maxZ - bb.minZ;
+  // the net loft against the plot's back corner
+  const LW = Math.min(3.4, W * 0.38), LD = Math.min(3.0, D * 0.45);
+  sink.placed(0, bb.minX + 0.3 + LW / 2, 0, bb.minZ + 0.3 + LD / 2, () => {
+    const frame = buildHouse(sink, {
+      w: LW, d: LD, plinth: { h: 0.22, out: 0.04, bucket: 'stone' }, storeys: [{ h: 2.2, wall: 'stone' }], roof: slate(46), gableBucket: 'stone',
+      openings: [{ face: 'front', storey: 0, kind: 'door', u: -LW * 0.12, w: 0.95, y0: 0, h: 1.95 },
+        { face: 'right', storey: 0, kind: 'loft', u: 0, w: 0.45, y0: 1.2, h: 0.5 }],
+      chimneys: [], gutters: null, verge: null, reveal: 0.32,
+    }, dialect({ ...st, litShare: 0 }));
+    gableParapets(sink, frame, 0, rng);
+    quoins(sink, frame);
+  });
+  // the drying poles: two rows of three, the nets hung over their rails
+  const tan = rgb(0x6e4a34), blue = rgb(0x3e6a86), pole = rgb(0x5c5246);
+  const x0 = bb.minX + LW + 1.1, x1 = bb.maxX - 0.6;
+  for (let row = 0; row < 2; row++) {
+    const z = bb.minZ + 1.0 + row * (D - 2.2) * 0.55 + (row ? 0.6 : 0);
+    const y = netRack(sink, x0, x1, z, 3, 2.55, pole);
+    sink.dressing(mobile, () => {
+      for (let k = 0; k < 2; k++) {
+        const xa = x0 + k * (x1 - x0) / 2 + 0.1, xb = x0 + (k + 1) * (x1 - x0) / 2 - 0.1;
+        hungNet(sink, xa, xb, y + 0.02, z, row === 0 ? tan : blue, rng, { foot: 0.3 });
+      }
+    });
+  }
+  sink.dressing(mobile, () => {
+    // the lobster pots of willow stacked by the loft's door, two buoys
+    for (let k = 0; k < 6; k++) {
+      const px = bb.minX + 0.5 + (k % 3) * 0.75, pz = bb.minZ + LD + 0.9 + Math.floor(k / 3) * 0.02, py = Math.floor(k / 3) * 0.3;
+      casier(sink, px, py, pz, rng);
+    }
+    for (const [bx, bz, col] of [[bb.minX + LW + 0.75, bb.maxZ - 0.45, rgb(0xb8452e)], [bb.minX + LW + 1.3, bb.maxZ - 0.35, rgb(0xd8c8a0)]] as const) {
+      sink.cylinder('structureWood', [bx, 0, bz], 'y', 0.5, 0.24, 10, { colour: col, decor: true }, 0.18);
+    }
+  });
+  // the tanning copper in the yard's far corner: an iron cauldron on its granite hearth, its fire-hole to the yard (the
+  // hearth is structure), where the far row's nets clear it
+  const hx = bb.maxX - 0.65, hz = bb.maxZ - 0.6;
+  if (hz - 0.5 > bb.minZ + 1.0 + (D - 2.2) * 0.55 + 0.6 + 0.6) {
+    sink.span('stone', hx - 0.5, -0.3, hz - 0.5, hx + 0.5, 0.62, hz + 0.5, { tint: [0.9, 0.88, 0.86] });
+    sink.dressing(mobile, () => {
+      sink.cylinder('structureMetal', [hx, 0.62, hz], 'y', 0.42, 0.42, 10, { colour: rgb(0x2a2726), decor: true, shadow: true }, 0.46);
+      sink.cylinder('structureMetal', [hx, 1.0, hz], 'y', 0.03, 0.44, 10, { colour: rgb(0x3a2a22), decor: true }, 0.44, true);
+      faceBox(sink, 'dark', { origin: [hx - 0.5, 0, hz], u: [0, 0, 1], out: [-1, 0, 0], width: 1 }, 0, 0.25, 0.005, 0.34, 0.3, 0.01, { decor: true });
+    });
+  }
+  return sink.finish();
+};
+
+const BRETON_BUILDERS: Readonly<Record<string, RegionalBuilder>> = Object.freeze({
+  cottage: (ctx) => dwelling(ctx),
+  tavern: (ctx) => dwelling(ctx, { longere: false, storeys: 2, eaves: false }),
+  cornershop: (ctx) => dwelling(ctx, { longere: false, storeys: 2 }),
+  farmhouse, barn, granary, chapel, ruin, tower,
+  boatshed: boathouse,
+  fishery: cannery,
+  // the base market plot: the generic canvas stall becomes the covered market
+  market: halles,
+  // (the looks lane, 2026-10-13) the harbour's net yards
+  netyard: netYard,
+  lighthouse: (ctx) => phare(ctx, stateFor, dialect, quoins),
+});
+
+export const BRETON_STYLE: ArchitectureStyle = Object.freeze<ArchitectureStyle>({
+  id: 'breton',
+  region: 'Finistère (Pays Bigouden, Cap Sizun): granite fishing villages and longère farms under slate',
+  surfaces: {
+    roof: { kind: 'slate', tint: [0.31, 0.32, 0.34] },
+    stone: { kind: 'granite', tint: [0.58, 0.55, 0.5] },
+    // (2026-10-23, item/maps-frontier-saltmere-242; the blind critic on the bourg's rendered fronts: "a noisy, bumpy procedural
+    // texture that looks like crumpled paper or foil, not granite rubble or render") the Léon's houses limewashed over
+    // their rubble, not roughcast; the sourced scan's coarse relief gone. (2026-10-24, the bourg item's blind on v3: the
+    // brushed mud-wall wash at a fifth of its relief read "flat, untextured white, slightly plastic") the weathered lime
+    // render of the town kits (regionalSurfaces.ts paintLimeRender: the carbonation's clouds, worn coats, patches) at
+    // their relief; the house kernel's sill runs, rain shadow and foot grime over it
+    sourced: { plaster: false, wood: true },
+    render: { kind: 'limeRender', seed: 0x6b2c },
+    tones: {
+      plaster2: (_h, s, l) => [0.11, Math.min(1, 0.12 + s * 0.2), Math.min(1, l * 0.3 + 0.62)],
+      plaster3: (_h, s, l) => [0.58, Math.min(1, 0.03 + s * 0.1), Math.min(1, l * 0.3 + 0.58)],
+    },
+  },
+  builders: BRETON_BUILDERS,
+  // granite greys, limewash, slates from blue-black to lichen-crusted: the Atlantic's orange-yellow lichen and damp
+  weather: {
+    // (2026-10-24) a wash yellowed, greyed or greened by the Atlantic from house to house, never one clean white
+    plaster: [[1, 1, 1], [0.95, 0.95, 0.92], [0.97, 0.94, 0.87], [0.92, 0.93, 0.91]],
+    stone: [[1, 1, 1], [0.92, 0.92, 0.92], [1.02, 0.99, 0.95], [0.88, 0.88, 0.9]],
+    roof: [[1, 1, 1], [0.9, 0.92, 0.95], [0.86, 0.88, 0.84], [1.05, 1.04, 1.02]],
+    mossTint: [1.12, 1.0, 0.62],
+  },
+  // the yards: granite walls round a kitchen garden and a granite outhouse, a gate (yards.ts)
+  yard: { kinds: ['cottage', 'farmhouse'], fence: 'wallstone', gate: 'gatestone', shed: 'granary', shedSize: [3.9, 4.3], garden: true },
+});
+
+export type { Vec3 };

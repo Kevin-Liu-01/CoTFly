@@ -1,7 +1,8 @@
 # Tank-generation tool and ownership map
 
-Verified against the repository at `099edfa49603bc473548f6986c8598267a24a4db`
-(2026-09-07). This is a practical route map, not a claim that every historical
+Initial inventory: `099edfa49603bc473548f6986c8598267a24a4db`
+(2026-09-07); approved-source, opening and track-proof routes updated
+2026-09-18. This is a practical route map, not a claim that every historical
 tool supports every new ID. Read the current implementation before invoking
 an unfamiliar command: several tools start a browser even with `--help`.
 The [build standard](../BUILD-STANDARD.md) and
@@ -69,15 +70,15 @@ in retained geometry; it is not a generic clutter-removal switch. Preparation
 writes only ignored `public/models/community-candidates/<id>_source.glb` and
 verifies the raw hash. Never stage that export as a playable asset.
 
-Specialist recipes exist, but carry historical assumptions:
+Specialist recipes exist, but carry historical assumptions (the Blender source
+studies, the Revolution / T-14 / T-90 source oracles and the GLB-era
+vertex-extract / vertex-normalize / vertex-workorder / repair_oracles pipeline
+retired on 2026-09-23; their measurement records stay under
+`docs/references/vertex/` and `docs/references/profiles/`):
 
 | Tool | Actual scope / caution |
 |---|---|
-| [leopard-source-study.py](../../tools/leopard-source-study.py) | Blender `--background --python … -- --model=<file> --id=<id> --axes=<signed,axes> --output-json=<path>`; optional `--select`, `--target-width`, `--normalization-scale`, `--render-dir`. Study dimensions and selection first; never independently rescale each component. |
-| [revolution-source-oracle.py](../../tools/revolution-source-oracle.py) | Blender script with `--model`, `--output-json`, optional `--output-glb`; source-specific, not a universal import recipe. |
-| [t14-x-source-study.py](../../tools/t14-x-source-study.py) | Blender script with `--source`, `--out`, optional `--render`, `--oracle`; uses the Armata source's interpretation. |
 | [west-x-source-oracle.mjs](../../tools/west-x-source-oracle.mjs) | Positional `<mk4\|mk3d\|k2\|kf51> <unpacked-input>`; fixed historical source and pose recipes. |
-| [vertex-extract.mjs](../../tools/vertex-extract.mjs) | `--ids=<csv>`, optional `--out=<dir> --res=2560`; legacy internal registration table. Register and verify a new source before relying on its output. |
 | [source-slab-study.mjs](../../tools/source-slab-study.mjs) | Hardcoded KF51 diagnostic, **not** a general `--id` command. Reusable primitive: [section-slab-bounds.mjs](../../tools/section-slab-bounds.mjs). |
 
 Blender is an external prerequisite; discover its executable rather than
@@ -96,7 +97,7 @@ source positions/indices or an automated remeshing of the supplied asset.
 | Explicit family derivation example | [chieftainXFoundation.ts](../../src/vehicles/profiles/chieftainXFoundation.ts): shared first-party construction vocabulary with variant-specific measurements, not two overlaid whole tanks. |
 | Structural vs cosmetic addition | `P.add` / `P.addExternalArmor` / `P.addCupola` versus `P.addEquipment`; cosmetics must not silently inflate armor hitboxes. `P.addMudguard` records bodywork ownership. |
 | ERA state and exact face ownership | [sourceEraCover.ts](../../src/vehicles/profiles/sourceEraCover.ts), [eraHitFaces.ts](../../src/vehicles/profiles/eraHitFaces.ts); partition cover/backing, bind destructible clusters and match armor IDs. Test intact and spent states. |
-| Wheels and belts | [wheelPatterns.ts](../../src/vehicles/wheelPatterns.ts), [trackPatterns.ts](../../src/vehicles/trackPatterns.ts), [suspensionPatterns.ts](../../src/vehicles/suspensionPatterns.ts); one suspension-owned moving assembly, no static duplicate course. |
+| Wheels and belts | [nationWheelSets.ts](../../src/vehicles/nationWheelSets.ts) (donor table, per-nation rules, exceptions, period list) and [nationWheelConstructions.ts](../../src/vehicles/nationWheelConstructions.ts) (donor faces drawn at any hull's size), [wheelPatterns.ts](../../src/vehicles/wheelPatterns.ts), [trackPatterns.ts](../../src/vehicles/trackPatterns.ts), [suspensionPatterns.ts](../../src/vehicles/suspensionPatterns.ts); one suspension-owned moving assembly, no static duplicate course. Review with `tools/wheel-inventory.mjs` and `tools/wheel-review.mjs --all --gate`. |
 | Boot-light spec registration | [fleetSpecRegistry.ts](../../src/vehicles/fleetSpecRegistry.ts), [specContracts.ts](../../src/vehicles/specContracts.ts), [specs.ts](../../src/vehicles/specs.ts). Existing batch examples: [sourceXFleetSpecs.ts](../../src/vehicles/sourceXFleetSpecs.ts), [sourceXSecondWaveSpecs.ts](../../src/vehicles/sourceXSecondWaveSpecs.ts). |
 | Exact-ID demand loading | [fleetManifest.ts](../../src/vehicles/fleetManifest.ts) maps ID → owner; [fleetFactory.ts](../../src/vehicles/fleetFactory.ts) loads that owner; [profileBuilderAdapter.ts](../../src/vehicles/profileBuilderAdapter.ts) is shared conversion. Eager audits use [tankFactory.ts](../../src/vehicles/tankFactory.ts). |
 | Gameplay geometry | [combatAnatomy.ts](../../src/vehicles/combatAnatomy.ts), authored plate/ERA definitions and [sourceXAuxArmor.ts](../../src/vehicles/sourceXAuxArmor.ts). Main-shell calibration does not repair inherited auxiliary skirts, cheeks, or phantom donor turrets. |
@@ -125,17 +126,36 @@ masks. Declare that limitation; do not invent node ownership to improve a
 score. Whole silhouettes, source proportions, running gear, actual native
 articulation and independent visual review still apply.
 
-Two current capability gaps matter:
+The registered evaluator now shares certified source-world cameras for these
+X vehicles. Its receipt must report `certified-source-world`, the exact canonical
+hash, `sharedCamera=true`, a loaded interior-fill record and passing rig parity.
+A legacy comparison remains self-registered and does not establish that coverage.
+
+One legacy diagnostic remains incomplete:
 
 - `source-world-registration-local.mjs` does not import the second-wave
   override table while iterating the expanded certificate registry. It is not
   a ready all-X audit. Use the registered fidelity/geometry path, or repair
   and test the diagnostic separately before claiming its coverage.
-- `visual-evaluator-page.html` still has a separate legacy critic registration
-  table, not the X source-world integration. A successful fidelity registration
-  does **not** automatically enable faithful 14-view evaluator comparisons.
-  Check source path, canonical hash, rig and camera equivalence for the exact
-  ID. Missing coverage needs a tested tooling change, not a substituted donor.
+
+Owner-approved assembled targets are replayed by
+[source-assembly-replay.mjs](../../tools/source-assembly-replay.mjs), using
+[dated recipes](../references/source-assemblies/README.md). Keep original and
+derived bytes distinct. Assemblies require source-only receiver measurements,
+exact input/output hashes and independent review; they never alter playable
+geometry or waive the 92 minimum-view floor.
+
+The source-configuration record in
+[supplied-afv-configurations.json](../references/batches/supplied-afv-configurations.json)
+pins approved equipment and openings to exact original sources.
+[source-configuration-record.mjs](../../tools/source-configuration-record.mjs)
+verifies those bytes; [source-equipment-policy.mjs](../../tools/source-equipment-policy.mjs)
+checks visible weapon stock. [source-opening-check.mjs](../../tools/source-opening-check.mjs)
+measures each raw continuity cell and the complete finite stock/air witnesses
+against both source and filled native model. Its
+[ray collector](../../tools/source-opening-rays.mjs) respects hidden stock,
+material groups and draw ranges. Keep the raw raster count: only measured,
+approved openings are intentional; unexpected holes still fail.
 
 ## 5. Queue-safe execution
 
@@ -153,7 +173,7 @@ capture_tank_step() {
 
 | Invocation ownership | Examples |
 |---|---|
-| Wrap once with `capture_tank_step` | `source-x-oracle`, Blender studies, `vertex-workorder`, `geometry-gate`, `procedural-fidelity`, `genIcons`, anatomy generators/check command, asset/centering/module probes, heavy standalone tests, public/private builds |
+| Wrap once with `capture_tank_step` | `source-x-oracle`, Blender studies, `geometry-gate`, `procedural-fidelity`, `genIcons`, anatomy generators/check command, asset/centering/module probes, heavy standalone tests, public/private builds |
 | Invoke directly; owns its queue or child phases | `track-clip-audit`, `turret-parent-audit`, `winding-audit`, `visual-evaluator`, `tank-standard-check`, `tank-release-check` |
 | Do not put the whole suite under a lock | `npm test`: pre/core/post children include their own captures. The runner itself is sequential, not a global queue owner. |
 
@@ -168,7 +188,6 @@ Replace `example_x` with the explicit changed-ID list. These are real current
 flags; each command requires its source/registry prerequisites above.
 
 ```sh
-capture_tank_step node tools/vertex-workorder.mjs --id=example_x --top=14
 capture_tank_step node tools/procedural-fidelity.mjs --ids=example_x --check --board --neutral-board
 capture_tank_step node tools/geometry-gate.mjs --ids=example_x --check
 node tools/track-clip-audit.mjs --ids=example_x --exact --strict
@@ -180,7 +199,12 @@ The workorder converts camera-frame columns into absolute authoring coordinates;
 do not author from unconverted gate JSON `at` values. Geometry writes
 `docs/geometry-gate/<id>.json` and merges the ledger. Fidelity writes reports
 under `.qa-dev/reports` and optional boards under `shots/procedural-fidelity`.
-Track reports include both band and visible shoe sweeps. Read result contents:
+Track reports include both band and visible shoe sweeps. In strict exact mode,
+[track-band-separation.mjs](../../tools/track-band-separation.mjs) can refine a
+coarse band-cell overlap only after proving complete closed-mesh separation,
+including both containment directions. Reports retain raw overlaps and the
+proof. Open, malformed, intersecting or uncertain stock keeps the failure;
+animated shoe checks are unchanged. Read result contents:
 not every diagnostic's zero exit code means every measured category passed.
 
 Once exact-ID evaluator registration has been verified, use
@@ -208,7 +232,7 @@ repair an off-center anchor. Unscoped `--update` still regenerates the whole fle
 capture_tank_step npm run tank:anatomy:update
 capture_tank_step npm run tank:anatomy:check
 capture_tank_step npm run tank:assets -- --ids=example_x
-npm run tank:release:check -- --ids=example_x --gate
+npm run tank:release:check -- --ids=example_x --gate --lane   # a lane; the integrator drops --lane
 capture_tank_step npm run typecheck
 capture_tank_step npm run build
 capture_tank_step npm run attribution:check
@@ -218,15 +242,30 @@ Anatomy update deliberately refreshes **all** playable armor/module/crew cards
 and generated marking-seat receipts. Targeted assets then regenerate the nine
 views plus the angle thumbnail for changed IDs only. Preserve unrelated hero,
 top, side, silhouette and marking files. Selective generation requires an
-existing complete `public/icons/tank-assets.json`; `--allow-partial` is for
+existing complete manifest (`public/icons/tank-assets/`, a row file per tank); `--allow-partial` is for
 scratch output, not a loophole for an incomplete production manifest.
 
 [tank-release-plan.mjs](../../tools/tank-release-plan.mjs) is the current
 executable release composition: anatomy freshness, presentation centering,
 module alignment/hits, assets, duplicate tracks, muzzle bore, barrel circularity,
-strict source fidelity, fresh geometry/standard checks, full `npm test`, and
-private build. It stops at the first failure. Public build and attribution
+the standard and sealed checks, full `npm test`, and private build. It stops at
+the first failed stage. It reads no outside model (owner, 2026-11-12): the source
+comparison and silhouette fidelity commands above are build references a lane
+runs by hand, never release steps. Public build and attribution
 above are additional checks; never describe later skipped stages as passed.
+
+Lane mode (`--lane`, 2026-10-16) is the same composition without the embedded
+full `npm test` and private build. Every remaining step keeps its flags and its
+`--ids` scope, and the anatomy freshness check stays fleet-wide (a shared
+builder can stale other tanks' rows). A tank lane runs it before READY; the
+integrator runs the default mode, and the release gate runs every receipt and
+`npm run build` (build:private's vite build plus the public strip) once per
+release. A lane PASS prints `PASS (lane mode)` and says the suite and the build
+were NOT RUN: record them as not run, never as passed. If the change reaches
+beyond the selected tanks' own files (a shared builder, material, generator or
+table), select every affected id or drop `--lane`. `--dry-run` prints the plan.
+Id-scoped regeneration is `npm run tank:regen:changed`, not lane mode. See
+[DEVELOPMENT.md "Fast checks"](../DEVELOPMENT.md#fast-checks).
 
 Generated ownership is explicit: anatomy/marking-seat `*.generated.ts` groups,
 their registries/loaders, geometry JSON/ledger and asset manifest/images belong

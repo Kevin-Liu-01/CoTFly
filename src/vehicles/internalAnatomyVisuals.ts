@@ -1,3 +1,4 @@
+import type { AuxiliaryInventory } from './auxiliaryInventory.ts';
 import * as THREE from 'three';
 import { isPostwarVehicleEra } from './taxonomy.ts';
 
@@ -11,6 +12,8 @@ export interface AnatomyResource {
 export interface ArmorPlatePort {
   name?: string;
   kind?: string;
+  gunFollow?: boolean;
+  roofGunFollow?: boolean;
   verts?: readonly Vec3Tuple[];
 }
 
@@ -42,11 +45,13 @@ interface EllipticCylinderShape {
 type AnatomyShape = EllipsoidShape | CapsuleShape | EllipticCylinderShape;
 
 export interface AnatomyVolumePort {
+  roofGunFollow?: boolean;
   min: Vec3Tuple;
   max: Vec3Tuple;
   module?: string;
   crew?: string;
   turretLocal?: boolean;
+  gunFollow?: boolean;
   external?: boolean;
   visualForm?: string;
   station?: string;
@@ -67,12 +72,16 @@ export interface InternalCrewVolumePort extends AnatomyVolumePort {
 }
 
 export interface InternalArmorModelPort {
+  roofGun?: AuxiliaryInventory['guns'][number];
   hullPlates?: readonly ArmorPlatePort[];
   turretPlates?: readonly ArmorPlatePort[];
   collisionShells?: { hull?: readonly ArmorCollisionCellPort[] };
   turretPivot?: readonly number[];
+  gunPivot?: readonly number[];
   modules?: readonly InternalModuleVolumePort[];
   crew?: readonly InternalCrewVolumePort[];
+  /** (269) Open mounts' crew stations (src/sim/armor.ts ArmorOpenStation), in each station's own frame. */
+  openStations?: readonly { crew: string; floorY: number; topY: number }[];
 }
 
 interface BoundsPort {
@@ -129,7 +138,7 @@ const CANONICAL_CREW = Object.freeze({
  * fighting-compartment roof and make a seated figure appear through the
  * turret crown.
  */
-export function crewArmorEnvelope(
+function crewArmorEnvelope(
   armor: InternalArmorModelPort | null | undefined,
   turretLocal: boolean,
 ): BoundsPort | null {
@@ -218,7 +227,7 @@ function localCrewRoofY(
 }
 
 /** Lowest exact hull-shell point, expressed in the requested owner frame. */
-export function internalTankFloorY(
+function internalTankFloorY(
   armor: InternalArmorModelPort | null | undefined,
   turretLocal = false,
 ): number {
@@ -240,6 +249,7 @@ function reseatCrewInsideArmor(
   crownBounds: THREE.Box3,
   armor: InternalArmorModelPort | null | undefined,
   turretLocal: boolean,
+  crew: string | null = null,
 ): CrewSeatReceipt | null {
   const envelope = crewArmorEnvelope(armor, turretLocal);
   if (!envelope) return null;
@@ -260,9 +270,12 @@ function reseatCrewInsideArmor(
     ));
   }
 
-  const roofY = localCrewRoofY(armor, turretLocal, group.position, crownBounds, envelope.max[1]);
+  // An open mount's station has no roof plate over its rider (the M163 VADS's gunner rides head and shoulders over his
+  // column's rim): his station's own top and footrest bound him, not the closed armour around it.
+  const open = crew === null ? null : armor?.openStations?.find((entry) => entry.crew === crew) ?? null;
+  const roofY = open ? open.topY : localCrewRoofY(armor, turretLocal, group.position, crownBounds, envelope.max[1]);
   const roofLimit = roofY - crownBounds.max.y - CREW_ARMOR_CLEARANCE_M;
-  const floorY = internalTankFloorY(armor, turretLocal);
+  const floorY = open ? open.floorY : internalTankFloorY(armor, turretLocal);
   const floorLimit = floorY - poseMin[1] + CREW_ARMOR_CLEARANCE_M;
   const height = roofY - floorY;
   if (height + 1e-9 >= poseSize[1] + CREW_ARMOR_CLEARANCE_M * 2) {
@@ -769,6 +782,7 @@ export function addInternalModuleModel(
   caliberMm: number,
   steelMaterial: MaterialPort = material,
   armor: InternalArmorModelPort | null = null,
+  gunContainer: THREE.Object3D | null = null,
 ): THREE.Group | null {
   const kind = volume.module;
   const form = volume.visualForm || '';
@@ -781,6 +795,16 @@ export function addInternalModuleModel(
   const sy = volume.max[1] - volume.min[1];
   const sz = volume.max[2] - volume.min[2];
   const group = proxyGroup(volume, hullGroup, turretGroup, `module_${kind}`);
+  if (volume.gunFollow && gunContainer) gunContainer.add(group);
+  if (volume.roofGunFollow && armor?.roofGun) {
+    const mount = armor.roofGun;
+    const frame = new THREE.Group();
+    frame.name = 'roofGunAnatomyFrame';
+    frame.position.fromArray(mount.position); frame.quaternion.fromArray(mount.rotation); frame.scale.fromArray(mount.scale);
+    const pitchFrame = new THREE.Group(); pitchFrame.position.fromArray(mount.pivot);
+    (mount.owner === 'turret' ? turretGroup : hullGroup).add(frame);
+    frame.add(pitchFrame); pitchFrame.add(group);
+  }
   group.userData.internalAnatomy = {
     type: 'module', key: kind, ...(form ? { form } : {}),
     visualAnchorPolicy: volume === authoredVolume ? 'authoredVolume' : 'preciseCombatShapes',
@@ -1014,7 +1038,7 @@ export function addInternalCrewModel(
     if (mesh) crownBounds.expandByObject(mesh);
   }
   const seat = reseatCrewInsideArmor(
-    group, poseBounds, crownBounds, armor, !!volume.turretLocal,
+    group, poseBounds, crownBounds, armor, !!volume.turretLocal, volume.crew,
   );
   group.userData.internalAnatomy.visualAnchorPolicy = seat
     ? 'structuralArmorEnvelope'

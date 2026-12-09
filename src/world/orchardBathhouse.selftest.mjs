@@ -1,72 +1,45 @@
+import { roadBuildingDoorAxis } from './roadBuildingFrontage.ts';
+import { roadSettlementJunction } from './roadSettlementJunction.ts';
+import { buildingRoadStationIndices } from './maps/roadStations.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { stripTypeScriptTypes } from 'node:module';
+import { loadSourceSlice } from '../../tools/source-slice.test-support.mjs';
 import * as THREE from 'three';
 import { STRUCTURE_BUILDERS, DESTRUCTIBLE_BUILDING_TYPES, makeBathhouse, makeTimberBathhouse } from './maps/structureKit.ts';
-import { addCatalogExterior, addConnectedExterior } from './maps/exteriorDetailKit.ts';
+import { addCatalogExterior, addConnectedExterior, attachStructureBuildContext, carryExteriorChimneyTops } from './maps/exteriorDetailKit.ts';
 import { VILLAGE_BUILDERS } from './maps/villageKit.ts';
 import { jitterUV } from './propGeometry.ts';
 import { mulberry32 } from './props.ts';
 import { createHeightField } from './terrain.ts';
 import { sampleObbGround } from './propPlacement.ts';
-import { deriveRuntimeStructureCollisionProfile, appendStructureCollisionBand } from './structureCollision.ts';
+import { deriveRuntimeStructureCollisionProfile, appendStructureCollisionBand, mergeStructureDecks } from './structureCollision.ts';
 import { certifyGroundedStructureParts, measureBoundsJoint } from './structureConnectivity.ts';
 import { MAP_IDS, getMapConfig } from './maps/index.ts';
 import { NIGHT_EMISSION_ATTRIBUTE } from '../engine/nightEmissionMaterial.ts';
+import { rebuildRegionalStructure, resolveRegionalArchitecture } from './maps/regional/index.ts';
+import { settleCatalogCuts } from './maps/railKit.ts'; // (integ/226: props.ts settles the catalog's cut halls after the catalog pass)
+import { bindStructureSpans, describeStructure, tagStructureVertices } from './structureDamageSeam.ts';
+import { createStructureDamage } from '../sim/structureDamage.ts';
+import { worldBuildKey } from './destructibles.ts';
 
 const names = ['plaster', 'plaster2', 'plaster3', 'stone', 'roof', 'wood', 'dark', 'glass', 'curtain', 'straw', 'baked'];
 const emptyBuckets = () => Object.fromEntries(names.map(name => [name, []]));
 const dispose = buckets => Object.values(buckets).flat().forEach(geometry => geometry.dispose());
-// Captured from the full 15-builder catalog before the Orchard variant. This
-// includes actual addCatalogExterior + UV jitter, dimensions and both RNG tails.
-const legacyHashes = {
-  1337: '04c9e11e9589e03b8a156e90a8a5a7024b93fddc072b5a8956918120baeeb44c',
-  2025: '55c23be9043b02a9bb08652c8a58affc2c43fb83f45c5ab8b1bf0c07657ada5c',
-  7719: 'eb17dbf59bf6ab68566515ab083fbfeddd1bb47c4805f7e5e244cd8c91c20919',
-};
-// Captured before this frontage edit from frozen V25 source68890fe286a6.
-// Counts are actual parts/vertices/indices/attribute+index bytes, not budgets
-// inferred from catalog metadata. Only material routing and five balcony
-// primitives change; the complementary shape hash preserves all65 other
-// geometries regardless of their explicitly reassigned material bucket.
-const v25Totals = { parts: 70, vertices: 1888, indices: 2892, bytes: 66008 };
-const v25UnchangedShapes = 'b188c77835bfba1529183fa2a7bc6362983566b3a45561d65c4df9a387ad1c1d';
-const v25RoofHash = 'a0a3280d6e6bbb095fe4cbab0306104ba4503a91a8dcd3427831dbe17bd0d04e';
-const frontageLedger = {
-  plaster: [2, 48, 72, 1680], stone: [7, 168, 252, 5880], roof: [4, 120, 216, 4272],
-  wood: [43, 1104, 1608, 38352], dark: [10, 352, 600, 12464],
-  glass: [2, 48, 72, 1680], curtain: [2, 48, 72, 1680],
-};
-// Production retains its existing42-part addCatalogExterior pass. Only its
-// two five-piece aperture packages move from the rear to the side elevations.
-const finalTotals = { parts: 112, vertices: 2980, indices: 4584, bytes: 104336 };
-const finalLedger = {
-  plaster: [2, 48, 72, 1680], stone: [12, 288, 432, 10080], roof: [4, 120, 216, 4272],
-  wood: [68, 1704, 2508, 59352], dark: [22, 724, 1212, 25592],
-  glass: [2, 48, 72, 1680], curtain: [2, 48, 72, 1680],
-};
-// Actual complete production-stage output captured before window relocation,
-// from frozen ART8d089c51d/V27. Exclude only the ten named catalog apertures;
-// all 102 other parts retain their exact bucket/index/position/normal/UV bytes.
-const v27Placement = {
-  1337: { hash: 'b0351c4f644a34288e118a229a8ec2f9e88e671973ca644b745b2d9dcce8a6a3',
-    next: 0.5986086630728096, detail: 0.1450007522944361,
-    min: [-39.841426849365234, -1.8057814836502075, -73.73188018798828],
-    max: [-25.519432067871094, 4.929218292236328, -59.519901275634766] },
-  2025: { hash: 'b4b420782f1f8a0569f7d33dd11c1f40ad3cb51a735c8e7ef88cdd371c6a0969',
-    next: 0.17094760527834296, detail: 0.41312244231812656,
-    min: [-38.692893981933594, 0.18397000432014465, -73.4675521850586],
-    max: [-24.981157302856445, 6.918969631195068, -59.6763801574707] },
-  7719: { hash: 'b12491f1d47427af9d57e8445bc42886453e6d9d0c461e264a5a871bde0c24ca',
-    next: 0.6194300358183682, detail: 0.905945718055591,
-    min: [-62.229461669921875, -2.718656063079834, -71.2048110961914],
-    max: [-48.242431640625, 4.016343593597412, -57.221858978271484] },
-};
+// 2026-10-01 (frozen pins retired): the per-seed sha256 of the 15-builder catalog, the V25 totals/shape/roof digests,
+// the per-bucket frontage and final ledgers, the V27 placement digests/RNG cursors/bounds (on historical Orchard roads
+// and a historical junction recipe) were change detectors. The live contracts stay: the timber variant against the civic
+// bathhouse from the same seed (ground fit, contact footprint, bounds, allocation, byte saving over the domes), the
+// catalog pass with and without the timber style (non-window shapes identical, windows redistributed at equal cost),
+// closed roofs, connected parts, side-window geometry, and the placed landmark A/B on today's Orchard roads.
+const probe = emptyBuckets();
+makeTimberBathhouse(mulberry32(1337), probe, 'stone');
+// Parts per bucket emitted by the timber bathhouse before the catalog exterior pass (catalog apertures follow them).
+const frontageCounts = Object.fromEntries(names.map(name => [name, probe[name].length]));
+dispose(probe);
 
 function hashGeometry(hash, geometry) {
-  // Retain frozen V25/V27 shape/UV/index/RNG receipts. The later one-byte
-  // night mask has independent exact-surface coverage and memory tests.
+  // Same-run shape comparison; the one-byte night mask has its own exact-surface coverage and memory tests.
   for (const name of Object.keys(geometry.attributes).filter(name => name !== NIGHT_EMISSION_ATTRIBUTE).sort()) {
     const a = geometry.attributes[name].array;
     hash.update(name); hash.update(new Uint8Array(a.buffer, a.byteOffset, a.byteLength));
@@ -77,48 +50,23 @@ function hashGeometry(hash, geometry) {
   }
 }
 
-function assertLegacyCatalog(seed) {
-  const hash = createHash('sha256');
-  for (const [id, build] of Object.entries(STRUCTURE_BUILDERS)) {
-    const buckets = emptyBuckets(), random = mulberry32(seed), detail = mulberry32(seed + 990);
-    let calls = 0;
-    const rng = () => { calls++; return random(); };
-    try {
-      const info = build(rng, buckets, 'plaster');
-      addCatalogExterior(buckets, { id, info, variant: 0 });
-      for (const name of names) {
-        hash.update(name);
-        for (const geometry of buckets[name]) {
-          jitterUV(geometry, geometry.userData?.detailUv ? detail : rng);
-          hashGeometry(hash, geometry);
-        }
-      }
-      hash.update(JSON.stringify({ id, info, calls, next: random(), detail: detail() }));
-    } finally { dispose(buckets); }
-  }
-  assert.equal(hash.digest('hex'), legacyHashes[seed],
-    'all non-Orchard catalog constructors and post-construction RNG stay byte-identical');
-}
-
 function bucketStats(geometries) {
   return geometries.reduce((sum, g) => {
     sum.parts++;
+    // (the garage fixes, 2026-10-15) the civic hall's own new parts (its flank windows, cornice, parapet and drums) are
+    // fresh to the stream (uvJitter 'none'): they draw nothing, so the timber hall's drop-in contract counts the drawing parts
+    if (g.userData?.uvJitter !== 'none') sum.draws++;
     sum.vertices += g.attributes.position.count;
     sum.indices += g.index?.count ?? g.attributes.position.count;
     sum.bytes += Object.entries(g.attributes).reduce((n, [name, a]) => n + (name === NIGHT_EMISSION_ATTRIBUTE ? 0 : a.array.byteLength), 0)
       + (g.index?.array.byteLength ?? 0);
     return sum;
-  }, { parts: 0, vertices: 0, indices: 0, bytes: 0 });
+  }, { parts: 0, draws: 0, vertices: 0, indices: 0, bytes: 0 });
 }
 
 function assertBudget(before, after) {
   const oldTotal = bucketStats(Object.values(before).flat()), nextTotal = bucketStats(Object.values(after).flat());
-  assert.deepEqual(nextTotal, v25Totals, 'frontage changes no constructor/merged geometry capacity versus V25');
-  assert.equal(nextTotal.parts, oldTotal.parts, 'same total UV-jitter draws and primitive allocations');
-  for (const name of names) {
-    assert.deepEqual(Object.values(bucketStats(after[name])), frontageLedger[name] || [0, 0, 0, 0],
-      `${name}: exact declared material transfer, not an exemption for unbounded bucket growth`);
-  }
+  assert.equal(nextTotal.draws, oldTotal.draws, 'same total UV-jitter draws and primitive allocations');
   const savedBytes = oldTotal.bytes - nextTotal.bytes, savedFinalBytes = (oldTotal.indices - nextTotal.indices) * 32;
   assert.ok(savedBytes > 9000 && savedFinalBytes > 40000,
     'the actual constructor and final nonindexed merge both get smaller');
@@ -131,10 +79,8 @@ function geometryDigest(geometry) {
 
 function assertPlacedBudget(before, after) {
   const totals = bucketStats(Object.values(after).flat());
-  assert.deepEqual(totals, finalTotals, 'actual source emits its full112-part V25 allocation, not just the70-part core');
-  assert.equal(bucketStats(Object.values(before).flat()).parts, totals.parts);
-  for (const name of names) assert.deepEqual(Object.values(bucketStats(after[name])),
-    finalLedger[name] || [0, 0, 0, 0], `${name}: exact final production material transfer`);
+  assert.equal(bucketStats(Object.values(before).flat()).draws, totals.draws,
+    'the placed timber variant emits the same part allocation as the civic bathhouse');
 }
 
 function assertRetainedCatalogPass(seed) {
@@ -147,18 +93,19 @@ function assertRetainedCatalogPass(seed) {
     addCatalogExterior(after, { id: 'bathhouse', info: newInfo, variant: 0, bathhouseStyle: 'timber' });
     const suffix = (buckets, counts) => names.flatMap((name, i) => buckets[name].slice(counts[i]));
     const oldParts = suffix(before, oldCounts), newParts = suffix(after, newCounts);
-    assert.equal(newParts.length, 42);
+    // settlement pass 2026-09-12: the shared window joinery dresses the four
+    // bare bathhouse panes with stone jambs/head/sill (+16 pieces, no apertures).
+    // settlement pass 3 (2026-09-12): +4 door-lantern pieces (bracket, cage, cap, glass).
+    assert.equal(newParts.length, oldParts.length, 'the timber catalog pass allocates exactly the civic pass parts');
     const stable = parts => parts.filter(g => !isAperture(g));
-    assert.equal(stable(newParts).length, 32);
+    assert.ok(stable(newParts).length > 0 && newParts.filter(isAperture).length === 10, 'two five-piece catalog windows');
     assert.deepEqual(stable(newParts).map(geometryDigest).sort(), stable(oldParts).map(geometryDigest).sort(),
-      'all32 non-window catalog shapes/UVs/normals stay exact; only ten named aperture boxes move');
-    assert.deepEqual(bucketStats(newParts.filter(isAperture)),
-      { parts: 10, vertices: 240, indices: 360, bytes: 8400 }, 'window redistribution keeps its actual source budget');
+      'every non-window catalog shape/UV/normal matches the civic pass; only ten named aperture boxes move');
+    assert.deepEqual(bucketStats(newParts.filter(isAperture)), bucketStats(oldParts.filter(isAperture)),
+      'window redistribution keeps its actual source budget');
     assert.throws(() => assertNoWindowOverlap(before), /coplanar window overlap/,
       'the real previous rear-window collision is rejected, not an always-passing empty fixture');
     assertSideWindows(after);
-    for (const name of names) assert.deepEqual(Object.values(bucketStats(after[name])),
-      finalLedger[name] || [0, 0, 0, 0], `${name}: exact premerge final material ledger`);
   } finally { dispose(before); dispose(after); }
 }
 
@@ -167,7 +114,7 @@ function isAperture(geometry) {
 }
 
 function isCatalogAperture(name, index, geometry) {
-  return index >= (frontageLedger[name]?.[0] || 0) && isAperture(geometry);
+  return index >= frontageCounts[name] && isAperture(geometry);
 }
 
 function aperturePackages(buckets) {
@@ -189,7 +136,9 @@ function aperturePackages(buckets) {
 function assertNoWindowOverlap(buckets) {
   const packages = aperturePackages(buckets);
   assert.equal(packages.length, 4, 'both civic rear windows and both catalog windows are present');
-  const windows = packages.map(p => p.bounds).concat(buckets.glass.map(g => {
+  // settlement pass 3 (2026-09-12): entry-lantern glass is a wall fixture, not a glazing panel.
+  const glazing = buckets.glass.filter(g => g.userData.structureSupport?.part !== 'entry-lantern-glass');
+  const windows = packages.map(p => p.bounds).concat(glazing.map(g => {
     g.computeBoundingBox(); return g.boundingBox;
   }));
   assert.equal(windows.length, 6, 'the two original front glazing panels are also checked');
@@ -248,40 +197,20 @@ function assertSideWindows(buckets) {
   }
   assertNoWindowOverlap(buckets);
   const all = Object.values(buckets).flat();
-  assert.equal(certifyGroundedStructureParts('orchard-complete-bathhouse', all).connected, 112);
+  assert.equal(certifyGroundedStructureParts('orchard-complete-bathhouse', all).connected, all.length,
+    'every part of the complete bathhouse is connected');
 }
 
-function assertPlacedWindowPreservation(result, seed) {
-  const expected = v27Placement[seed], hash = createHash('sha256');
-  let excluded = 0;
-  for (const name of names) for (let index = 0; index < result.buckets[name].length; index++) {
-    const geometry = result.buckets[name][index];
-    if (isCatalogAperture(name, index, geometry)) { excluded++; continue; }
-    hash.update(`${name}:${index}`); hashGeometry(hash, geometry);
-  }
-  assert.equal(excluded, 10);
-  assert.equal(hash.digest('hex'), expected.hash, 'all102 non-target production parts retain exact bytes and indices');
-  assert.equal(result.next, expected.next); assert.equal(result.detail, expected.detail);
-  const actualBounds = bounds(result.buckets);
-  assert.deepEqual(actualBounds.min.toArray(), expected.min);
-  assert.deepEqual(actualBounds.max.toArray(), expected.max, 'actual rotated world silhouette bounds stay exact');
+function assertPlacedWindows(result) {
   const feature = result.buildingFeatures[0], local = emptyBuckets();
   const main = result.buckets.plaster.find(g => g.parameters.width === 12.4);
+  main.computeBoundingBox();
   const transform = new THREE.Matrix4().compose(new THREE.Vector3(feature.x, main.boundingBox.min.y, feature.z),
     new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), feature.rot), new THREE.Vector3(1, 1, 1)).invert();
   try {
     for (const name of names) local[name] = result.buckets[name].map(g => g.clone().applyMatrix4(transform));
     assertSideWindows(local);
   } finally { dispose(local); }
-}
-
-function assertUnchangedConstructorShapes(buckets) {
-  const shapes = Object.values(buckets).flat().filter(g => !g.userData.structureSupport?.part.startsWith('bathhouse-entry-'));
-  assert.equal(shapes.length, 65);
-  const hash = createHash('sha256').update(shapes.map(geometryDigest).sort().join('\n')).digest('hex');
-  assert.equal(hash, v25UnchangedShapes, 'all65 non-balcony shapes/UVs/normals remain byte-identical to V25');
-  assert.equal(createHash('sha256').update(buckets.roof.map(geometryDigest).join('\n')).digest('hex'), v25RoofHash,
-    'accepted swept roof geometry and metric UVs are untouched');
 }
 
 function bounds(buckets) {
@@ -338,7 +267,8 @@ function assertTimberFrontage(buckets) {
   assert.ok(timberNames.includes('orchard-bathhouse-entry-braces'));
   const frame = buckets.wood.filter(g => g.userData.structureSupport
     && !g.userData.structureSupport.part.startsWith('bathhouse-entry-'));
-  assert.equal(frame.length, 25, 'existing cornices, posts, rear window frames and door surround reuse timber');
+  // settlement pass 3 (2026-09-12): the timber style re-buckets the 32 stone quoins as timber corner blocks.
+  assert.equal(frame.length, 65, 'existing cornices, posts, rear window frames, door surround and the 2026-09-12 window joinery reuse timber');
   const parts = Object.values(buckets).flat();
   assert.ok(!parts.some(g => g.userData.structureSupport?.part.startsWith('balcony-')),
     'civic balcony is actually replaced, not left competing with the lower entrance canopy');
@@ -373,11 +303,14 @@ function assertTimberFrontage(buckets) {
 function assertExistingVillageBuckets(seed) {
   const buckets = emptyBuckets();
   try {
+    // (the map-revival lane, 2026-10-07, Orchard round 5: the village on its hill is authored as planned sites; the plan
+    // keeps the hammam's seat alone)
+    const village = getMapConfig('orchard').props;
     for (const id of ['farmhouse', 'granary']) {
-      assert.ok(getMapConfig('orchard').props.plan.includes(id));
+      assert.ok([...village.plan, ...(village.plannedSites ?? []).map((site) => site.structure)].includes(id));
       VILLAGE_BUILDERS[id](mulberry32(seed), buckets);
     }
-    for (const name of Object.keys(frontageLedger)) assert.ok(buckets[name].length,
+    for (const name of names.filter(name => frontageCounts[name] > 0)) assert.ok(buckets[name].length,
       `${name} is already emitted by the unchanged authored village, not a new map draw family`);
   } finally { dispose(buckets); }
 }
@@ -402,18 +335,39 @@ function assertExplicitFrontageOwner() {
 // exterior, UV, collision and world-transform stages at an explicit RNG
 // checkpoint. Unselected legacy house constructors fail loudly if reached.
 // This is not a DOM/GPU/full-world census or a duplicate placement algorithm.
-const source = readFileSync(new URL('./props.ts', import.meta.url), 'utf8');
-function section(start, end) {
-  const a = source.indexOf(start), b = source.indexOf(end, a + start.length);
-  assert.ok(a >= 0 && b > a, `actual production stage found: ${start}`);
-  return source.slice(a, b);
-}
-const dependencies = { THREE, STRUCTURE_BUILDERS, DESTRUCTIBLE_BUILDING_TYPES, makeTimberBathhouse,
+// (inherited-reds-276) props.ts as a slice (tools/source-slice.test-support.mjs): the stages close over the module's
+// imports and the build's inert locals they read (withContacts, 00fb16fc78, was missing), and name any other it gains
+const props = await loadSourceSlice(new URL('./props.ts', import.meta.url));
+const section = (start, end) => props.section(start, end);
+const dependencies = { roadBuildingDoorAxis, roadSettlementJunction, buildingRoadStationIndices,
+  // Plan W (2026-10-13): the structure shell pool belongs to the browser's async build; this Node build derives every
+  // structure's shells inline, as the manifests and hosts do (no pool, no sourced-texture worker)
+  structureShellPoolFor: () => null, sourceApplication: {},
+  // (perf-248) and the broken-vehicle pool too: every broken body builds inline (props.ts brokenVehiclePoolFor)
+  brokenVehiclePoolFor: () => null,
+  // settlement pass 2 (2026-09-12): mergeInto carries chimney tops through the exterior kit helper.
+  carryExteriorChimneyTops, THREE, STRUCTURE_BUILDERS, DESTRUCTIBLE_BUILDING_TYPES, makeTimberBathhouse,
   addCatalogExterior, jitterUV, mulberry32, sampleObbGround, deriveRuntimeStructureCollisionProfile,
-  appendStructureCollisionBand };
-const makePlacement = new Function(...Object.keys(dependencies), `return ${stripTypeScriptTypes(`function* build(config, heightField, seed) {
-  const P = { maxSpread: 1.7, ...config.props, plan: ['bathhouse'] };
+  appendStructureCollisionBand,
+  attachStructureBuildContext, // round 75: the placement stage hands every builder its battlefield context
+  // regional-buildings lane: the map's architecture kit swaps a placed building's geometry before its collision
+  rebuildRegionalStructure, resolveRegionalArchitecture,
+  // destruction (2026-10-07): a placed structure is described and tagged where it is built (props.ts describeStructureAt)
+  bindStructureSpans, describeStructure, tagStructureVertices, createStructureDamage,
+  settleCatalogCuts,
+  // (2026-11-02 audit R2) a structure's measures queue under its world's build key (props.ts worldKey = worldBuildKey(cfg))
+  worldBuildKey,
+};
+// The map-revival lane (2026-10-05): Orchard Valley adopts the Chouf kit (maps/regional/chouf.ts), which rebuilds the
+// placed bathhouse as the hammam over the same seat, filling the base's measured bounds (the timber variant's 2 cm entry
+// envelope with them). This receipt holds the variant's own contract on the base pipeline, so the fixture places it with
+// the kit off; the kit's rebuild — placements, stream and contacts on today's Orchard — is regionalArchitecture's.
+const makePlacement = props.compile(dependencies, `return function* build(config, heightField, seed) {
+  // (2026-10-07, Orchard round 4: the square's closers are the Chouf kit's planned sites; this fixture places the bathhouse alone)
+  const P = { maxSpread: 1.7, ...config.props, architecture: undefined, plan: ['bathhouse'], plannedSites: undefined };
   const L = heightField._layout, v = L.village, mapId = config.id, noVeg = heightField._noVeg;
+  const worldKey = worldBuildKey(config);
+  const town = P.town ? { ...v, ...P.town } : v; // the settlement the props dress (props.ts)
   const rng = mulberry32(seed), detailUvRng = mulberry32(seed + 990);
   const buckets = Object.fromEntries(${JSON.stringify(names)}.map(name => [name, []]));
   const obstacles = [], colliders = [], buildingFeatures = [];
@@ -424,11 +378,50 @@ const makePlacement = new Function(...Object.keys(dependencies), `return ${strip
   const unexpected = () => { throw new Error('First-bathhouse fixture reached a different house'); };
   const makeCottage = unexpected, makeBarn = unexpected, makeTower = unexpected, makeRuin = unexpected;
   const makeAdobe = unexpected, makeRowhouse = unexpected, URBAN_BUILDERS = {}, VILLAGE_BUILDERS = {};
+  const regionalSun = config.sky?.sunAzimuthDeg !== undefined ? { sunAzimuthDeg: config.sky.sunAzimuthDeg } : {}; // props.ts: the sun the kit's roofs weather by
+  const regionalArchitecture = resolveRegionalArchitecture(P.architecture);
+  // the build's locals the stages read, as props.ts declares them per build (the slice names any they gain): its group,
+  // this build's look ledger (buildings-270), the desktop's contacts, the surface materials it keeps, no steel atlas
+  const group = new THREE.Group(), lookLedger = new AppearanceLedger(), mobileProps = false, retainedSurfaceMaterials = [];
+  // (ruinspires-gpu-step-279) a props surface's batching variant: none in this Node build (its meshes draw as they are)
+  const batchVariantOf = () => null;
+  const ensureSteelAtlas = () => {}, ensureSteelAtlasSteps = function* () {};
+  ${props.LOCALS}
   ${section('function mergeInto(', 'type GroundDecalKind')}
   ${section('  function groundFit(', "  yield { stage: 'yard-clutter' };")}
   ${section('  const roads = L.roads;', '  // heaped masonry chunks')}
   return { buckets, obstacles, colliders, buildingFeatures, placedB, next: rng(), detail: detailUvRng() };
-}`)}`)(...Object.values(dependencies));
+}`);
+
+/**
+ * (physics stream F2, 2026-10-14; the coordinator's ruling (B)) The ground-contact band without its decks: the footprint
+ * the timber frontage must keep. Decks are the roofs and upper tops a hull stands on (structureDecks), so a building's
+ * decks follow its own roof: the domed civic bathhouse and the timber variant are two buildings with two roofs.
+ */
+function groundContact(contact) {
+  const decks = contact.decks ?? 0;
+  const { decks: _decks, groundMaxY, ...band } = contact;
+  return decks ? { ...band, maxY: groundMaxY, parts: contact.parts.slice(0, contact.parts.length - decks) } : band;
+}
+/** The decks the authority's record for the building carries once laid out and joined (mergeStructureDecks). */
+function authorityDecks(contact) {
+  const record = appendStructureCollisionBand([], contact, 0, 0, 0, 0);
+  mergeStructureDecks([record]);
+  const parts = record.shape2?.kind === 'compound' ? record.shape2.parts : [record.shape2];
+  return { parts: parts.slice(parts.length - (contact.decks ?? 0)), top: record.max[1] };
+}
+function assertOwnDecks(label, buckets, contact) {
+  const decks = contact.decks ?? 0;
+  assert.ok(decks > 0, `${label}: its roof is a deck a hull stands on`);
+  const authority = authorityDecks(contact);
+  // (a gradient laid out at no turn reads 0 where the band's reads -0: the same deck)
+  const same = (parts) => JSON.parse(JSON.stringify(parts));
+  assert.deepEqual(same(authority.parts), same(contact.parts.slice(contact.parts.length - decks)),
+    `${label}: the authority's record carries exactly the building's own decks`);
+  assert.equal(authority.top, contact.maxY, `${label}: the record's top is its highest deck`);
+  assert.deepEqual(deriveRuntimeStructureCollisionProfile(buckets).contact, contact,
+    `${label}: the same drawn roof derives the same decks again (every build of the building agrees)`);
+}
 
 function placed(config, field, seed) {
   const iterator = makePlacement(config, field, seed);
@@ -437,15 +430,17 @@ function placed(config, field, seed) {
   return step.value;
 }
 
-assert.deepEqual(MAP_IDS.filter(id => getMapConfig(id).props.bathhouseStyle), ['orchard'],
-  'only the explicit Orchard config selects this variant');
-const orchard = getMapConfig('orchard');
-assert.equal(orchard.props.plan[0], 'bathhouse', 'no new catalog ID or additional building slot');
-const previous = { ...orchard, props: { ...orchard.props, bathhouseStyle: undefined } };
+// 2026-10-06 (the map-revival lane, the coordinator's ruling): Orchard Valley is the Chouf now and its kit builds the
+// bathhouse as the hammam, so the old identity's timber variant left its config; no map selects it, and the receipt
+// holds the variant's contract on an Orchard fixture that does (the placement with the kit off, above)
+assert.deepEqual(MAP_IDS.filter(id => getMapConfig(id).props.bathhouseStyle), [],
+  'no map selects the timber variant');
+const previous = getMapConfig('orchard');
+assert.equal(previous.props.plan[0], 'bathhouse', 'no new catalog ID or additional building slot');
+const orchard = { ...previous, props: { ...previous.props, bathhouseStyle: 'timber' } };
 assertExplicitFrontageOwner();
 let savings;
 for (const seed of [1337, 2025, 7719]) {
-  assertLegacyCatalog(seed);
   assertExistingVillageBuckets(seed);
   assertRetainedCatalogPass(seed);
   const oldBuckets = emptyBuckets(), newBuckets = emptyBuckets();
@@ -453,7 +448,6 @@ for (const seed of [1337, 2025, 7719]) {
     assert.deepEqual(makeTimberBathhouse(mulberry32(seed), newBuckets, 'plaster'),
       makeBathhouse(mulberry32(seed), oldBuckets, 'plaster'), 'exact original ground-fit dimensions');
     savings = assertBudget(oldBuckets, newBuckets);
-    assertUnchangedConstructorShapes(newBuckets);
     assertTimberFrontage(newBuckets);
     assertRoofGeometry(newBuckets);
     const oldBounds = bounds(oldBuckets), newBounds = bounds(newBuckets);
@@ -465,7 +459,9 @@ for (const seed of [1337, 2025, 7719]) {
     assert.ok(newBounds.max.y < oldBounds.max.y);
     const oldProfile = deriveRuntimeStructureCollisionProfile(oldBuckets);
     const newProfile = deriveRuntimeStructureCollisionProfile(newBuckets);
-    assert.deepEqual(newProfile.contact, oldProfile.contact, 'exact authoritative movement footprint survives');
+    assert.deepEqual(groundContact(newProfile.contact), groundContact(oldProfile.contact), 'exact authoritative movement footprint survives');
+    assertOwnDecks(`civic bathhouse ${seed}`, oldBuckets, oldProfile.contact);
+    assertOwnDecks(`timber bathhouse ${seed}`, newBuckets, newProfile.contact);
     assert.notDeepEqual(newProfile.shell, oldProfile.shell, 'shell fixture must follow the actual new roof, not stale domes');
   } finally { dispose(oldBuckets); dispose(newBuckets); }
   const field = createHeightField(seed, orchard);
@@ -474,12 +470,17 @@ for (const seed of [1337, 2025, 7719]) {
     assert.equal(after.buildingFeatures.length, 1, `${seed}: actual source road placement accepts the first landmark`);
     assert.deepEqual(after.buildingFeatures, before.buildingFeatures);
     assert.deepEqual(after.placedB, before.placedB);
-    assert.deepEqual(after.obstacles, before.obstacles, 'actual placed movement-contact records stay exact');
+    // (the ground-contact records stay exact; each record's held decks — its own roof's — replay exactly, the authority's
+    // placement read twice)
+    const grounded = (records) => records.map(({ deckParts: _decks, ...record }) => record);
+    assert.deepEqual(grounded(after.obstacles), grounded(before.obstacles), 'actual placed movement-contact records stay exact');
+    assert.deepEqual(after.obstacles, replay.obstacles, 'the placed records\' decks are the timber roof\'s own, every placement');
+    assert.ok(after.obstacles.some((record) => record.deckParts?.length), 'the placed bathhouse holds its roof decks');
     assert.notDeepEqual(after.colliders, before.colliders, 'actual shell bands reflect the changed roof/entry solids');
     assert.equal(after.next, before.next, 'placement + wall picker + complete real UV pass preserves the RNG tail');
     assert.equal(after.detail, before.detail, 'connected exterior detail keeps its independent RNG tail');
     assertPlacedBudget(before.buckets, after.buckets);
-    assertPlacedWindowPreservation(after, seed);
+    assertPlacedWindows(after);
     for (const name of names) for (let i = 0; i < after.buckets[name].length; i++) {
       assert.deepEqual(after.buckets[name][i].attributes.position.array,
         replay.buckets[name][i].attributes.position.array, 'actual transformed vertex positions replay deterministically');
@@ -487,5 +488,4 @@ for (const seed of [1337, 2025, 7719]) {
     console.log(`Orchard/${seed}: grounded landmark ${JSON.stringify(after.buildingFeatures[0])}, both RNG tails exact`);
   } finally { dispose(before.buckets); dispose(after.buckets); dispose(replay.buckets); }
 }
-console.log(`orchardBathhouse: all legacy builders exact; V25 totals70parts/1888vertices/2892indices/66008bytes unchanged with explicit material transfers; ${savings.savedBytes} fewer constructor bytes, ${savings.savedFinalBytes} fewer merged bytes than domes; CPU only, native acceptance required`);
-console.log('orchardBathhouse: actual112-part production output2980vertices/4584indices/104336bytes unchanged; ten catalog window boxes relocated, all102 other placed parts and both V27 RNG tails exact');
+console.log(`orchardBathhouse: timber frontage vs civic bathhouse (same allocation, contact footprint and RNG tails; ${savings.savedBytes} fewer constructor bytes, ${savings.savedFinalBytes} fewer merged bytes than domes), closed roofs, connected parts and relocated side windows on today's Orchard; CPU only, native acceptance required`);

@@ -1,3 +1,4 @@
+import type { AuxiliaryInventory } from '../vehicles/auxiliaryInventory.ts';
 /**
  * armor.ts — armor zone lookup: traces world-space shell segments through a
  * tank's ArmorModel (closed collision shells, precise module/crew volumes,
@@ -21,9 +22,13 @@
  */
 
 import { Vector3, Matrix4, Quaternion, Euler } from 'three';
+import { quaternionFromEuler, matrixRotationX, matrixRotationY } from './detRotation.ts';
 import type { ModuleId } from './moduleCatalog.ts';
 
-type FrameIndex = 0 | 1 | 2 | 3;
+import * as detMath from './detMath.ts';
+import { gunFaceSplitPlate, type GunFaceSplit } from './gunFaceSplit.ts';
+import { zoneAlongShot, zonePlates, type ZonePlate } from './armorPlanes.ts';
+type FrameIndex = 0 | 1 | 2 | 3 | 4;
 type Vec3Tuple = readonly [number, number, number];
 type TrackModuleId = 'trackL' | 'trackR';
 
@@ -34,6 +39,9 @@ export interface ArmorPoseState {
   visualRoll: number;
   turretYaw: number;
   gunPitch: number;
+  modeScale?: number;
+  roofGunYaw?: number;
+  roofGunPitch?: number;
 }
 
 export interface TankArmorPose {
@@ -43,14 +51,28 @@ export interface TankArmorPose {
   roll: number;
   turretYaw: number;
   gunPitch: number;
+  modeScale?: number;
+  roofGunYaw?: number;
+  roofGunPitch?: number;
+  /**
+   * A wreck's turret off its ring (physics lane, 2026-10-10; sim/wreckTurrets.ts): the turret frame's world matrix (the
+   * body's pose with the hull's scale). The turret's plates, cells, gun and barrel are traced there; the hull stays at
+   * the hull's pose. Absent: the turret sits on its ring at turretYaw.
+   */
+  turretWorld?: Matrix4 | null;
 }
 
 export interface EraProtection {
   keReduction: number;
   ceFlatMm: number;
+  /** A block that defeats tandem warheads (owner 2026-10-21: Hetman II's Duplet): a tandem round's precursor does not
+   * clear it, so its main charge still loses ceFlatMm here (sim/damage.ts). Absent: a tandem round passes every ERA. */
+  antiTandem?: boolean;
 }
 
 export interface ArmorPlate {
+  /** Dense anti-drone lattice: gameplay interception probability at this face. */
+  droneInterception?: number;
   name: string;
   verts: readonly Vec3Tuple[];
   /** Finite-stock opt-in: [] retains closed boundaries; listed cut edges are
@@ -64,6 +86,8 @@ export interface ArmorPlate {
   era?: EraProtection | null;
   moduleLink?: ModuleId | null;
   gunFollow?: boolean;
+  /** External weapon stock rolls its linked module once per projectile. */
+  weaponHousing?: boolean;
   /** One convex, planar CCW outline; opt-in so legacy quad traces stay identical. */
   convexPolygon?: boolean;
   /** Adjacent facets of one physical sheet; merge only coincident contacts. */
@@ -74,13 +98,15 @@ export interface ArmorPlate {
   traceBounds?: { min: Vec3Tuple; max: Vec3Tuple };
 }
 
-export interface ArmorCollisionFace {
+interface ArmorCollisionFace {
   indices: readonly number[];
   normal: Vec3Tuple;
   center: Vec3Tuple;
   internal?: boolean;
   constant: number;
   plate: ArmorPlate;
+  /** 265: a forward turret face only partly over the gun, its pieces' plates (sim/gunFaceSplit.ts) */
+  gunSplit?: GunFaceSplit<ArmorPlate>;
 }
 
 export interface ArmorCollisionCell {
@@ -128,11 +154,30 @@ interface ArmorVolumeBase extends AabbPart {
 }
 
 interface ArmorModuleVolume extends ArmorVolumeBase {
+  roofGunFollow?: boolean;
   module: ModuleId;
+  /** Turret-rest coordinates, using the same pitching frame as gunFollow plates. */
+  gunFollow?: boolean;
+}
+
+/**
+ * (269) An open mount's crew station (the M163 VADS's gunner in his open-topped column): the upright cylinder, in the
+ * station's frame, his body rides in over the armour, and his footrest (floorY: nothing under it is his station). The
+ * crew seats (tools/crew-seat-fit.mjs) seat him in it and hold his hit shapes to it as well as to the armour.
+ */
+interface ArmorOpenStation {
+  crew: string;
+  /** the cylinder's axis, [x, z] */
+  center: readonly [number, number];
+  radius: number;
+  floorY: number;
+  topY: number;
 }
 
 interface ArmorCrewVolume extends ArmorVolumeBase {
   crew: string;
+  /** A seated body (235 crew seats): where HE splash strikes it (head, torso, lap), however its hit shapes are split. */
+  blastPoints?: readonly (readonly number[])[];
 }
 
 interface TrackPrismShape {
@@ -144,10 +189,14 @@ interface TrackPrismShape {
 }
 
 export interface ArmorModel {
+  /** Airframe contact envelopes; ordinary bullets and shells pass through the gaps. */
+  droneScreens?: { hull?: readonly ArmorPlate[]; turret?: readonly ArmorPlate[] };
+  roofGun?: AuxiliaryInventory['guns'][number];
   turretPivot?: Vec3Tuple | number[];
   gunPivot?: Vec3Tuple | number[];
   hullPlates?: ArmorPlate[];
   turretPlates?: ArmorPlate[];
+  externalWeapons?: readonly ExternalWeaponStock[];
   collisionShells?: {
     hull?: readonly ArmorCollisionCell[];
     turret?: readonly ArmorCollisionCell[];
@@ -155,12 +204,22 @@ export interface ArmorModel {
   trackShapes?: TrackPrismShape[];
   modules?: ArmorModuleVolume[];
   crew?: ArmorCrewVolume[];
-  gunBarrel?: { lengthM: number; radiusM: number };
+  openStations?: readonly ArmorOpenStation[];
+  gunBarrel?: { lengthM: number; radiusM: number; collision?: boolean };
   boundingRadiusM?: number;
   turretless?: boolean;
   _seamMm?: number;
   _seamPlate?: ArmorPlate | null;
   __hullAabb?: { min: number[]; max: number[] } | null;
+}
+
+export interface ExternalWeaponStock {
+  min: Vec3Tuple;
+  max: Vec3Tuple;
+  module: ModuleId;
+  turretLocal: boolean;
+  gunFollow: boolean;
+  plates: readonly ArmorPlate[];
 }
 
 interface IntersectionBase {
@@ -246,7 +305,7 @@ export interface AimArmorInfo {
   layers: ArmorPlateIntersection[];
 }
 
-export interface BlastTarget {
+interface BlastTarget {
   kind: 'module' | 'crew';
   name: string;
   external: boolean;
@@ -285,6 +344,8 @@ const _gunM = new Matrix4();
 const _gunInv = new Matrix4();
 const _barrelM = new Matrix4();
 const _barrelInv = new Matrix4();
+const _roofM = new Matrix4(), _roofInv = new Matrix4();
+const _roofPosition = new Vector3(), _roofScale = new Vector3();
 const _mA = new Matrix4();
 const _mB = new Matrix4();
 const _mC = new Matrix4();
@@ -294,13 +355,14 @@ const FR_HULL = 0;
 const FR_TURRET = 1;
 const FR_GUN = 2;
 const FR_BARREL = 3;
-const FRAME_NAME = ['hull', 'turret', 'gun', 'barrel'] as const;
-const _fromL = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
-const _toL = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
-const _dirL = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
-const _dirN = [new Vector3(), new Vector3(), new Vector3(), new Vector3()];
-const _forward = [_hullM, _turretM, _gunM, _barrelM];
-const _inverse = [_hullInv, _turretInv, _gunInv, _barrelInv];
+const FR_ROOF = 4;
+const FRAME_NAME = ['hull', 'turret', 'gun', 'barrel', 'roofGun'] as const;
+const _fromL = [new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+const _toL = [new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+const _dirL = [new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+const _dirN = [new Vector3(), new Vector3(), new Vector3(), new Vector3(), new Vector3()];
+const _forward = [_hullM, _turretM, _gunM, _barrelM, _roofM];
+const _inverse = [_hullInv, _turretInv, _gunInv, _barrelInv, _roofInv];
 
 const _v0 = new Vector3();
 const _v1 = new Vector3();
@@ -338,11 +400,14 @@ export function tankPoseFromState(
   };
   if (!pose.pos) pose.pos = new Vector3();
   pose.pos.copy(state.pos);
+  pose.modeScale=state.modeScale??1;
   pose.yaw = state.yaw;
   pose.pitch = state.visualPitch;
   pose.roll = state.visualRoll;
   pose.turretYaw = state.turretYaw;
   pose.gunPitch = state.gunPitch;
+  pose.roofGunYaw = state.roofGunYaw ?? 0; pose.roofGunPitch = state.roofGunPitch ?? 0;
+  if (pose.turretWorld) pose.turretWorld = null;
   return pose;
 }
 
@@ -355,23 +420,28 @@ function buildFrames(pose: TankArmorPose, armorModel: ArmorModel): void {
   // Forward hull matrix — exact tankFactory mapping ('YXZ', y=yaw,
   // x=-pitch, z=roll), inverted here for world → hull local.
   _euler.set(-pose.pitch, pose.yaw, pose.roll, 'YXZ');
-  _quat.setFromEuler(_euler);
+  quaternionFromEuler(_quat, _euler);
+  _unitScale.setScalar(pose.modeScale??1);
   _hullM.compose(pose.pos, _quat, _unitScale);
+  _unitScale.set(1,1,1); // Child frames inherit the hull scale exactly once.
   _hullInv.copy(_hullM).invert();
 
   const tp = armorModel.turretPivot || [0, 0, 0];
   const gp = armorModel.gunPivot || [0, 0, 0];
 
-  // Turret frame: hull · T(turretPivot) · Ry(turretYaw)
-  _mA.makeRotationY(pose.turretYaw);
-  _mA.setPosition(tp[0], tp[1], tp[2]);
-  _turretM.multiplyMatrices(_hullM, _mA);
+  // Turret frame: hull · T(turretPivot) · Ry(turretYaw) — or, for a wreck's turret off its ring, its body's own pose
+  if (pose.turretWorld) _turretM.copy(pose.turretWorld);
+  else {
+    matrixRotationY(_mA, pose.turretYaw);
+    _mA.setPosition(tp[0], tp[1], tp[2]);
+    _turretM.multiplyMatrices(_hullM, _mA);
+  }
   _turretInv.copy(_turretM).invert();
 
   // Gun-follow frame: turret geometry pitched about the trunnion —
   // turret · T(gunPivot) · Rx(-gunPitch) · T(-gunPivot)
   _mA.makeTranslation(gp[0], gp[1], gp[2]);
-  _mB.makeRotationX(-pose.gunPitch);
+  matrixRotationX(_mB, -pose.gunPitch);
   _mC.makeTranslation(-gp[0], -gp[1], -gp[2]);
   _mA.multiply(_mB).multiply(_mC);
   _gunM.multiplyMatrices(_turretM, _mA);
@@ -380,10 +450,68 @@ function buildFrames(pose: TankArmorPose, armorModel: ArmorModel): void {
   // Barrel frame: cylinder geometry sits at the origin along +Z —
   // turret · T(gunPivot) · Rx(-gunPitch)
   _mA.makeTranslation(gp[0], gp[1], gp[2]);
-  _mB.makeRotationX(-pose.gunPitch);
+  matrixRotationX(_mB, -pose.gunPitch);
   _mA.multiply(_mB);
   _barrelM.multiplyMatrices(_turretM, _mA);
   _barrelInv.copy(_barrelM).invert();
+  const roof = armorModel.roofGun;
+  if (roof) {
+    _mA.compose(_roofPosition.fromArray(roof.position), _quat.fromArray(roof.rotation), _unitScale);
+    _roofM.multiplyMatrices(roof.owner === 'turret' ? _turretM : _hullM, _mA);
+    _roofM.multiply(matrixRotationY(_mA, pose.roofGunYaw ?? 0));
+    _roofM.scale(_roofScale.fromArray(roof.scale));
+    _roofM.multiply(_mA.makeTranslation(roof.pivot[0], roof.pivot[1], roof.pivot[2]));
+    _roofM.multiply(matrixRotationX(_mA, -(pose.roofGunPitch ?? 0)));
+    _roofInv.copy(_roofM).invert();
+  } else { _roofM.copy(_hullM); _roofInv.copy(_hullInv); }
+}
+
+/**
+ * (274) Contacts closer than this along a trace (m) are one contact: plates that meet at a point (the Leopard 2A6's
+ * mantlet and the sight recess beside it, two cells sharing an entry plane) differ there only by float noise in the
+ * segment parameter, and that noise moves with the segment's length and start. Measured on the leo2a6 and t72b3
+ * fronts: a tie's noise stays under 1e-13 m, a real gap between plates under 1e-5 m is a seam converging to an edge.
+ */
+const COPLANAR_TIE_M = 1e-6;
+/** COPLANAR_TIE_M in the traced segment's parameter, set by localizeSegment. */
+let _tieT = COPLANAR_TIE_M;
+
+/** Layers from the outside in: the outermost plate meets a shot first where two plates meet at one point. */
+const PLATE_LAYER: Readonly<Record<string, number>> = { era: 0, external: 1, spaced: 2, main: 3 };
+const plateLayer = (plate: ArmorPlate): number => PLATE_LAYER[plate.kind] ?? 4;
+const byName = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
+
+/** Two plates a shot meets at one point: the outermost first, then the thickest, then by name. */
+function coplanarPlateOrder(a: ArmorPlate, b: ArmorPlate): number {
+  return plateLayer(a) - plateLayer(b) || b.physicalMm - a.physicalMm || byName(a.name, b.name);
+}
+
+const HIT_KIND_ORDER = { plate: 0, module: 1, crew: 2 } as const;
+/** Two hits at one point: armour before what lies behind it, plates by coplanarPlateOrder, boxes by name. */
+function coplanarHitOrder(a: ArmorIntersection, b: ArmorIntersection): number {
+  if (a.kind !== b.kind) return HIT_KIND_ORDER[a.kind] - HIT_KIND_ORDER[b.kind];
+  if (a.kind === 'plate') return coplanarPlateOrder(a.plate, (b as ArmorPlateIntersection).plate);
+  if (a.kind === 'module') return byName(a.module, (b as ArmorModuleIntersection).module);
+  return byName(a.crew, (b as ArmorCrewIntersection).crew);
+}
+
+/**
+ * Reorder each run of a t-sorted list whose members lie within COPLANAR_TIE_M of the run's first by `order`, so the
+ * contact a trace reports first at a meeting point is the same whatever the segment's length and start. In place,
+ * stable, allocation-free (runs are a few entries).
+ */
+function breakCoplanarTies<T extends { t: number }>(list: T[], order: (a: T, b: T) => number): void {
+  for (let start = 0; start < list.length;) {
+    let end = start + 1;
+    while (end < list.length && list[end].t - list[start].t < _tieT) end++;
+    for (let i = start + 1; i < end; i++) {
+      const item = list[i];
+      let j = i - 1;
+      while (j >= start && order(list[j], item) > 0) { list[j + 1] = list[j]; j--; }
+      list[j + 1] = item;
+    }
+    start = end;
+  }
 }
 
 /**
@@ -392,7 +520,8 @@ function buildFrames(pose: TankArmorPose, armorModel: ArmorModel): void {
  * @param {Vector3} to world segment end
  */
 function localizeSegment(from: Vector3, to: Vector3): void {
-  for (let f = 0; f < 4; f++) {
+  _tieT = COPLANAR_TIE_M / Math.max(from.distanceTo(to), 1e-9);
+  for (let f = 0; f < 5; f++) {
     _fromL[f].copy(from).applyMatrix4(_inverse[f]);
     _toL[f].copy(to).applyMatrix4(_inverse[f]);
     _dirL[f].subVectors(_toL[f], _fromL[f]);
@@ -422,7 +551,12 @@ function intersectConvexCell(frame: FrameIndex, cell: ArmorCollisionCell): numbe
     }
     const t = -distance / denominator;
     if (denominator < 0) {
-      if (t > t0) {
+      // (274) two of the cell's faces in one plane (the 2A6's cheek and sight recess): the entry face by plate order,
+      // not by which plane's float noise reads a hair further along the segment
+      if (entryFace && t > t0 - _tieT && t <= t0 + _tieT) {
+        if (coplanarPlateOrder(face.plate, entryFace.plate) < 0) entryFace = face;
+        if (t > t0) t0 = t;
+      } else if (t > t0) {
         t0 = t;
         entryFace = face;
       }
@@ -448,10 +582,80 @@ function cellInterval(index: number): CellInterval {
   return record;
 }
 
+/** What a cell's entry point meets with zone plates on: the zone's plate and, when given, a normal (NaN: the face's). */
+export interface PanelPlateHit {
+  plate: unknown;
+  nx: number;
+  ny: number;
+  nz: number;
+}
+type PanelPlateResolver = (
+  cells: readonly ArmorCollisionCell[],
+  plates: readonly ArmorPlate[] | undefined,
+  x: number, y: number, z: number,
+  nx: number, ny: number, nz: number,
+  out: PanelPlateHit,
+) => boolean;
+/**
+ * Zone plates (262, off by default): sim/armorZonePlates.ts installs its resolver here when switched on. Null: each cell
+ * face's own plate and normal, but for a plate the shot cannot meet (plateAlongShot, 267).
+ */
+let panelPlateResolver: PanelPlateResolver | null = null;
+/** With zone plates, the cells a frame traces: its slices with their seams sealed (sim/armorZonePlates.ts). */
+type CellSealer = (cells: readonly ArmorCollisionCell[]) => readonly ArmorCollisionCell[];
+let cellSealer: CellSealer | null = null;
+export function setPanelPlateResolver(resolver: PanelPlateResolver | null, sealer: CellSealer | null = null): void {
+  panelPlateResolver = resolver;
+  cellSealer = resolver ? sealer : null;
+}
+/** The cells traceTank traces for a frame's collision cells: the same list, or with zone plates on, its sealed copy. */
+export function tracedCollisionCells<T extends readonly ArmorCollisionCell[] | undefined>(cells: T): T {
+  return (cellSealer && cells?.length ? cellSealer(cells) : cells) as T;
+}
+/** The zone a cell's entry point meets (scratch: the trace allocates nothing for it). */
+const _panelHit: PanelPlateHit = { plate: null, nx: 0, ny: 0, nz: 0 };
+
+/** A frame's main plates as planes and outlines (sim/armorPlanes.ts), built once per plate list. */
+const shotZones = new WeakMap<readonly ArmorPlate[], ZonePlate[]>();
+
+/**
+ * (267) Where a shot enters a frame's cells on a face whose plate cannot meet it (the plate faces away from the shot: a
+ * roof under a level round, a side ahead of the bow; or it is a gun plate and the entry lies off its window): the main
+ * plate facing the shot whose outline the shot's line crosses nearest the entry (sim/armorPlanes.ts zoneAlongShot), as
+ * the authored armour stands. Null where the face's plate stands. The hit is then a hit on that plate (Main's ruling,
+ * 267): its thickness, its angle to the shot, its ricochet test, so a bevel never out-protects the plate it belongs to
+ * (the KF51's 750 mm front read ~2,000 mm through its 70-degree bevel at the face's angle); the struck face only decides
+ * that the shot is read again.
+ */
+function plateAlongShot(
+  plates: readonly ArmorPlate[], plate: ArmorPlate, x: number, y: number, z: number, frame: FrameIndex,
+): ZonePlate | null {
+  let zones = shotZones.get(plates);
+  if (!zones) { zones = zonePlates(plates); shotZones.set(plates, zones); }
+  let own = -1;
+  for (let index = 0; index < zones.length; index++) if (zones[index].plate === plate) { own = index; break; }
+  // a model copied through JSON (a receipt's exact copy) keeps its faces' plates apart from its plate list: by name
+  if (own < 0) for (let index = 0; index < zones.length; index++) {
+    if ((zones[index].plate as ArmorPlate).name === plate.name) { own = index; break; }
+  }
+  if (own < 0) return null;
+  const d = _dirN[frame];
+  const along = zoneAlongShot(zones, own, x, y, z, d.x, d.y, d.z);
+  return along === own ? null : zones[along];
+}
+
+/** Cells entered at one point: by their entry faces' plates (a face-less zero entry last). */
+function coplanarCellOrder(a: CellInterval, b: CellInterval): number {
+  const pa = a.face?.plate, pb = b.face?.plate;
+  if (!pa || !pb) return (pa ? 0 : 1) - (pb ? 0 : 1);
+  return coplanarPlateOrder(pa, pb);
+}
+
 function traceCollisionShell(
   cells: readonly ArmorCollisionCell[] | undefined,
   frame: FrameIndex,
   out: ArmorIntersection[],
+  plates?: readonly ArmorPlate[],
 ): void {
   if (!Array.isArray(cells) || !cells.length) return;
   _cellIntervals.length = 0;
@@ -465,6 +669,9 @@ function traceCollisionShell(
     _cellIntervals.push(record);
   }
   _cellIntervals.sort((a, b) => a.t - b.t || b.tExit - a.tExit);
+  // cells sharing an entry plane merge into one hit that keeps the first cell's face: which face that is must not be
+  // float noise (274: the 2A6's cheek and sight recess, mantlet and sight recess)
+  breakCoplanarTies(_cellIntervals, coplanarCellOrder);
   for (let index = 0; index < _cellIntervals.length;) {
     const first = _cellIntervals[index++];
     let tExit = first.tExit;
@@ -477,17 +684,33 @@ function traceCollisionShell(
     // resolve against, so leave it to the next closed component.
     const face = first.face;
     if (!face || !face.plate) continue;
-    const n = face.normal;
+    let plate = face.plate;
+    let nx = face.normal[0], ny = face.normal[1], nz = face.normal[2];
+    const f = _fromL[frame], d = _dirL[frame];
+    // (265) a face only partly over the gun: the plate of the piece the entry lies in
+    if (face.gunSplit) plate = gunFaceSplitPlate(face.gunSplit, f.x + d.x * first.t, f.y + d.y * first.t, f.z + d.z * first.t);
+    // zone plates (262, flag off by default): the plate (and with plate angles, the normal) of the zone the entry is in
+    if (panelPlateResolver) {
+      if (panelPlateResolver(cells, plates, f.x + d.x * first.t, f.y + d.y * first.t, f.z + d.z * first.t, nx, ny, nz, _panelHit)) {
+        plate = _panelHit.plate as ArmorPlate;
+        if (_panelHit.nx === _panelHit.nx) { nx = _panelHit.nx; ny = _panelHit.ny; nz = _panelHit.nz; }
+      }
+    }
+    if (plates) {
+      const along = plateAlongShot(plates, plate, f.x + d.x * first.t, f.y + d.y * first.t, f.z + d.z * first.t, frame);
+      // a hit on that plate: its normal sets the angle, the ricochet test and the deflection (the entry stays the face's)
+      if (along) { plate = along.plate as ArmorPlate; nx = along.normal[0]; ny = along.normal[1]; nz = along.normal[2]; }
+    }
     const cosI = Math.min(1, Math.max(0,
-      -(_dirN[frame].x * n[0] + _dirN[frame].y * n[1] + _dirN[frame].z * n[2])));
+      -(_dirN[frame].x * nx + _dirN[frame].y * ny + _dirN[frame].z * nz)));
     out.push(finishFrameHit({
       t: first.t,
       tExit,
       kind: 'plate',
-      plate: face.plate,
+      plate,
       collisionFace: face,
-      impactAngleDeg: Math.acos(cosI) * DEG_PER_RAD,
-    }, frame, first.t, n[0], n[1], n[2]));
+      impactAngleDeg: detMath.acos(cosI) * DEG_PER_RAD,
+    }, frame, first.t, nx, ny, nz));
   }
 }
 
@@ -964,7 +1187,7 @@ function clipTrackPrismEdge(
 ): boolean {
     const ez = b[0] - a[0];
     const ey = b[1] - a[1];
-    const len = Math.hypot(ez, ey);
+    const len = detMath.hypot(ez, ey);
     if (len < 1e-9) return true;
     const onz = ey / len;  // outward normal of a CCW edge in (z,y)
     const ony = -ez / len;
@@ -1079,7 +1302,7 @@ function tracePlates(
       t,
       kind: 'plate',
       plate,
-      impactAngleDeg: Math.acos(cosI) * DEG_PER_RAD,
+      impactAngleDeg: detMath.acos(cosI) * DEG_PER_RAD,
     }, frameForPlate, t, _n.x, _n.y, _n.z));
   }
 }
@@ -1118,7 +1341,7 @@ function traceTrackShapes(
         t,
         kind: 'plate',
         plate: shape.plate,
-        impactAngleDeg: Math.acos(cosI) * DEG_PER_RAD,
+        impactAngleDeg: detMath.acos(cosI) * DEG_PER_RAD,
       }, FR_HULL, t, _pnx, _pny, _pnz));
     }
     if (shape.module === 'trackL') {
@@ -1174,7 +1397,7 @@ function traceModuleVolumes(
   if (!volumes) return;
   for (const volume of volumes) {
     if (hasTrackShape(trackShapes, volume.module)) continue;
-    const frame = volume.turretLocal ? FR_TURRET : FR_HULL;
+    const frame = volume.roofGunFollow ? FR_ROOF : volume.gunFollow ? FR_GUN : volume.turretLocal ? FR_TURRET : FR_HULL;
     const t = intersectModuleVolume(frame, volume);
     if (t < 0 || !Number.isFinite(t)) continue;
     out.push(finishFrameHit({
@@ -1216,7 +1439,7 @@ function traceGunBarrel(
   gunBarrel: ArmorModel['gunBarrel'],
   out: ArmorIntersection[],
 ): void {
-  if (!gunBarrel) return;
+  if (!gunBarrel || gunBarrel.collision === false) return;
   const t = intersectBarrel(gunBarrel.lengthM, gunBarrel.radiusM);
   if (t < 0) return;
   out.push(finishFrameHit({
@@ -1229,11 +1452,34 @@ function traceGunBarrel(
   }, FR_BARREL, t));
 }
 
+function traceExternalWeapons(parts: ArmorModel['externalWeapons'], out: ArmorIntersection[]): void {
+  for (const part of parts || EMPTY_WEAPONS) {
+    const frame = part.gunFollow ? FR_GUN : part.turretLocal ? FR_TURRET : FR_HULL;
+    // Reject whole authored parts before looking at their native faces. Keep
+    // only the first face of each finite part: triangle seams and the rear
+    // skin of one canister are not extra armor layers or extra damage rolls.
+    if (intersectAABB(frame, part.min, part.max) < 0) continue;
+    let nearest = Infinity, plate: ArmorPlate | null = null, nx = 0, ny = 0, nz = 0;
+    for (const face of part.plates) {
+      const t = intersectConvexPlate(frame, face.verts, undefined, face.traceBounds);
+      if (t < 0 || t >= nearest) continue;
+      nearest = t; plate = face; nx = _n.x; ny = _n.y; nz = _n.z;
+    }
+    if (!plate) continue;
+    const cosI = Math.min(1, Math.max(0, -(
+      _dirN[frame].x * nx + _dirN[frame].y * ny + _dirN[frame].z * nz)));
+    out.push(finishFrameHit({ t: nearest, kind: 'plate', plate,
+      impactAngleDeg: detMath.acos(cosI) * DEG_PER_RAD }, frame, nearest, nx, ny, nz));
+  }
+}
+const EMPTY_WEAPONS: readonly ExternalWeaponStock[] = Object.freeze([]);
+
 /**
  * Trace a world-space segment through a tank's armor model. Returns every
- * intersection — armor plates (front faces only, with world outward normal
- * and raw impact angle), module boxes, crew boxes and the external gun
- * barrel — sorted by distance along the segment. ERA plates whose names are
+ * intersection — armor plates and weapon housings (front faces only, with
+ * world outward normal and raw impact angle), module boxes, crew boxes and
+ * the external gun barrel — sorted by distance along the segment, contacts at one point by plate
+ * (breakCoplanarTies: the same order whatever the segment's length and start). ERA plates whose names are
  * in `eraSpent` are skipped (the tile is gone).
  *
  * @param {Vector3} from world segment start
@@ -1249,6 +1495,7 @@ export function traceTank(
   pose: TankArmorPose,
   armorModel: ArmorModel,
   eraSpent: ReadonlySet<string> = EMPTY_SET,
+  drone = false,
 ): ArmorIntersection[] {
   buildFrames(pose, armorModel);
   localizeSegment(from, to);
@@ -1264,12 +1511,17 @@ export function traceTank(
 
   const collisionShells = armorModel.collisionShells || null;
 
-  const hullCells = collisionShells?.hull;
-  const turretCells = collisionShells?.turret;
+  const hullCells = tracedCollisionCells(collisionShells?.hull);
+  const turretCells = tracedCollisionCells(collisionShells?.turret);
   tracePlates(armorModel.hullPlates, FR_HULL, !!hullCells?.length, eraSpent, trackShapes, out);
   tracePlates(armorModel.turretPlates, FR_TURRET, !!turretCells?.length, eraSpent, trackShapes, out);
-  traceCollisionShell(hullCells, FR_HULL, out);
-  traceCollisionShell(turretCells, FR_TURRET, out);
+  traceCollisionShell(hullCells, FR_HULL, out, armorModel.hullPlates);
+  traceCollisionShell(turretCells, FR_TURRET, out, armorModel.turretPlates);
+  traceExternalWeapons(armorModel.externalWeapons, out);
+  if (drone) {
+    tracePlates(armorModel.droneScreens?.hull, FR_HULL, false, eraSpent, null, out);
+    tracePlates(armorModel.droneScreens?.turret, FR_TURRET, false, eraSpent, null, out);
+  }
 
   if (trackShapes) traceTrackShapes(trackShapes, out);
   traceModuleVolumes(armorModel.modules, trackShapes, out);
@@ -1277,13 +1529,14 @@ export function traceTank(
   traceGunBarrel(armorModel.gunBarrel, out);
 
   out.sort((a, b) => a.t - b.t);
+  breakCoplanarTies(out, coplanarHitOrder);
   return out;
 }
 
 /**
  * Armor stack a ray would strike — used by the HUD penetration indicator and
- * AI weak-spot probing. `plate` is the first 'main' or 'spaced' surface (the
- * layer that historically gated the estimate); `layers` is EVERY plate
+ * AI weak-spot probing. `plate` is the first main/spaced surface or damageable
+ * weapon housing; `layers` is EVERY plate
  * intersection (ERA tiles, spaced screens, external tracks, main armor) in
  * ray order up to and including the first 'main' plate, so the estimate can
  * aggregate the whole stack exactly like damage resolution does.
@@ -1311,7 +1564,7 @@ export function queryAimArmor(
   for (const hit of hits) {
     if (hit.kind !== 'plate') continue;
     layers.push(hit);
-    if (!first && (hit.plate.kind === 'main' || hit.plate.kind === 'spaced')) first = hit;
+    if (!first && (hit.plate.kind === 'main' || hit.plate.kind === 'spaced' || hit.plate.weaponHousing)) first = hit;
     if (hit.plate.kind === 'main') break; // stack ends at the first main plate
   }
   if (!first) return null;
@@ -1329,8 +1582,8 @@ export function queryAimArmor(
  * center. The HE blast sweep (damage.ts) distance-tests these against the
  * blast sphere so boxes OFF the flight/burst ray — tracks beside a ground
  * burst, the rear engine on a turret hit — are still reachable, per shells
- * doc §6 / armor doc §8 step 3. Order is fixed for RNG determinism: modules
- * in model order, then crew in model order.
+ * doc §6 / armor doc §8 step 3. Order is fixed for RNG determinism: exposed
+ * weapon stock, authored modules, then crew, each in model order.
  *
  * `external` marks boxes damageable at full blast odds: explicit
  * box.external wins; by default optics and tracks count as external here
@@ -1344,6 +1597,14 @@ export function queryAimArmor(
 export function blastTargets(pose: TankArmorPose, armorModel: ArmorModel): BlastTarget[] {
   buildFrames(pose, armorModel);
   const out: BlastTarget[] = [];
+  // Exposed weapons precede internal reserve rounds sharing the same module
+  // id, so a nearby burst uses the exposed stock's full damage odds once.
+  for (const part of armorModel.externalWeapons || EMPTY_WEAPONS) {
+    const matrix = part.gunFollow ? _gunM : part.turretLocal ? _turretM : _hullM;
+    out.push({ kind: 'module', name: part.module, external: true,
+      point: new Vector3((part.min[0]+part.max[0])/2, (part.min[1]+part.max[1])/2,
+        (part.min[2]+part.max[2])/2).applyMatrix4(matrix) });
+  }
   appendBlastModuleTargets(armorModel.modules, out);
   appendBlastCrewTargets(armorModel.crew, out);
   return out;
@@ -1366,7 +1627,7 @@ function appendBlastModuleTargets(
 ): void {
   if (!modules) return;
   for (const box of modules) {
-    const matrix = box.turretLocal ? _turretM : _hullM;
+    const matrix = box.roofGunFollow ? _roofM : box.gunFollow ? _gunM : box.turretLocal ? _turretM : _hullM;
     const external = blastModuleExternal(box);
     for (const shape of blastModuleShapes(box)) {
       const center = volumeCenter(shape);
@@ -1388,8 +1649,10 @@ function appendBlastCrewTargets(
   for (const box of crew) {
     const matrix = box.turretLocal ? _turretM : _hullM;
     const shapes = box.shapes?.length ? box.shapes : [box];
-    for (const shape of shapes) {
-      const center = volumeCenter(shape);
+    // A seated body is struck at three points (head, torso, lap) however many shapes draw its limbs: a blast rolls
+    // each once, as it rolled the torso and head fragments of a legacy station.
+    const points = box.blastPoints?.length ? box.blastPoints : shapes.map(volumeCenter);
+    for (const center of points) {
       out.push({
         kind: 'crew',
         name: box.crew,

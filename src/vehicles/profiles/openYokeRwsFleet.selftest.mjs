@@ -1,57 +1,52 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
+// 2026-11-04 (release 268, the measured M1A1 shell, 41cf7c51ec): the FEP's and SA's commander towers stand
+// on the measured commander's station, 0.275 m inboard and 0.8815 m aft of the earlier shell's (profiles/abrams.ts cdx,
+// cdz), on its carrier over the 0.709 roof: mount (-0.425, 0.799 / 0.809, -0.625), carrier tops 0.809 / 0.819.
 const TARGETS = Object.freeze({
-  m1a2_sepv3: Object.freeze({
-    variant: 'sepv3-armored', mount: [-0.70, 0.8003898305084746, 0.2565],
-    supportTop: 0.8103898305084746, replacesCommanderGun: true,
+  m1a1_abrams_fep: Object.freeze({
+    variant: 'sepv3-armored', mount: [-0.425, 0.799, -0.625],
+    supportTop: 0.809, replacesCommanderGun: true,
     loaderVariant: 'sepv3-low-loader',
     sizeStandard: 'm1a3-full-tower', scale: 1.28, minimumWidth: 0.84, minimumHeight: 0.82,
   }),
-  m1a2_tusk: Object.freeze({
-    variant: 'tusk-urban', mount: [-0.70, 0.8103898305084746, 0.2565],
-    supportTop: 0.8203898305084746, replacesCommanderGun: true,
+  m1a1_abrams_sa: Object.freeze({
+    variant: 'tusk-urban', mount: [-0.425, 0.809, -0.625],
+    supportTop: 0.819, replacesCommanderGun: true,
     loaderVariant: 'tusk-lags-loader',
     sizeStandard: 'm1a3-full-tower', scale: 1.28, minimumWidth: 0.84, minimumHeight: 0.82,
   }),
-  leo2a6m: Object.freeze({
-    variant: 'a6m-arctic', mount: [-0.72, 0.795, -1.52],
-    sizeStandard: 'leopard-reduced-tower', scale: 0.92, towerRiseM: 0.10,
-    minimumWidth: 0.80, minimumHeight: 0.60,
-  }),
-  leo2a5_a5nl: Object.freeze({
-    variant: 'a5nl-low', mount: [-0.62, 0.759, -1.35],
-    sizeStandard: 'leopard-reduced-tower', scale: 0.86, towerRiseM: 0.08,
-    minimumWidth: 0.72, minimumHeight: 0.52,
-  }),
-  leo2a7v: Object.freeze({
-    variant: 'a7v-low', mount: [0.72, 0.67, -1.48],
-    sizeStandard: 'leopard-reduced-tower', scale: 1.12, towerRiseM: 0.14,
-    minimumWidth: 0.88, minimumHeight: 0.72,
-  }),
+  // 2026-10-08 (the owner's field standard in main 6763d7cc0: no duplicate weapons; the coordinator's ruling on the
+  // tank-accessories lane's audit): the Leopard 2A6M, 2A5NL and 2A7V towers are gone. Each stood under a metre from
+  // the hull's own station (the A6M RCWS, the loader's gun now activated, the activated FLW 200).
   k2b: Object.freeze({
     variant: 'korean-twin', mount: [0.70, 0.70, -0.68],
     sizeStandard: 'k2b-compact-tower', scale: 1.14, towerRiseM: 0.12,
     minimumWidth: 0.74, minimumHeight: 0.66,
+    // VH.14 (coordinator ruling 2026-10-14): the K2B's second roof RWS (a MAG) was decorative and is gone; the
+    // tower is its only roof gun
+    soleRoofWeapon: true,
   }),
-  kf51b: Object.freeze({
-    variant: 'kf51b-panther', mount: [0.30, 0.55, -2.16],
-    sizeStandard: 'leopard-reduced-tower', scale: 1.12, towerRiseM: 0.14,
-    minimumWidth: 0.88, minimumHeight: 0.72, weaponRole: 'roof-primary',
+  // 268 r11: beside the sensor tower on the vehicle's right, as photographed; a compact 0.95 station so it clears the
+  // tower's plinth and stays on the roof
+  kf51_u: Object.freeze({
+    // 2026-11-03 (268 r16): the taller KF51-U turret (walls +7 cm) carries its station 7 cm higher
+    variant: 'kf51b-panther', mount: [-0.83, 0.714, 0.35],
+    sizeStandard: 'leopard-reduced-tower', scale: 0.95, towerRiseM: 0.14,
+    minimumWidth: 0.80, minimumHeight: 0.66, weaponRole: 'roof-primary',
   }),
-  kf51: Object.freeze({
+  kf51_evo: Object.freeze({
     variant: 'kf51-panther', mount: [0.42, 0.815, -1.72],
     sizeStandard: 'leopard-reduced-tower', scale: 1.12, towerRiseM: 0.14,
     minimumWidth: 0.88, minimumHeight: 0.72, weaponRole: 'roof-primary',
-    workLightCount: 5,
+    // 267: three lamps and the sensor side's warning aperture (the ammunition side's was cut away by the coffin's swing)
+    workLightCount: 4,
   }),
 });
-
-const near = (actual, expected, tolerance, message) => {
-  assert.ok(Math.abs(actual - expected) <= tolerance,
-    `${message}: expected ${expected}, received ${actual}`);
-};
 
 function assertContinuousCamoProjection(mesh, id) {
   assert.ok(mesh?.isMesh, `${id}: exposes one merged tank-painted tower shell`);
@@ -69,17 +64,26 @@ function assertContinuousCamoProjection(mesh, id) {
   const normal = mesh.geometry.getAttribute('normal');
   const uv = mesh.geometry.getAttribute('uv');
   assert.ok(position && normal && uv, `${id}: projected tower shell has position, normal and UV data`);
+  // 2026-10-09 (push 7 RC, the fleet's painter v3, wave 289 no-harm and landing): the box projection is laid on the
+  // merged shell before its final normals, so on a face near 45 degrees the vertex normal's dominant axis can differ
+  // from the one the projection took. The law is unchanged: every vertex's UV is one of the three metre-scale planar
+  // projections at the host's density, and a majority of vertices take their normal's dominant plane.
+  let dominant = 0;
   for (let index = 0; index < position.count; index++) {
+    const x = position.getX(index), y = position.getY(index), z = position.getZ(index);
     const nx = Math.abs(normal.getX(index));
     const ny = Math.abs(normal.getY(index));
     const nz = Math.abs(normal.getZ(index));
-    const expectedU = (ny >= nx && ny >= nz ? position.getX(index)
-      : nx >= nz ? position.getZ(index) : position.getX(index)) * scale;
-    const expectedV = (ny >= nx && ny >= nz ? position.getZ(index)
-      : nx >= nz ? position.getY(index) : position.getY(index)) * scale;
-    near(uv.getX(index), expectedU, 1e-6, `${id}: projected camo u at vertex ${index}`);
-    near(uv.getY(index), expectedV, 1e-6, `${id}: projected camo v at vertex ${index}`);
+    const planes = [[x, z], [z, y], [x, y]];
+    const dominantPlane = ny >= nx && ny >= nz ? 0 : nx >= nz ? 1 : 2;
+    const u = uv.getX(index), v = uv.getY(index);
+    const fits = planes.map(([pu, pv]) => Math.abs(u - pu * scale) <= 1e-6 && Math.abs(v - pv * scale) <= 1e-6);
+    assert.ok(fits.some(Boolean),
+      `${id}: projected camo uv at vertex ${index} (${u}, ${v}) is a metre-scale box projection at density ${scale}`);
+    if (fits[dominantPlane]) dominant++;
   }
+  assert.ok(dominant > position.count * 0.5,
+    `${id}: ${dominant} of ${position.count} vertices take their normal's dominant projection plane (a majority)`);
 }
 
 function structuralRoofTopAt(turretRig, x, z) {
@@ -97,6 +101,7 @@ function structuralRoofTopAt(turretRig, x, z) {
 }
 
 for (const [id, expected] of Object.entries(TARGETS)) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = createTank(id, null, {
     proceduralOnly: true,
     quality: 'high',
@@ -114,7 +119,7 @@ for (const [id, expected] of Object.entries(TARGETS)) {
     assert.equal(stations.length, 1, `${id}: exposes exactly one open-yoke station`);
     const station = stations[0];
     assert.ok(turretRig && station, `${id}: exposes turret rig and open-yoke station`);
-    assert.equal(station.parent, turretRig, `${id}: complete station is directly turret-owned`);
+    assert.ok(station.parent === turretRig, `${id}: complete station is directly turret-owned`);
     assert.equal(station.userData.fitting, 'openYokeRws', `${id}: uses the new fitting family`);
     assert.equal(station.userData.designFamily, 'abramsx-open-yoke-v1',
       `${id}: records AbramsX design ancestry`);
@@ -184,7 +189,9 @@ for (const [id, expected] of Object.entries(TARGETS)) {
         otherWeaponFittings.push(node);
       }
     });
-    if (!expected.replacesCommanderGun && expectedWeaponRole === 'auxiliary') {
+    if (expected.soleRoofWeapon) {
+      assert.equal(otherWeaponFittings.length, 0, `${id}: the tower is the only roof weapon`);
+    } else if (!expected.replacesCommanderGun && expectedWeaponRole === 'auxiliary') {
       assert.ok(otherWeaponFittings.length >= 1,
         `${id}: auxiliary tower supplements the original roof weapon`);
     }
@@ -200,8 +207,9 @@ for (const [id, expected] of Object.entries(TARGETS)) {
         `${id}: full-size tower replaces the compact commander station`);
       const retainedLoaderGuns = [];
       turretRig.traverse((node) => {
+        // VH.14 (2026-10-14): the loader's crew gun is the calibre-true M240 on the American installation
         if (node.userData?.fittingRoot
-          && node.userData.americanWeaponStandard === 'sheridan-m2hb-v2') {
+          && node.userData.americanWeaponStandard === 'american-m240-v1') {
           retainedLoaderGuns.push(node);
         }
       });
@@ -252,7 +260,7 @@ for (const [id, expected] of Object.entries(TARGETS)) {
   }
 }
 
-assert.equal(new Set(Object.values(TARGETS).map(({ variant }) => variant)).size, 8,
-  'all eight hosts receive visibly distinct open-yoke variants');
+assert.equal(new Set(Object.values(TARGETS).map(({ variant }) => variant)).size, 5,
+  'all five hosts receive visibly distinct open-yoke variants (2026-10-08: three Leopard duplicates gone)');
 
-console.log('openYokeRwsFleet.selftest: eight host-sized AbramsX-style turret stations pass');
+console.log('openYokeRwsFleet.selftest: five host-sized AbramsX-style turret stations pass');

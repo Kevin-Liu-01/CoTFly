@@ -3,10 +3,13 @@
 // independently from live tanks and the wide establishing shots.
 //
 // Usage: node tools/world-wreck-visual-audit.mjs --out=/tmp/wreck.png
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { waitForBootLoaded } from './game-readiness.mjs';
+import { cotEvidencePath } from './durable-paths.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback = '') => {
@@ -15,7 +18,7 @@ const option = (name, fallback = '') => {
   const index = args.indexOf(`--${name}`);
   return index >= 0 ? args[index + 1] : fallback;
 };
-const outputPath = resolve(option('out', '/tmp/cot-wreck-audit.png'));
+const outputPath = resolve(option('out', cotEvidencePath('cot-wreck-audit.png')));
 const width = Number(option('width', '1920'));
 const height = Number(option('height', '1080'));
 mkdirSync(dirname(outputPath), { recursive: true });
@@ -25,7 +28,7 @@ const server = await createServer({
   logLevel: 'error',
   server: {
     host: '127.0.0.1',
-    port: 7900 + (process.pid % 80),
+    port: 0, // OS-assigned (capture-ports.mjs): a pid-spread guess could still collide
     strictPort: true,
     hmr: false,
     watch: null,
@@ -33,7 +36,7 @@ const server = await createServer({
 });
 await server.listen();
 const port = server.httpServer.address().port;
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -45,7 +48,7 @@ try {
     waitUntil: 'domcontentloaded',
     timeout: 120000,
   });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+  await waitForBootLoaded(page, { timeout: 120000 });
   const receipt = await page.evaluate(async () => {
     const selectView = (debug, spot, groundY, distance) => {
       let selected = null;

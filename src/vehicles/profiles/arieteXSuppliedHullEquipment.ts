@@ -1,12 +1,15 @@
 // Ariete source-frame hull fittings, independently made from stock and tubes.
 import * as THREE from 'three';
+import { withSpareTrackRun } from '../spareTrackSeat.ts';
 import { markVehicleNightLens } from '../vehicleNightLighting.ts';
 import { KIT } from './kit.ts';
 import { sectionSolid } from './sectionSolid.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 const { box, cylX, cylY, cylZ, torus } = KIT;
 
-function forwardCarry(P: TankBuilderPort): void {
+function forwardCarry(P0: TankBuilderPort): void {
+  // VEH-13: the two link rows and their long rails are one registered run (spareTrackSeat.ts)
+  withSpareTrackRun(P0, { site: 'ariete-forward-carry', source: 'adhoc', rotation: [.513, 0, 0] }, (P) => {
   for (const [z, y] of [[3.09761, 1.17499], [3.23739, 1.09595]]) {
     for (let i = 0; i < 10; i++) {
       const x = -.698533 + i * .1552296;
@@ -22,11 +25,15 @@ function forwardCarry(P: TankBuilderPort): void {
   }
   for (const [z, y] of [[3.00525, 1.20950], [3.31562, 1.03371]])
     P.addEquipment('hullDetail', box(1.56613, .032, .07065), 0, y, z, .513);
+  });
+  const P = P0;
   for (const side of [-1, 1]) {
     const x = side * .877267;
-    P.addEquipment('hullDetail', box(.118, .087, .092), x, 1.133, 3.264);
-    P.addEquipment('hullDetail', torus(.047, .012, 16, 6), x, 1.09, 3.432, Math.PI / 2);
-    P.addEquipment('hullDetail', cylZ(.017, .200, 12), x, 1.084, 3.390);
+    // 2026-10-19 (owner float sweep): block and pin stood 14 mm over the plate and the eye hung clear round the pin;
+    // block and pin seated, the eye hangs on the pin.
+    P.addEquipment('hullDetail', box(.118, .087, .092), x, 1.1196, 3.264);
+    P.addEquipment('hullDetail', torus(.047, .012, 16, 6), x, 1.051, 3.432, Math.PI / 2);
+    P.addEquipment('hullDetail', cylZ(.017, .200, 12), x, 1.0706, 3.390);
   }
 }
 
@@ -62,8 +69,9 @@ function driver(P: TankBuilderPort): void {
     P.addEquipment('hullDetail', box(.087, .064, .084), x + side * .180, 1.349, 1.863, 0, side * .60);
     P.addEquipment('hullGlass', box(.064, .033, .004), x + side * .204, 1.355, 1.898, 0, side * .60);
   }
-  P.addEquipment('hullDetail', box(.172, .065, .076), x, 1.346, 1.709);
-  P.addEquipment('hullGlass', box(.139, .033, .004), x, 1.352, 1.749);
+  // (release 240: 5 mm lower, under the turret's cheek as it turns over the station)
+  P.addEquipment('hullDetail', box(.172, .065, .076), x, 1.341, 1.709);
+  P.addEquipment('hullGlass', box(.139, .033, .004), x, 1.347, 1.749);
 }
 
 function rearHeadArc(path: THREE.Shape, inner: boolean, from: number, to: number): void {
@@ -172,12 +180,13 @@ function backFace(P: TankBuilderPort): void {
   P.addEquipment('hullDetail', box(1.186, .402, .070), .023, 1.248, -3.188);
   for (const x of [-.792, .861]) {
     P.addEquipment('hullDetail', box(.126, .135, .103), x, 1.401, -3.204);
-    P.addEquipment('hullDetail', torus(.055, .014, 18, 6), x, 1.329, -3.330, Math.PI / 2);
+    P.addEquipment('hullDetail', torus(.055, .014, 18, 6), x, 1.305, -3.330, Math.PI / 2); // 2026-10-19 (owner float sweep): eye hangs on its pin (was clear round it)
     P.addEquipment('hullDetail', cylZ(.019, .129, 12), x, 1.329, -3.268);
   }
   for (const y of [1.21665, 1.40254]) {
-    P.addEquipment('hullDetail', box(.39616, .172, .155), -1.137587, y, -3.275);
-    for (const x of [-1.28, -.999]) P.addEquipment('hullDetail', cylZ(.009, .009, 8), x, y, -3.357);
+    // 2026-10-19 (owner float sweep): the paired cases stood 40 mm behind the rear plate; set on it.
+    P.addEquipment('hullDetail', box(.39616, .172, .155), -1.137587, y, -3.233);
+    for (const x of [-1.28, -.999]) P.addEquipment('hullDetail', cylZ(.009, .009, 8), x, y, -3.315);
   }
   rearTowHead(P); rearLever(P);
   lowerCoupling(P);

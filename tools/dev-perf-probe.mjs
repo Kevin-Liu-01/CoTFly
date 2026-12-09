@@ -6,10 +6,12 @@
 //   constrained 2x CDP CPU, 4 logical cores, 4 GB reported memory
 //   software    constrained CPU plus SwiftShader (stress floor, not an iGPU model)
 
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { BOOT_LOADED_EXPRESSION, readinessExpression } from './game-readiness.mjs';
 
 const argv = process.argv.slice(2);
 function option(name, fallback) {
@@ -20,7 +22,7 @@ function option(name, fallback) {
 }
 const profileName = option('profile', 'normal');
 const entryMode = option('entry', 'debug');
-const tankId = option('id', 'm1a2');
+const tankId = option('id', 'm1a1_abrams_hc');
 const mapId = option('map', 'verdant');
 if (!['debug', 'real'].includes(entryMode)) throw new Error('--entry must be debug or real');
 const deviceTier = option('tier', 'desktop');
@@ -170,7 +172,7 @@ try {
   await server.listen();
   const launchArgs = ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'];
   if (selected.softwareGPU) launchArgs.push('--use-angle=swiftshader', '--enable-unsafe-swiftshader');
-  browser = await puppeteer.launch({
+  browser = await launchGuardedBrowser(puppeteer, {
     headless: 'new', protocolTimeout: Math.max(30000, Math.min(300000, openTimeoutMs + 15000)),
     args: launchArgs,
   });
@@ -221,7 +223,7 @@ try {
   const bootStarted = Date.now();
   armWatchdog('game-ready-or-battle-open');
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180000 });
-  await page.waitForFunction('window.__GAME_READY === true && window.__DEV_TRACE?.enabled === true', { timeout: 240000 });
+  await page.waitForFunction(`${BOOT_LOADED_EXPRESSION} && window.__DEV_TRACE?.enabled === true`, { timeout: 240000 });
   await page.bringToFront();
   readyWallMs = Date.now() - bootStarted;
   // Preserve boot events/long tasks before the play window gets a fresh clock.
@@ -261,7 +263,7 @@ try {
     await page.evaluate((rate) => window.__DEV_TRACE.mark('probe:cpu-throttle', { rate }), selected.cpuRate);
   }
   await page.waitForFunction(
-    'window.__DEBUG.game.phase === "battle" && window.__DEBUG.game.preBattleS <= 0',
+    readinessExpression('controlsReleased'),
     { timeout: openTimeoutMs, polling: 50 });
   disarmWatchdog();
   if (cpuProfileEnabled && !profilerRunning) {

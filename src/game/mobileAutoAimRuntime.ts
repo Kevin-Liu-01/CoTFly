@@ -1,4 +1,5 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
+import { fieldHulls } from '../sim/hullField.ts';
 import { Vector3, type Camera } from 'three';
 import type { EventBus } from './stateCore.ts';
 import {
@@ -6,12 +7,14 @@ import {
   type MobileAutoAimCandidate,
   type MobileAutoAimEntity,
 } from './mobileAutoAim.ts';
+import { lifeScope } from './lifeScope.ts';
 
 interface AutoAimTank extends MobileAutoAimCandidate {
   id: string;
   spec: MobileAutoAimCandidate['spec'] & { name?: string };
 }
 
+/** Kept for the access layer's port shape; round 30 made the lock layout-independent, so it is no longer read. */
 interface MobileAutoAimInput {
   isTouchLayout(): boolean;
 }
@@ -60,7 +63,7 @@ function eventPhase(payload: RuntimeValue): string | null {
  */
 export function createMobileAutoAimRuntime<TTank extends AutoAimTank>({
   bus,
-  input,
+  input: _input, // round 30: kept in the port shape, no longer read (the lock is layout-independent)
   camera,
   getPhase,
   getTanks,
@@ -73,13 +76,21 @@ export function createMobileAutoAimRuntime<TTank extends AutoAimTank>({
   let disposed = false;
   let targetId: string | null = null;
   const point = new Vector3();
+  /** (life-reset-279) A lock is the life's (game/lifeScope.ts): taken, it is released when the seat's life ends (its
+   *  death, the seat leaving the hull, the battle's end), so a revived hull never comes back locked on the last life's
+   *  target with the touch button lit. */
+  let unhookLife: (() => void) | null = null;
 
   const publish = (target: TTank | null, reason = ''): void => {
+    unhookLife?.();
+    unhookLife = target ? lifeScope(getPlayer()?.id)?.defer(() => { unhookLife = null; clear(); }) ?? null : null;
     targetId = target?.id ?? null;
     bus.emit('ui:autoAimState', {
       on: target !== null,
       targetId,
       targetName: target?.spec.name ?? '',
+      // (notices-276) the target's render on the lock's notice (components/noticeArt.ts)
+      targetSpecId: target?.spec.id ?? '',
       reason,
     });
   };
@@ -91,14 +102,16 @@ export function createMobileAutoAimRuntime<TTank extends AutoAimTank>({
 
   const stopToggle = bus.on('ui:autoAimToggle', () => {
     if (disposed) return;
+    const fieldScratch: Parameters<typeof pickTarget>[0][number][] = [];
     const player = getPlayer();
-    if (getPhase() !== 'battle' || !input.isTouchLayout()
-        || !isMobileAutoAimEntity(player) || player.combat.destroyed) return;
+    // round 30 (owner 2026-09-20): the desktop T key toggles the same lock — the layout no longer gates it
+    if (getPhase() !== 'battle' || !isMobileAutoAimEntity(player) || player.combat.destroyed) return;
     if (targetId !== null) {
       clear('AUTO-AIM OFF');
       return;
     }
-    const target = pickTarget(getTanks(), player, camera, isVisible);
+    // (273) the hulls on the field only (sim/hullField.ts)
+    const target = pickTarget(fieldHulls(getTanks(), fieldScratch), player, camera, isVisible);
     publish(target, target ? '' : 'NO TARGET NEAR RETICLE');
   });
 
@@ -119,7 +132,8 @@ export function createMobileAutoAimRuntime<TTank extends AutoAimTank>({
       // those states and resumed the same target afterwards.
       if (!active) return null;
       const target = getTankById(targetId);
-      if (!input.isTouchLayout() || !isMobileAutoAimEntity(target)
+      // round 30: the lock holds on every layout (the desktop T key owns it too)
+      if (!isMobileAutoAimEntity(target)
           || target.combat.destroyed || !isVisible(target)) {
         clear('TARGET LOST');
         return null;
@@ -133,6 +147,8 @@ export function createMobileAutoAimRuntime<TTank extends AutoAimTank>({
       stopToggle();
       stopDestroyed();
       stopPhase();
+      unhookLife?.();
+      unhookLife = null;
       targetId = null;
     },
   };

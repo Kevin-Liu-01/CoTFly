@@ -3,118 +3,206 @@
 import type { CombatAnatomyCalibration } from './combatAnatomyCalibrationRegistry.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_ABRAMS } from './combatAnatomyGroups/abrams.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_ABRAMSSOURCEX } from './combatAnatomyGroups/abramsSourceX.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_AFT10X } from './combatAnatomyGroups/aft10X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_AFV } from './combatAnatomyGroups/afv.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_AJAXX } from './combatAnatomyGroups/ajaxX.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_AMX10P } from './combatAnatomyGroups/amx10p.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_AMX30X } from './combatAnatomyGroups/amx30X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_AMX40X } from './combatAnatomyGroups/amx40X.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_ARESAPCX } from './combatAnatomyGroups/aresApcX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_ARIETEX } from './combatAnatomyGroups/arieteX.generated.ts';
-import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CASEMATE } from './combatAnatomyGroups/casemate.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_AUSTRALIA } from './combatAnatomyGroups/australia.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_BMP3MDRAGUN125X } from './combatAnatomyGroups/bmp3mDragun125X.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_BORSUK } from './combatAnatomyGroups/borsuk.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_BRAZIL } from './combatAnatomyGroups/brazil.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CHALLENGER } from './combatAnatomyGroups/challenger.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CHALLENGER1X } from './combatAnatomyGroups/challenger1X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CHIEFTAIN10X } from './combatAnatomyGroups/chieftain10X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CHIEFTAIN5X } from './combatAnatomyGroups/chieftain5X.generated.ts';
-import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CORE } from './combatAnatomyGroups/core.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CHINESEAIRDEFENSE } from './combatAnatomyGroups/chineseAirDefense.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CHRISTIAN2 } from './combatAnatomyGroups/christian2.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CV90105TMLSOURCEX } from './combatAnatomyGroups/cv90105TmlSourceX.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CV9040CSOURCEX } from './combatAnatomyGroups/cv9040CSourceX.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_CV90MKIVSOURCEX } from './combatAnatomyGroups/cv90MkivSourceX.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_DARDO } from './combatAnatomyGroups/dardo.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_DENMARK } from './combatAnatomyGroups/denmark.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_FRANCECORE } from './combatAnatomyGroups/franceCore.generated.ts';
-import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_GERMANY } from './combatAnatomyGroups/germany.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_FV510MILANX } from './combatAnatomyGroups/fv510MilanX.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_GEPARD } from './combatAnatomyGroups/gepard.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_GM352AIRDEFENSE } from './combatAnatomyGroups/gm352AirDefense.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_GRIFFIN50X } from './combatAnatomyGroups/griffin50X.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_GRIFFINVIPER } from './combatAnatomyGroups/griffinViper.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_ITALY } from './combatAnatomyGroups/italy.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_JAGDPANZERE100X } from './combatAnatomyGroups/jagdpanzerE100X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_JAPAN } from './combatAnatomyGroups/japan.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_K1A1X } from './combatAnatomyGroups/k1a1X.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_K21X } from './combatAnatomyGroups/k21X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_K2X } from './combatAnatomyGroups/k2X.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_K30BIHO } from './combatAnatomyGroups/k30Biho.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_KF41LYNXSOURCEX } from './combatAnatomyGroups/kf41LynxSourceX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_KF51X } from './combatAnatomyGroups/kf51X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_KOREA } from './combatAnatomyGroups/korea.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_KURGANETSX } from './combatAnatomyGroups/kurganetsX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LECLERCCLASSICX } from './combatAnatomyGroups/leclercClassicX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LECLERCX } from './combatAnatomyGroups/leclercX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LEOPARD } from './combatAnatomyGroups/leopard.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LEOPARD2A3B4 } from './combatAnatomyGroups/leopard2a3B4.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LEOPARD2A4FAMILY } from './combatAnatomyGroups/leopard2a4Family.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LEOPARDA6X } from './combatAnatomyGroups/leopardA6X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LEOPARDX } from './combatAnatomyGroups/leopardX.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LOARA } from './combatAnatomyGroups/loara.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LRMVLYNX } from './combatAnatomyGroups/lrmvLynx.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_LVKV9040 } from './combatAnatomyGroups/lvkv9040.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_M163 } from './combatAnatomyGroups/m163.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_M3A2BRADLEY } from './combatAnatomyGroups/m3a2Bradley.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_M41 } from './combatAnatomyGroups/m41.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_M6LINEBACKER } from './combatAnatomyGroups/m6Linebacker.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_MARDER2 } from './combatAnatomyGroups/marder2.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_MARKSMAN } from './combatAnatomyGroups/marksman.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_MERKAVA } from './combatAnatomyGroups/merkava.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_MERKAVAX } from './combatAnatomyGroups/merkavaX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_MISC } from './combatAnatomyGroups/misc.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_MODERN2 } from './combatAnatomyGroups/modern2.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_MODERN3CORE } from './combatAnatomyGroups/modern3Core.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_NATIONALMODERNIZATION } from './combatAnatomyGroups/nationalModernization.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_PATTON } from './combatAnatomyGroups/patton.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_POLAND } from './combatAnatomyGroups/poland.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_PUMAS1SOURCEX } from './combatAnatomyGroups/pumaS1SourceX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_RUSSIA } from './combatAnatomyGroups/russia.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_RUSSIA152 } from './combatAnatomyGroups/russia152.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_SABRAMK2SOURCEX } from './combatAnatomyGroups/sabraMk2SourceX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_SHERIDAN } from './combatAnatomyGroups/sheridan.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_SINOSOVIETCONCEPTS } from './combatAnatomyGroups/sinoSovietConcepts.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_SOUTHAFRICA } from './combatAnatomyGroups/southAfrica.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_SOVIETHEAVY } from './combatAnatomyGroups/sovietHeavy.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_STRV122X } from './combatAnatomyGroups/strv122X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_SWEDEN } from './combatAnatomyGroups/sweden.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T14X } from './combatAnatomyGroups/t14X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T62MV1X } from './combatAnatomyGroups/t62mv1X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T72 } from './combatAnatomyGroups/t72.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T72RYS } from './combatAnatomyGroups/t72Rys.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T72B1987X } from './combatAnatomyGroups/t72b1987X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T72B3X } from './combatAnatomyGroups/t72b3X.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T72B3MX } from './combatAnatomyGroups/t72b3mX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T72BUX } from './combatAnatomyGroups/t72buX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T80 } from './combatAnatomyGroups/t80.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T80UX } from './combatAnatomyGroups/t80uX.generated.ts';
-import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T90 } from './combatAnatomyGroups/t90.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T90AWX } from './combatAnatomyGroups/t90AwX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T90BURLAKX } from './combatAnatomyGroups/t90BurlakX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T90X } from './combatAnatomyGroups/t90X.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T90_1992 } from './combatAnatomyGroups/t90_1992.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T90MSX } from './combatAnatomyGroups/t90msX.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_T95 } from './combatAnatomyGroups/t95.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_TOS1ATAGIL } from './combatAnatomyGroups/tos1aTagil.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_TYPE10X } from './combatAnatomyGroups/type10X.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_TYPE87 } from './combatAnatomyGroups/type87.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_TYPE89SOURCEX } from './combatAnatomyGroups/type89SourceX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_TYPE90X } from './combatAnatomyGroups/type90X.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_TYPE96BX } from './combatAnatomyGroups/type96bX.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_UK } from './combatAnatomyGroups/uk.generated.ts';
 import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_UKRAINE } from './combatAnatomyGroups/ukraine.generated.ts';
-import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_WW2 } from './combatAnatomyGroups/ww2.generated.ts';
+import { COMBAT_ANATOMY_CALIBRATIONS as CALIBRATIONS_XK2 } from './combatAnatomyGroups/xk2.generated.ts';
 
 export const COMBAT_ANATOMY_CALIBRATIONS: Readonly<Record<string, CombatAnatomyCalibration>> = Object.freeze(Object.assign({},
   CALIBRATIONS_ABRAMS,
   CALIBRATIONS_ABRAMSSOURCEX,
+  CALIBRATIONS_AFT10X,
   CALIBRATIONS_AFV,
+  CALIBRATIONS_AJAXX,
+  CALIBRATIONS_AMX10P,
   CALIBRATIONS_AMX30X,
   CALIBRATIONS_AMX40X,
+  CALIBRATIONS_ARESAPCX,
   CALIBRATIONS_ARIETEX,
-  CALIBRATIONS_CASEMATE,
+  CALIBRATIONS_AUSTRALIA,
+  CALIBRATIONS_BMP3MDRAGUN125X,
+  CALIBRATIONS_BORSUK,
+  CALIBRATIONS_BRAZIL,
   CALIBRATIONS_CHALLENGER,
   CALIBRATIONS_CHALLENGER1X,
   CALIBRATIONS_CHIEFTAIN10X,
   CALIBRATIONS_CHIEFTAIN5X,
-  CALIBRATIONS_CORE,
+  CALIBRATIONS_CHINESEAIRDEFENSE,
+  CALIBRATIONS_CHRISTIAN2,
+  CALIBRATIONS_CV90105TMLSOURCEX,
+  CALIBRATIONS_CV9040CSOURCEX,
+  CALIBRATIONS_CV90MKIVSOURCEX,
+  CALIBRATIONS_DARDO,
+  CALIBRATIONS_DENMARK,
   CALIBRATIONS_FRANCECORE,
-  CALIBRATIONS_GERMANY,
+  CALIBRATIONS_FV510MILANX,
+  CALIBRATIONS_GEPARD,
+  CALIBRATIONS_GM352AIRDEFENSE,
+  CALIBRATIONS_GRIFFIN50X,
+  CALIBRATIONS_GRIFFINVIPER,
   CALIBRATIONS_ITALY,
   CALIBRATIONS_JAGDPANZERE100X,
   CALIBRATIONS_JAPAN,
   CALIBRATIONS_K1A1X,
+  CALIBRATIONS_K21X,
   CALIBRATIONS_K2X,
+  CALIBRATIONS_K30BIHO,
+  CALIBRATIONS_KF41LYNXSOURCEX,
   CALIBRATIONS_KF51X,
   CALIBRATIONS_KOREA,
+  CALIBRATIONS_KURGANETSX,
   CALIBRATIONS_LECLERCCLASSICX,
   CALIBRATIONS_LECLERCX,
   CALIBRATIONS_LEOPARD,
+  CALIBRATIONS_LEOPARD2A3B4,
+  CALIBRATIONS_LEOPARD2A4FAMILY,
   CALIBRATIONS_LEOPARDA6X,
   CALIBRATIONS_LEOPARDX,
+  CALIBRATIONS_LOARA,
+  CALIBRATIONS_LRMVLYNX,
+  CALIBRATIONS_LVKV9040,
+  CALIBRATIONS_M163,
+  CALIBRATIONS_M3A2BRADLEY,
+  CALIBRATIONS_M41,
+  CALIBRATIONS_M6LINEBACKER,
+  CALIBRATIONS_MARDER2,
+  CALIBRATIONS_MARKSMAN,
   CALIBRATIONS_MERKAVA,
   CALIBRATIONS_MERKAVAX,
   CALIBRATIONS_MISC,
   CALIBRATIONS_MODERN2,
   CALIBRATIONS_MODERN3CORE,
+  CALIBRATIONS_NATIONALMODERNIZATION,
   CALIBRATIONS_PATTON,
   CALIBRATIONS_POLAND,
+  CALIBRATIONS_PUMAS1SOURCEX,
   CALIBRATIONS_RUSSIA,
+  CALIBRATIONS_RUSSIA152,
+  CALIBRATIONS_SABRAMK2SOURCEX,
   CALIBRATIONS_SHERIDAN,
+  CALIBRATIONS_SINOSOVIETCONCEPTS,
+  CALIBRATIONS_SOUTHAFRICA,
   CALIBRATIONS_SOVIETHEAVY,
   CALIBRATIONS_STRV122X,
   CALIBRATIONS_SWEDEN,
   CALIBRATIONS_T14X,
   CALIBRATIONS_T62MV1X,
   CALIBRATIONS_T72,
+  CALIBRATIONS_T72RYS,
   CALIBRATIONS_T72B1987X,
   CALIBRATIONS_T72B3X,
   CALIBRATIONS_T72B3MX,
   CALIBRATIONS_T72BUX,
   CALIBRATIONS_T80,
   CALIBRATIONS_T80UX,
-  CALIBRATIONS_T90,
   CALIBRATIONS_T90AWX,
   CALIBRATIONS_T90BURLAKX,
   CALIBRATIONS_T90X,
+  CALIBRATIONS_T90_1992,
   CALIBRATIONS_T90MSX,
+  CALIBRATIONS_T95,
+  CALIBRATIONS_TOS1ATAGIL,
   CALIBRATIONS_TYPE10X,
+  CALIBRATIONS_TYPE87,
+  CALIBRATIONS_TYPE89SOURCEX,
   CALIBRATIONS_TYPE90X,
+  CALIBRATIONS_TYPE96BX,
   CALIBRATIONS_UK,
   CALIBRATIONS_UKRAINE,
-  CALIBRATIONS_WW2,
+  CALIBRATIONS_XK2,
 ));

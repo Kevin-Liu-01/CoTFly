@@ -1,6 +1,6 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
 import type { GameModeId } from '../sim/matchModes.ts';
-import { normalizePlayMode } from '../net/playMode.ts';
+import { normalizePlayMode } from '../mp/session/playMode.ts';
 import type {
   PlayMenuInvite,
   PlayMenuOptions,
@@ -11,12 +11,13 @@ import type {
 type MaybePromise<T> = T | PromiseLike<T>;
 type MenuCreationOptions = Omit<PlayMenuOptions, 'onSolo'>;
 
-export interface PlaySurfaceRequest {
+interface PlaySurfaceRequest {
   mode?: PlayMode;
   invite?: PlayMenuInvite;
   specId?: string;
   mapId?: string;
   gameMode?: GameModeId;
+  campaignOperationId?: string;
   startSolo?: () => MaybePromise<RuntimeValue>;
 }
 
@@ -34,16 +35,18 @@ interface PlaySurfaceRuntimeOptions {
     specId: string;
     mapId: string;
     gameMode?: GameModeId;
+    campaignOperationId?: string;
   }): MaybePromise<RuntimeValue>;
-  showActiveRoom(): MaybePromise<boolean>;
   preloadCommon: Array<() => MaybePromise<RuntimeValue>>;
+  /** The multiplayer composition and the battle client runtime, behind explicit room intent. */
   preloadNetworkPresentation(): MaybePromise<RuntimeValue>;
-  preloadPrivateMatch(): MaybePromise<RuntimeValue>;
   reportError?(scope: string, error: RuntimeValue): void;
 }
 
 export interface PlaySurfaceRuntime {
   preload(mode?: PlayMode): void;
+  /** Build the play menu hidden, ahead of a click (the Garage's quiet idle after the entry gate). */
+  prepareMenu(): void;
   open(request?: PlaySurfaceRequest): Promise<void>;
   hideForBattle(): void;
   showCurrentRoom(): Promise<boolean>;
@@ -74,15 +77,12 @@ export function createPlaySurfaceRuntime({
   getSelectedSpecId,
   getSelectedMapId,
   startSolo,
-  showActiveRoom,
   preloadCommon,
   preloadNetworkPresentation,
-  preloadPrivateMatch,
   reportError = (scope, error) => console.error(`[${scope}]`, error),
 }: PlaySurfaceRuntimeOptions): PlaySurfaceRuntime {
   const required = [loadMenuModule, createMenuOptions, getSelectedSpecId,
-    getSelectedMapId, startSolo, showActiveRoom, preloadNetworkPresentation,
-    preloadPrivateMatch, reportError];
+    getSelectedMapId, startSolo, preloadNetworkPresentation, reportError];
   if (required.some((entry) => typeof entry !== 'function')
       || !Array.isArray(preloadCommon)
       || preloadCommon.some((entry) => typeof entry !== 'function')) {
@@ -104,14 +104,20 @@ export function createPlaySurfaceRuntime({
       }
       const menu = module.createPlayMenu({
         ...createMenuOptions(),
-        onSolo: (request: { gameMode?: GameModeId } = {}) => {
+        onSolo: (request: { gameMode?: GameModeId; mapId?: string; campaignOperationId?: string } = {}) => {
           const requested = pendingSoloStart;
           pendingSoloStart = null;
-          if (requested) runSolo(requested);
+          // A retained Garage start (BOTS with the garage's own rules) serves a bare Solo click only;
+          // a request that names its rules, map or operation (the campaign ladder) always wins over
+          // whatever the Garage left pending (2026-09-14: a stale pending start swallowed campaign launches).
+          const explicit = request.gameMode != null || request.mapId != null || request.campaignOperationId != null;
+          if (requested && !explicit) runSolo(requested);
           else runSolo(() => startSolo({
             specId: getSelectedSpecId(),
-            mapId: getSelectedMapId(),
+            // a campaign operation names its own map; every other solo start keeps the garage pick
+            mapId: request.mapId ?? getSelectedMapId(),
             ...(request.gameMode == null ? {} : { gameMode: request.gameMode }),
+            ...(request.campaignOperationId == null ? {} : { campaignOperationId: request.campaignOperationId }),
           }));
         },
       });
@@ -135,9 +141,6 @@ export function createPlaySurfaceRuntime({
     if (mode !== 'solo') {
       observe(preloadNetworkPresentation, 'network presentation preload failed', reportError);
     }
-    if (mode === 'private' || mode === 'lan') {
-      observe(preloadPrivateMatch, 'private match preload failed', reportError);
-    }
     observe(async () => {
       const module = await loadMenuModule();
       if (typeof module.preloadPlayMode === 'function') {
@@ -149,8 +152,12 @@ export function createPlaySurfaceRuntime({
   return {
     preload,
 
+    prepareMenu() {
+      observe(ensureMenu, 'play menu prepare failed', reportError);
+    },
+
     async open(request = {}) {
-      if (await showActiveRoom()) return;
+      // A room the menu holds or the battle composition attached to it shows itself instead of the picker.
       if (menuPromise && (await menuPromise).showCurrentRoom()) return;
 
       const mode = normalizePlayMode(request.mode);

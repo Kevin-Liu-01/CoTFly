@@ -6,8 +6,8 @@
       "id": "type99a",
       "name": "victim",
       "pos": [
-        53.25,
-        60.2
+        -58.75,
+        -16.8
       ],
       "facingDeg": 210,
       "turretDeg": 15,
@@ -18,10 +18,10 @@
       "id": "t90a_vladimir",
       "name": "passer",
       "pos": [
-        31.25,
-        42.2
+        -53.75,
+        -31.8
       ],
-      "facingDeg": 66,
+      "facingDeg": 290,
       "turretDeg": 40,
       "gunDeg": 0.5,
       "camo": "summer",
@@ -41,14 +41,14 @@
     {
       "type": "dust",
       "at": [
-        33,
-        42
+        -52,
+        -35
       ],
       "tMs": 300,
       "params": {
         "count": 14,
         "intensity": 1.2,
-        "dirDeg": 66
+        "dirDeg": 290
       }
     },
     {
@@ -63,17 +63,17 @@
   ],
   "camera": {
     "pos": [
-      20.85,
+      -37.15,
       1.5,
-      31
+      -46
     ],
     "lookAt": [
-      45.25,
+      -58.75,
       2.6,
-      54.2
+      -16.8
     ],
     "groundRel": true,
-    "fov": 45,
+    "fov": 43,
     "rollDeg": -2.5
   },
   "fxTime": 615,

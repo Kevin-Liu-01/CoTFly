@@ -15,13 +15,15 @@ import {
 const originalLocale = getLocale();
 setLocale('en-US');
 assert.equal(
-  soloBattleLoadingModeLabel('capture_the_flag', 'verdant'),
-  'Capture the Flag · Selected Battlefield',
+  soloBattleLoadingModeLabel('capture_the_flag'),
+  'Capture the Flag',
+  'the chip names the mode alone: the load screen names the battlefield',
 );
-setLocale('zh-CN');
+assert.equal(soloBattleLoadingModeLabel('standard'), 'Random Battle · Standard');
+await setLocale('zh-CN'); // the zh-CN catalog loads on demand (FE-P3)
 assert.equal(
-  soloBattleLoadingModeLabel('capture_the_flag', 'verdant'),
-  '夺旗战 · 指定战场',
+  soloBattleLoadingModeLabel('capture_the_flag'),
+  '夺旗战',
   'non-standard battle loading labels stay in the active locale',
 );
 setLocale('en-US');
@@ -35,8 +37,8 @@ const playerVisual = { root: new Object3D() };
 const pedestalVisual = playerVisual;
 const game = {
   tanks: [
-    { specId: 'm1a2', isPlayer: true, visual: playerVisual, spec: { id: 'm1a2' } },
-    { specId: 't90m', isPlayer: false, visual: { root: new Object3D() } },
+    { specId: 'm1a1_abrams_hc', isPlayer: true, visual: playerVisual, spec: { id: 'm1a1_abrams_hc' } },
+    { specId: 't90am', isPlayer: false, visual: { root: new Object3D() } },
   ],
   player: null,
 };
@@ -77,13 +79,13 @@ const loadingOptions = {
   post: { setAdaptiveSuspended: (value) => events.push(`adaptive:${value}`) },
   battleIntent: {
     consumeMap(specId, mapId) {
-      assert.equal(specId, 'm1a2');
+      assert.equal(specId, 'm1a1_abrams_hc');
       assert.equal(mapId, 'random');
       return 'verdant';
     },
     prepareRoster(options) {
-      assert.deepEqual(options.rosterIds, ['m1a2', 't90m']);
-      assert.deepEqual(options.autoCamoIds, ['m1a2']);
+      assert.deepEqual(options.rosterIds, ['m1a1_abrams_hc', 't90am']);
+      assert.deepEqual(options.autoCamoIds, ['m1a1_abrams_hc']);
       events.push('roster:textures');
       return Promise.resolve();
     },
@@ -144,10 +146,10 @@ const loadingOptions = {
   preloadSettings: async () => events.push('settings:ready'),
   preloadArmorAim: async () => events.push('armor:ready'),
   preloadGarageReturn: async () => events.push('return:ready'),
-  planRoster: () => ['m1a2', 't90m'],
-  planCamoOverrides: () => ['m1a2'],
+  planRoster: () => ['m1a1_abrams_hc', 't90am'],
+  planCamoOverrides: () => ['m1a1_abrams_hc'],
   ensureTankBuilders: async (ids) => {
-    assert.deepEqual(ids, ['m1a2', 't90m', 'wreck']);
+    assert.deepEqual(ids, ['m1a1_abrams_hc', 't90am', 'wreck']);
     events.push('builders:ready');
   },
   preloadSoloAuthority: async () => events.push('authority:ready'),
@@ -175,7 +177,7 @@ const loadingOptions = {
   anisotropy: 4,
   rosterRows: (team) => team === 'player' ? ['allies'] : ['enemies'],
   warmShotCards: (ids) => {
-    assert.deepEqual(ids, ['m1a2', 't90m']);
+    assert.deepEqual(ids, ['m1a1_abrams_hc', 't90am']);
     events.push('shotcards:warm');
   },
   getCamoSweep: () => Promise.resolve(events.push('camo:ready')),
@@ -190,6 +192,13 @@ const loadingOptions = {
   minimumVisiblePreBattleSeconds: 2,
   openBattle: (seconds) => { openedAt = seconds; events.push('battle:open'); },
   scheduleDeferredWarm: (generation) => { scheduledGeneration = generation; },
+  // (battle-spikes-253) a session's first battle's GPU-heavy warm, behind the veil
+  warmFirstBattleCovered: async (yieldForBudget, onProgress) => {
+    events.push('firstWarm');
+    await yieldForBudget(true);
+    onProgress(1);
+    return { ran: true, stages: { rareEffects: 3 }, totalMs: 3 };
+  },
   nextFrame: async () => { clock += 20; events.push('frame'); },
   createLoadingYielder: () => async () => { clock += 5; },
   now: () => clock,
@@ -198,13 +207,14 @@ const loadingOptions = {
 const runtime = createSoloBattleLoadingRuntime(loadingOptions);
 
 try {
-  await runtime.begin('m1a2', null, { randomRoster: false });
+  await runtime.begin('m1a1_abrams_hc', null, { randomRoster: false });
   assert.equal(acquiredTasks, 12, 'all independent cold-entry tasks share one barrier');
   assert.ok(events.includes('minimap:preload:verdant'),
     'the exact tactical-map asset decodes alongside world construction');
   assert.equal(shown.mapName, 'Verdant Fields');
   assert.equal(shown.mode, 'Random Battle · Standard');
-  assert.equal(delayMs, 840, 'fast entries preserve the minimum loader dwell');
+  // (battle-spikes-253: the first battle's covered warm yields once, 5 ms of the fake clock, inside the dwell)
+  assert.equal(delayMs, 835, 'fast entries preserve the minimum loader dwell');
   assert.equal(openedAt, 2);
   assert.equal(scheduledGeneration, 7);
   assert.equal(fxGroup.userData.battleTexturesStaged, true);
@@ -217,7 +227,10 @@ try {
     'Return/Battle Again code is acquired before play, not on the result click');
   assert.ok(events.indexOf('acquisition:done') < events.indexOf('battle:setup'));
   assert.ok(events.indexOf('deployment:warm') < events.indexOf('loader:hide'));
-  assert.ok(events.indexOf('reveal:m1a2') < events.indexOf('camo:ready'),
+  assert.ok(events.indexOf('deployment:warm') < events.indexOf('firstWarm') && events.indexOf('firstWarm') < events.indexOf('loader:hide'),
+    'a session\'s first battle finishes its GPU-heavy warm after the deployment warm, behind the veil');
+  assert.deepEqual(globalThis.__BATTLE_LOAD.firstBattleWarm, { ran: true, stages: { rareEffects: 3 }, totalMs: 3 }, 'the load trace keeps its record');
+  assert.ok(events.indexOf('reveal:m1a1_abrams_hc') < events.indexOf('camo:ready'),
     'early player upload still precedes final camouflage');
   assert.ok(events.indexOf('camo:ready') < events.indexOf('deployment:warm'));
   assert.ok(events.indexOf('reveal:fallback') < events.indexOf('loader:hide'));
@@ -246,7 +259,7 @@ const actualAudio = createLazyAudio({
 });
 try {
   const actualLoading = createSoloBattleLoadingRuntime({ ...loadingOptions, audio: actualAudio });
-  const opening = actualLoading.begin('m1a2', null, { randomRoster: false });
+  const opening = actualLoading.begin('m1a1_abrams_hc', null, { randomRoster: false });
   assert.ok(events.includes('loader:show'));
   assert.ok(!events.includes('audio:device') && !events.includes('visuals:ready'),
     'the opaque loader is requested before device creation or scene acquisition');
@@ -286,10 +299,10 @@ await createSoloBattleEntryRuntime({
   enterGarage: () => audioRecoveryEvents.push('restore-garage'),
   nextFrame: async () => {},
   isVisibleSpecId: () => true,
-  getSelectedSpecId: () => 'm1a2',
+  getSelectedSpecId: () => 'm1a1_abrams_hc',
   getSelectedMapId: () => 'verdant',
   reportError: (_message, error) => { assert.match(error.message, /audio device unavailable/); audioRecoveryEvents.push('report'); },
-}).begin('m1a2');
+}).begin('m1a1_abrams_hc');
 assert.deepEqual(audioRecoveryEvents, ['report', 'restore-garage', 'uncover', 'hide'],
   'real deferred audio errors use existing covered-entry recovery instead of stranding the loader');
 assert.equal(deniedDeviceAudio.loadingActive, false);
@@ -328,7 +341,7 @@ async function runComposed({ fail = '', cancel = '' } = {}) {
       warmBattleTerrainTiles: async () => {},
       primeOpeningTerrainPresentation,
       stageCombatFxProgramSubmission: async () => {
-        assert.equal(fxGroup.parent, scene, 'the composed loading fixture owns its staged root');
+        assert.ok(fxGroup.parent === scene, 'the composed loading fixture owns its staged root');
         events.push('fx:staged');
         if (cancel === 'fx') generation++;
         return { staged: false, restore() { events.push('fx:restored'); } };
@@ -352,6 +365,7 @@ async function runComposed({ fail = '', cancel = '' } = {}) {
       events.push('deployment:reveal');
       if (cancel === 'deploymentReveal') generation++;
     }, coverRendering() {} }),
+    preparePlayerPanel: async () => {},
     prepareRevealCamera,
     runSceneWatchdog: async assertCurrent => { assertCurrent(); events.push('watchdog'); },
     prepareAtmosphere: async () => { if (fail === 'atmosphere') throw new Error('atmosphere failed'); },
@@ -376,7 +390,7 @@ async function runComposed({ fail = '', cancel = '' } = {}) {
       if (cancel === 'fade') generation++;
     } },
   });
-  const result = combined.begin('m1a2', null, { randomRoster: false });
+  const result = combined.begin('m1a1_abrams_hc', null, { randomRoster: false });
   if (cancel || (fail && fail !== 'shader')) {
     await assert.rejects(result, cancel ? /superseded/ : new RegExp(`${fail} failed`));
     assert.ok(!events.includes('battle:open'), 'failed/cancelled entry cannot release control');
@@ -407,7 +421,7 @@ const missingReceipt = createSoloBattleLoadingRuntime({
   ...loadingOptions,
   deployment: { async warm() { return { generation: 1, revealPrimed: false }; } },
 });
-await assert.rejects(missingReceipt.begin('m1a2', null, { randomRoster: false }), /required reveal readiness/);
+await assert.rejects(missingReceipt.begin('m1a1_abrams_hc', null, { randomRoster: false }), /required reveal readiness/);
 assert.ok(!events.includes('loader:hide') && !events.includes('reveal:fallback'));
 delete globalThis.__BATTLE_LOAD;
 delete globalThis.__VISUAL_LOAD_TIMINGS;
@@ -461,7 +475,7 @@ for (const heldStage of ['constructor', 'preload', 'upload']) {
       stageRootTextureUploads: realUploads.stageRootTextureUploads }),
     createLoadingYielder: () => () => hold('upload'),
   });
-  await assert.rejects(entry.begin('m1a2', null, { randomRoster: false }), error => error === failure);
+  await assert.rejects(entry.begin('m1a1_abrams_hc', null, { randomRoster: false }), error => error === failure);
   const stopped = { uploads, preloads, warms };
   assert.equal(uploads, heldStage === 'upload' ? 1 : 0,
     'positive control reaches exactly the selected asynchronous boundary');
@@ -471,7 +485,7 @@ for (const heldStage of ['constructor', 'preload', 'upload']) {
   await assert.rejects(fxPending, /FX preparation superseded/);
   assert.deepEqual({ uploads, preloads, warms }, stopped,
     'the old entry performs no further preload, warm or actual texture uploads after recovery');
-  await entry.begin('m1a2', null, { randomRoster: false });
+  await entry.begin('m1a1_abrams_hc', null, { randomRoster: false });
   assert.equal(root.userData.battleTexturesStaged, true);
   assert.equal(uploads, stopped.uploads + 3, 'fresh entry stages the same retained runtime completely');
   geometry.dispose(); materials.forEach(material => material.dispose());
@@ -480,3 +494,59 @@ for (const heldStage of ['constructor', 'preload', 'upload']) {
 delete globalThis.__BATTLE_LOAD;
 delete globalThis.__VISUAL_LOAD_TIMINGS;
 console.log('soloBattleLoadingRuntime.selftest: acquisition, progress, warm, reveal and abandoned FX upload order pass');
+
+{
+ const prepared=[],built=[],cards=[];
+ const aircraftVisual={root:new Object3D()};aircraftVisual.root.userData.aircraftOnly=true;
+ const entry=createSoloBattleLoadingRuntime({...loadingOptions,
+  battleIntent:{...loadingOptions.battleIntent,prepareRoster:async options=>{prepared.push(options);}},
+  planRoster:(_id,_random,_campaign,mode)=>{assert.equal(mode,'ac130');return ['m1a1_abrams_hc','t90am'];},
+  ensureTankBuilders:async ids=>{built.push(...ids);},
+  startBattle:()=>{game.player=game.tanks[0];game.player.visual=aircraftVisual;},
+  warmShotCards:ids=>cards.push(...ids),
+ });
+ await entry.begin('m1a1_abrams_hc',null,{randomRoster:false,gameMode:'ac130'});
+ assert.deepEqual(prepared[0].rosterIds,['t90am']);
+ assert.deepEqual(prepared[0].autoCamoIds,[]);
+ assert.ok(!built.includes('m1a1_abrams_hc'),'pilot tank never enters builder preparation');
+ assert.deepEqual(cards,['t90am']);game.tanks[0].visual=playerVisual;
+ delete globalThis.__BATTLE_LOAD;delete globalThis.__VISUAL_LOAD_TIMINGS;
+}
+// the owner, 2026-10-26: "fix team lists in loading state": a planned roster draws both teams, nations and all, on the
+// card's first frame (no rows held open); the roster stage then draws the seated battle's rows over them
+{
+ const shows=[],drawn=[],asked=[];
+ const plannedAllies=[{id:'m1a1_abrams_hc',isPlayer:true},{id:'leopard_2a7v',callsign:'Viper'}],plannedEnemies=[{id:'t90am',callsign:'Hammer'}];
+ const entry=createSoloBattleLoadingRuntime({...loadingOptions,
+  plannedRosters:(specId,request)=>{asked.push([specId,request]);return {allies:plannedAllies,enemies:plannedEnemies,teamNations:{teamNations:'mono',allied:'us',enemy:'ru',notes:[]}};},
+  battleLoad:{...loadingOptions.battleLoad,show:(options)=>{shows.push(options);events.push('loader:show');},
+   rosters:(allies,enemies,teams)=>{drawn.push([allies,enemies,teams]);}},
+ });
+ await entry.begin('m1a1_abrams_hc',null,{randomRoster:false});
+ assert.deepEqual(asked,[['m1a1_abrams_hc',{randomRoster:false,gameMode:'standard',campaignOperationId:null,watch:false}]]);
+ assert.deepEqual(shows[0].allies,plannedAllies,'the card shows the planned allies from its first frame');
+ assert.deepEqual(shows[0].enemies,plannedEnemies,'and the planned enemies');
+ assert.equal(shows[0].slots,undefined,'no rows held open');
+ assert.deepEqual(drawn[0].slice(0,2),[plannedAllies,plannedEnemies],'its flags drawn with them');
+ assert.ok(drawn[0][2],'the TEAM NATIONS flags');
+ assert.equal(drawn.length,2,'and the roster stage draws the seated rows once more');
+ delete globalThis.__BATTLE_LOAD;delete globalThis.__VISUAL_LOAD_TIMINGS;
+}
+// (ac130-fx-228) an escort on the pilot's own garage spec (the allied pool's [player] fallback) keeps its texture
+// preparation and its builder: only the plan's first entry, the pilot, is dropped
+{
+ const prepared=[],built=[];
+ const aircraftVisual={root:new Object3D()};aircraftVisual.root.userData.aircraftOnly=true;
+ const entry=createSoloBattleLoadingRuntime({...loadingOptions,
+  battleIntent:{...loadingOptions.battleIntent,prepareRoster:async options=>{prepared.push(options);}},
+  planRoster:()=>['m1a1_abrams_hc','t90am','m1a1_abrams_hc'],
+  ensureTankBuilders:async ids=>{built.push(...ids);},
+  startBattle:()=>{game.player=game.tanks[0];game.player.visual=aircraftVisual;},
+  warmShotCards:()=>{},
+ });
+ await entry.begin('m1a1_abrams_hc',null,{randomRoster:false,gameMode:'ac130'});
+ assert.deepEqual(prepared[0].rosterIds,['t90am','m1a1_abrams_hc'],'the duplicate-spec escort keeps its texture preparation');
+ assert.ok(built.includes('m1a1_abrams_hc'),'the duplicate-spec escort keeps its builder');
+ game.tanks[0].visual=playerVisual;
+ delete globalThis.__BATTLE_LOAD;delete globalThis.__VISUAL_LOAD_TIMINGS;
+}

@@ -4,11 +4,28 @@ import {
   type BufferGeometry, type Camera, type Scene, type WebGLRenderer,
 } from 'three';
 import { markShadowOnly, SHADOW_ONLY_LAYER } from './renderLayers.ts';
+import { holdCastShadowOff, releaseCastShadowHold } from './castShadowHolds.ts';
 
 const sourceOwners = new WeakMap<Mesh, BatchedMesh>();
-const beforeShadow = Object3D.prototype.onBeforeShadow;
-const afterShadow = Object3D.prototype.onAfterShadow;
 const beforeCompile = Material.prototype.onBeforeCompile;
+
+/**
+ * A source must inherit its shadow hooks from the Mesh prototype: an own-property hook is a per-mesh caster policy
+ * the batch cannot mirror, so that mesh keeps its original draw. Round 79 (2026-09-28, the performance lane): the
+ * round-28 check compared the hooks with three's `Object3D.prototype` ones, captured at import — but the game's
+ * lighting replaces `Mesh.prototype.onBeforeShadow` / `onAfterShadow` (the RGBA depth-packing flip and the r8
+ * cascade-proxy hooks, lighting.ts) at boot, before any battle hull is built, so every battle hull's proxies failed
+ * the check and the batch never installed in a battle (the round-79 shadow census: `procShadow_*` rows on every
+ * map, never an `articulatedShadowBatch` row — three proxy draws per hull per cascade instead of one). Inheriting
+ * the patched prototype hook is what every plain Mesh does; the batch's own override runs three's BatchedMesh hook
+ * and neither patched behaviour applies to it (its depth material is RGBA-packed by construction; the r8 hooks act
+ * on InstancedMesh only). Evaluated at install time, so the order of the lighting patch and this module's import
+ * does not matter.
+ */
+function inheritsShadowHooks(source: Mesh): boolean {
+  return !Object.hasOwn(source, 'onBeforeShadow') && !Object.hasOwn(source, 'onAfterShadow')
+    && source.onBeforeShadow === Mesh.prototype.onBeforeShadow && source.onAfterShadow === Mesh.prototype.onAfterShadow;
+}
 
 interface SourceRecord {
   readonly source: Mesh;
@@ -55,7 +72,7 @@ function supportedSource(source: Mesh, first: Mesh): boolean {
     || source.userData.authoredShadowProxy !== true) return false;
   if (Array.isArray(source.material) || source.material !== first.material
     || source.customDepthMaterial !== first.customDepthMaterial || source.customDistanceMaterial) return false;
-  if (source.onBeforeShadow !== beforeShadow || source.onAfterShadow !== afterShadow) return false;
+  if (!inheritsShadowHooks(source)) return false;
   return isFullStaticGeometry(source.geometry) && sameAttributeLayout(first.geometry, source.geometry);
 }
 
@@ -149,11 +166,16 @@ class ArticulatedShadowBatch extends BatchedMesh {
     this.root.add(this);
     for (const { source } of this.records) {
       sourceOwners.set(source, this);
-      source.castShadow = false;
+      // (2026-11-02 audit R4) a named hold (castShadowHolds.ts): the dispose gives back only this batch's hold
+      holdCastShadowOff(source, this);
     }
   }
 
   override raycast(): void {}
+
+  sources(): Mesh[] {
+    return this.records.map(({ source }) => source);
+  }
 
   private setEntryVisible(record: SourceRecord, visible: boolean): void {
     if (record.visible === visible) return;
@@ -225,14 +247,20 @@ class ArticulatedShadowBatch extends BatchedMesh {
     this.visible = false;
     this.castShadow = false;
     for (const { source } of this.records) {
-      if (sourceOwners.get(source) !== this) continue;
-      sourceOwners.delete(source);
-      if (!source.castShadow) source.castShadow = true;
+      if (sourceOwners.get(source) === this) sourceOwners.delete(source);
+      // only this batch's own hold: a newer owner's hold (if any) keeps the source off
+      releaseCastShadowHold(source, this);
     }
     // Three container disposal is invoked from root.traverse(). Detaching
     // here would shift that traversal's child array and skip later owners.
     super.dispose();
   }
+}
+
+/** (perf-252) The proxies a batch draws, in its order, when `object` is one (a copied visual installs its own:
+ * tankVisualClone.ts); null otherwise. */
+export function articulatedShadowBatchSources(object: Object3D): readonly Mesh[] | null {
+  return object instanceof ArticulatedShadowBatch ? object.sources() : null;
 }
 
 /**

@@ -50,6 +50,35 @@ export function evaluateFidelityGate({ qualityBar, totalScore, wholeScores,
   return { gatePassed: failures.length === 0, requiredMinimum, failures };
 }
 
+/** A re-pin (geometry-gate.mjs --repin) stops before measuring when a requested registered oracle is not on
+ *  disk: its unavailable row would replace the measured one. `sources` maps an id to its oracle's public path. */
+export function missingOraclesError(ids, sources) {
+  return new Error(`registered comparison oracle missing for ${ids.length} id(s); nothing was measured or written:\n`
+    + ids.map((id) => `  ${id}: public${sources[id] ?? ' (no path)'}`).join('\n'));
+}
+
+/** Put one run's report into the ledger's rows (`byId`). In a re-pin, an id the page could not measure keeps its
+ *  previous row (its record is never written on an error) and carries the error as `repinError` until a later run
+ *  measures it; an id with no previous row gets its zero row with the same mark. */
+export function mergeLedgerRow(byId, report, { repin = false } = {}) {
+  const previous = byId.get(report.id);
+  if (repin && report.error && !report.components) {
+    byId.set(report.id, { ...(previous ?? ledgerRow(report)), repinError: report.error });
+    return;
+  }
+  byId.set(report.id, ledgerRow(report));
+}
+
+function ledgerRow(r) {
+  return {
+    id: r.id, geoMin: r.geoMin, requiredMinimum: r.requiredMinimum ?? 90,
+    qualityBar: r.qualityBar || 'fleet', gatePassed: r.gatePassed, components: r.components,
+    ...(r.comparisonPurpose ? { comparisonPurpose:r.comparisonPurpose } : {}),
+    ...(r.comparisonScope ? {comparisonScope:r.comparisonScope,rawSourceComparison:r.rawSourceComparison} : {}),
+    ...(r.preservationBaseline ? { preservationBaseline:r.preservationBaseline } : {}),
+  };
+}
+
 export function unavailableOracleReport(id, qualityBar = 'fleet') {
   const requiredMinimum = requiredMinimumForQualityBar(qualityBar);
   return {
@@ -61,4 +90,29 @@ export function unavailableOracleReport(id, qualityBar = 'fleet') {
     components: { oracleAvailability: 0 },
     error: 'registered comparison oracle unavailable in this worktree',
   };
+}
+
+/** The ledger rows whose id is in `roster`, and the ids of the others (267, Main 2026-11-01: a row for an id the fleet no
+ *  longer has is a stale pin; the gate drops it, and its record, whenever it writes the ledger). An empty roster (none
+ *  read) keeps every row. */
+export function rosterLedgerRows(rows, roster) {
+  if (!roster?.length) return { kept: [...rows], pruned: [] };
+  const fleet = new Set(roster);
+  return { kept: rows.filter((row) => fleet.has(row.id)), pruned: rows.filter((row) => !fleet.has(row.id)).map((row) => row.id).sort() };
+}
+
+/** Why the oracle at `path` with these bytes (`sha256`) may not be measured, or null (267, Main 2026-11-01): a file that is
+ *  not the version its pin names is a different oracle, and a registered path without a pin is unverified. */
+export function oraclePinError(path, sha256, pins) {
+  const pin = pins[path];
+  if (!pin) return `oracle ${path} has no pinned sha256 (tools/oracle-pins.mjs): not measured`;
+  if (pin.sha256 !== sha256) return `oracle ${path} is ${sha256}, not the pinned ${pin.sha256}: not measured`;
+  return null;
+}
+
+/** The geometry comparison's refusal (rule c): an id with both a photo packet and a registered comparison model is a
+ * registry error. A tank-generation check: no gate reads the registry. */
+export function assertNoPhotoOverride(ids,registered,isPhotoReference){
+  for(const id of ids)if(isPhotoReference(id)&&registered.has(id))
+    throw new Error(`${id}: photographic qualification cannot override a registered 3D target`);
 }

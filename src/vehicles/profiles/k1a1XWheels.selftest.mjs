@@ -3,17 +3,18 @@ import {createHash}from 'node:crypto';
 import * as T from 'three';
 import {createTank,KIT}from '../tankFactory.ts';
 import {auditTankWheelQuality}from '../wheelQuality.ts';
-const near=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,`${label}: ${a} vs ${b}`);
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 const names=['k1SourceWheelFacesL','k1SourceWheelFacesR'];
 function build(quality,legacy=false){
  const old=KIT.buildRunningGear;let gear;
  KIT.buildRunningGear=(port,input)=>{const cfg={...input};if(legacy){cfg.wheelCoreGeometry.disc.dispose();for(const layer of cfg.wheelFaceLayers)layer.geometry.dispose();delete cfg.wheelCoreGeometry;delete cfg.wheelFaceLayers;delete cfg.wheelTireInnerRadiusM;}return gear=old(port,cfg);};
- try{const tank=createTank('k1a1_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});tank.root.updateMatrixWorld(true);return{tank,gear};}finally{KIT.buildRunningGear=old;}
+ try{const tank=createTank('k1a1',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});tank.root.updateMatrixWorld(true);return{tank,gear};}finally{KIT.buildRunningGear=old;}
 }
 function unchanged(root){
  const h=createHash('sha256');root.traverse(m=>{
   if(!m.isMesh||m.name.startsWith('procShadow_')||m.userData.vehicleMarking)return;
-  if([...names,'gearRoadWheelTires','gearRoadWheelDiscs','gearRoadWheelInsets','gearSuspensionLinks','gearSuspensionJointBosses'].includes(m.name))return;
+  if([...names,'gearRoadWheelTires','gearRoadWheelDiscs','gearRoadWheelInsets','gearSuspensionLinks','gearSuspensionJointBosses','gearHydraulicUnits'].includes(m.name))return; // hydro-arms-274: the hydraulic units ride the wheel arms
   h.update(m.name).update(JSON.stringify(m.matrixWorld.elements));
   for(const key of Object.keys(m.geometry.attributes).sort()){const a=m.geometry.attributes[key].array;h.update(key).update(Buffer.from(a.buffer,a.byteOffset,a.byteLength));}
   for(const a of [m.geometry.index?.array,m.instanceMatrix?.array])if(a)h.update(Buffer.from(a.buffer,a.byteOffset,a.byteLength));
@@ -22,11 +23,25 @@ function unchanged(root){
 function meshes(root){const all=[];root.traverse(m=>{if(m.isMesh&&!m.name.startsWith('procShadow_')&&!m.userData.vehicleMarking)all.push(m);});return all;}
 const sourceRows=[[.025,1.50723296],[.05,1.50031671],[.065,1.48656667],[.08,1.43735175],
  [.10,1.39538119],[.15,1.39702179],[.20,1.40047140],[.25,1.40598663],[.275,1.49047161],[.29,1.50920727]];
+// 2026-09-12 fleet visual standard: the rubber tire runs in to .2700 (the
+// source opening was .2971), so the two rolled-rim rows now sit under the
+// tire. The source dish is still built unchanged beneath the rubber: those
+// rows are witnessed through the tire and the rubber must be the first surface.
+const TIRE_INNER_R=.2700;
 function sourceWitnesses(root){
  const all=meshes(root);
  // Held-out whole-source first surfaces at the third axle, independently
  // measured on both mirrored source nodes. Not rings fed into the builder.
- for(const side of [-1,1])for(const[r,x]of sourceRows){const origin=new T.Vector3(side*1.6376,.3978-r,-.4408),direction=new T.Vector3(-side,0,0);
+ const axleY=root.getObjectByName('rig_hull')?.userData.runningGearReceipts?.at(-1)?.wheelY??.3978; // ground-datum seat (2026-09-17)
+ for(const side of [-1,1])for(const[r,x]of sourceRows){const origin=new T.Vector3(side*1.6376,axleY-r,-.4408),direction=new T.Vector3(-side,0,0);
+  const face=root.getObjectByName(names[side<0?0:1]);
+  if(r>TIRE_INNER_R){
+   const first=new T.Raycaster(origin,direction,0,.8).intersectObjects(all,false)[0];
+   assert.equal(first?.object.name,'gearRoadWheelTires','fleet-standard rubber is the first surface over the rolled rim');
+   const dish=new T.Raycaster(origin,direction,0,.8).intersectObject(face,false)[0];
+   near(Math.abs(dish.point.x),x,.0006,'source-held-out rolled-rim surface is retained beneath the rubber');
+   continue;
+  }
   const hit=new T.Raycaster(origin,direction,0,.8).intersectObjects(all,false)[0];
   assert.equal(hit?.object.name,names[side<0?0:1],'literal steel dish is exposed before all other scene surfaces');
   near(Math.abs(hit.point.x),x,.0006,'source-held-out hub/bowl/rolled-rim surface');
@@ -50,6 +65,7 @@ function movingFaces(root){
  assert.deepEqual(auditTankWheelQuality(root).issues,[],'actual native arms remain clear');
 }
 for(const quality of ['high','low']){
+ await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
  const before=build(quality,true),after=build(quality);
  try{
   assert.equal(unchanged(before.tank.root),unchanged(after.tank.root),'all non-wheel buffers, end drums and course are unchanged');

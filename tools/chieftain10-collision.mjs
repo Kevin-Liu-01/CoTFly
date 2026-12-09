@@ -1,13 +1,13 @@
 // Offline calibration of the Mk5-derived Mk10's independently closed stocks.
-// Only first-party emitted geometry is read. No source model or live render
-// buffer is changed, and disconnected cheeks never share a convex hull.
+// Only first-party emitted geometry is read. No live render buffer is
+// changed, and disconnected cheeks never share a convex hull.
 import * as THREE from 'three';
 import {ConvexHull} from 'three/addons/math/ConvexHull.js';
 import {registerProfiledBuilders} from '../src/vehicles/tankFactoryCore.ts';
 import {buildChieftainMk10X} from '../src/vehicles/profiles/chieftain10X.ts';
 import {KIT} from '../src/vehicles/profiles/kit.ts';
 
-const ID='chieftain_mk10_x';
+const ID='chieftain_mk10';
 const key=p=>p.join(',');
 const sub=(a,b)=>a.map((v,i)=>v-b[i]);
 const dot=(a,b)=>a.reduce((sum,v,i)=>sum+v*b[i],0);
@@ -34,6 +34,9 @@ function indexedHull(points,sourceStock) {
   if(mapped.length<4||faces.length<4)throw Error('Mk10 stock has no closed volume');
   return {...bounds(mapped),vertices:mapped,faces,interiorPoint:average(mapped),sourceStock};
 }
+// Shared offline primitive construction; callers must independently prove
+// that their selected points describe one occupied convex stock.
+export { indexedHull as convexStockCell };
 function volume(cell) {
   const c=cell.interiorPoint;
   return cell.faces.reduce((sum,face)=>{
@@ -337,7 +340,7 @@ export function chieftain10StockCells(stock) {
   });
 }
 
-/** createCallback is synchronous and constructs ONLY chieftain_mk10_x.
+/** createCallback is synchronous and constructs ONLY chieftain_mk10.
  * Import this module after enabling the generator's authoring-measurement
  * context. The returned stocks are private inspection clones; dispose owns
  * those clones and the actual tank, never a renderer-global resource. */

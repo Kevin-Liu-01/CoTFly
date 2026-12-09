@@ -5,8 +5,8 @@ import { addChieftain10XUpperFittings } from './chieftain10XUpperFittings.ts';
 import { addChieftain10XBowLights } from './chieftain10XBowLights.ts';
 import { addChieftain10XRearSupport } from './chieftain10XRearSupport.ts';
 import { addChieftain10XRearEquipment } from './chieftain10XRearEquipment.ts';
-const near = (a, b, tolerance, label) => assert.ok(Number.isFinite(a) && Math.abs(a - b) <= tolerance,
-  `${label}: ${a} versus source ${b}`);
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 const ray = (objects, origin, direction, far = 8) => new THREE.Raycaster(new THREE.Vector3(...origin),
   new THREE.Vector3(...direction), 0, far).intersectObjects(objects, false)[0];
 const coordinate = (objects, origin, direction, axis, expected, tolerance, label) => {
@@ -73,7 +73,9 @@ function sourceUpperWitnesses(all, frame) {
   near(localY([-1.56, 3, -.09]), 2.29662014945, .000002, 'local left housing latch, not widened housing');
   assert.equal(hit([-.114809429, 2.70, -.049434754], [0, -1, 0], .03), undefined,
     'real channel air above its inclined floor survives yaw');
-  near(localY([-.35805, 4, .70]), 2.80820, .0002, 'unchanged complete roof weapon retains its actual barrel');
+  // 264 (owner 2026-10-28: "... actual machine guns of current dimensions"): the cupola's L37 is the fleet's 7.62 mm
+  // construction on the source barrel's axis (y 2.7961); its true barrel's crown at z .70
+  near(localY([-.35805, 4, .70]), 2.81010, .0002, 'the true-scale roof weapon keeps the source barrel axis');
 }
 
 function capture(helper, ...args) {
@@ -87,7 +89,8 @@ function capture(helper, ...args) {
 }
 
 for (const quality of ['high', 'low']) {
-  const tank = createTank('chieftain_mk10_x', null, { quality, proceduralOnly: true,
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('chieftain_mk10', null, { quality, proceduralOnly: true,
     geometryReceipt: true, batchStatic: false });
   const upper = capture(addChieftain10XUpperFittings, [0, 0, 0]);
   const bow = capture(addChieftain10XBowLights);

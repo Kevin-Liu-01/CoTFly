@@ -1,84 +1,83 @@
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import * as THREE from 'three';
 import {createTank} from './tankFactory.ts';
 import {getSpec} from './specs.ts';
+import {DONOR_SPECS,TKX_PROTOTYPE_FRAME} from './donorSpecs.ts';
 import {applySourceXOtherAuxArmor} from './sourceXOtherAuxArmor.ts';
+import {AMX56_KIT_SURFACE_GROUP} from './leclercClassicXKitArmor.ts';
 import {assertConvexArmorOutline} from '../sim/armorOutline.test-support.mjs';
 import {tankPoseFromState,traceTank} from '../sim/armor.ts';
 import {createShell} from '../sim/ballistics.ts';
 import {createCombatState,resolveShellHit} from '../sim/damage.ts';
-import {withHistoricalFixedGuardPaint} from './historicalFixedGuardPaint.test-support.mjs';
-import {withHistoricalClosedWheelFaces} from './sourceXWheelFaceHistory.test-support.mjs';
-import {historicalLeclercShoe,withHistoricalLeclercGear} from './leclercGearHistory.test-support.mjs';
-import {KIT} from './tankFactoryCore.ts';
-import {withHistoricalType10Supports} from './type10SkirtHistory.test-support.mjs';
-const DONORS={k1a1_x:'k1a1',amx30_x:'amx30',leclerc_x:'leclerc',leclerc_classic_x:'leclerc',type10_x:'type10',type90_x:'type90',amx40_x:'amx40'};
-const BEFORE={
- 'k1a1_x/high':'be2113456e6aae39d798f2472f42744aa994fcf87156932491651fa4da917bbf',
- 'k1a1_x/low':'19c981976425ff196112edd08de6736a1dbb6c5323dc7c18f8737ab9412e08ef',
- 'amx30_x/high':'c3b90b3e930f00bb6a933583cedf80828e37cebb77e8fe32340af3801b735895',
- 'amx30_x/low':'ab1798bd3ea5846c906edb287062fb424f79902aa9cdf4502992f467d6061b65',
- 'leclerc_x/high':'82f04b0d9896b7543ce376425a5a28b86502b562ef5da5315a5d01feba71eb5e',
- 'leclerc_x/low':'e03680375359c068c7bc61c2c492a5a55045e1159f79133c935e91f1c7c7fd9d',
- 'leclerc_classic_x/high':'98ff78eca688644db0dcce0851fe8c8a05a06ca978b8ffac0d8bb431f07143a3',
- 'leclerc_classic_x/low':'e6f0990cf8612063a88000be5c3ea72b540188415bd18f15664765e80a691270',
- 'type10_x/high':'3af69b263ea42f143b8643ed97f3ee6a665d494deb64ffcf37734b53902614a3',
- 'type10_x/low':'a8e5ec042503d3343e441179afd442da2094227d179b507da978e27466794315',
- 'type90_x/high':'d31cee50d324910ef257ba49dee77ea1f8360c970f0481a8567eb2d0a7a9c351',
- 'type90_x/low':'f344b4f2070401eadd551c3d535fa55e206444ded1467dbaf290c5a05dcdeeb8',
- 'amx40_x/high':'00e772df4e2d40dd4996992d9a04dec7d653ddcd56b7a80b1528e8dc913b8b9a',
- 'amx40_x/low':'188bf2c8803380cde65d2dc23c72007517d399283f1b133a674d24b351f3673c',
-};
+import { near } from '../../tools/receipt-kit.test-support.mjs';
+import { fieldKitCensus, fieldKitFilter } from './fieldKitSurface.test-support.mjs';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
+const DONORS={k1a1:'k1e1',amx30b:'amx30',leclerc_xlr:'leclerc_s2',amx56:'leclerc_s2',type10:'type10_tk_x',type90:TKX_PROTOTYPE_FRAME,amx40:'amx40_proto'};
+// 2026-10-01 (owner: retire frozen pins): the fourteen pinned whole-model digests, the historical
+// finish/gear/tint inverses that reached them and their oracle-only negative controls are gone; the
+// fleet geometry ledger owns whole-tank change detection. Every check below runs on the actual model.
 const pose=tankPoseFromState({pos:new THREE.Vector3(),yaw:0,visualPitch:0,visualRoll:0,turretYaw:0,gunPitch:0});
-const near=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,`${label}: ${a} vs ${b} ±${t}`);
 const vec=p=>new THREE.Vector3(...p);
-function shapeHash(root){
-  const h=crypto.createHash('sha256');root.traverse(m=>{if(!m.isMesh)return;
-    h.update(m.name).update(m.parent?.name??'').update(JSON.stringify(m.matrixWorld.elements));
-    for(const key of Object.keys(m.geometry.attributes).sort()){
-      const a=m.geometry.attributes[key];
-      // Lighting adds a semantic channel, not shape. Keep every original
-      // fingerprint unchanged while validating this one new channel separately.
-      if(key==='nightEmissionMask'){
-        assert.ok(a.array instanceof Uint8Array,'night mask keeps its byte-sized semantic representation');
-        assert.equal(a.itemSize,1);assert.equal(a.normalized,false);
-        assert.equal(a.count,m.geometry.getAttribute('position').count,'one mask value per original vertex');
-        assert.ok(a.array.every(value=>value===0||value===1||value===2),'only unlit/warm/red aperture values');
-        continue;
-      }
-      h.update(key).update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));
-    }
-    if(m.geometry.index){const a=m.geometry.index.array;h.update(Buffer.from(a.buffer,a.byteOffset,a.byteLength));}
-    if(m.isInstancedMesh){const a=m.instanceMatrix.array;h.update(Buffer.from(a.buffer,a.byteOffset,a.byteLength));}
-    h.update(JSON.stringify((Array.isArray(m.material)?m.material:[m.material]).map(a=>[a.name,a.color?.getHex(),a.side])));
-  });return h.digest('hex');
+// Lighting adds a semantic byte channel; a malformed mask must still fail.
+function assertNightMasks(root){
+  root.traverse(m=>{if(!m.isMesh)return;const a=m.geometry.getAttribute('nightEmissionMask');if(!a)return;
+    assert.ok(a.array instanceof Uint8Array,'night mask keeps its byte-sized semantic representation');
+    assert.equal(a.itemSize,1);assert.equal(a.normalized,false);
+    assert.equal(a.count,m.geometry.getAttribute('position').count,'one mask value per original vertex');
+    assert.ok(a.array.every(value=>value===0||value===1||value===2),'only unlit/warm/red aperture values');
+  });
 }
-// Only a valid new lighting channel is decomposed out of the legacy hash.
-{
-  const geometry=new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));
-  const mesh=new THREE.Mesh(geometry),legacy=shapeHash(mesh);
-  geometry.setAttribute('nightEmissionMask',new THREE.Uint8BufferAttribute([0,1,2],1));
-  assert.equal(shapeHash(mesh),legacy);
-  for(const invalid of [new THREE.Float32BufferAttribute([0,1,2],1),
-    new THREE.Uint8BufferAttribute([0,1,2],3),new THREE.Uint8BufferAttribute([0,1],1),
-    new THREE.Uint8BufferAttribute([0,1,2],1,true),new THREE.Uint8BufferAttribute([0,1,3],1)]){
-    geometry.setAttribute('nightEmissionMask',invalid);assert.throws(()=>shapeHash(mesh));
+// Canonical shoes take their colour from the instance palette over an exactly
+// white base, times their own worn-steel vertex colours; a second dark multiplier
+// or a stream without the colours would blacken them. Actual surface/ballistics
+// tests always use this white base.
+const SHOE_NAMES=['gearTrackPads','gearTrackPadsSimplified'];
+function trackShoeMaterial(root){
+  const shoes=[];
+  root.traverse(mesh=>{
+    if(!mesh.isMesh)return;
+    if(SHOE_NAMES.includes(mesh.name))shoes.push(mesh);
+    for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
+      if(material.userData.appearanceColorSource==='instance-palette')
+        assert.ok(SHOE_NAMES.includes(mesh.name),'only canonical shoes may use the instance-palette material');
+    }
+  });
+  assert.deepEqual(shoes.map(mesh=>mesh.name).sort(),[...SHOE_NAMES].sort(),
+    'both canonical shoe meshes appear exactly once');
+  const material=shoes[0].material;
+  assert.ok(!Array.isArray(material),'canonical shoes use one material');
+  assert.equal(material.name,'cot:track-pad');
+  assert.equal(material.userData.appearanceRole,'trackPad');
+  assert.equal(material.userData.appearanceColorSource,'instance-palette');
+  assert.deepEqual(material.color.toArray(),[1,1,1],'actual shoe base must remain exactly white');
+  // Fleet lane round 1 (2026-10-07): the shoes read worn-steel vertex colours under the palette (bakeTrackShoeWear);
+  // both streams must carry them or the palette would multiply by black.
+  assert.equal(material.vertexColors,true,'canonical shoes read their worn-steel vertex colours');
+  for(const mesh of shoes)assert.ok(mesh.geometry.getAttribute('color')?.count===mesh.geometry.getAttribute('position').count,
+    `${mesh.name} carries its worn-steel vertex colours`);
+  for(const mesh of shoes){
+    assert.ok(mesh.material === material,'near and far shoes share their actual material');
+    assert.equal(mesh.isInstancedMesh,true);
+    assert.ok(mesh.count>0&&mesh.instanceColor?.count>=mesh.count,'every shoe has an instance palette entry');
+    assert.equal(mesh.geometry.getAttribute('color')?.count,mesh.geometry.getAttribute('position').count,
+      'shoe stock carries exactly one worn-steel colour per vertex');
   }
-  geometry.setAttribute('nightEmissionMask',new THREE.Uint8BufferAttribute([0,1,2],1));
-  geometry.setAttribute('unrecognizedSemanticChannel',new THREE.Uint8BufferAttribute([0,1,2],1));
-  assert.notEqual(shapeHash(mesh),legacy,'unknown attributes are never silently ignored');
-  geometry.deleteAttribute('unrecognizedSemanticChannel');geometry.getAttribute('position').setX(0,.001);
-  assert.notEqual(shapeHash(mesh),legacy,'physical vertex bytes remain guarded');
-  geometry.dispose();mesh.material.dispose();
+  root.traverse(mesh=>{
+    if(!mesh.isMesh)return;
+    if((Array.isArray(mesh.material)?mesh.material:[mesh.material]).includes(material))
+      assert.ok(shoes.includes(mesh),'only canonical shoes may share the track-pad material');
+  });
+  return material;
 }
 function plateHits(armor,point,side,reach=.05){
   const from=point.clone().add(new THREE.Vector3(side*reach,0,0));
   const to=point.clone().add(new THREE.Vector3(-side*.01,0,0));
   return traceTank(from,to,pose,armor).filter(h=>h.kind==='plate'&&h.plate.kind==='spaced');
 }
+// a donor is a registered vehicle or an unregistered template (the Type 90's TK-X frame, donorSpecs.ts)
+const donorRow=id=>DONOR_SPECS[id]??getSpec(id);
 function preservation(id,donor){
-  const original=getSpec(donor),bytes=JSON.stringify(original),copy=structuredClone(original);
+  const original=structuredClone(donorRow(donor)),bytes=JSON.stringify(original),copy=structuredClone(original);
   const keep=copy.armor.hullPlates.filter(p=>p.kind!=='spaced'||!/^skirt_[RL]$/.test(p.name));
   const turret=copy.armor.turretPlates,originalPlateArray=original.armor.hullPlates;
   applySourceXOtherAuxArmor(copy,id);
@@ -95,34 +94,53 @@ function preservation(id,donor){
   assert.equal(original.armor.hullPlates,originalPlateArray,'original production helper no-op');
   assert.equal(JSON.stringify(original),bytes,'original complete spec immutable');
 }
+// Field kit (main 5f8eefaa4: Leclerc X screens, pads and ghillie) hangs outside the source skirts; the physical
+// outer face is the first source surface behind it (fieldKitSurface.test-support.mjs).
+let kit;
 function facets(id,spec,meshes){
   const plates=spec.armor.hullPlates.filter(p=>p.name.includes('_source_'));
-  if(['k1a1_x','amx30_x'].includes(id)){assert.equal(plates.length,0);return;}
+  if(['k1a1','amx30b'].includes(id)){assert.equal(plates.length,0);return;}
   assert.ok(plates.length>0,'actual factory spec is wired');
-  let maximumError=0;
+  let maximumError=0;const kitCovered={[-1]:0,[1]:0};
   for(const p of plates){
     try{assertConvexArmorOutline(p.verts,`${id}/${p.name}`,p.openEdges);}
     catch(error){console.log(JSON.stringify({id,name:p.name,verts:p.verts,openEdges:p.openEdges}));throw error;}
     const point=p.verts.map(vec).reduce((a,b)=>a.add(b),new THREE.Vector3()).multiplyScalar(1/p.verts.length),side=Math.sign(point.x);
     const from=point.clone().add(new THREE.Vector3(side*.20,0,0));
-    const nativeHits=new THREE.Raycaster(from,new THREE.Vector3(-side,0,0),0,.23).intersectObjects(meshes,false);
+    const nativeHits=kit.hits(new THREE.Raycaster(from,new THREE.Vector3(-side,0,0),0,.23),meshes);
     // Fascia sits behind separate unarmored U straps. Verify the outward
     // physical sheet at its own depth, not an unrelated protruding fastener.
-    const native=id==='type10_x'?nativeHits.find(h=>Math.abs(h.point.x-point.x)<=.003
+    let native=id==='type10'?nativeHits.find(h=>Math.abs(h.point.x-point.x)<=.003
       &&h.face.normal.clone().transformDirection(h.object.matrixWorld).x*side>.5):nativeHits[0];
+    // 2026-10-02: the owner's AMX 56 field kit (6e8c2fbd3) mounts thick folded side modules outside the
+    // retained source skirt. Where one covers a source face, the outermost stock is that module and must carry
+    // its own spaced kit plate (leclercClassicXKitArmor.ts); the source face is then witnessed at its own depth.
+    if(id==='amx56'&&native&&Math.abs(native.point.x-point.x)>.00015){
+      assert.equal(native.object.name,'hullExternalArmor',`${id}/${p.name}: the covering stock is the installed field-kit module`);
+      const kit=traceTank(native.point.clone().add(new THREE.Vector3(side*.01,0,0)),
+        native.point.clone().add(new THREE.Vector3(-side*.01,0,0)),pose,spec.armor)
+        .filter(h=>h.kind==='plate'&&h.plate.surfaceGroup===`${AMX56_KIT_SURFACE_GROUP}:${side}`);
+      assert.equal(kit.length,1,`${id}/${p.name}: the covering module carries one spaced kit plate`);
+      near(kit[0].point?.x??kit[0].pos?.x,native.point.x,.00015,`${id}/${p.name}: the kit plate lies on the module's outer face`);
+      kitCovered[side]++;
+      native=nativeHits.find(h=>Math.abs(h.point.x-point.x)<=.00015);
+    }
     assert.ok(native,`${id}/${p.name} faces real installed armor`);
     const error=Math.abs(native.point.x-point.x);maximumError=Math.max(maximumError,error);
-    near(native.point.x,point.x,id==='type10_x'?.003:.00015,`${id}/${p.name} actual physical outer face`);
+    near(native.point.x,point.x,id==='type10'?.003:.00015,`${id}/${p.name} actual physical outer face`);
     const hits=plateHits(spec.armor,point,side);
     assert.equal(hits.length,1,`${id}/${p.name} one physical protection layer at facet center`);
-    const template=getSpec(DONORS[id]).armor.hullPlates.find(t=>t.name===`skirt_${side<0?'L':'R'}`);
+    const template=donorRow(DONORS[id]).armor.hullPlates.find(t=>t.name===`skirt_${side<0?'L':'R'}`);
     assert.deepEqual([p.physicalMm,p.keMm,p.ceMm],[template.physicalMm,template.keMm,template.ceMm],'unchanged donor protection family');
   }
-  console.log(`${id}: ${plates.length} actual auxiliary faces, maximum transverse surface error ${maximumError}`);
+  if(id==='amx56')assert.ok(kitCovered[-1]>0&&kitCovered[1]>0,
+    `${id}: both field-kit modules cover source faces with their own plates (${JSON.stringify(kitCovered)})`);
+  console.log(`${id}: ${plates.length} actual auxiliary faces, maximum transverse surface error ${maximumError}${id==='amx56'?`, ${kitCovered[-1]}+${kitCovered[1]} under the field kit`:''}`);
 }
 function seams(id,spec){
   const edges=new Map();let count=0;
-  for(const p of spec.armor.hullPlates.filter(p=>p.surfaceGroup))for(let i=0;i<p.verts.length;i++){
+  // The AMX 56 field-kit plates are not source faces; profiles/leclercClassicX.selftest.mjs owns their seams.
+  for(const p of spec.armor.hullPlates.filter(p=>p.surfaceGroup&&!p.surfaceGroup.startsWith(`${AMX56_KIT_SURFACE_GROUP}:`)))for(let i=0;i<p.verts.length;i++){
     const a=p.verts[i],b=p.verts[(i+1)%p.verts.length];
     const key=`${p.surfaceGroup}:`+[a,b].map(v=>v.map(n=>n.toFixed(8)).join(',')).sort().join('|');
     if(edges.has(key)){
@@ -161,18 +179,18 @@ function actualProtection(spec){
     assert.equal(event.damage,0);assert.equal(target.combat.hp,spec.hp);
   }
 }
-const GHOSTS={k1a1_x:[1.746005,.7272969,0],amx30_x:[1.570467,.706122,-.078675],
-  leclerc_x:[1.82,.794545,-.089129],leclerc_classic_x:[1.82,.828757,-.092991],
-  type10_x:[1.713668,.664817,0],type90_x:[1.829209,.738238,0],amx40_x:[1.67925,.98,-2.7]};
+const GHOSTS={k1a1:[1.746005,.7272969,0],amx30b:[1.570467,.706122,-.078675],
+  leclerc_xlr:[1.82,.794545,-.089129],amx56:[1.82,.828757,-.092991],
+  type10:[1.713668,.664817,0],type90:[1.829209,.738238,0],amx40:[1.67925,.98,-2.7]};
 function air(id,spec){
   for(const side of[-1,1]){
     const p=[...GHOSTS[id]];p[0]*=side;
     assert.equal(plateHits(spec.armor,vec(p),side,.01).length,0,`${id}: former donor ghost point has no spaced protection`);
   }
-  if(id==='type90_x')for(const side of[-1,1])for(const z of[-1.60,-.56,.49,1.55,2.57])
+  if(id==='type90')for(const side of[-1,1])for(const z of[-1.60,-.56,.49,1.55,2.57])
     assert.equal(plateHits(spec.armor,new THREE.Vector3(side*1.786824,.90,z),side).length,0,'real 14mm inter-panel slit stays open');
-  if(id==='leclerc_x'||id==='leclerc_classic_x')for(const side of[-1,1]){
-    const z=id==='leclerc_x'?1.936:2.02;
+  if(id==='leclerc_xlr'||id==='amx56')for(const side of[-1,1]){
+    const z=id==='leclerc_xlr'?1.936:2.02;
     assert.equal(plateHits(spec.armor,new THREE.Vector3(side*1.8,1.20,z),side).length,0,'true separated front-block gap stays open');
   }
 }
@@ -209,86 +227,44 @@ function type10HeldOut(spec,meshes){
   console.log(`Type10 independent held-outs: ${count} actual native rays, maximum error ${maximum}m; fascia/depth single billing and source air PASS`);
 }
 const selected=process.argv.find(a=>a.startsWith('--ids='))?.slice(6).split(',');
-{
-  const parameters={trackW:.636079,pitch:.15,pinCapOuter:.3180395,radialScale:1,widthScale:1,
-    pattern:{surface:'rubber-block',padHeight:.027,grouserHeight:.013,padCoverage:.8,
-      shoulderHeight:.01,webHeight:.026,webDepth:.8,hornHeight:.081,
-      pinStyle:'end-caps',pinRadius:.0222443,pinCentreY:-.0051314},
-    section:{padWidthM:.5253277,pinCapLengthM:.0404054,pinHalfSpacingM:.0388075,
-      connectorInnerM:.2577995,connectorOuterM:.3099674,connectorHeightM:.035629,
-      connectorDepthM:.0985811,connectorCentreYDeltaM:-.0005601}};
-  const dispose=THREE.BufferGeometry.prototype.dispose,farShoe=KIT.simplifiedTrackShoeGeometry;
-  const events=new Map();
-  THREE.BufferGeometry.prototype.dispose=function(){events.set(this,(events.get(this)??0)+1);return dispose.call(this);};
-  try{
-    for(const far of[false,true]){
-      const restored=historicalLeclercShoe({...parameters,far});
-      assert.equal(events.has(restored),false,'returned geometry stays caller-owned');restored.dispose();
-    }
-    KIT.simplifiedTrackShoeGeometry=(...args)=>{
-      const geometry=farShoe(...args),position=geometry.getAttribute('position');
-      position.setX(position.count-1,position.getX(position.count-1)+.001);return geometry;
-    };
-    assert.throws(()=>historicalLeclercShoe({...parameters,far:true}),/exact four eight-sided pin buffers/,
-      'unrelated pin changes cannot be silently replaced with historical stock');
-    assert.ok(events.size>20,'success and rejected native streams exercise real ownership');
-    for(const count of events.values())assert.equal(count,1,'one disposal event per owned intermediate');
-  }finally{THREE.BufferGeometry.prototype.dispose=dispose;KIT.simplifiedTrackShoeGeometry=farShoe;}
-}
-// Fail closed on an undeclared caller, opt-in, custom primitive or missing
-// native call. Throwing comparisons must restore the shared factory hook.
-{
-  const original=KIT.buildRunningGear;
-  assert.throws(()=>withHistoricalClosedWheelFaces('not-a-repaired-tank',()=>{}));
-  assert.throws(()=>withHistoricalLeclercGear('amx30_x',()=>{}));
-  assert.throws(()=>withHistoricalClosedWheelFaces('amx30_x',()=>KIT.buildRunningGear(
-    {spec:{id:'amx30_x'}},{wheelTireInnerRadiusM:.315})),/exact declared annular repair/);
-  assert.throws(()=>withHistoricalLeclercGear('leclerc_x',()=>KIT.buildRunningGear(
-    {spec:{id:'amx30_x'}},{})),/cannot affect another tank/);
-  assert.throws(()=>withHistoricalLeclercGear('leclerc_x',()=>KIT.buildRunningGear(
-    {spec:{id:'leclerc_x'}},{trackShoeBuilder:()=>{}})),/custom shoe/);
-  let disposed=0;
-  assert.throws(()=>withHistoricalLeclercGear('leclerc_x',()=>({dispose(){disposed++;}})));
-  assert.equal(disposed,1,'failed native-call ownership witness disposes its returned tank');
-  assert.equal(KIT.buildRunningGear,original,'every negative case restores the native factory');
-}
 for(const[id,donor]of Object.entries(DONORS).filter(([id])=>!selected||selected.includes(id))){
   preservation(id,donor);
   for(const quality of['high','low']){
-    const tank=createTank(id,null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+    const census=fieldKitCensus();
+    const tank=createTank(id,null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242,partCensus:census.partCensus});
+    kit=fieldKitFilter(tank.root,census);
     try{
       tank.root.updateMatrixWorld(true);
-      const paintedId=['leclerc_x','amx40_x','type10_x'].includes(id);
-      const repairedGear=['amx30_x','leclerc_x','leclerc_classic_x'].includes(id);
-      if(paintedId||repairedGear){
-        const native=()=>createTank(id,null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
-        const finish=()=>paintedId?withHistoricalFixedGuardPaint(id,native):native();
-        const original=id==='amx30_x'?withHistoricalClosedWheelFaces(id,finish)
-          :id.startsWith('leclerc')?withHistoricalLeclercGear(id,finish)
-          :id==='type10_x'?withHistoricalType10Supports(finish):finish();
+      const shoeMaterial=trackShoeMaterial(tank.root);
+      assertNightMasks(tank.root);
+      if(id==='k1a1'&&quality==='high'){
+        // Negative controls: the shoe-material gate rejects a dark base and an unrelated material user.
+        const color=shoeMaterial.color.clone();
         try{
-          original.root.updateMatrixWorld(true);
-          assert.equal(shapeHash(original.root),BEFORE[`${id}/${quality}`],
-            `${id}/${quality}: original full native fingerprint after only exact declared finish/primitive inverses`);
-        }finally{original.dispose();}
-        assert.notEqual(shapeHash(tank.root),BEFORE[`${id}/${quality}`],'real repaired model must not masquerade as its historical baseline');
-        if(paintedId){
+          shoeMaterial.color.setHex(0x30312f);
+          assert.throws(()=>trackShoeMaterial(tank.root),/actual shoe base must remain exactly white/,
+            'a tinted shoe base fails the white-base contract');
+        }finally{shoeMaterial.color.copy(color);}
+        const unrelated=new THREE.Mesh(tank.root.getObjectByName('gearTrackPads').geometry,shoeMaterial);
+        unrelated.name='unrelated-shared-material';tank.root.add(unrelated);
+        try{assert.throws(()=>trackShoeMaterial(tank.root),/only canonical shoes/);}
+        finally{tank.root.remove(unrelated);}
+        assert.ok(trackShoeMaterial(tank.root) === shoeMaterial,'negative controls leave the actual shoe material intact');
+      }
+      if(['leclerc_xlr','amx40','type10'].includes(id)){
         const painted=tank.root.getObjectByName('hullPaintedDetail');
-        // This legacy fingerprint uses geometry-only receipt materials. The
-        // rendered texture/name/UV contract is checked by registeredGuardPaint.
-        assert.equal(painted?.material,tank.root.getObjectByName('hull').material);
+        // The rendered texture/name/UV contract is checked by registeredGuardPaint.
+        assert.ok(painted?.material === tank.root.getObjectByName('hull').material);
         assert.equal(painted?.userData.combatHitboxRole,'nonArmor');
         assert.equal(painted?.userData.materialOnlyPaintSourceBucket,'hullDetail');
-        }
-      }else assert.equal(shapeHash(tank.root),BEFORE[`${id}/${quality}`],'complete native geometry/material/instance/owner fingerprint unchanged');
-      // All surface, air, seam and projectile checks below still use the
-      // actual painted model, never the historical comparison construction.
+      }
       const meshes=[];tank.root.traverse(m=>{if(m.isMesh&&!m.userData.shadowOnly&&!m.userData.vehicleMarking)meshes.push(m);});
       const spec=getSpec(id);facets(id,spec,meshes);air(id,spec);const count=seams(id,spec);
       const halfOpen=openBoundaries(id,spec);
-      if(id==='type10_x')type10HeldOut(spec,meshes);
+      if(id==='type10')type10HeldOut(spec,meshes);
       actualProtection(spec);
-      console.log(`sourceXOtherAuxArmor: ${id}/${quality} physical panels, air, donor values, ${count} seams/${halfOpen} owned edges and authenticated native mesh PASS`);
-    }finally{tank.dispose();}
+      console.log(`sourceXOtherAuxArmor: ${id}/${quality} physical panels, air, donor values, ${count} seams/${halfOpen} owned edges, shoe material and night masks PASS`);
+    }finally{tank.dispose();kit.dispose();}
   }
 }

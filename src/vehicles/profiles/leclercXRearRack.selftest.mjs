@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near = (value, target, tolerance, label) => assert.ok(Number.isFinite(value)
-  && Math.abs(value - target) <= tolerance, `${label}: ${value}; source ${target} ± ${tolerance}`);
 const ray = (meshes, origin, direction, far = 8) => new THREE.Raycaster(
   new THREE.Vector3(...origin), new THREE.Vector3(...direction), 0, far).intersectObjects(meshes, false)[0];
 
@@ -52,12 +52,15 @@ function sourceBox(all, detail, turret) {
 }
 
 for (const quality of ['high', 'low']) {
-  const tank = createTank('leclerc_x', null, {quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('leclerc_xlr', null, {quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false});
   try {
     tank.root.updateMatrixWorld(true);
     const all = [];
     tank.root.traverse(m => {if (m.isMesh && !m.name.startsWith('procShadow_') && !m.userData.vehicleMarking) all.push(m);});
-    const detail = tank.root.getObjectByName('turretDetail'), turret = tank.root.getObjectByName('turret');
+    // The rack floor and closed box carry camouflage through the material-only
+    // painted-detail bucket (2026-09-11); the open hoops stay unpainted lattice.
+    const detail = tank.root.getObjectByName('turretPaintedDetail'), turret = tank.root.getObjectByName('turret');
     const lattice = tank.root.getObjectByName('turretOpenLattice');
     assert.equal(lattice?.userData.continuityRole, 'open-lattice', 'only actual separated rods have open-frame semantics');
     assert.notEqual(detail.userData.continuityRole, 'open-lattice', 'floor and closed box remain ordinary permanent solid equipment');

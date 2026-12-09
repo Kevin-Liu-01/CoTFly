@@ -1,6 +1,7 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
 import { createModal } from './modal.ts';
 import { uiIconSVG } from './uiIcons.ts';
+import type { IconId } from './icons/icon.ts';
 import {
   CUSTOM_CAMO_ASSETS,
   customCamoPatternId,
@@ -12,8 +13,11 @@ import type {
   CustomCamoBrush,
 } from '../vehicles/camoPolicy.ts';
 import { paintCustomCamoStrokes } from '../vehicles/customCamoCanvas.ts';
+import { notify } from './components/notice.ts';
+import { segmented, setRoving, wireRoving } from './components/components.ts';
 import { t } from './i18n.ts';
 import type { CustomCamoStudioController } from './customCamoStudioAccess.ts';
+import { createUiCanvas } from './uiCanvas.ts';
 
 type CustomCamoDraft = CustomCamo;
 
@@ -22,8 +26,10 @@ interface CustomCamoOptions {
   setCustom(specId: string, draft: CustomCamoDraft): void;
 }
 
-export interface CustomCamoStudioOptions {
-  button: HTMLButtonElement;
+interface CustomCamoStudioOptions {
+  /** Its trigger as it stands (the camo picker's "Make your own" swatch, redrawn with the picker): told when the studio
+   *  opens and closes, and given the focus back. */
+  button: () => HTMLElement | null;
   camo: CustomCamoOptions;
   selectedId: () => string | null;
   selectedSpec: () => RuntimeValue;
@@ -50,12 +56,12 @@ export function createCustomCamoStudio({
   let draft = normalized();
 
   const modal = createModal({
+    surface: 'camo-studio',
     title: t('customCamo.title'),
-    eyebrow: t('customCamo.eyebrow'),
-    subtitle: t('customCamo.subtitle'),
     size: 'wide',
-    onOpen: () => button.setAttribute('aria-expanded', 'true'),
-    onClose: () => button.setAttribute('aria-expanded', 'false'),
+    onOpen: () => button()?.setAttribute('aria-expanded', 'true'),
+    onClose: () => button()?.setAttribute('aria-expanded', 'false'),
+    unsaved: () => JSON.stringify(draft) !== JSON.stringify(savedDraft()),
   });
   const root = document.createElement('div');
   root.className = 'cot-camo-lab';
@@ -66,10 +72,11 @@ export function createCustomCamoStudio({
   canvasHeading.innerHTML = `<span>${t('customCamo.tileHeading')}</span><small>${t('customCamo.tileSubheading')}</small>`;
   const drawWrap = document.createElement('div');
   drawWrap.className = 'cot-custom-draw-wrap';
-  const drawCanvas = document.createElement('canvas');
-  drawCanvas.className = 'cot-custom-draw';
-  drawCanvas.width = 512;
-  drawCanvas.height = 256;
+  drawWrap.dataset.tipOff = '';
+  // (UI-LOCKDOWN A) the tile's drawing surface: its store is its box × min(DPR, 2) (it was a fixed 512 x 256 stretched over
+  // the box), the strokes painted in its own pixels from their 0-100 coordinates, redrawn on a box or ratio change
+  const drawSurface = createUiCanvas(null, 'cot-custom-draw', { units: 'device', draw: () => paintTile() });
+  const drawCanvas = drawSurface.canvas;
   drawCanvas.tabIndex = 0;
   drawCanvas.setAttribute('aria-label', t('customCamo.canvasAria'));
   drawCanvas.setAttribute('role', 'application');
@@ -80,9 +87,9 @@ export function createCustomCamoStudio({
   const tools = document.createElement('div');
   tools.className = 'cot-custom-tools';
 
-  const drawTile = () => {
-    const ctx = drawCanvas.getContext('2d');
-    if (!ctx) return;
+  const drawTile = () => drawSurface.redraw();
+  const paintTile = () => {
+    const ctx = drawSurface.context;
     const { width, height } = drawCanvas;
     ctx.clearRect(0, 0, width, height);
     ctx.fillStyle = draft.base;
@@ -92,29 +99,35 @@ export function createCustomCamoStudio({
     });
   };
 
-  const previewCanvas = document.createElement('canvas');
-  const repaintPreview = () => {
+  // the pattern on the selected tank's swatch: garage.ts's swatch drawing (paintPreview) takes this surface
+  const previewCanvas = createUiCanvas(null, '').canvas;
+  const paintPreviewNow = () => {
     drawTile();
     const spec = selectedSpec();
     if (spec) paintPreview(previewCanvas, spec, customCamoPatternId(draft));
   };
+  // (272) a colour picker's drag reports a change each step, and each repainted the tile and the tank's swatch: they
+  // follow once a frame, at the latest draft
+  let previewFrame = 0;
+  const repaintPreview = () => {
+    if (typeof requestAnimationFrame !== 'function') { paintPreviewNow(); return; }
+    if (previewFrame) return;
+    previewFrame = requestAnimationFrame(() => { previewFrame = 0; paintPreviewNow(); });
+  };
 
   const syncControls = () => {
-    root.querySelectorAll<HTMLElement>('[data-custom-tone]').forEach((control) => {
-      const on = Number(control.dataset.customTone) === customTone;
-      control.classList.toggle('on', on);
-      control.setAttribute('aria-pressed', String(on));
-    });
-    root.querySelectorAll<HTMLElement>('[data-custom-brush-type]').forEach((control) => {
-      const on = control.dataset.customBrushType === customBrush;
-      control.classList.toggle('on', on);
-      control.setAttribute('aria-pressed', String(on));
-    });
-    root.querySelectorAll<HTMLElement>('[data-custom-asset]').forEach((control) => {
-      const on = control.dataset.customAsset === customAsset && customBrush === 'stamp';
-      control.classList.toggle('on', on);
-      control.setAttribute('aria-pressed', String(on));
-    });
+    // the brushes, the tones and the stencils are the kit's segmented controls: one checked in each (none of the brushes
+    // while a stencil stamps, none of the stencils while a brush paints), and a group with none checked keeps its first
+    // option as its tab stop
+    const check = (group: HTMLElement | null, value: string | null): void => {
+      if (!group) return;
+      setRoving(group, value ?? '');
+      const first = group.querySelector<HTMLElement>('[role=radio]');
+      if (first && !group.querySelector('[aria-checked=true]')) first.tabIndex = 0;
+    };
+    check(root.querySelector('.cot-custom-brushes'), customBrush === 'stamp' ? null : customBrush);
+    check(root.querySelector('.cot-custom-tones'), String(customTone));
+    check(root.querySelector('.cot-custom-assets'), customBrush === 'stamp' ? customAsset : null);
     for (const key of ['base', 'colorA', 'colorB'] as const) {
       const input = root.querySelector<HTMLInputElement>(`[data-custom-color="${key}"]`);
       if (input) input.value = draft[key];
@@ -139,28 +152,16 @@ export function createCustomCamoStudio({
     ['pixel', 'pixels', t('customCamo.brush.pixel')],
     ['eraser', 'eraser', t('customCamo.brush.eraser')],
   ];
-  for (const [id, icon, label] of brushDefs) {
-    const control = document.createElement('button');
-    control.type = 'button';
-    control.className = 'cot-custom-tool';
-    control.dataset.customBrushType = id;
-    control.innerHTML = `${uiIconSVG(icon, 17)}<span>${label}</span>`;
-    control.addEventListener('click', () => { customBrush = id; syncControls(); });
-    tools.appendChild(control);
-  }
-  for (const [tone, label] of [[0, t('customCamo.color.tone1')], [1, t('customCamo.color.tone2')]] as const) {
-    const control = document.createElement('button');
-    control.type = 'button';
-    control.className = 'cot-custom-tool';
-    control.dataset.customTone = String(tone);
-    control.innerHTML = `${uiIconSVG('camouflage', 17)}<span>${label}</span>`;
-    control.addEventListener('click', () => {
-      customTone = tone;
-      if (customBrush === 'eraser') customBrush = 'round';
-      syncControls();
-    });
-    tools.appendChild(control);
-  }
+  tools.insertAdjacentHTML('beforeend', segmented({ label: t('customCamo.brushes'), className: 'cot-custom-brushes', value: customBrush,
+    options: brushDefs.map(([id, icon, label]) => ({ value: id, label, icon: icon as IconId })) })
+    + segmented({ label: t('customCamo.tones'), className: 'cot-custom-tones', value: String(customTone),
+      options: [{ value: '0', label: t('customCamo.color.tone1'), icon: 'camouflage' }, { value: '1', label: t('customCamo.color.tone2'), icon: 'camouflage' }] }));
+  wireRoving(tools.querySelector<HTMLElement>('.cot-custom-brushes')!, (id) => { customBrush = id as CustomCamoBrush; syncControls(); });
+  wireRoving(tools.querySelector<HTMLElement>('.cot-custom-tones')!, (tone) => {
+    customTone = Number(tone) as typeof customTone;
+    if (customBrush === 'eraser') customBrush = 'round';
+    syncControls();
+  });
   const undoDraft = () => {
     draft = normalized({ ...draft, style: 'drawn', strokes: draft.strokes.slice(0, -1) });
     syncControls();
@@ -185,20 +186,14 @@ export function createCustomCamoStudio({
   const assetHeading = document.createElement('div');
   assetHeading.className = 'cot-camo-lab__heading';
   assetHeading.innerHTML = `<span>${t('customCamo.assetsHeading')}</span><small>${t('customCamo.assetsSubheading')}</small>`;
-  const assets = document.createElement('div');
-  assets.className = 'cot-custom-assets';
-  const assetIcons: Record<string, string> = {
+  const assetIcons: Record<string, IconId> = {
     star: 'star', chevron: 'chevronRight', leaf: 'camouflage', hex: 'pixels', cross: 'repair',
   };
-  for (const asset of CUSTOM_CAMO_ASSETS) {
-    const control = document.createElement('button');
-    control.type = 'button';
-    control.className = 'cot-custom-tool';
-    control.dataset.customAsset = asset;
-    control.innerHTML = `${uiIconSVG(assetIcons[asset], 18)}<span>${asset}</span>`;
-    control.addEventListener('click', () => { customAsset = asset; customBrush = 'stamp'; syncControls(); });
-    assets.appendChild(control);
-  }
+  const assetsHost = document.createElement('template');
+  assetsHost.innerHTML = segmented({ label: t('customCamo.assetsHeading'), className: 'cot-custom-assets', value: '',
+    options: CUSTOM_CAMO_ASSETS.map((asset) => ({ value: asset, label: t(`customCamo.asset.${asset}`), icon: assetIcons[asset] })) });
+  const assets = assetsHost.content.firstElementChild as HTMLElement;
+  wireRoving(assets, (asset) => { customAsset = asset as typeof customAsset; customBrush = 'stamp'; syncControls(); });
   assetPanel.append(assetHeading, assets);
   canvasColumn.append(canvasHeading, tools, drawWrap, assetPanel);
 
@@ -289,12 +284,9 @@ export function createCustomCamoStudio({
   transferHeading.innerHTML = `<span>${t('customCamo.transfer.heading')}</span><small>${t('customCamo.transfer.subheading')}</small>`;
   const transfer = document.createElement('div');
   transfer.className = 'cot-custom-transfer';
-  const status = document.createElement('div');
-  status.className = 'cot-custom-status';
-  status.setAttribute('role', 'status');
-  const setStatus = (message: string, kind = '') => {
-    status.textContent = message;
-    status.className = `cot-custom-status${kind ? ` ${kind}` : ''}`;
+  // what a copy, a paste or a save did: the kit's toast, above the editor
+  const setStatus = (message: string, kind: 'ok' | 'error') => {
+    notify({ id: 'cot-custom-camo', severity: kind === 'ok' ? 'success' : 'error', text: message });
   };
   const copyPattern = document.createElement('button');
   copyPattern.type = 'button';
@@ -335,7 +327,7 @@ export function createCustomCamoStudio({
     } catch { setStatus(t('customCamo.status.pasteFailed'), 'error'); }
   });
   transfer.append(copyPattern, pastePattern);
-  transferPanel.append(transferHeading, transfer, status);
+  transferPanel.append(transferHeading, transfer);
   const help = document.createElement('div');
   help.className = 'cot-custom-help';
   help.innerHTML = t('customCamo.localOnlyHelp');
@@ -345,12 +337,13 @@ export function createCustomCamoStudio({
 
   const cancel = document.createElement('button');
   cancel.type = 'button';
-  cancel.className = 'cot-modal__button';
+  cancel.className = 'cot-c-btn cot-c-btn--36 cot-c-btn--secondary';
+  cancel.dataset.uiSound = 'back';
   cancel.textContent = t('customCamo.close');
   cancel.addEventListener('click', () => modal.close());
   const apply = document.createElement('button');
   apply.type = 'button';
-  apply.className = 'cot-modal__button cot-modal__button--primary';
+  apply.className = 'cot-c-btn cot-c-btn--36 cot-c-btn--primary';
   apply.innerHTML = `${uiIconSVG('check', 17)}<span>${t('customCamo.apply')}</span>`;
   apply.addEventListener('click', () => {
     const id = selectedId();
@@ -408,18 +401,22 @@ export function createCustomCamoStudio({
     }
   });
 
-  const syncSelected = () => {
+  /** The selected slot's pattern as the editor opens it (a stored pattern is drawn on from no strokes). */
+  function savedDraft(): CustomCamoDraft {
     const id = selectedId();
-    if (!id) return;
-    draft = normalized(camo.getCustom(id));
-    if (draft.style !== 'drawn') draft = normalized({ ...draft, style: 'drawn', strokes: [] });
+    const saved = normalized(id ? camo.getCustom(id) : undefined);
+    return saved.style === 'drawn' ? saved : normalized({ ...saved, style: 'drawn', strokes: [] });
+  }
+  const syncSelected = () => {
+    if (!selectedId()) return;
+    draft = savedDraft();
     syncControls();
   };
 
   return {
     open() {
       syncSelected();
-      modal.open({ trigger: button });
+      modal.open({ trigger: button() ?? undefined });
     },
     syncSelected,
     close: (options) => modal.close(options),

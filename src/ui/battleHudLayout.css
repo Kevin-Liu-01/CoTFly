@@ -1,36 +1,70 @@
 /* One event-measured lane per side: rosters above, driving controls below.
    These selectors intentionally outrank battle-lazy injected component CSS. */
-body[data-cot-battle-layout][data-cot-width][data-cot-height]{--hud-side-width:min(300px,calc(50vw - 24px))}
+@layer reset,tokens,base,components,surfaces,utilities,overrides;
+@layer surfaces{
+/* (a touch landscape's kill lanes leave the centre line a compact notice and its gaps: battleHudLayout.ts TOUCH_CENTRE_HALF) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-orientation='landscape']{--hud-message-width:min(400px,calc(50vw - 74px))}
+/* (a portrait phone's damage rows take the width under the lanes, where nothing stands beside them: at half the window the
+   attacker read "Comman…" beside 150 px of nothing, gauntlet r3 at 390x844) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-orientation='portrait']{--hud-feed-width:min(320px,calc(100vw - 24px))}
+/* (a mouse layout's lanes keep off the countdown dial's column: battleHudLayout.ts DESK_CENTRE_HALF) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='tablet'],[data-cot-width='laptop'],[data-cot-width='desktop']){--hud-message-width:min(400px,calc(50vw - 100px))}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]{--hud-side-width:min(300px,calc(50vw - 24px));--hud-feed-width:min(240px,calc(50vw - 24px));--hud-message-width:min(400px,calc(50vw - 24px))}
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout) .cot-drive{left:184px}
+/* (the hull plate on the map's 16 px gutter, its side as its foot: at 12 px it stood 4 px nearer its edge than the map stood
+   to its own, gauntlet r12) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout) .cot-dp{left:16px}
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout) .cot-minimap{
-  max-width:32vh;max-height:32vh;
+  max-width:min(calc(32vh * var(--mm-k,1)),var(--hud-map-max,100vw));max-height:min(calc(32vh * var(--mm-k,1)),var(--hud-map-max,100vw));
+}
+/* (notices-polish-277) a touch map's steps keep the layout's cap too (battleHudLayout.ts --hud-map-max: a short landscape's
+   consumables column under it), over the sizes its own rules give it */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-minimap{max-width:var(--hud-map-max,none);max-height:var(--hud-map-max,none)}
+/* (the wide top's plate sizes its content box, so its cap leaves out the plate's insets and the grid's gutter) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='laptop'],[data-cot-width='desktop']):is([data-cot-height='standard'],[data-cot-height='tall']) .cot-minimap{
+  --mm-cap:calc(var(--hud-map-max,100vw) - var(--mm-pl) - var(--mm-pr) - var(--mm-g));
+  max-width:min(calc(32vh * var(--mm-k,1)),var(--mm-cap));max-height:min(calc(32vh * var(--mm-k,1)),var(--mm-cap));
 }
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-cardhost,
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-log{
-  top:var(--hud-right-top);right:12px;bottom:auto;width:var(--hud-side-width);
-  max-height:var(--hud-right-height);min-height:0;overflow:auto;overscroll-behavior:contain;
+  top:var(--hud-right-top);right:var(--hud-report-right,12px);bottom:auto;width:var(--hud-report-width,var(--hud-side-width));
+  max-height:min(var(--hud-right-height),var(--si-log-fit,100vh));min-height:0;overflow:auto;overscroll-behavior:contain;
   scrollbar-width:thin;scrollbar-color:#657580 transparent;pointer-events:auto;
 }
-body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-cardhost{height:var(--hud-right-height);justify-content:safe center}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-cardhost{height:var(--hud-right-height);justify-content:flex-end}
+/* (the open log stands at the dock's foot, on the map, as the report's card does: at the dock's head it floated 184 px
+   over a large map at 1440 and up, gauntlet r9) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout) .cot-si-log{top:calc(var(--hud-right-top) + var(--hud-right-height));transform:translateY(-100%)}
+/* A narrow mouse window (480-640 px; the HUD follow-up of 2026-10-21): the shot report and the open log stop short of the
+   sight's widest ring and its range tag (the scope-vision seat's clearance) instead of reaching over the sight. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout) :is(.cot-si-cardhost,.cot-si-log){
+  width:min(var(--hud-report-width,var(--hud-side-width)),max(176px,calc(50vw - max(15vmin + 8px,80px) - var(--hud-report-right,12px))))}
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-cardhost:empty{pointer-events:none}
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-card{flex-shrink:0}
-body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-log .sec{gap:8px;flex-wrap:wrap}
-body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-lrow{display:grid;grid-template-columns:minmax(0,1fr) 36px;gap:3px 6px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-log .sec{gap:var(--s2);flex-wrap:wrap}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-lrow{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:3px 6px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-lrow :is(.d,.z){white-space:nowrap}
+/* (the damage sits on the row's right edge with the zone and range under it, gauntlet r2) */
+/* (the log's head and rows on one 14 px line in both scripts: zh's taller line boxes, 18 px, left its 1024x600 dock no
+   whole row, so zh dropped the log and kept the feed where en kept the log, gauntlet r13) */
+body[data-cot-battle-layout] .cot-si-log :is(.sec,.cot-si-lrow){line-height:14px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-lrow .d{justify-self:end}
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-lrow .b{width:auto;overflow:hidden;text-overflow:ellipsis}
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-lrow .z{text-align:right}
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-diag{max-width:100%;overflow:hidden}
+/* (the hit rows take the left lane's width, the feed's rows above them: at 844x390 a 240 px row cut its name to 13
+   characters with 350 px free beside it, gauntlet r5) */
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-hud .cot-si-toasthost{
-  top:var(--hud-left-top);bottom:auto;left:12px;width:var(--hud-side-width);
+  top:var(--hud-left-top);bottom:auto;left:0;width:max(var(--hud-feed-width),var(--hud-kill-left-width,var(--hud-message-width)));
   min-height:0;height:var(--hud-toast-height);overflow:hidden;justify-content:flex-start;
 }
-body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-toast{flex:0 0 48px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-toast{flex:0 0 26px}
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-hud[data-toast-rows='0'] .cot-si-toasthost{visibility:hidden}
-body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-hud[data-toast-rows='1'] .cot-si-toast:nth-last-child(n+2),
-body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-hud[data-toast-rows='2'] .cot-si-toast:nth-last-child(n+3){display:none}
+body[data-cot-battle-layout] :is(.cot-si-toast,.cot-kf)[hidden]{display:none}
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-room-chat{
   left:12px;top:var(--hud-chat-top);bottom:auto;transform:none;
-  width:var(--hud-side-width);min-width:0;max-height:var(--hud-chat-height);
-  grid-template-rows:minmax(0,1fr) auto;gap:4px;
+  width:var(--hud-message-width);min-width:0;max-height:var(--hud-chat-height);
+  grid-template-rows:minmax(0,1fr) auto;gap:var(--s1);
 }
 body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-room-chat-log{
   min-height:0;max-height:max(0px,calc(var(--hud-chat-height) - 62px));overflow:auto;
@@ -47,7 +81,7 @@ body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-height='s
 /* A narrow mouse window still needs all six keyboard/click actions. Move its
    status instruments above that tray, instead of letting the tray hit them. */
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) .cot-shells{
-  left:auto;right:8px;bottom:8px;transform:none;gap:4px;
+  left:auto;right:8px;bottom:8px;transform:none;gap:var(--s1);
 }
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) :is(.cot-shell,.cot-con){width:44px;height:52px}
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) .cot-dp{
@@ -56,61 +90,845 @@ body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-lay
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) .cot-drive{
   left:140px;bottom:80px;transform:scale(.75);transform-origin:left bottom;
 }
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) .cot-drive :is(.unit,.zero,.limit){display:none}
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-cot-height='short'] .cot-dp canvas{display:none}
 body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-width='phone']{--hud-side-width:calc(50vw - 20px)}
 body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-width='phone'] .cot-si-diag{display:none}
-body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-width='phone'] .cot-room-chat-controls{padding:4px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-width='phone'] .cot-room-chat-controls{padding:var(--s1)}
 body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-width='phone'] .cot-room-chat-send{min-width:42px}
 body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-width='phone'] .cot-si-sub{height:auto;flex-wrap:wrap;gap:3px}
 /* The full report is a scrollable reader; it never paints over the map. */
-body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-log:focus-visible{outline:2px solid #f0a030;outline-offset:2px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-log:focus-visible{outline:2px solid var(--focus-ink);outline-offset:2px}
 
 /* Tablet mouse layouts cannot fit health, speed, six actions and a map on
    one row. Keep the ammo tray at floor level and lift the two instruments. */
+/* (on the map's 16 px gutters, side and foot: at 12 px the rack's foot stood 4 px under the map's beside it, gauntlet r12
+   at 900x700) */
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked']:not([data-cot-width='phone']):not([data-cot-width='compact']) .cot-shells{
-  left:12px;right:auto;bottom:12px;transform:none;gap:4px;
+  left:16px;right:auto;bottom:16px;transform:none;gap:var(--s1);
 }
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked']:not([data-cot-width='phone']):not([data-cot-width='compact']) :is(.cot-shell,.cot-con){width:48px;height:52px}
+/* (a shell's slot 54 px wide, so "APFSDS" keeps clear of both borders, gauntlet r4 at 900x700) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked']:not([data-cot-width='phone']):not([data-cot-width='compact']) .cot-shell{width:54px}
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] :is(.cot-dp,.cot-drive){bottom:84px}
-body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] .cot-shell canvas{transform:translate(-50%,-50%) scale(.7)}
+/* Every mouse tray under 1000 px (48x52 and 44x52 slots): the bottom row cannot hold a type label and its count (critic
+   r6: APFSDS|∞ overlapped by 12 px at 900 px; the stacked scale here had also dropped the desktop shell's 3 px raise).
+   The count takes the top-right corner, the key the top-left (the consumables' keys match it), the label centres on the
+   floor, and the shell stands 3 px over the label's ink, small enough that its widest top (the HE drum) keeps 3 px from both corners. A
+   three-digit count shrinks its shell and steps it left; an empty slot's strike spans its icon. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] .cot-shell canvas{top:auto;bottom:14px;transform:translateX(-50%);--shell-k:.6}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] .cot-shell .ty{left:0;right:0;text-align:center}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] .cot-shell.wide canvas{transform:translateX(calc(-50% - 3px));--shell-k:.54}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] .cot-shell .cnt{top:2px;right:3px;bottom:auto;font-size:var(--battle-fs-11)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] .cot-shell.wide .cnt{top:1px;right:2px;font-size:var(--battle-fs-11)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] .cot-shell.unlimited .cnt{font-size:16px;line-height:11px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] :is(.cot-shell,.cot-con) .key{top:1px;left:1px;padding:0 2px;font-size:var(--battle-fs-11);line-height:12px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] .cot-shell.empty::before{left:12px;right:12px}
+/* the 44 px wide slots (under 768 px) draw it smaller again and 1 px left, so the HE drum keeps 3 px from a two-digit
+   count (r7 capture: 2.7 px at 640 px) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked']:is([data-cot-width='phone'],[data-cot-width='compact']) .cot-shell:not(.wide) canvas{transform:translateX(calc(-50% - 1px));--shell-k:.56}
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) .cot-minimap{top:80px}
 /* Keep touch health inside the gap between thumbs; the old inline schematic
    width overrode the responsive HP-only width and hit the joystick. */
 body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-dp{left:270px}
-body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-width='compact'],[data-cot-height-density='tight']) .cot-dp{width:clamp(112px,30vw,150px)!important}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-width='compact'],[data-cot-height-density='tight']) .cot-dp{width:clamp(var(--hud-dp-least,112px),var(--hud-dp-cap,30vw),150px)!important}
+/* (a tight landscape's plate stops 6 px short of AUTO AIM's word, 2 px wider than its 50 px button at right 158 px: the
+   plate's edge met the word at 568x256, gauntlet r8) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-height-density='tight'][data-cot-orientation='landscape'] .cot-dp{--hud-dp-cap:min(30vw,100vw - 432px)}
 body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-width-density='narrow'][data-cot-orientation='portrait'] .cot-touch .autoaim{right:172px}
+/* (a narrow portrait's plate 104 px wide, its figures on 4 px insets, 8 px and more off the joystick's ring and the FIRE's:
+   at its 112 px least its top corners came 3-5 px from both at 320x568, gauntlet r17) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-width-density='narrow'][data-cot-orientation='portrait'] .cot-dp{--hud-dp-least:104px;padding-inline:4px}
 /* Spectating has no driving/weapon actions. Keep just navigation and the
    spectator strip at the floor, leaving chat above it. */
 body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-spectating :is(.cot-dp,.cot-drive,.cot-touch .joy,.cot-touch .round){display:none!important}
+/* A short mouse-driven window has no touch controls to clear: keep the
+   spectator identity and its Escape hint below the battlefield. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height='short']:not(.cot-touch-layout)[data-cot-orientation='landscape'] .cot-spec{
+  bottom:max(8px,env(safe-area-inset-bottom));
+}
 body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-spec{
   left:12px;right:auto;bottom:12px;width:calc(100vw - 24px);transform:none;
 }
 body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-spec.in{transform:none}
-body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-cot-width='compact'] .cot-prebattle{width:calc(100vw - 248px)}
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) .cot-special{
   left:auto;right:12px;bottom:84px;transform:none;
 }
 body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-cot-width='phone'] .cot-special{bottom:184px}
-body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-orientation='portrait'] .cot-prebattle{width:calc(100vw - 132px)}
-body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-height='short'][data-cot-orientation='landscape'] .cot-prebattle{width:calc(100vw - 420px)}
 body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-orientation='portrait']:is([data-cot-width='phone'],[data-cot-width='compact']) .cot-special{
   bottom:calc(max(22px,env(safe-area-inset-bottom)) + 174px);
 }
 body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-height='short'][data-cot-orientation='landscape'] .cot-special{right:182px}
 
 /* Debrief actions get their own row. Only the report scrolls, so the last
-   combatant can never disappear behind a fixed Battle Again/Garage footer. */
+   combatant can never disappear behind a fixed Battle Again/Garage footer. The report takes the window's height (a
+   600 px cap left a 2560x1440 report 420 px of empty floor, gauntlet r1). */
 body[data-cot-width][data-cot-height][data-cot-input] .cot-es{
-  height:var(--cot-viewport-height,100dvh);box-sizing:border-box;padding:12px var(--cot-edge);overflow:hidden;
+  height:var(--cot-viewport-height,100dvh);box-sizing:border-box;padding:var(--s3) var(--cot-edge);overflow:hidden;
 }
 body[data-cot-width][data-cot-height][data-cot-input] .cot-es .es-report{
-  flex:1 1 0;min-height:0;max-height:600px;overflow:auto;overscroll-behavior:contain;
+  flex:1 1 0;min-height:0;overflow:auto;overscroll-behavior:contain;
   scrollbar-width:thin;pointer-events:auto;
 }
 body[data-cot-width][data-cot-height][data-cot-input] .cot-es .es-actions{
-  position:relative;inset:auto;flex:0 0 auto;margin:8px 0 0;padding:4px 0;
+  position:relative;inset:auto;flex:0 0 auto;margin:var(--s2) 0 0;padding:var(--s1) 0;
   width:min(1160px,100%);justify-content:center;
 }
 /* Chat and touch controls are siblings of the HUD, so its cinematic veil
    alone cannot hide them during the killcam/results handoff. */
 body:is(.cot-kc-live,.cot-si-report) :is(.cot-room-chat,.cot-touch,.cot-touch-aim){visibility:hidden!important;pointer-events:none!important}
+/* the replay owns the screen: the battle's own strips outside the HUD's root step aside too (owner 2026-10-25, "fix
+   overlapping uis") */
+body.cot-kc-live :is(.cot-mp-status.battle,.cot-medal-toasts,.cot-hints,.cot-battle-notices){visibility:hidden!important}
+/* the map's large step on a window up to 1024 px wide: the kill ribbon and the right-hand kill feed on its side stand down
+   while it is open, the map taking their room (battleHudLayout.ts data-hud-map-large) */
+body[data-cot-battle-layout][data-hud-map-large] .cot-ribbon,
+body[data-cot-battle-layout][data-hud-map-large='right'] .cot-kill-lane.r{display:none!important}
+/* the battle's notices (battleNotices.ts: the kit's region) under the centre's detection and alert, never on them, at the
+   planner's top (battleHudLayout.ts --hud-battle-notices-top; UI-LOCKDOWN B14): the pointer lock's notice and the
+   network's banner each stood fixed at the centre top, over the objective and each other */
+/* (as wide as its notice, to a cap: the kit's 420 px box wrapped the reconnect notice's line at 1440 and wider, where the
+   type grows and the window has the room, gauntlet r17) */
+body[data-cot-battle-layout] .cot-battle-notices[data-placement=top]{top:var(--hud-battle-notices-top,calc(76px + env(safe-area-inset-top,0px)));width:max-content;max-width:min(720px,calc(100vw - 32px))}
+/* (274) the guidance's one plan (guidancePlan.ts, battleHudLayout.ts writeGuidance): the toasts' box off the tutorial's
+   card, the centre notices and every control, or their wait while no such box exists (a phone under a card) */
+body[data-cot-battle-layout][data-hud-guidance~=toasts] .cot-battle-notices[data-placement=top]{left:var(--hud-battle-notices-left);top:var(--hud-battle-notices-top);width:var(--hud-battle-notices-width);max-width:none;transform:none}
+body[data-cot-battle-layout][data-hud-guidance~=toasts-wait] .cot-battle-notices:not(:has(.cot-aim-notice)){visibility:hidden}
+/* (notices-audit-275) the crew radio's caption line (captionLine.ts): a subtitle on the HUD's plate, the speaker's role in
+   the accent before the words, at the guidance plan's place (guidancePlan.ts captions: below the sight, off the centre
+   notices and every control); unseen until placed, and while it waits or the killcam runs */
+.cot-caption-line{position:fixed;z-index:var(--hud-layer-controls);left:50%;top:60%;box-sizing:border-box;width:max-content;
+  max-width:min(560px,calc(100vw - 32px));display:flex;justify-content:center;align-items:baseline;gap:var(--s2);
+  padding:var(--s1) var(--s3);border-radius:var(--r1);background:var(--hud-plate);color:var(--ink-1);
+  font:500 var(--battle-fs-13)/1.35 var(--font-body);text-align:center;pointer-events:none;transform:translateX(-50%);
+  overflow-wrap:anywhere;line-break:strict}
+.cot-caption-line[hidden]{display:none}
+.cot-caption-line__who{flex:none;color:var(--text-accent);font-weight:700}
+body:not([data-hud-guidance~=captions]) .cot-caption-line,body.cot-kc-live .cot-caption-line{visibility:hidden}
+body[data-hud-guidance~=captions] .cot-caption-line{left:var(--hud-caption-left);top:var(--hud-caption-top);width:var(--hud-caption-width);transform:none}
+/* (its notices on the battle's one notice plate, the centre's angled one, their glyph and words centred on their action:
+   in the kit's rounded plate a parked gun-limit chip read as another kit beside DETECTED, and the reconnect notice's line
+   stood 9 px over its Leave button's middle, gauntlet r18) */
+/* (notices-polish-277) the cut itself is the HUD's one hexagon, declared with the HUD's plates (hud.ts, hexPlate.ts) */
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice{--notice-point:8px;--notice-fill:var(--hud-plate-strong);--notice-line:var(--line-2);position:relative;align-items:center;border-radius:0;background:none;box-shadow:none;isolation:isolate}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice::before,body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice::after{content:'';position:absolute;z-index:var(--z-under);pointer-events:none;clip-path:var(--notice-cut)}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice::before{inset:0;background:var(--notice-line)}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice::after{inset:1px;background:var(--notice-fill)}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice[data-severity=warning]{--notice-fill:color-mix(in srgb,var(--text-warn) 7%,var(--hud-plate-strong))}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice[data-severity=error]{--notice-fill:color-mix(in srgb,var(--text-danger) 9%,var(--hud-plate-strong))}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice:focus-visible{box-shadow:var(--focus-ring)}
+/* (notices-polish-277; Kevin 2026-11-24: "make all warnings have mictures ... make those notifications look alot better too")
+   an INCOMING warning reads at a glance: its hexagon's edge in the warning's tone (a friendly run's in the accent), the
+   call-in in the HUD's capitals, its countdown the large figure, and its picture wider in the plate's empty side (every
+   call-in has one, noticeKinds.selftest.mjs) */
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice.cot-air-incoming{--notice-line:color-mix(in srgb,var(--text-warn) 62%,var(--line-2));
+  --notice-art-w:184px;--notice-art-room:92px;min-height:60px;padding-block:var(--s2)}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice.cot-air-incoming[data-severity=info]{--notice-line:color-mix(in srgb,var(--accent) 55%,var(--line-2))}
+body[data-cot-battle-layout] .cot-battle-notices .cot-air-incoming .cot-c-notice__glyph{width:24px;height:24px}
+body[data-cot-battle-layout] .cot-battle-notices .cot-air-incoming .cot-c-notice__glyph svg{width:24px;height:24px}
+body[data-cot-battle-layout] .cot-battle-notices .cot-air-incoming .cot-c-notice__text{font:700 var(--battle-fs-14)/1.15 var(--hud-font,system-ui);
+  letter-spacing:var(--track-label-s);text-transform:uppercase}
+body[data-cot-battle-layout] .cot-battle-notices .cot-air-incoming .cot-c-notice__detail{font:700 var(--battle-fs-20)/1 var(--font-data);color:var(--text-warn)}
+body[data-cot-battle-layout] .cot-battle-notices .cot-air-incoming[data-severity=info] .cot-c-notice__detail{color:var(--text-accent)}
+/* (its narrow form, a condition lane under a warning's one-row width: battleHudLayout.ts data-lane-narrow, a portrait
+   phone's band between its map and its systems column) the words a step smaller and untracked, the picture narrower, so a
+   warning keeps one row in the lane's height */
+body[data-cot-battle-layout][data-lane-narrow] .cot-battle-notices .cot-c-notice.cot-air-incoming{--notice-art-w:112px;--notice-art-room:40px;gap:var(--s2)}
+body[data-cot-battle-layout][data-lane-narrow] .cot-battle-notices .cot-air-incoming .cot-c-notice__text{font-size:var(--battle-fs-12);letter-spacing:0}
+body[data-cot-battle-layout][data-lane-narrow] .cot-battle-notices .cot-air-incoming .cot-c-notice__detail{font-size:var(--battle-fs-16)}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice__body{padding-top:0}
+/* (mobile-hud-274, owner 2026-11-20: "make this notification a lot smaller and have an image or something in the
+   notification part maybe on right that shows what it is") every first-use hint (firstUseHints.ts, the armour tip the
+   first of them): its one line and its key's line beside its picture (noticeDiagrams.ts), no glyph, 56 px tall and at most
+   260 wide and never wider than the guidance's box (at 255 in a 246 px box it ran onto the ammunition at 390x844), about
+   a third of the tip's old plate; where to turn it off is the picture's label. (notices-audit-275) The layout is every
+   key-hint notice's, .cot-key-hint: the overturned tank's notice (hud.ts) wears it too, its diagram beside its key line */
+/* (notices-audit-275) its own case and height over the aim chip's (.cot-aim-notice: upper case, and a 24 px row on a short
+   phone) when the overturned tank's notice wears it */
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice.cot-key-hint{gap:8px;padding:4px 8px 4px 14px;width:max-content;max-width:min(360px,100%,calc(100vw - 32px));margin-inline:auto;min-height:56px;height:auto;white-space:normal;text-transform:none}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice.cot-key-hint .cot-c-notice__glyph{display:none}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice.cot-key-hint .cot-c-notice__body{gap:1px}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice.cot-key-hint .cot-c-notice__text{font:700 var(--battle-fs-13)/16px var(--hud-font,system-ui);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice.cot-key-hint .cot-c-notice__detail{font:500 var(--battle-fs-12)/14px var(--hud-font,system-ui)}
+body[data-cot-battle-layout] .cot-battle-notices .cot-c-notice.cot-key-hint .cot-c-notice__media{width:64px;height:48px}
+
+/* One compact instrument strip. Every available system owns the same cell. */
+.cot-vehicle-controls{position:absolute;z-index:var(--hud-layer-controls);left:var(--hud-systems-left,12px);top:var(--hud-systems-top,80px);bottom:auto;transform:none;display:flex;gap:3px;max-width:var(--hud-systems-width,var(--hud-side-width,300px));padding:2px;border:0;border-radius:0;background:none;box-shadow:none;pointer-events:auto;overflow-x:auto;scrollbar-width:none;}
+.cot-vehicle-controls::-webkit-scrollbar{display:none;}
+/* (a mouse layout's row spans its ammo rack edge to edge, its tiles sharing the rack's width (battleHudLayout.ts
+   fillRack): six 74 px tiles were clipped at the row's 440 px cap, four sat centred over six slots, gauntlet r3) */
+body[data-cot-battle-layout][data-systems-fill]:not(.cot-touch-layout) .cot-vehicle-controls{width:var(--hud-systems-width);max-width:none;padding:2px 0;box-sizing:border-box;overflow:visible}
+body[data-cot-battle-layout][data-systems-fill]:not(.cot-touch-layout) .cot-vehicle-controls>button{--hud-tile-w:auto;flex:1 1 0}
+body[data-cot-battle-layout][data-systems-fill='slots']:not(.cot-touch-layout) .cot-vehicle-controls{gap:0}
+body[data-cot-battle-layout][data-systems-fill='slots']:not(.cot-touch-layout) .cot-vehicle-controls>button{flex:0 0 auto;margin-left:var(--hud-tile-dx,0px)}
+/* (static by specificity, not importance: no other rule places a tile but the touch slots' own (the top slot's buttons
+   beside the chrome, the phone HUD's smoke on the left edge), and they win by theirs; mobile-hud-274c) */
+.cot-vehicle-controls>button{pointer-events:auto;position:static;transform:none!important;flex:0 0 74px;width:var(--hud-tile-w,74px)!important;height:var(--hud-tile-h,32px)!important;min-width:0;min-height:32px;box-sizing:border-box;grid-template-columns:13px minmax(0,1fr) 13px;grid-template-rows:1fr;gap:2px;align-items:center;justify-items:center;padding:3px 2px;border:0;border-bottom:1px solid var(--line-control);border-radius:var(--hud-tile-radius,0)!important;background:none;color:var(--ink-2);font:700 var(--battle-fs-11)/1.15 var(--hud-font,system-ui);letter-spacing:var(--battle-track-control);text-transform:none;box-shadow:none;text-shadow:var(--battle-control-label-halo);}
+.cot-vehicle-controls>.cot-auxiliary,.cot-vehicle-controls>.cot-special.show,.cot-vehicle-controls>.cot-jump.on{display:grid;}
+/* (the jump's tile in the rack is a tile like its neighbours, its glyph in their ink: its hint's amber glyph without the
+   selected frame read as a half-selected third state, gauntlet r9) */
+.cot-vehicle-controls>.cot-jump .si{color:inherit}
+.cot-vehicle-controls>button[hidden],.cot-vehicle-controls>button[data-off],.cot-vehicle-controls[hidden]{display:none!important;}
+/* an engaged system reads as a selected ammo slot does: the accent's ring all round on its wash (gauntlet r2: an underline
+   alone beside the slot's full frame, one coloured edge) */
+.cot-vehicle-controls>button.active{--hud-tile-on-edge:var(--accent);--hud-tile-on-mark:var(--ring-accent);color:var(--accent-hi);border-color:var(--hud-tile-on-edge);background:var(--accent-wash);box-shadow:var(--hud-tile-on-mark);}
+.cot-vehicle-controls>button:disabled{opacity:.64;}
+/* turbo-spin-275: the air spin on the ground greys out whole (it acts only in flight); the jump dims in flight, where F
+   spins; Turbo cooling keeps its ink muted and refills an accent edge along its foot (--refill, 0..1) */
+.cot-vehicle-controls>button.cot-air-spin[data-grounded]{opacity:.38;filter:grayscale(1);}
+.cot-vehicle-controls>button.cot-jump[data-airborne]{opacity:.64;}
+/* (relative for its refill edge, with the legacy .cot-jump hint's left:50% and bottom:150px (hud.ts) undone: they moved the
+   tile off its slot, a blank cell left in the row) */
+.cot-vehicle-controls>button.cot-turbo,.cot-vehicle-controls>button.cot-air-spin{position:relative;inset:auto;}
+/* thrust-boosts-279: the boost's charges as pips along its foot, one segment a charge, the ones left in the accent */
+.cot-vehicle-controls>button.cot-air-spin[data-charges]::after{content:'';position:absolute;left:4px;right:4px;bottom:1px;height:3px;pointer-events:none;background:linear-gradient(to right,var(--accent) 0 calc(var(--pips,0) / var(--charges,1) * 100%),var(--hud-muted) 0);-webkit-mask:repeating-linear-gradient(to right,#000 0 calc(100% / var(--charges,1) - 2px),transparent 0 calc(100% / var(--charges,1)));mask:repeating-linear-gradient(to right,#000 0 calc(100% / var(--charges,1) - 2px),transparent 0 calc(100% / var(--charges,1)));}
+.cot-vehicle-controls>button.cot-turbo[data-cooling]{opacity:1;color:var(--hud-muted);}
+.cot-vehicle-controls>button.cot-turbo[data-cooling]::after{content:'';position:absolute;left:0;bottom:-1px;height:2px;width:calc(var(--refill,1) * 100%);background:var(--accent);pointer-events:none;}
+/* Owner 2026-10-17 (out of ammo): a spent launcher or magazine control is struck through in the danger ink, no text.
+   A roof gun switched on but silenced by its red module (round 2 U9) keeps its lit tile and strikes its icon the same way. */
+.cot-vehicle-controls>button.empty{color:var(--hud-muted);border-bottom-color:var(--hud-danger);background:none;box-shadow:none;}
+.cot-vehicle-controls>button.silenced .si,.cot-vehicle-controls>button.empty .si{position:relative;color:var(--hud-danger);opacity:1;filter:none;}
+.cot-vehicle-controls>button.silenced .si::after,.cot-vehicle-controls>button.empty .si::after{content:'';position:absolute;left:-2px;right:-2px;top:calc(50% - .75px);height:1.5px;border-radius:1px;background:var(--hud-danger);box-shadow:var(--battle-control-slash-ring);transform:rotate(-45deg);}
+.cot-vehicle-controls>button:hover:not(:disabled){border-color:var(--accent);}
+.cot-vehicle-controls>button:focus-visible{outline:2px solid var(--ink-1);outline-offset:-2px;}
+.cot-vehicle-controls>button .si{grid-column:1;grid-row:1;display:flex;align-items:center;justify-content:center;filter:none;}
+.cot-vehicle-controls .si svg{width:var(--hud-tile-icon,13px)!important;height:var(--hud-tile-icon,13px)!important;}
+/* (a mouse tile under 56 px wide sets its icon at its foot, clear of the key cap in its corner: at 900x700's 48 px tiles
+   the caps ran onto the icons, gauntlet r9) */
+body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button{container-type:inline-size}
+/* every HUD key cap is the kit's (components .cot-c-kbd): its ring, no border, the data face, at the battle's 11 px
+   (gauntlet r3: three cap styles on one screen) */
+.cot-vehicle-controls>button .sk{grid-column:3;grid-row:1;display:grid;place-items:center;min-width:15px;height:15px;padding:0 2px;box-sizing:border-box;border:0;border-radius:var(--control-radius);background:none;box-shadow:var(--ring-3);font:500 var(--battle-fs-fig-11)/1 var(--font-data);letter-spacing:0;color:var(--ink-2);}
+/* (a cap with no key stands down: on a pad layout smoke, lights and the roof gun have no button of their own, and their
+   tiles show none, game/battleKeyCaps.ts) */
+.cot-hud :is(.cot-vehicle-controls .sk,.cot-shell .key,.cot-con .key,.cot-c-kbd):empty{display:none}
+.cot-vehicle-controls>button .sl{grid-column:2;grid-row:1;white-space:nowrap;font-size:var(--battle-fs-11);letter-spacing:0;text-align:center;}
+/* (owner 2026-10-25: "in both desktop and mobile, the 'abilities' need to be represented better"): a mouse layout's
+   abilities are the rack's own tiles over its slots, the slot's plate, its key cap in the slot number's corner, a count
+   (the smoke's charges, a wait's seconds) where a slot counts its rounds and the glyph at the centre, 40 px tall: a 32 px
+   underlined strip of tabs read as the rack's header, not its abilities */
+body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls{--hud-tile-icon:20px;--hud-tile-h:40px;--hud-tile-radius:var(--r1)}
+/* (a stacked tray's 54 px tiles: the glyph at 16 px clears the corner cap, at 20 the Q, C, G and N caps met their glyphs,
+   gauntlet r7) */
+body[data-cot-battle-layout][data-hud-tray='stacked']:not(.cot-touch-layout) .cot-vehicle-controls{--hud-tile-icon:16px}
+body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  grid-template-rows:minmax(0,1fr);column-gap:0;padding:3px;border:1px solid var(--line-2);border-bottom:2px solid var(--line-2);
+  background:var(--hud-plate);box-shadow:var(--hud-plate-ring)}
+body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button .si{grid-column:2;grid-row:1;align-self:center}
+/* (the narrow tile's icon at its foot and a size down, under its corner's cap: battleHudLayout's container query above) */
+@container (max-width:55px){body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button .si{align-self:end;--hud-tile-icon:14px}}
+body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button .sk{grid-column:1;grid-row:1;justify-self:start;align-self:start}
+body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button :is(.sl[data-count],.system-status){grid-column:3;grid-row:1;
+  justify-self:end;align-self:start;font:700 var(--battle-fs-fig-11)/15px var(--font-data);color:var(--ink-1)}
+/* (a wait: the glyph dimmed under its seconds, as a cooling slot's round) */
+body[data-cot-battle-layout] .cot-vehicle-controls>button:has(.sl[data-count]) .si{color:var(--ink-3)}
+body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button.active{border-color:var(--accent);
+  background:linear-gradient(var(--accent-wash),var(--accent-wash)),var(--hud-plate);box-shadow:var(--ring-accent)}
+body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button.empty{background:var(--hud-plate);border-bottom-color:var(--hud-danger)}
+@media(hover:hover){body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button:hover:not(:disabled){box-shadow:var(--ring-3)}}
+/* (a recalled drone's tile keeps its returning cue over the tile's plate, aerialHud.css; droneReturningCascade.selftest) */
+body[data-cot-battle-layout]:not(.cot-touch-layout) .cot-vehicle-controls>button.cot-auxiliary.cot-drone-control[data-phase=returning]{opacity:1;
+  color:var(--accent-hi);box-shadow:inset 0 -2px oklch(from var(--accent-hi) l c h / .6)}
+/* (an engaged control wears the selected slot's look on every layout, the accent's inset ring on its wash, its glyph lit:
+   an underline here, a ring alone on the watch bar and the touch row read as four selected states, gauntlet r5) */
+/* (one key cap size for the HUD's own caps beside a label, 20 px, the tiles' in-cell caps 15: three sizes read as three
+   kits, gauntlet r4) */
+body[data-cot-battle-layout] :is(.cot-mode-status,.cot-hud-gear,.cot-mm-hd,.cot-watch) .cot-c-kbd{height:20px;min-width:20px;padding:0 5px;font-size:var(--battle-fs-fig-11)}
+.cot-vehicle-controls .system-status{display:none;grid-column:2;grid-row:1;font:600 var(--battle-fs-11)/1 var(--hud-font,system-ui);letter-spacing:var(--battle-track-status);color:inherit;opacity:.85;white-space:nowrap;}
+body.cot-spectating .cot-vehicle-controls{display:none!important;}
+
+
+
+/* Objectives share the score's center column; kill notices have bounded side lanes. The objective is its icon and its
+   progress (owner 2026-10-22, "cut taglines": the mode's line is the panel's title and the pre-battle rules), one row
+   that breaks only between the progress's parts. Under the score it is the plate's own tab: the score's trapezoid
+   carried on in its slant, flush under it (H1 critics: a rectangle hung under the trapezoid). */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-mode-status{
+  --objective-accent:var(--accent);left:var(--hud-objective-left,50%);top:var(--hud-objective-top,64px);width:var(--hud-objective-width,278px);
+  box-sizing:border-box;min-height:30px;padding:var(--s1) 22px 5px;gap:0 var(--s2);align-items:center;
+  /* (the glyph and its copy one group on the plate's centre, under the score's centred row: packed to the left they
+     left 55 to 130 px empty on the right at 1024x600 and 900x700, gauntlet r8) */
+  grid-template-columns:18px minmax(0,max-content);grid-template-rows:auto;justify-content:center;
+  clip-path:polygon(0 0,100% 0,calc(100% - 12px) 100%,12px 100%);border:0;border-radius:0;padding-top:6px;
+  background:var(--hud-plate);box-shadow:none;white-space:normal;
+  font:700 var(--battle-fs-11)/13px var(--hud-font,system-ui);letter-spacing:.02em;
+}
+body[data-cot-battle-layout] .cot-mode-status.show{display:grid}
+/* a Standard battle has no objective beyond the score: its plate is the mission plate in the corner seat only */
+body[data-cot-battle-layout] .cot-mode-status.show.quiet{display:none}
+/* (the Horde's plate, in every seat, is the mode's name alone: its wave and those left are the score plate's, gauntlet r3
+   read them twice; without a corner seat the Horde had no objective at all, Main from the touch receipt) */
+body[data-cot-battle-layout] .cot-mode-status[data-mode='endless_horde'] .mn{display:block}
+body[data-cot-battle-layout] .cot-mode-status[data-mode='endless_horde'] .mv{display:none}
+/* The mission plate (brand-ui H3, the direction's .mission): where battleHudLayout.ts seats it in the top-left corner
+   (the mouse layouts the team strip shows on), a right trapezoid hung from the window's corner (owner 2026-10-24: "left
+   objective marker should be another right trapezoid attached to left"), the mode's glyph in its well, the mode's name
+   over the objective and the rosters' Tab key; the left roster starts under it. The link's ping is the top-right
+   corner's metered unit (hud.ts .cot-net-unit.ping) or the network strip's. */
+body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status.show,
+body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status.show.quiet{display:flex}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-objective-seat='corner'] .cot-mode-status{
+  left:0;top:0;transform:none;width:auto;min-height:var(--hud-band-h,44px);padding:0 calc(var(--s3) + 16px) 0 var(--s3);gap:var(--s3);align-items:center;
+  clip-path:polygon(0 0,100% 0,calc(100% - 16px) 100%,0 100%);border-radius:0;box-shadow:none;white-space:nowrap;letter-spacing:normal}
+body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status .mi{display:grid;place-items:center;flex:none;width:30px;height:30px}
+body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status .mi svg{width:24px;height:24px}
+body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status .mt{display:flex;flex-direction:column;gap:var(--s1);min-width:0}
+body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status .mn{display:block;font:700 var(--battle-fs-15)/1 var(--hud-font);
+  text-transform:uppercase;color:var(--ink-1)}
+/* (the value in the plate seat's face: mono here and the display face under the score read as two kits, gauntlet r3) */
+body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status .mv{font:600 var(--battle-fs-12)/1 var(--hud-font);color:var(--ink-3)}
+@media (hover:hover) and (pointer:fine){
+  body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status .cot-c-kbd{display:inline-flex;flex:none;padding:0 6px}
+}
+body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status .cot-c-kbd{font-size:var(--battle-fs-11)}
+:lang(zh-CN) body[data-cot-battle-layout][data-objective-seat='corner'] .cot-mode-status .mv{font-size:var(--battle-fs-13)}
+/* The top-right corner (hud.ts .cot-net) on the mouse layouts with room beside the score: a right trapezoid mirrored
+   from the mission plate, hung from the window's corner, holding the readout (while shown), the link's ping and the
+   settings gear with its key; the right roster starts under it. Phone- and compact-width windows keep the readout's
+   lane under the objective (below), the gear in it without its key. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):not([data-cot-width='phone']):not([data-cot-width='compact']) .cot-net{
+  top:0;right:0;min-height:var(--hud-band-h,44px);padding:0 var(--s3) 0 calc(var(--s3) + 16px);gap:var(--s3);background:var(--hud-plate);
+  clip-path:polygon(0 0,100% 0,100% 100%,16px 100%);text-shadow:none}
+@media (hover:hover) and (pointer:fine){
+  body[data-cot-battle-layout]:not(.cot-touch-layout):not([data-cot-width='phone']):not([data-cot-width='compact']) .cot-hud-gear .cot-c-kbd{display:inline-flex;padding:0 6px}
+}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) :is(.cot-hud-gear){height:20px}
+/* (every mode's glyph in the one accent: its shape names the mode; a lilac, a cyan, a mint and a salmon of its own were
+   off the palette, gauntlet r3) */
+body[data-cot-battle-layout] .cot-mode-status .mi{grid-column:1;grid-row:1;color:var(--mode-ink,var(--objective-accent))}
+body[data-cot-battle-layout] .cot-mode-status .mv{grid-column:2;grid-row:1;min-width:0}
+body[data-cot-battle-layout] .cot-mode-status .seg{white-space:nowrap}
+body[data-cot-battle-layout] .cot-mode-status.wraps .seg{white-space:normal}
+/* A short landscape's side seat (battleHudLayout.ts OBJECTIVE_COMPACT_H): the objective under the map, each part of its
+   progress on its own line */
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-objective-seat='side'] .cot-mode-status{
+  min-height:0;clip-path:none;padding:var(--s1) 6px;gap:0 6px;grid-template-columns:15px minmax(0,1fr);box-shadow:var(--battle-plate-shadow)}
+body[data-cot-battle-layout][data-objective-seat='side'] .cot-mode-status .sep{display:none}
+body[data-cot-battle-layout][data-objective-seat='side'] .cot-mode-status .seg{display:block;white-space:normal}
+/* (zh's lines with leading of their own in the side seat, as the stacked tab's: its 13 px glyphs on 13 px lines touched,
+   gauntlet r11) */
+:lang(zh-CN) body[data-cot-battle-layout][data-objective-seat='side'] .cot-mode-status .mv{line-height:1.3}
+/* a tab too narrow for its parts on one line stacks them, one a line without their dots (hud.ts setObjectiveValue) */
+body[data-cot-battle-layout]:not([data-objective-seat='corner']) .cot-mode-status.stacked .sep{display:none}
+body[data-cot-battle-layout]:not([data-objective-seat='corner']) .cot-mode-status.stacked .seg{display:block}
+/* (stacked lines with leading of their own: zh's lines touched at 13 px on 13, gauntlet r4) */
+body[data-cot-battle-layout]:not([data-objective-seat='corner']) .cot-mode-status.stacked .mv{line-height:1.3}
+/* (Main 254: on the two smallest touch windows the Frontline's objective drops its hostiles part, "LINE 2/3 · WAVE 3" on
+   one line, so DETECTED keeps its row over the sight; surfaceRegistry.ts records it) */
+@media (max-height:299px) and (orientation:landscape), (max-width:340px) and (orientation:portrait){
+  body[data-cot-battle-layout].cot-touch-layout .cot-mode-status[data-mode='frontline_assault'] .mv .seg:nth-child(n+3){display:none}
+  body[data-cot-battle-layout].cot-touch-layout .cot-mode-status[data-mode='frontline_assault'].stacked :is(.seg,.sep){display:inline}
+  /* (its sides 2 px past the plate's 12 px slant: the line needs 103 px in en, 111 in zh, of the 166 px plate) */
+  body[data-cot-battle-layout].cot-touch-layout .cot-mode-status[data-mode='frontline_assault']{padding-inline:14px}
+  /* (and the hostiles stand on the score plate's enemy side, Horde-style, in the enemy's score's place: Main 254) */
+  body[data-cot-battle-layout].cot-touch-layout .cot-top.frontline .sc.enemy .fe{display:none}
+  body[data-cot-battle-layout].cot-touch-layout .cot-top.frontline .sc .bar{display:none}
+  body[data-cot-battle-layout].cot-touch-layout .cot-top.frontline{column-gap:14px}
+  body[data-cot-battle-layout].cot-touch-layout .cot-top.frontline .fh{display:flex}
+}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-orientation='portrait']:is([data-cot-width='phone'],[data-cot-width='compact']) .cot-touch .mobile-chrome{top:calc(var(--hud-objective-bottom,64px) + 8px)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-killfeed{display:contents}
+body[data-cot-battle-layout] .cot-kill-lane{
+  position:absolute;z-index:var(--hud-layer-status);left:0;top:var(--hud-kill-left-top);width:var(--hud-kill-left-width,var(--hud-message-width));
+  max-height:var(--hud-kill-left-height);display:flex;flex-direction:column;gap:3px;overflow:hidden;
+}
+body[data-cot-battle-layout] .cot-kill-lane.r{left:auto;right:0;top:var(--hud-kill-right-top);max-height:var(--hud-kill-right-height);width:var(--hud-kill-right-width,var(--hud-message-width))}
+body[data-cot-battle-layout] .cot-kill-lane:empty{display:none}
+/* (a row's words start on the rosters' 10 px line, gauntlet r2: the feed began at 6 px under the rosters' 10) */
+/* (the feed's rows start on the screen's 12 px gutter with the roster's head and the hull panel: at 10, gauntlet r5) */
+body[data-cot-battle-layout] .cot-kill-lane .cot-kf{width:100%;flex:0 0 26px;padding:var(--s1) var(--s3);font-size:var(--battle-fs-11);gap:var(--s1)}
+
+body[data-cot-battle-layout] .cot-kill-lane .cot-kf .si{width:22px}
+/* a phone's lanes (two side by side under 200 px each): the callsigns keep the room, the silhouettes and the crew mark
+   give it up (gauntlet r1: 390x844 read "Com..." beside two 22 px silhouettes) */
+body[data-cot-battle-layout][data-cot-width='phone'] .cot-kill-lane .cot-kf :is(.si:not(.src),.relation){display:none}
+/* (any lane too narrow for two twelve-character callsigns beside the silhouettes does the same: 210 px at 568x256 read
+   "Comman…", gauntlet r8) */
+body[data-cot-battle-layout] .cot-kill-lane{container:kill-lane/inline-size}
+@container kill-lane (max-width:259px){body[data-cot-battle-layout] .cot-kill-lane .cot-kf :is(.si:not(.src),.relation){display:none}}
+/* A lane narrower still stacks each row (battleHudLayout.ts FEED_STACK_W): the killer on its own line, the cause and the
+   victim under it, 38 px a row (two lanes side by side at 390x844 read "Command…", gauntlet r8) */
+body[data-cot-battle-layout] .cot-kill-lane[data-stack] .cot-kf{flex-basis:38px;flex-wrap:wrap;align-content:center;row-gap:3px}
+/* (the killer's flag beside it on its line, the victim's beside it on the cause's: three items on one line under a 100 %
+   killer sent the victim to a third line, cut by the row's 38 px, at 568x256, gauntlet r17) */
+body[data-cot-battle-layout] .cot-kill-lane[data-stack] .cot-kf .k{flex:0 0 calc(100% - 20px)}
+body[data-cot-battle-layout] .cot-kill-lane.r[data-stack] .cot-kf .k{text-align:right}
+/* (the left lane's killer led by its flag, as its victim's line by the cause and the flag: after it, at the line's end,
+   the flag stood off its name, gauntlet r19) */
+body[data-cot-battle-layout] .cot-kill-lane.l[data-stack] .cot-kf .k+.cot-flag{order:-1}
+/* (the victim on the cause's line, held to the line less the cause's glyph, its flag and their gaps: a wrapping row breaks an item at its
+   whole callsign's width before it can shrink, and the victim fell to a third line, the row's 38 px spilling under the
+   toolbar, gauntlet r9) */
+body[data-cot-battle-layout] .cot-kill-lane[data-stack] .cot-kf .v{max-width:calc(100% - 40px)}
+/* (and a narrow personal lane gives its rows' inner end 4 px, the screen-edge gutter kept: its victims read "Commande…"
+   at 136 px, 320x568) */
+@container kill-lane (max-width:207px){body[data-cot-battle-layout] .cot-kill-lane.l .cot-kf{padding-right:var(--s1)}}
+body[data-cot-battle-layout] .cot-kill-lane .cot-kf .d{font-size:var(--battle-fs-11);letter-spacing:0}
+/* (a Latin callsign at the Latin 11 px in Chinese, whose 13 px lift is for Chinese labels: zh callsigns ran about 15 %
+   larger and were cut sooner than en's, gauntlet r8; hud.ts marks them .lat, as the battle load and the end report do) */
+/* (below the wide mouse layouts' own name size, --battle-fs-13, which zh does not lift: outranking it, the zh names ran
+   17 % under en's at 1920, gauntlet r12) */
+:lang(zh-CN) .cot-kf .lat{font-size:var(--battle-fs-fig-11)}
+body[data-cot-battle-layout] .cot-kill-lane .cot-kf .lat{letter-spacing:var(--battle-track-callsign)}
+body[data-cot-battle-layout] .cot-kill-lane .cot-kf .c{display:none}
+
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-orientation='portrait']:is([data-cot-width='phone'],[data-cot-width='compact']) .cot-minimap{top:max(108px,calc(var(--hud-objective-bottom,64px) + 8px))}
+/* (where the systems take the top slot right of the map (a portrait phone under 720 px tall, battleHudLayout.ts
+   data-map-slot), level with that slot: 7 px under the touch chrome's 48 px, the slot's own gap (SLOT_GAP); under the
+   score at 108 px it stood 17.5 px over the slot's rows, gauntlet r12 at 320x568. Spectating, Watch and a flight keep
+   the map under the score: lower, it set their feeds onto the sight) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-orientation='portrait'][data-map-slot]:is([data-cot-width='phone'],[data-cot-width='compact']) .cot-minimap{top:max(108px,calc(var(--hud-objective-bottom,64px) + 63px))}
+
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) .cot-minimap{top:calc(var(--hud-objective-bottom,72px) + 8px)}
+
+/* UI-06 (owner 2026-10-14: "a better way to show the stuff u can do row on mobile"): on touch the row is 44 px tiles in
+   the consumables' form that never scroll, each its icon alone (its name is its label; a keycap means nothing on glass),
+   with a count in its corner while it has one (a cooldown, the smoke charges); the More tile pages through what the row
+   cannot hold (battleHudLayout.ts data-off, hud.ts) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls{overflow:visible;gap:3px;--hud-tile-icon:24px}
+/* (the consumables' tile, hud.ts .cot-con: the HUD plate, its line-2 edge, ring and radius) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls>button{--hud-tile-w:44px;--hud-tile-h:44px;flex:0 0 44px;min-width:44px;min-height:44px;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);place-items:center;padding:0;--hud-tile-radius:var(--r1);border:1px solid var(--line-2);border-bottom:2px solid var(--line-2);background:var(--hud-plate);box-shadow:var(--hud-plate-ring)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls>button.active{border-color:var(--hud-tile-on-edge);
+  background:linear-gradient(var(--accent-wash),var(--accent-wash)),var(--hud-plate);box-shadow:var(--hud-tile-on-mark)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls>button.empty{border-bottom-color:var(--hud-danger)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls>button .si{grid-column:1;grid-row:1}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls>button :is(.sl,.sk,.system-status){display:none}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls>button :is(.sl[data-count],.system-status:not(:empty)){display:block;grid-column:1;grid-row:1;align-self:start;justify-self:end;margin:3px 3px 0 0;font:700 var(--battle-fs-11)/1 var(--hud-font,system-ui);color:var(--ink-1)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls>button .sl[data-count]~.system-status{display:none}
+/* a tile showing a count sets it in the top-right corner, as the shells' and the mouse tiles' counts sit, and its icon at
+   the foot, so the count over it never crosses the glyph (gauntlet r1: the smoke's "3/3" sat on the cloud's base; r9: the
+   touch count at the foot was a corner of its own) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls>button:is(:has(>.sl[data-count]),:has(>.system-status:not(:empty))) .si{align-self:end;margin-bottom:4px;--hud-tile-icon:18px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-vehicle-controls>.cot-systems-more:not([hidden]){display:grid}
+/* (on the last page the chevron turns back to the first) */
+.cot-systems-more.last .si svg{transform:scaleX(-1)}
+
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='stacked'] :is(.cot-dp,.cot-drive){bottom:128px}
+
+/* Detection shares the score's central lane; narrow layouts clear team feeds. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-sixth{top:var(--hud-notice-top);max-width:var(--hud-center-notice-width,248px)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-alert,
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:is([data-cot-width='phone'],[data-cot-width='compact'],[data-cot-height='short']) .cot-alert{top:var(--hud-alert-top);bottom:auto}
+body[data-cot-battle-layout][data-cot-width][data-cot-height='short'] .cot-alert{max-width:180px;white-space:normal}
+body[data-cot-battle-layout][data-cot-width][data-cot-height='short'] .cot-sixth{width:min(214px,calc(100vw - 28px))}
+
+/* Reserve the side readouts before allowing either roster to grow. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear.l{max-height:var(--hud-roster-left-height,28vh)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear.r{max-height:var(--hud-roster-right-height,28vh)}
+
+/* Icon grids can use the same width as the combat readouts below them. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear.icon-grid{width:min(280px,calc(50vw - 184px))}
+
+/* Fit the whole roster; Tab widens names without covering the score. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear.l{--roster-height:var(--hud-roster-left-height,28vh)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear.r{--roster-height:var(--hud-roster-right-height,28vh)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear:not(.icon-grid) .cot-ear-rows{
+  /* (a row keeps 16 px: under a Watch bar at 900x700 they fell to 7 px and printed over each other, gauntlet r2) */
+  display:grid;grid-template-rows:repeat(var(--roster-count,7),minmax(16px,var(--roster-row-height,24px)));align-content:start;
+  height:calc(var(--roster-height) - 22px);overflow:hidden;
+}
+/* (a dense roster's, more than ten a side, down to 13 px: fourteen a side fit 1024x600 whole, battleHudLayout.ts ROSTER_ROW_DENSE) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear.dense:not(.icon-grid) .cot-ear-rows{grid-template-rows:repeat(var(--roster-count,7),minmax(13px,var(--roster-row-height,24px)))}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear:not(.icon-grid) .cot-er{min-height:0;overflow:hidden;padding-block:0}
+/* (a roster cut to whole rows ends with the count it leaves out, its own 16 px line: battleHudLayout.ts snapRosterHeight) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear:not(.icon-grid)[data-more] .cot-ear-rows{height:calc(var(--roster-height) - 22px - 17px)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear:not(.icon-grid)[data-more]::after{content:attr(data-more);flex:none;height:16px;
+  display:flex;align-items:center;padding:0 calc(var(--s2) + 2px + var(--ear-ic-w,29px) + 5px);font:600 var(--battle-fs-fig-11)/1 var(--font-data);color:var(--ink-3);text-shadow:var(--battle-text-halo)}
+/* (the count on the names' line, its padding the row's inset, edge and glyph: a dense ear's names start 8 px nearer,
+   and the count stood off them, gauntlet r5) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear.l:not(.icon-grid)[data-more]::after{border-left:2px solid oklch(from var(--hud-own) l c h / .4)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear.r:not(.icon-grid)[data-more]::after{justify-content:flex-end;border-right:2px solid oklch(from var(--hud-enemy) l c h / .4)}
+/* (the head is 21 px and the ear's gap 1, so its rows start the 22 px down that the planner's ROSTER_HEAD_H counts: zh's
+   13 px head grew 26 px tall and the seventh row lost its baseline to the ear's edge at 1024x600, gauntlet r3) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear:not(.icon-grid) .hd{height:21px;box-sizing:border-box;align-items:center;padding-block:0}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .rosters-expanded .cot-ear{--roster-row-height:30px;width:min(320px,calc(50vw - 184px))}
+/* (a tight dock keeps the card's figures, its plan giving way: at 1280x720 and 1024x600 the angle, armor, damage and pen
+   rows went while the plan stayed, gauntlet r5 and r6) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .compact-shot-report .cot-si-rows{display:none}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .tight-shot-report:not(.compact-shot-report) .cot-si-diag{display:none}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .micro-shot-report :is(.cot-si-sub,.cot-si-body){display:none}
+/* Clip diagrams inside the card, not its outer shadow at the lane edges.
+   Card sizing below still keeps its contents inside the measured HUD budget. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-cardhost{overflow:visible}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-card{max-height:100%;min-height:0;display:flex;flex-direction:column;flex-shrink:1}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-body{min-height:0}
+/* (a dock shorter than the card drops whole rows from the foot, never slices one: the rows wrap into a column past the
+   card's edge, clipped, and the plan gives way first; at 1280x720, 1024x600 and 900x700 the card cut the Damage and Pen
+   rows through their figures, gauntlet r8) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-rows{display:flex;flex-flow:column wrap;align-content:flex-start;min-height:0;overflow:hidden}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-rows>*{flex:none;width:100%;box-sizing:border-box}
+/* (the card leads with the penetration row, at every size one order, so a dock drops its rows from the foot starting with
+   the damage row, which the head's figure repeats: zh's taller rows dropped the pen row first at 1024x600 and 900x700,
+   gauntlet r10) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-rows>.pen{order:-1}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-diag{
+  box-sizing:border-box;margin:0;grid-template-columns:minmax(0,90fr) minmax(0,172fr);gap:6px;
+  --diagram-size:clamp(0px,calc(var(--hud-right-height) - 160px - var(--cot-si-blast-space,0px)),90px);
+  min-height:0;height:calc(var(--diagram-size) + 10px);flex-shrink:1000;overflow:visible;
+}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] :is(.compact-shot-report,.tight-shot-report) .cot-si-diag{--diagram-size:clamp(0px,calc(var(--hud-right-height) - 60px - var(--cot-si-blast-space,0px)),90px)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-diag .box{width:min(100%,var(--diagram-size))!important;height:auto!important;aspect-ratio:1;min-width:0;min-height:0;justify-self:center}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-diag .box:nth-child(2){width:min(100%,calc(var(--diagram-size) * 2))!important;aspect-ratio:2}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-diag :is(.pf,.sil){background-size:contain;mask-size:contain;object-fit:contain}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-si-diag svg.ov{width:100%;height:100%;object-fit:contain}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-ear:not(.icon-grid) .cot-er{container:roster-row / size}
+@container roster-row (max-height:22px){.cot-hud .cot-ear .cot-er .n .veh{display:none}.cot-hud .cot-ear .cot-er .n .nick{font-size:var(--battle-fs-11);line-height:1.1}}
+
+body[data-cot-battle-layout][data-cot-width][data-cot-height] :is(.compact-shot-report,.tight-shot-report) .cot-si-hd{min-height:26px;padding-block:3px}
+
+/* Short landscape is a height budget, not a miniature desktop. Leave the
+   center notices clear of the second fire button and the bottom system strip. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-orientation='landscape'][data-cot-width='compact'] .cot-touch .fire.alt{left:12px}
+/* (over the stick there, its FIRE label 20 px over the stick's 118 px from its 24 px seat: the compact 136 px left the
+   button 6 px into the stick at 702x601, the layout receipt's resized-combined; a short window keeps its own place) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-orientation='landscape'][data-cot-width='compact']:not([data-cot-height='short']) .cot-touch .fire.alt{bottom:calc(env(safe-area-inset-bottom) + 162px)}
+@media (max-height:340px) and (orientation:landscape){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-alert{font-size:var(--battle-fs-11);padding-block:5px;min-height:28px}
+}
+@media (max-width:340px) and (orientation:portrait){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .joy{width:88px;height:88px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .arrow.u,
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .arrow.d{left:36px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .arrow.l,
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .arrow.r{top:33px}
+  /* (the thumb a size down and the arrows on the rim, clear of it: the 56 px thumb on the 88 px base covered all four
+     arrows but their tips, gauntlet r8) */
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .knob{width:38px;height:38px;margin:-19px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .arrow.u{top:5px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .arrow.d{bottom:5px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .arrow.l{left:5px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .arrow.r{right:5px}
+}
+
+/* The feed borders touch the screen; text stays clear of phone display cutouts. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height] :is(.cot-si-toast,.cot-kill-lane.l .cot-kf){padding-left:max(var(--s3),env(safe-area-inset-left))}
+body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-kill-lane.r .cot-kf{padding-right:max(var(--s3),env(safe-area-inset-right))}
+
+/* A browser toolbar can leave less than 300 CSS pixels of landscape height.
+   Keep one fire button, and give ammo and consumables separate 44px rows. FIRE stands as low as its label, 15 px under
+   it, stays on the screen (at 8 px the label ran off the bottom edge at 568x290), 8 px under the consumables at 568x256. */
+@media (max-height:299px) and (orientation:landscape){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .fire.alt{display:none}
+  /* (58 px, 8 px under the consumables as SCOPE beside it, so its word shares AUTO AIM's and SCOPE's line: at 76 px on the
+     floor its word sat 13 px under theirs and 4 px off the screen's foot, gauntlet r10; at 64 its ring came 2 px under the
+     consumables, r18) */
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .fire:not(.alt){bottom:30px;width:58px;height:58px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .fire:not(.alt) svg{width:22px;height:35px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-shells{top:66px;bottom:auto!important}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-shell{height:44px}
+  /* (its 44 px wide slot steps the dart 3 px left, clear of the corner count: r7 capture, 1.7 px at 568x290) */
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-shell:not(.wide) canvas{transform:translateX(calc(-50% - 3px));--shell-k:.6}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-cons{top:116px;bottom:auto!important}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-con{height:44px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-sixth{width:136px;font-size:var(--battle-fs-11)}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-alert{box-sizing:border-box;font-size:var(--battle-fs-11);line-height:1.2;padding:var(--s1) var(--s3);width:134px;max-width:134px}
+}
+@media (max-width:340px) and (orientation:portrait){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-sixth{width:180px}
+  /* (the column 7 px under the systems slot's two rows, the map's foot: at 215 the second row ran 2 px onto it, and the
+     slot fell to three rows of two over the band the notices take, the layout receipt at 320x568) */
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-shells{top:228px;bottom:auto!important}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-shell{height:44px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-shell:not(.wide) canvas{transform:translateX(-50%);--shell-k:.6}
+  /* (the consumables 7 px under the ammunition, 7 px apart and 7 px over FIRE, the column's one rhythm from the chrome down:
+     hung from the floor, the first sat on the ammunition's foot and the rest 9 px apart, gauntlet r12) */
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-cons{top:287px;bottom:auto;gap:7px}
+}
+
+/* Physical gun warnings used to be painted on the reticle canvas, invisible
+   to layout checks and directly over the system buttons on short phones. */
+.cot-aim-warning{position:fixed;left:50%;top:calc(50% - var(--hud-sight-shift,0px) + 48px);transform:translateX(-50%);width:180px;box-sizing:border-box;min-height:24px;padding:var(--s1) var(--s3);color:var(--ink-1);font:700 var(--battle-fs-11)/1.2 var(--hud-font,system-ui);text-align:center;text-transform:uppercase;pointer-events:none}
+/* the scope's sight is the screen centre's whatever the chase framing (battle-camera-264: --hud-sight-shift, battleSight.ts) */
+html[data-cot-scoped] .cot-aim-warning{top:calc(50% + 48px)}
+/* (a mouse layout's chip at 13 px, near its centre notices' 15: an 11 px chip under them read as another kit, gauntlet r4) */
+body:not(.cot-touch-layout) .cot-aim-warning{font-size:var(--battle-fs-13);letter-spacing:var(--track-label-s)}
+.cot-aim-warning[hidden]{display:none}
+/* (its insets over the HUD's reset, .cot-hud * {padding:0}, which won by order: the parked chip's words ran to its edges at
+   844x390, gauntlet r5) */
+.cot-hud .cot-aim-warning{padding:var(--s1) var(--s3)}
+/* the kit's notice grammar (hud.ts): the plate, the severity on the glyph and the wash (hud.ts aimWarningState sets it) */
+/* Owner 2026-10-17 (out of ammo, critic r9): where the chip sits under the sight, the reticle seats it (hud.ts
+   placeAimWarning) under the rack, the countdown and the ring, as the mouse layout's canvas chip, and the scope's readouts
+   start under it; its box is the canvas chip's ink, 24 px tall. A short landscape keeps it in the left lane (below). */
+/* (notices-polish-277; Kevin 2026-11-24: "as it disappears it looks like that space disappears") the seat holds through
+   the chip's exit as well: cot-m-drop keeps a hiding chip on screen for its leave, so a seat behind :not([hidden]) jumped
+   it back to the centre as it went (its seat in the base rule under the HUD, over the scope's top by specificity as
+   before; [hidden] only ends its display) */
+.cot-hud .cot-aim-warning[data-seat='sight']{left:var(--hud-aim-warning-x);top:var(--hud-aim-warning-y);width:var(--hud-aim-warning-w);height:24px;min-height:0;padding-block:0;transform:none;align-items:center;justify-content:center}
+/* (up to 340 px tall the joystick under the map and the seats beside it leave it no larger step: at 1.5 it ran 15 px onto
+   the stick at 568x256, and at 568x320 it sent the objective under the score and the detection onto the hull panel; on a
+   portrait phone up to 340 px wide it left the systems slot one 88 px column of six over the left FIRE, the layout
+   receipt at 320x568) */
+@media (max-height:340px) and (orientation:landscape), (max-width:340px) and (orientation:portrait){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout{--mm-tiny:106px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-minimap{width:min(calc(var(--mm-tiny) * var(--mm-k,1)),var(--mm-tiny))!important;height:min(calc(var(--mm-tiny) * var(--mm-k,1)),var(--mm-tiny))!important}
+}
+@media (max-width:340px) and (orientation:portrait){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout{--mm-tiny:92px}
+}
+/* (84 px under 300 px tall: the parked chip under it keeps the marks' 4 px from it and from the joystick under it, at 88
+   it had 2 px of each at 568x256, gauntlet r12) */
+@media (max-height:299px) and (orientation:landscape){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout{--mm-tiny:84px}
+}
+
+/* UI-LOCKDOWN B14: where a touch layout parks the chip off the sight it is the kit's notice in the battle's region (hud.ts
+   syncAimNotice); (notices-polish-277, Kevin's "one place") the region stands in the condition lane there as everywhere,
+   no longer under the map or over the sight (under the map it met the consumables at 844x390, the overlap census on main).
+   The chip's compact plate, its glyph and 11 px words, and no touch target. */
+.cot-battle-notices .cot-aim-notice{align-items:center;gap:6px;min-width:32px;min-height:24px;padding:4px var(--s3);font:700 var(--battle-fs-11)/12px var(--hud-font,system-ui);text-transform:uppercase;pointer-events:none}
+.cot-battle-notices .cot-aim-notice .cot-c-notice__glyph,.cot-battle-notices .cot-aim-notice .cot-c-notice__glyph svg{width:16px;height:16px}
+/* (as tall as the detection and the alert over the sight, one notice height on touch: 24 against 31, gauntlet r7; under
+   300 px tall the map and the joystick leave it 29 px, and it keeps its own height, the layout receipt at 568x256) */
+@media (max-height:549px) and (min-height:300px) and (orientation:landscape){
+  body.cot-touch-layout .cot-battle-notices .cot-aim-notice{min-height:32px}
+}
+@media (max-height:340px) and (orientation:landscape){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .fire.alt{display:none}
+}
+/* r10g (the coordinator): a portrait phone 340 px wide or less parks the chip off the sight, where no seat by it kept clear
+   of the left FIRE button, the map and the speedometer: on one line (in the condition lane, notices-polish-277) */
+@media (max-width:340px) and (orientation:portrait){
+  body.cot-touch-layout .cot-battle-notices .cot-aim-notice{height:24px;min-height:0;padding:0 var(--s2);white-space:nowrap}
+  .cot-battle-notices[data-under-notice] .cot-aim-notice{visibility:hidden}
+}
+
+/* Live FPS only appears after 30 frames. Reserve a small instrument row below
+   the joystick so it cannot cover the ammo drawer or mobile settings. Network
+   latency has its own touch button and detail reader in multiplayer. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-net{top:auto;right:auto;left:max(14px,env(safe-area-inset-left));bottom:calc(env(safe-area-inset-bottom) + 2px);box-sizing:border-box;width:88px;height:20px;min-height:20px;padding:0;justify-content:center}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-net .ping{display:none}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .joy{bottom:calc(env(safe-area-inset-bottom) + 24px)}
+
+
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout.cot-spectating .cot-net{top:var(--hud-fps-top,8px);bottom:auto}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) .cot-net{left:var(--hud-network-left,120px);right:auto;top:calc(var(--hud-objective-bottom,64px) + 8px);width:88px;height:20px;min-height:20px;padding:0;justify-content:center;box-sizing:border-box}
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout):is([data-cot-width='phone'],[data-cot-width='compact']) .cot-net .ping{display:none}
+/* (AUTO AIM and SCOPE one size, 48 px, between the stick and FIRE: AUTO AIM alone at 44 px read as the lesser of the
+   pair, gauntlet r8) */
+@media (max-width:340px) and (orientation:portrait){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-width-density][data-cot-orientation] .cot-touch .autoaim{right:164px;width:48px;height:48px}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-touch .scope{right:110px;width:48px;height:48px}
+}
+
+/* Keep long status copy readable without consuming the control strip below. */
+@media (max-height:550px), (max-width:480px){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-alert{
+    font-size:var(--battle-fs-11);line-height:1.2;letter-spacing:.035em;padding:var(--s1) var(--s3);gap:var(--s1);min-height:28px;
+  }
+  body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-alert .cot-c-notice__glyph,
+  body[data-cot-battle-layout][data-cot-width][data-cot-height] .cot-alert .cot-c-notice__glyph svg{width:16px;height:16px}
+  /* (the 11 px floor, 246) a mouse window this small seats its alert in the 9 px type's reserves (mouseNoticePlan.ts
+     ALERT_RESERVE_9): its alert is its glyph, the words in the live region and its title (a touch layout measures its box) */
+  body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout) .cot-alert .cot-c-notice__body{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout) :is(.cot-alert .cot-c-notice__glyph,.cot-alert .cot-c-notice__glyph svg){width:16px;height:16px}
+}
+
+/* Mouse centre notices: battleHudLayout.ts sets each one's top (and the alert's width) from mouseNoticePlan.ts, off
+   everything the reticle draws in the battle sight and the scope at any bloom and off the fixed instruments; a side
+   lane it crosses yields while it shows. Each keeps to the centre line (the shared rule below). The alert keeps main's
+   type size and wraps inside its slot (never clamped). The countdown scales from its top centre.
+   Touch keeps its own rules. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-sixth{
+  top:var(--hud-notice-top);width:max-content;max-width:var(--hud-center-notice-width,248px);
+}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-alert{
+  top:var(--hud-alert-top);bottom:auto;width:max-content;max-width:var(--hud-alert-width,calc(100vw - 32px));
+  white-space:normal;transform:translate(-50%,7px);
+}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-alert.show{transform:translate(-50%,0)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-alert .cot-c-notice__body{overflow-wrap:anywhere}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-prebattle{
+  top:var(--hud-countdown-top,22%);transform:translateX(-50%) scale(var(--hud-countdown-scale,1));transform-origin:50% 0;
+}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-prebattle-rules{
+  top:var(--hud-countdown-rules-top,calc(50% - var(--hud-sight-shift,0px) + 84px));transform:translateX(-50%) scale(var(--hud-countdown-rules-scale,1));
+}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-medal-toasts{width:max-content}
+/* Held Tab rosters widen as before but stop short of any planned notice shown beside them (battleHudLayout.ts). */
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .rosters-expanded .cot-ear.l{width:min(320px,calc(50vw - 184px),var(--hud-roster-wide-left,320px))}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .rosters-expanded .cot-ear.r{width:min(320px,calc(50vw - 184px),var(--hud-roster-wide-right,320px))}
+/* The compact card (short landscape's own form): the name in 12 px beside a 24 px medal, no description. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-medal-toasts[data-size='compact'] .cot-medal-toast{
+  min-width:0;max-width:min(250px,calc(100vw - 24px));gap:var(--s2);padding:var(--s1) 20px;
+}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-medal-toasts[data-size='compact'] .cot-medal-art{width:24px;height:auto}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-medal-toasts[data-size='compact'] strong{font-size:var(--battle-fs-12);overflow-wrap:anywhere}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation][data-hud-notices]:not(.cot-touch-layout) .cot-medal-toasts[data-size='compact'] small{display:none}
+
+/* Inner-edge tallies keep both rosters mirrored, including compact icon tiles. */
+.cot-hud .cot-er .kills{flex:0 0 auto;min-width:18px;text-align:center;color:var(--accent-hi);font-weight:800;font-variant-numeric:tabular-nums;font-size:var(--battle-fs-11);line-height:1}
+/* (the count's column is held on every row, so every callsign has the same room and lines up: gauntlet r1) */
+.cot-hud .cot-er .kills[hidden]{display:block;visibility:hidden}
+.cot-hud .cot-ear.icon-grid .cot-er .kills[hidden]{display:none}
+.cot-hud .cot-ear.icon-grid .cot-er .kills{position:absolute;bottom:2px;right:3px;min-width:12px;padding:1px 2px;font-size:var(--battle-fs-11);background:var(--hud-plate-strong)}
+.cot-hud .cot-ear.icon-grid.r .cot-er .kills{right:auto;left:3px}
+body[data-cot-battle-layout] .cot-kill-lane .cot-kf .d{display:inline-flex;align-items:center;gap:var(--s1);color:var(--ink-2)}
+.cot-kf .relation{display:inline-flex;align-items:center;justify-content:center;align-self:center;line-height:1;flex:none;color:var(--accent-hi)}
+/* an ammo-rack kill names its cause in the ammunition system's ink */
+body[data-cot-battle-layout] .cot-kill-lane .cot-kf[data-kill-cause=ammorack]{border:1px solid var(--sys-ammo)}
+body[data-cot-battle-layout] .cot-kill-lane .cot-kf[data-kill-cause=ammorack] .d{color:color-mix(in srgb,var(--sys-ammo) 55%,var(--ink-1));font-weight:800}
+body[data-cot-battle-layout] .cot-kill-lane .cot-kf[data-relation=friendly] .relation{color:var(--warn)}
+
+/* r10e: a touch layout's centre notices and medal card take the heights battleHudLayout finds off the reticle's
+   footprint and the HUD's panels (touchNoticePlan.ts) on the centre line (the shared rule below): each one's top, the
+   alert's slot width, the compact pair (the short landscapes' 136 px notice) where only that keeps clear. Their entry
+   slides stay vertical. */
+/* (one layer over the controls and the map: where nothing clears a notice may cover the map through the scope, the
+   coordinator's ruling, and at the controls' layer the map, later in the page, painted over it, r10g) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices] :is(.cot-sixth,.cot-alert){z-index:calc(var(--hud-layer-controls) + 1)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices] .cot-sixth{top:var(--hud-notice-top);transform:translate(-50%,-6px)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices] .cot-sixth.on{transform:translate(-50%,0)}
+/* (the planner's slot width, the detection's, so the stacked notices are one column (gauntlet r3 read three widths at
+   390x844); never auto: an auto width shrank to the room right of its left edge, and a 150 px alert set five lines 96 px
+   wide onto the ammo slot, r10g) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices] .cot-alert{top:var(--hud-alert-top);bottom:auto;box-sizing:border-box;width:var(--hud-touch-alert-w,214px);max-width:var(--hud-touch-alert-w,214px);justify-content:flex-start;text-align:left;transform:translate(-50%,7px)}
+/* (and their glyphs in one column, the words after them from the same inset: centred, the two plates of one width set
+   their glyphs in two columns and a wrapped alert's glyph off its words, gauntlet r19 at 844x390) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices] .cot-sixth{justify-content:start}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices] .cot-alert.show{transform:translate(-50%,0)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices~='notice-compact'] .cot-sixth{width:136px;font-size:var(--battle-fs-11)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices~='alert-compact'] .cot-alert{box-sizing:border-box;width:136px;max-width:136px;font-size:var(--battle-fs-11);line-height:1.2;padding:var(--s1) var(--s2);gap:var(--s1);min-height:28px;text-align:left}
+/* (the tiniest landscapes, up to 340 px tall, where no place clears both: one 24 px row, the alert on one line in the
+   detection's place while it shows, the detection under it: touchNoticePlan oneRow, the layout receipt at 568x256 and,
+   where the parked chip beside the objective met the alert, 568x320) */
+/* (zh's round-button words 2 px lower: its 13 px glyphs fill their em box, and their tops sat 1 px under the rings against
+   en's 3.5, gauntlet r8) */
+:lang(zh-CN) body.cot-touch-layout .cot-touch .round>.lb{translate:0 2px}
+/* (a one-line alert as tall as the detection's 32 px beside it, one notice height on touch: 28 against 32 read as two
+   kits, gauntlet r8) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices] .cot-alert{min-height:32px}
+/* (notices-276) a notice's art (components/noticeArt.ts) stands in its seat's empty side. A compact seat has none: the touch
+   alert's 136 px (there the art's room wrapped the auto-aim lock to five lines, onto the damage panel at 844x390), the
+   smallest windows' 134 px and a short mouse window's glyph-only alert show their words alone; the touch seat keeps a
+   narrower picture */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices] .cot-alert{--notice-art-room:28px;--notice-art-w:96px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices~='alert-compact'] .cot-alert{--notice-art:none;--notice-art-room:0px}
+@media (max-height:299px) and (orientation:landscape),(max-width:340px) and (orientation:portrait),(max-height:550px),(max-width:480px){
+  body[data-cot-battle-layout][data-cot-width][data-cot-height]:is(.cot-touch-layout:not([data-touch-notices]),:not(.cot-touch-layout)) .cot-alert{--notice-art:none;--notice-art-room:0px}
+}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices~='one-row'] :is(.cot-sixth,.cot-alert){height:24px;min-height:0;padding-block:0}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices~='one-row'] .cot-alert{width:max-content;max-width:var(--hud-touch-alert-w,248px);white-space:nowrap}
+/* (notices-audit-275) the event's line and its detail side by side in the one row; on touch its words start at the glyph's
+   inset, as the band's single line did */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices~='one-row'] .cot-alert .cot-c-notice__body{flex-direction:row;gap:var(--s2)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-touch-notices] .cot-alert .cot-c-notice__body{align-items:flex-start}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-touch-notices~='one-row'],[data-touch-notices~='uncleared']) .cot-sixth[data-under-alert]{visibility:hidden}
+/* (the card's own width: a fixed box shrinks to the room right of its left edge, and the plan measures it) */
+body.cot-touch-layout[data-touch-notices] .cot-medal-toasts{width:max-content}
+/* (where the dial comes down over the resting sight, the idle reticle and its readouts stand down under it until the
+   roll-out: the reticle drew through the numeral at 568x256 and 320x568, gauntlet r8) */
+body.cot-touch-layout[data-touch-notices~='dial-over-sight'] :is(.cot-ret,.cot-ret-text){visibility:hidden}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation].cot-touch-layout[data-touch-notices] .cot-prebattle{top:var(--hud-touch-countdown-top);transform:translateX(-50%) scale(var(--hud-touch-countdown-scale,1));transform-origin:50% 0}
+body[data-cot-battle-layout][data-cot-width][data-cot-height][data-cot-orientation].cot-touch-layout[data-touch-notices] .cot-prebattle-rules{top:var(--hud-touch-rules-top);transform:translateX(-50%) scale(var(--hud-touch-rules-scale,1))}
+/* (a touch screen's rules in 12 px: the planner may take them to 92 %, the 11 px floor) */
+body.cot-touch-layout .cot-prebattle-rules{max-width:calc(100vw - 24px);gap:5px 14px;padding:var(--s2) 14px;font-size:var(--battle-fs-12)}
+body.cot-touch-layout .cot-prebattle-rules b{font-size:var(--battle-fs-12)}
+
+/* r10f (the notices critic: the drive gauge 2 px from the APFSDS slot at 1024 wide): the inline tray, centred, moves right
+   by the layout's measured shift until it keeps the damage panel's 12 px gap from the gauge */
+body[data-cot-battle-layout][data-cot-width][data-cot-height]:not(.cot-touch-layout)[data-hud-tray='inline'] .cot-shells{transform:translateX(calc(-50% + var(--hud-tray-shift,0px)))}
+
+/* r10g (the r10e critic: at 320 wide the systems row scrolled out of sight, "Auto g"; at 320x568 and 360x640 it sat in
+   the band the scope's marks take over the sight): on a portrait phone under 720 px tall the layout seats the row in the
+   top slot right of the map (data-systems-slot), compact: the slot's width shared by its buttons, --hud-systems-per-row a
+   row (the layout's count: a five-control kit at 320 wide wraps to two rows), each 44 px tall and wide at the least (the
+   touch target), each a tile as everywhere on touch */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-systems-slot='top'] .cot-vehicle-controls{width:var(--hud-systems-width);overflow:visible;flex-wrap:wrap;row-gap:4px;justify-content:center}
+/* (a short last row keeps the rows' tile width, never stretching to fill: its two tiles ran half as wide again as the
+   three over them at 320x568, gauntlet r8; centred under them, closed up as every touch row: left under the first two it
+   left the third place empty, gauntlet r17) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-systems-slot='top'] .cot-vehicle-controls>button{flex:0 0 calc((100% - (var(--hud-systems-per-row,3) - 1) * 3px) / var(--hud-systems-per-row,3));width:auto!important;min-width:44px}
+/* ...and what one row cannot hold sits beside the touch chrome, left of it and level with it (the layout's data-slot-beside
+   index and the chrome's offset: a five-control kit at 320 wide, whose second row met the ammo drawer's open shells) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-systems-slot='top'] .cot-vehicle-controls>button[data-slot-beside]{position:absolute!important;flex:none;width:44px!important;min-width:44px;top:var(--hud-systems-beside-dy);left:0}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-systems-slot='top'] .cot-vehicle-controls>button[data-slot-beside='1']{left:47px}
+
+/* THE PHONE HUD (mobile-hud-274, owner 2026-11-20: "mobile ui is way too cluttered and needs to be simplified and less
+   obtrusive to the actual game play a lot more (and should prob have slightly more transparent backgrounds more than
+   the solid black backgrounds"). The inventory: ~/cot-lanes/mobile-hud-274-evidence/inventory.md.
+   Every touch layout's plates take the touch plate tokens (tokens.json hud-plate-touch*): the text plates .82, the
+   icon-only controls .56, the stick's well .36, each holding its marks' contrast over bright sky and grass
+   (tokens.selftest.mjs); the high-contrast preset sets all three to the strong plate. A part reads the tokens it always
+   read (--hud-plate, --hud-plate-strong): the scope sets what they are, never a part's own colour. */
+body[data-cot-battle-layout].cot-touch-layout .cot-hud{--hud-plate:var(--hud-plate-touch);--hud-plate-strong:var(--hud-plate-touch)}
+body[data-cot-battle-layout].cot-touch-layout :is(.cot-vehicle-controls>button,.cot-con){--hud-plate:var(--hud-plate-touch-control);--hud-plate-strong:var(--hud-plate-touch-control)}
+body[data-cot-battle-layout].cot-touch-layout .cot-touch{--hud-plate:var(--hud-plate-touch-control);--hud-plate-strong:var(--hud-plate-touch-control)}
+body[data-cot-battle-layout].cot-touch-layout .cot-touch .joy{--hud-plate:var(--hud-plate-touch-well)}
+body[data-cot-battle-layout].cot-touch-layout .cot-touch .mobile-chrome{--hud-plate:var(--hud-plate-touch)}
+/* (a light blur on the few large text plates only, where it is cheap; never on the round controls) */
+body[data-cot-battle-layout].cot-touch-layout :is(.cot-top,.cot-mode-status,.cot-touch .mobile-chrome){
+  -webkit-backdrop-filter:var(--hud-plate-touch-blur);backdrop-filter:var(--hud-plate-touch-blur)}
+/* A phone (a portrait window under 520 px wide, a landscape one under 520 px tall) keeps one of each control:
+   the left FIRE, a second copy of FIRE, stands down; tablets keep it */
+body[data-cot-battle-layout].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .round.fire.alt{display:none}
+/* the round controls speak through their icons, their names kept for assistive technology (aria-label) */
+body[data-cot-battle-layout].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .round:is(.fire,.scope,.autoaim) .lb{display:none}
+/* the objective is one line: where its parts would stack (or take the side seat's line each), its first part alone */
+body[data-cot-battle-layout].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-mode-status.stacked .mv .seg~:is(.seg,.sep),
+body[data-cot-battle-layout].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short'])[data-objective-seat='side'] .cot-mode-status .mv .seg~:is(.seg,.sep){display:none}
+/* the toolbar is its menu button: a tap opens sound, graphics and settings beside it on the corner plate, which grows
+   leftward (its foot, which the planner reads, stays where it is; dropped under the plate, the plate's clip cut them off) */
+body[data-cot-battle-layout].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .mobile-chrome .quick.menu{display:flex;order:1}
+body[data-cot-battle-layout].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .mobile-chrome:not(.open) .quick:not(.menu){display:none}
+body[data-cot-battle-layout].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .mobile-chrome.open .quick.menu{color:var(--accent-hi)}
+/* (Kevin 2026-11-20: "special sections from left and right for the special abilities", one grammar with the phone
+   controller) two edge sections (battleHudLayout.ts, the edge seat). The right edge's: the systems over the ammunition,
+   thumb tiles 52 px (44 in a short landscape), a column from the rack up or a small grid growing inward, column by
+   column. The left edge's: survival, the items in a column standing on the speedometer (beside the stick's top in a
+   short landscape, under the map), the smoke and the jump over them (beside them in a short landscape). The row's
+   jump tile stands down for the touch kit's own jump button: one of each. */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-systems-slot='edge'] .cot-vehicle-controls{--edge-tile:52px;--edge-gap:8px;
+  display:grid;grid-auto-flow:column;grid-template-rows:repeat(var(--hud-systems-rows,1),var(--edge-tile));grid-auto-columns:var(--edge-tile);
+  gap:var(--edge-gap);width:var(--hud-systems-width);max-width:none;overflow:visible;padding:0}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']){--edge-tile:52px;--edge-gap:8px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-height='short']{--edge-tile:44px;--edge-gap:5px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-height='short'][data-systems-slot='edge'] .cot-vehicle-controls{--edge-tile:44px;--edge-gap:5px}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-systems-slot='edge'] .cot-vehicle-controls>button{--hud-tile-w:var(--edge-tile);--hud-tile-h:var(--edge-tile);
+  height:var(--edge-tile);min-width:0;min-height:0;flex:none;margin:0}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-vehicle-controls>button[data-control='smoke']{position:fixed;
+  left:var(--hud-smoke-left);top:var(--hud-smoke-top);--hud-tile-w:var(--edge-tile);--hud-tile-h:var(--edge-tile);min-width:0;min-height:0;margin:0}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-vehicle-controls>.cot-jump{display:none}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .round.jump{left:var(--hud-jump-left);top:var(--hud-jump-top);right:auto;bottom:auto;
+  width:var(--edge-tile,52px);height:var(--edge-tile,52px)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .round.jump svg{width:26px;height:26px}
+/* turbo-spin-275: Turbo and the air spin take the jump's next cells on a phone's survival edge (battleHudLayout.ts); a
+   wider touch layout's row shows their tiles, so its touch kit shows none of the three round buttons (phone-jump-274's
+   one of each, widened from the jump) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .round:is(.turbo,.air-spin){right:auto;bottom:auto;
+  width:var(--edge-tile,52px);height:var(--edge-tile,52px)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .round.turbo{left:var(--hud-turbo-left);top:var(--hud-turbo-top)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .round.air-spin{left:var(--hud-spin-left);top:var(--hud-spin-top)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .round:is(.turbo,.air-spin) .lb{display:none}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:not([data-cot-width='phone']):not([data-cot-height='short']) .cot-touch .round:is(.jump,.turbo,.air-spin){display:none}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout:is([data-cot-width='phone'],[data-cot-height='short']) .cot-touch .round.jump .lb{display:none}
+/* (a portrait phone's items two abreast, standing 8 px on the speedometer's scaled dial (its foot 166 px up, 78 px tall):
+   one column of them and the smoke reached the screen's middle and took a hull bar's last seat, markers 274b) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-width='phone'][data-cot-orientation='portrait'] .cot-cons{display:grid;
+  grid-template-columns:repeat(2,52px);grid-auto-rows:52px;gap:8px;left:max(8px,env(safe-area-inset-left));right:auto;top:auto;
+  bottom:calc(max(16px,env(safe-area-inset-bottom)) + 150px + 86px)}
+/* (274.0: the rack takes taps on its tiles only. 274b seats the smoke in the cell the last item leaves, inside the rack's
+   box, and the rack, fixed over the vehicle controls, took the tap there: smoke could not fire on a portrait phone.
+   Credit mobile-hud-274b 114f25ecbb; receipt tools/phone-smoke-reach.browser.mjs. Watch's ride keeps the tiles inert.) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-cons{pointer-events:none}
+html:not([data-watch=ride]) body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout .cot-cons>.cot-con{pointer-events:auto}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-height='short'][data-cot-orientation='landscape'] .cot-cons{flex-direction:column;gap:5px;left:max(12px,env(safe-area-inset-left));right:auto;
+  bottom:calc(max(24px,env(safe-area-inset-bottom)) + 116px)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-height='short'][data-cot-orientation='landscape'] .cot-con{width:44px;height:44px}
+/* (a short landscape's side lanes and hit rows stand beside the sections, inset by their widths: battleHudLayout.ts
+   --hud-left-inset, --hud-right-inset) */
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-height='short'] :is(.cot-kill-lane.l,.cot-hud .cot-si-toasthost){left:var(--hud-left-inset,0px);
+  max-width:calc(50vw - var(--hud-left-inset,0px) - 74px)}
+body[data-cot-battle-layout][data-cot-width][data-cot-height].cot-touch-layout[data-cot-height='short'] .cot-kill-lane.r{right:var(--hud-right-inset,0px);max-width:calc(50vw - var(--hud-right-inset,0px) - 74px)}
+/* (mobile-hud-274, keyPrompt.ts) on a touch layout a phone has no key to name: the first-use hint's line shows the tile's
+   own icon, and the tile itself is lit with the accent's ring while the hint shows (firstUseHints.ts data-hint-pulse) */
+body[data-cot-battle-layout].cot-touch-layout [data-hint-pulse]{outline:2px solid var(--accent);outline-offset:2px}
+/* the speedometer, read rarely, a smaller dial over the stick in portrait */
+body[data-cot-battle-layout].cot-touch-layout[data-cot-width='phone'][data-cot-orientation='portrait'] .cot-drive{transform:scale(.72);transform-origin:left bottom}
+/* Every battle centre notice on the window's centre line, on both layouts (noticeCentreLine.ts; owner 2026-10-22 on live
+   240: "for example spotting or broken equipment stuff, they are nnot actually centered in screen"): each is placed at
+   50 % and translated back by half its own width (its rules above), and the planners move it only up or down. No other
+   rule sets one aside; a part the player moved in the HUD editor keeps its own place (hudCustomization.css). */
+body[data-cot-battle-layout] :is(.cot-sixth,.cot-alert,.cot-prebattle,.cot-prebattle-rules,.cot-medal-toasts):not([data-hud-positioned]){left:50%;right:auto}
+}

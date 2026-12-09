@@ -7,18 +7,32 @@ import { createTank } from '../tankFactory.ts';
 import { getSpec } from '../specs.ts';
 import { tankTier } from '../tier.ts';
 import { garageStatGroup } from '../../ui/garageDossier.ts';
+import { VEHICLE_ROLE_PROFILES } from '../roleProfiles.ts';
+import { tacticalRoleHandling } from '../tacticalRoleBalance.ts';
+import { AUXILIARY_INVENTORY } from '../auxiliaryInventory.generated.ts';
+import { AUXILIARY_ROOF_GUNS } from '../auxiliaryRoofGuns.generated.ts';
 
 const spec = getSpec('m551_sheridan');
 const ttsSpec = getSpec('m551a1_tts');
 assert.ok(spec, 'M551 Sheridan is registered');
 assert.ok(ttsSpec, 'M551A1 TTS is registered');
-assert.equal(tankTier(spec.id), 9, 'Sheridan is a Tier IX vehicle');
+assert.equal(tankTier(spec.id), 2, 'Sheridan matches at its shown Tier II (258)');
 assert.equal(spec.role, 'light');
 assert.equal(spec.gun.caliberMm, 152);
 assert.equal(spec.gun.primaryGuided, true);
 assert.equal(spec.gun.shells.length, 1, 'Sheridan is a dedicated missile-only tank');
 assert.equal(spec.gun.shells[0].guided, true);
 assert.match(spec.gun.shells[0].name, /MGM-51C Shillelagh/i);
+// 2026-10-01: the role balance (0e5fc79e2, tacticalRoleBalance.ts) layers the Sheridan's scout doctrine onto its
+// authored traverse rates and gun handling after the envelope below is published; the authored values are unchanged
+// and the doctrine's own factors are the tactical-role regression's.
+assert.equal(VEHICLE_ROLE_PROFILES.m551_sheridan.doctrine, 'scout', 'Sheridan keeps its scout doctrine');
+const authoredHandling = tacticalRoleHandling({
+  hullTraverseDegS: 54,
+  turretTraverseDegS: 46,
+  gun: { ...spec.gun, baseAccuracy: 0.28, aimTimeS: 1.45,
+    bloom: { move: 0.06, hullRot: 0.07, turret: 0.05, afterShot: 1.8 } },
+}, 'scout');
 assert.deepEqual({
   hp: spec.hp,
   enginePowerHp: spec.enginePowerHp,
@@ -35,14 +49,14 @@ assert.deepEqual({
   hp: 2050,
   enginePowerHp: 400,
   reverseSpeedKmh: 24,
-  hullTraverseDegS: 54,
-  turretTraverseDegS: 46,
+  hullTraverseDegS: authoredHandling.hullTraverseDegS,
+  turretTraverseDegS: authoredHandling.turretTraverseDegS,
   gunPitchDegS: 36,
   terrainResistance: { hard: 0.58, medium: 0.72, soft: 1.12 },
   reloadS: 8.6,
-  baseAccuracy: 0.28,
-  aimTimeS: 1.45,
-  bloom: { move: 0.06, hullRot: 0.07, turret: 0.05, afterShot: 1.8 },
+  baseAccuracy: authoredHandling.gun.baseAccuracy,
+  aimTimeS: authoredHandling.gun.aimTimeS,
+  bloom: authoredHandling.gun.bloom,
 }, 'Sheridan owns its complete Tier IX light-missile handling envelope');
 assert.deepEqual({
   pen100Mm: spec.gun.shells[0].pen100Mm,
@@ -61,8 +75,10 @@ assert.deepEqual({
   reloadS: 8.6,
   count: 14,
 }, 'dedicated Shillelagh channel is competitive at Tier IX');
-assert.equal(garageStatGroup(spec), '9/cold-war',
-  'garage compares Sheridan against its actual Tier IX peers');
+// 252 (tech-tree-view-252: the Garage's stat bars compare within the tier the Garage shows, the national tree's column):
+// the M551 shows Tier II since the 257 capability re-tier, and matches there since 258.
+assert.equal(garageStatGroup(spec), '2/cold-war',
+  'garage compares Sheridan against its shown Tier II peers');
 const starship = getSpec('m60a2');
 const starshipMissile = starship.gun.shells.find((round) => round.guided === true);
 assert.ok(spec.hp < starship.hp, 'Sheridan remains less durable than the M60A2 Starship');
@@ -72,9 +88,14 @@ assert.ok(spec.gun.reloadS > starshipMissile.reloadS,
   'a missile fired through the Sheridan main gun uses a normal gun reload, not an IFV launcher cycle');
 assert.ok(spec.armor.modules.some((module) => module.module === 'missileRack'),
   'damageable combat anatomy includes the missile stowage');
-assert.equal(tankTier(ttsSpec.id), 10, 'M551A1 TTS is the Tier X Sheridan variant');
+assert.equal(tankTier(ttsSpec.id), 4, 'M551A1 TTS matches at its shown Tier IV (258)');
 assert.equal(ttsSpec.variantOf, spec.id);
-assert.equal(ttsSpec.era, 'next-generation');
+// 2026-10-25 (owner: "properly label next gen vs modern"): a 1989 Sheridan upgrade is modern, not next generation.
+assert.equal(ttsSpec.era, 'modern');
+// 2026-10-01: the same scout doctrine layer (0e5fc79e2) applies to the TTS's authored 0.24 accuracy / 1.25 s aim.
+assert.equal(VEHICLE_ROLE_PROFILES.m551a1_tts.doctrine, 'scout', 'TTS keeps its scout doctrine');
+const ttsHandling = tacticalRoleHandling({ hullTraverseDegS: ttsSpec.hullTraverseDegS,
+  turretTraverseDegS: ttsSpec.turretTraverseDegS, gun: { ...ttsSpec.gun, baseAccuracy: 0.24, aimTimeS: 1.25 } }, 'scout');
 assert.deepEqual({
   hp: ttsSpec.hp,
   enginePowerHp: ttsSpec.enginePowerHp,
@@ -89,8 +110,8 @@ assert.deepEqual({
   weightTons: 24.8,
   reverseSpeedKmh: 28,
   reloadS: 7.4,
-  accuracy: 0.24,
-  aimTimeS: 1.25,
+  accuracy: ttsHandling.gun.baseAccuracy,
+  aimTimeS: ttsHandling.gun.aimTimeS,
 }, 'TTS owns an explicit Tier X light-missile balance envelope');
 assert.deepEqual(ttsSpec.gun.shells.map((round) => ({
   name: round.name,
@@ -142,7 +163,7 @@ for (const slot of [1, 2]) {
   stepShell(projectile, 1 / 60);
   assert.ok(projectile.vel.y < 0, `${round.name} follows normal ballistic gravity`);
 }
-assert.equal(garageStatGroup(ttsSpec), '10/next-generation');
+assert.equal(garageStatGroup(ttsSpec), '4/modern'); // the TTS shows and matches at Tier IV (257, 258)
 for (const sector of [
   'm551a1_tts_glacis_era', 'm551a1_tts_hull_era_R', 'm551a1_tts_hull_era_L',
   'm551a1_tts_turret_era_R', 'm551a1_tts_turret_era_L', 'm551a1_tts_turret_roof_era',
@@ -221,7 +242,7 @@ try {
     shoePitchM: gear.shoePitchM,
   };
   assert.equal(gear?.wheelZs.length, 5, 'five road wheels are authored per side');
-  assert.equal(gear?.shoeCountPerSide, 88,
+  assert.equal(gear?.shoeCountPerSide, 87,
     'track links fully close the enlarged, return-roller-supported course');
   assert.equal(gear?.sprocket.r, 0.305, 'rear sprocket is exactly 25% larger');
   assert.equal(gear?.idler.r, 0.2375, 'front idler is exactly 25% larger');
@@ -323,7 +344,7 @@ try {
   const receipt = hull?.userData.sheridanReceipt;
   assert.equal(receipt?.roadWheelsPerSide, 5);
   assert.equal(receipt?.roofMachineGuns, 1,
-    'the exposed commander M2 is removed while the loader weapon remains');
+    'the TTS carries one roof machine gun (the shielded M2 on its roof pedestal) beside its remote 30 mm');
   assert.equal(receipt?.rearFuelDrums, 0,
     'the TTS engine-deck extension replaces the donor rear drum cradle');
   assert.deepEqual(receipt?.ttsUpgrade, {
@@ -332,11 +353,12 @@ try {
     remoteAutocannonCaliberMm: 30,
     remoteAutocannonBarrelDiameterM: 0.094,
     largeGunRightSearchlight: true,
-    additionalEraCassettes: 80,
+    additionalEraCassettes: 72,
     skirtArmorPanelsPerSide: 6,
     skirtEraRows: 2,
-    skirtEraCassettesPerSide: 24,
-    skirtCageStations: 8,
+    skirtEraCassettesPerSide: 20,
+    // (release 240: the profile skirts' courses and cage, the raked ends leave out four cassettes and a station a side)
+    skirtCageStations: 7,
     turretCheekEraCassettesPerSide: 6,
     turretCheekContactEmbedM: 0.012,
     bustleConstruction: 'armored-core-open-cage',
@@ -365,32 +387,135 @@ try {
   assert.deepEqual(ttsRunningGearContract, baseRunningGearContract,
     'M551A1 TTS reuses the Sheridan wheels and complete closed track loop exactly');
 
-  const remoteAutocannonMechanism = ttsTank.root
-    .getObjectByName('m551a1TtsAutocannonMechanism');
-  assert.ok(remoteAutocannonMechanism);
-  const remoteAutocannon = remoteAutocannonMechanism.parent;
-  assert.equal(remoteAutocannon?.userData.barrelDiameterM, 0.094,
-    'TTS 30 mm barrel keeps a lean remote-weapon silhouette');
-  assert.ok(ttsTank.root.getObjectByName('turretEquipment'),
-    'remote-station armor is merged into the vehicle-scale camouflage bucket');
-  assert.ok(ttsTank.root.getObjectByName('turretGlass'),
-    'remote-station apertures are merged into the canonical optics bucket');
-  assert.equal(ttsTank.root.getObjectByName('sheridanCommanderM2AmmoBox'), undefined,
-    'the manned commander M2 and ammunition rack do not survive inside the TTS station');
+  // 2026-10-09 (owner order: "give the tts its old machine gun back, except put the new machine gun you added on it
+  // somewhere else"; the coordinator's reading): the 2026-09-30 remote 30 mm station is back on the commander's rear ring
+  // exactly as before a0b6b3a64 (its pins below are that commit's predecessor's), and the commander's shielded M2 that
+  // a0b6b3a64 activated moved off the cupola. 2026-10-10 (owner hotfix: "move the sheridan mg onto the roof instead of
+  // floating up there"): it stands on the flat turret roof on a pedestal instead of the loader-ring arm. Both are
+  // registered remote stations, but the roof-gun system drives one working station per vehicle: guns[0] of the controls
+  // inventory. 2026-10-12 (owner order: "make the big roof autocannon on the m551 tts the autocannon, not the tiny machine
+  // gun in front of the cupola"): the inventory lists the heaviest station first, so the 30 mm is the working gun (it aims,
+  // fires, is the damageable roofGun module) and the M2 stays on its pedestal as the second registered station, at rest.
+  // (2026-09-30, 884384729 controls integration, 4c34b3e8b remote roof weapons: the TTS 30 mm station is the shared
+  // remote auxiliary station; its stock lives in yaw and pitch meshes under rig_turret/m551a1TtsRemoteAutocannon, and the
+  // barrel is measured on the actual pitching geometry.)
+  const remoteAutocannon = ttsTank.root.getObjectByName('m551a1TtsRemoteAutocannon');
+  assert.ok(remoteAutocannon?.userData.remoteControlled && remoteAutocannon.userData.caliberMm === 30
+    && remoteAutocannon.userData.fittingExact && remoteAutocannon.parent?.name === 'rig_turret',
+  'TTS 30 mm remote station is one exact turret-mounted fitting');
+  const remoteAutocannonMechanism = remoteAutocannon.getObjectByName('m551a1TtsRemoteAutocannon_pitch_turretDark');
+  assert.ok(remoteAutocannonMechanism?.isMesh && remoteAutocannonMechanism.parent?.name === 'auxiliaryWeaponPitch',
+    'TTS breech, barrel and muzzle pitch with the station');
+  ttsTank.root.updateMatrixWorld(true);
+  const { auxiliaryPivot, barrelAxisLocalY, muzzleLocalZ } = remoteAutocannon.userData;
+  const barrelAxis = remoteAutocannonMechanism.parent.localToWorld(new THREE.Vector3(
+    0, barrelAxisLocalY - auxiliaryPivot[1], muzzleLocalZ - auxiliaryPivot[2] - 0.4));
+  const barrelFace = (sign) => new THREE.Raycaster(barrelAxis.clone().add(new THREE.Vector3(sign * 0.5, 0, 0)),
+    new THREE.Vector3(-sign, 0, 0), 0, 0.5).intersectObject(remoteAutocannonMechanism, false)[0]?.point.x ?? NaN;
+  const barrelDiameterM = barrelFace(1) - barrelFace(-1);
+  assert.ok(Math.abs(barrelDiameterM - 0.094) < 1e-3,
+    `TTS 30 mm barrel keeps a lean remote-weapon silhouette (${barrelDiameterM} m)`);
+  assert.ok(remoteAutocannon.getObjectByName('m551a1TtsRemoteAutocannon_pitch_turretEquipment')?.material === ttsTank.root.getObjectByName('turretEquipment')?.material,
+    'remote-station armor shares the vehicle-scale camouflage material');
+  assert.ok(remoteAutocannon.getObjectByName('m551a1TtsRemoteAutocannon_pitch_turretGlass')?.material === ttsTank.root.getObjectByName('turretGlass')?.material,
+    'remote-station apertures share the canonical optics material');
+  const insideAutocannon = (name) => {
+    const found = ttsTank.root.getObjectByName(name);
+    for (let node = found; node; node = node.parent) if (node === remoteAutocannon) return true;
+    return false;
+  };
+  assert.equal(insideAutocannon('sheridanCommanderM2AmmoBox'), false,
+    'the M2 and its ammunition rack do not survive inside the 30 mm station');
+  const loaderStation = ttsTank.root.getObjectByName('m551a1TtsRoofM2');
+  assert.ok(ttsTank.root.getObjectByName('m551a1TtsLoaderM2') === undefined, 'no M2 rides an arm off the loader\'s ring');
+  assert.ok(loaderStation?.userData.remoteControlled && loaderStation.userData.caliberMm === 12.7
+    && loaderStation.userData.fittingExact && loaderStation.parent?.name === 'rig_turret',
+  'TTS roof M2 is one exact turret-mounted station');
+  // 2026-10-12 owner order (above): the 30 mm is the working roof gun in every table that drives one, and the M2 is the
+  // second registered station
+  assert.deepEqual(AUXILIARY_INVENTORY.m551a1_tts.guns.map((gun) => [gun.name, gun.caliberMm]),
+    [['m551a1TtsRemoteAutocannon', 30], ['m551a1TtsRoofM2', 12.7]],
+    'the TTS 30 mm is its working roof gun (guns[0]); the roof M2 is its second station');
+  assert.equal(AUXILIARY_ROOF_GUNS.m551a1_tts?.name, 'm551a1TtsRemoteAutocannon',
+    'the TTS roofGun module is the 30 mm station');
+  const loaderGun = loaderStation.getObjectByName('americanM2HBBody');
+  let pitches = false;
+  for (let node = loaderGun; node; node = node.parent) if (node.name === 'auxiliaryWeaponPitch') pitches = true;
+  assert.ok(loaderGun?.isMesh && pitches, 'the roof M2 pitches with its station');
+  assert.equal(loaderStation.getObjectByName('fitting_americanM2HB')?.userData.shieldVariant, 'standard',
+    'the moved M2 keeps its ballistic shield');
+  // the gun stands on the roof: straight under its pintle, a solid pedestal runs down to the flat roof plate (y 0.804)
+  {
+    ttsTank.root.updateMatrixWorld(true);
+    const turret = ttsTank.root.getObjectByName('rig_turret');
+    const toTurret = new THREE.Matrix4().copy(turret.matrixWorld).invert();
+    const yaw = loaderStation.userData.auxiliaryYaw ?? null;
+    const box = new THREE.Box3().setFromObject(loaderGun).applyMatrix4(toTurret);
+    const foot = new THREE.Vector3((box.min.x + box.max.x) / 2, box.min.y, 0);
+    // the pintle's own base: the lowest point of the gun body, read in the turret frame
+    let lowest = null;
+    const v = new THREE.Vector3();
+    const toLocal = new THREE.Matrix4().multiplyMatrices(toTurret, loaderGun.matrixWorld);
+    const position = loaderGun.geometry.getAttribute('position');
+    for (let i = 0; i < position.count; i++) {
+      v.fromBufferAttribute(position, i).applyMatrix4(toLocal);
+      if (!lowest || v.y < lowest.y) lowest = v.clone();
+    }
+    assert.ok(yaw === null || Array.isArray(yaw), 'the station keeps its yaw datum');
+    // cast from just above the pintle's base (the station's own meshes are excluded): the first solid is the socket top
+    const down = new THREE.Raycaster(lowest.clone().add(new THREE.Vector3(0, 0.01, 0)).applyMatrix4(turret.matrixWorld),
+      new THREE.Vector3(0, -1, 0), 0, 1);
+    const solids = [];
+    ttsTank.root.traverse((mesh) => {
+      if (!mesh.isMesh || mesh.userData?.shadowOnly || /^procShadow_/.test(mesh.name || '')) return;
+      for (let node = mesh; node; node = node.parent) if (node === loaderStation) return;
+      solids.push(mesh);
+    });
+    const hits = down.intersectObjects(solids, false).map((hit) => hit.point.clone().applyMatrix4(toTurret).y);
+    assert.ok(hits.length && Math.abs(hits[0] - lowest.y) < 0.005,
+      `the pintle sits in its pedestal's socket (gap ${hits.length ? (lowest.y - hits[0]).toFixed(4) : 'none'} m)`);
+    assert.ok(lowest.y - 0.804 < 0.16, `the gun stands low on the roof (pintle base ${(lowest.y - 0.804).toFixed(3)} m above the roof plate)`);
+    assert.ok(foot.x > 0.3, 'the gun stands on the right half of the roof');
+  }
+  assert.ok(ttsTank.root.getObjectByName('m551a1TtsCommanderM2') === undefined,
+    'no gun stays on the commander\'s cupola under the 30 mm barrel');
+  // the M2 clears the roof sight's window behind the hatch (it looks forward over the hatch) and stays off the 30 mm
+  // station's sight head: every vertex of the gun inside the window's width stands above its top, none in the sight head's view
+  {
+    const turret = ttsTank.root.getObjectByName('rig_turret');
+    const toTurret = new THREE.Matrix4().copy(turret.matrixWorld).invert();
+    const v = new THREE.Vector3();
+    let inWindowLane = 0, inSightHead = 0, vertices = 0;
+    loaderStation.traverse((mesh) => {
+      if (!mesh.isMesh) return;
+      const position = mesh.geometry.getAttribute('position');
+      const toLocal = new THREE.Matrix4().multiplyMatrices(toTurret, mesh.matrixWorld);
+      for (let i = 0; i < position.count; i++) {
+        v.fromBufferAttribute(position, i).applyMatrix4(toLocal); vertices++;
+        if (v.x > 0.29 && v.x < 0.60 && v.y > 0.94 && v.y < 1.08 && v.z > -0.27) inWindowLane++;
+        if (v.x < 0.07 && v.y > 1.26 && v.y < 1.70 && v.z > -0.29 && v.z < 2.0) inSightHead++;
+      }
+    });
+    assert.ok(vertices > 1000, `the roof M2 was measured (${vertices} vertices)`);
+    assert.equal(inWindowLane, 0, 'the roof M2 leaves the roof sight\'s window clear');
+    assert.equal(inSightHead, 0, 'the roof M2 stays off the 30 mm station\'s sight head and its view');
+  }
   const fittings = [];
   ttsTank.root.traverse((object) => {
     if (object.userData?.fittingRoot) fittings.push(object.userData.fitting);
   });
   assert.equal(fittings.filter((kind) => kind === 'pintleMG').length, 2,
-    'TTS has one retained loader gun plus one exact remote autocannon fitting');
+    'TTS has two roof gun fittings: the remote 30 mm station and the roof M2 station');
 
   const era = ttsTank.root.userData.eraFinishReceipt;
   assert.equal(era?.camoProjection, 'vehicle-scale-box-uv');
   assert.equal(era?.bodyAndCoverUseVehiclePaint, true);
-  assert.equal(era?.layeredCassettes, 118,
+  // (release 240: the profile skirts' two courses keep 20 of their 24 cassettes a side: 118 -> 110)
+  assert.equal(era?.layeredCassettes, 110,
     'TTS adds two full-length skirt courses without changing the donor running gear');
-  assert.equal(era?.partsBySector?.m551a1_tts_hull_era_L, 48);
-  assert.equal(era?.partsBySector?.m551a1_tts_hull_era_R, 48);
+  // (release 240: 20 profile-skirt cassettes a side, two parts each)
+  assert.equal(era?.partsBySector?.m551a1_tts_hull_era_L, 40);
+  assert.equal(era?.partsBySector?.m551a1_tts_hull_era_R, 40);
   assert.equal(era?.partsBySector?.m551a1_tts_turret_era_L, 12);
   assert.equal(era?.partsBySector?.m551a1_tts_turret_era_R, 12);
   assert.deepEqual(new Set(era?.gameplaySectors), new Set([

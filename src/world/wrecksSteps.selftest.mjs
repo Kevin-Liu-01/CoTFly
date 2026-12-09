@@ -4,13 +4,17 @@ import { stripTypeScriptTypes } from 'node:module';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { compactWreckGeometryForPaintSteps, compactWreckGeometrySteps } from './exactWreckGeometry.ts';
+import { collectWreckShellSolids, collectWreckSolids } from './wreckCollision.ts';
+import { crumpleWreckGeometry, planWreckCrumple, refineForCrumple } from './wreckCrumple.ts';
+import { buildTurretRingWellGeometry, cutTurretRingAperture, emptyTurretRingRim, planTurretRingHulk } from '../vehicles/turretRingWell.ts';
+import { WRECK_STATE_TABLE } from './wreckStates.ts';
 
 // Execute the actual world-owned pipeline with a small deterministic Three
 // hierarchy. Only the synchronous vehicle constructor is replaced here;
 // wrecks.selftest exercises interleaved real first-party builders against its
 // independent pre-change fingerprints. No Canvas, browser or timing gate.
 const source = readFileSync(new URL('./wrecks.ts', import.meta.url), 'utf8');
-const boundary = source.indexOf('export function wreckPool');
+const boundary = source.indexOf('export function wreckRemnantPaint');
 assert.ok(boundary > 0);
 const body = source.slice(0, boundary).replace(/^import[\s\S]*?;\n/gm, '')
   .replace('  const panel = hash3(', '  observePaint();\n  const panel = hash3(');
@@ -47,7 +51,7 @@ function inFixture(fixture, work) {
   try { return work(); } finally { active = previous; }
 }
 function fixture(options = {}) {
-  const result = { seed: 2002, pop: true, failure: null, offset: 0,
+  const result = { seed: 2002, state: 'turret_blown_off', failure: null, offset: 0,
     geometries: new Map(), sources: new Set(), materials: new Set(),
     clones: 0, painted: 0, poses: 0, disposals: 0, warnings: [], ...options };
   fixtures.push(result);
@@ -85,9 +89,9 @@ function makeVisual(specId, context, options) {
   return {
     root,
     setDestroyed(pose) {
-      context.poses++; assert.deepEqual(pose, { pop: context.pop, ageS: 1000 });
+      context.poses++; assert.deepEqual(pose, { pop: context.state === 'turret_blown_off', ageS: 1000 });
       if (context.failure === 'pose') throw new Error('pose failure');
-      hull.rotation.z = context.pop ? 0.09 : -0.04;
+      hull.rotation.z = context.state === 'turret_blown_off' ? 0.09 : -0.04;
     },
     dispose() {
       context.disposals++;
@@ -114,14 +118,22 @@ function* compactObserved(geometry) {
     return result.value;
   } finally { steps.return(false); }
 }
+// collectWreckSolids: main's f6be3a54d bakes the wreck's hull/turret collision solids alongside the paint (the
+// fixture visual names no hull or turret mesh, so it bakes none); collectWreckShellSolids (the hitbox lane, e7c724c1d):
+// their convex-hull corners for the shell record, beside them (none here either); the crumple (destruction-350,
+// wreckCrumple.ts): its plan over the posed hierarchy, the plates' refinement and the dents, as the bake calls them.
 const api = new Function('THREE', 'mergeGeometries', 'compactWreckGeometryForPaintSteps',
-  'compactWreckGeometrySteps', 'createTank', 'console', 'observePaint',
+  'compactWreckGeometrySteps', 'createTank', 'console', 'observePaint', 'collectWreckSolids', 'collectWreckShellSolids',
+  'planWreckCrumple', 'refineForCrumple', 'crumpleWreckGeometry',
+  'buildTurretRingWellGeometry', 'cutTurretRingAperture', 'emptyTurretRingRim', 'planTurretRingHulk', 'WRECK_STATE_TABLE',
   stripTypeScriptTypes(body).replace(/^export /gm, '') + '\nreturn { bakeTankWreck, bakeTankWreckSteps };')(
   THREE, mergeObserved, compactObserved, compactWreckGeometrySteps, makeVisual,
   { warn(...args) { active.warnings.push(args); } },
-  () => { active.painted++; });
+  () => { active.painted++; }, collectWreckSolids, collectWreckShellSolids,
+  planWreckCrumple, refineForCrumple, crumpleWreckGeometry,
+  buildTurretRingWellGeometry, cutTurretRingAperture, emptyTurretRingRim, planTurretRingHulk, WRECK_STATE_TABLE);
 
-function start(f) { return api.bakeTankWreckSteps(f, 'fixture', { seed: f.seed, pop: f.pop }); }
+function start(f) { return api.bakeTankWreckSteps(f, 'fixture', { seed: f.seed, state: f.state }); }
 function advance(f, steps) { return inFixture(f, () => steps.next()); }
 function collect(f) {
   const steps = start(f), stages = [];
@@ -199,7 +211,7 @@ try {
       assert.equal(baked, null); assert.equal(f.warnings.length, 1); assertDisposed(f);
     }
   }
-  const options = [{ seed: 2002, offset: 0, pop: true }, { seed: 2526, offset: 3, pop: false }];
+  const options = [{ seed: 2002, offset: 0, state: 'turret_blown_off' }, { seed: 2526, offset: 3, state: 'burnt_out' }];
   const controls = options.map(option => {
     const f = fixture(option), baked = inFixture(f, () => api.bakeTankWreck(f, 'fixture', option));
     assertDisposed(f, baked); const snapshot = outputSnapshot(baked); disposeOutput(baked); return snapshot;

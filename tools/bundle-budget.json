@@ -1,0 +1,59 @@
+{
+  "note": "Static bundle budget (tools/bundle-budget.mjs): the bytes and requests each page loads before its entry runs. Generated at +3 % over a reviewed build; npm run check:bundle enforces it after npm run build.",
+  "headroom": 0.03,
+  "pages": {
+    "game": {
+      "requests": 166,
+      "raw": 5083385,
+      "gzip": 1569703,
+      "brotli": 1320736,
+      "inlineCss": 5174,
+      "entryRaw": 968535,
+      "entryBrotli": 267955
+    },
+    "home": {
+      "requests": 9,
+      "raw": 120158,
+      "gzip": 35014,
+      "brotli": 31086,
+      "inlineCss": 976
+    },
+    "docs": {
+      "requests": 14,
+      "raw": 166067,
+      "gzip": 48074,
+      "brotli": 41911,
+      "inlineCss": 954
+    },
+    "gallery": {
+      "requests": 89,
+      "raw": 3271269,
+      "gzip": 987552,
+      "brotli": 827177,
+      "inlineCss": 980
+    },
+    "notFound": {
+      "requests": 8,
+      "raw": 75527,
+      "gzip": 23232,
+      "brotli": 20482,
+      "inlineCss": 803
+    },
+    "cn": {
+      "requests": 167,
+      "raw": 5265520,
+      "gzip": 1632590,
+      "brotli": 1371056,
+      "inlineCss": 5534,
+      "entryRaw": 968535,
+      "entryBrotli": 267955
+    },
+    "pad": {
+      "requests": 15,
+      "raw": 121036,
+      "gzip": 43642,
+      "brotli": 38673,
+      "inlineCss": 877
+    }
+  }
+}

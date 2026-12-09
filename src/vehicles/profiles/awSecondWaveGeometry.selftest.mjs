@@ -1,36 +1,53 @@
+import {assertHollowMuzzle} from '../../../tools/physical-muzzle.test-support.mjs';
 import assert from 'node:assert/strict';import * as THREE from 'three';
-import {readFileSync} from 'node:fs';import {runInNewContext} from 'node:vm';
+import {readFileSync} from 'node:fs';
+import {censusEquipment,roofEquipmentVerdict} from '../../../tools/source-equipment-policy.mjs';
 import {createTank} from '../tankFactory.ts';import {getSpec} from '../specs.ts';
 import {measureTurretBarrelCircularity} from '../turretBarrelCircularity.ts';
 import {createTankState} from '../../sim/movement.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 // Independent source scalar witnesses; never import builder datums as targets.
 const SOURCES={
-  t90_x:{yaw:[-.00094997882843,1.408079981803894,.115670447585103],gun:[-.0007899813354,1.726339995861054,1.271363670175725],
-    tip:6.370519876480101,floor:5.964219808578489,roof:2.27397990227,wheelY:.44845,
+  t90:{yaw:[-.00094997882843,1.408079981803894,.115670447585103],gun:[-.0007899813354,1.726339995861054,1.271363670175725],
+    tip:6.370519876480101,floor:5.964219808578489,roof:2.27397990227,wheelY:.4620499908924103,
     axles:[-1.742,-.9013,-.0495,.8015,1.6534,2.4996],era:6},
-  t90a_burlak_x:{yaw:[-.001247544176495,1.544579982757568,.114670021536425],gun:[.001410018652678,1.784449994564055,1.283482024669646],
-    tip:6.260299921035765,floor:5.853999853134153,roof:2.26367998123,wheelY:.44845,
+  t90a_burlak:{yaw:[-.001247544176495,1.544579982757568,.114670021536425],gun:[.001410018652678,1.784449994564055,1.283482024669646],
+    tip:6.260299921035765,floor:5.853999853134153,roof:2.26367998123,wheelY:.4620499908924103,
     axles:[-1.742,-.9013,-.0495,.8015,1.6534,2.4996],era:6},
-  t90ms_x:{yaw:[-.00094997882843,1.4433900117874146,.1200934632560673],gun:[-.0016399808228014,1.8143100142478943,1.3700721232514588],
-    tip:6.294960021972652,floor:4.99215984344482,roof:2.1855900287628174,wheelY:.4485,
+  t90ms_tagil:{yaw:[-.00094997882843,1.4433900117874146,.1200934632560673],gun:[-.0016399808228014,1.8143100142478943,1.3700721232514588],
+    tip:6.294960021972652,floor:4.99215984344482,roof:2.1855900287628174,wheelY:.4564000070095062,
     axles:[-1.7806,-.9404,-.08855,.76255,1.6144,2.46025],
     left:[-1.81590002775,-.97714999318,-.12659997866,.72445000755,1.57635003328,2.42254996300],
     right:[-1.74285000563,-.90240001678,-.05049999041,.80055001006,1.65250003338,2.49795007706],era:8},
 };
-const near=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,`${label}: actual ${a}, source ${b} ±${t}`);
 // Exercise the actual standard census and its unchanged MG rejection policy
 // without starting a renderer. Passing this source-construction test must not
 // turn the genuinely unarmed historical T90 carrier into a production pass.
 // The owner's added complete NSVT is tested separately from that source stock.
-const standardPage=readFileSync(new URL('../../../tools/standard-check-page.html',import.meta.url),'utf8');
-const censusSource=standardPage.match(/function censusFittings\(root\) \{[\s\S]*?\n\}/)?.[0];
-assert.ok(censusSource,'actual standard fitting census remains available');
-const censusFittings=runInNewContext(`(${censusSource})`);
-const standardTool=readFileSync(new URL('../../../tools/tank-standard-check.mjs',import.meta.url),'utf8');
-const decorRules=[...standardTool.matchAll(/^\s+decorOk = (st\.[^;\n]+);/gm)].map(m=>m[1]);
-assert.equal(decorRules.length,2,'both standard scan paths enforce the MG minimum');
-assert.ok(decorRules.every(rule=>rule==='st.census.mg >= 1'),'no source-unarmed standard waiver');
-const standardWeaponPass=runInNewContext(`(st)=>(${decorRules[0]})`);
+const {configurations}=JSON.parse(readFileSync(new URL('../../../docs/references/batches/supplied-afv-configurations.json',import.meta.url),'utf8'));
+for(const id of Object.keys(SOURCES)) {
+  assert.equal(configurations[id],undefined,`${id}: historical AW family has no approved roof-equipment exception`);
+  assert.equal(roofEquipmentVerdict(id,{mg:0,invalidWeaponMarkers:0},configurations[id]).passed,false,`${id}: MG0 remains rejected`);
+  assert.equal(roofEquipmentVerdict(id,{mg:1,invalidWeaponMarkers:0},configurations[id]).passed,true,`${id}: physical MG satisfies unchanged >=1 rule`);
+  assert.equal(roofEquipmentVerdict(id,{mg:1,invalidWeaponMarkers:1},configurations[id]).passed,false,`${id}: real MG cannot hide another nonphysical marker`);
+}
+const standardWeaponPass=({census},id='t90')=>roofEquipmentVerdict(id,census,configurations[id]).passed;
+// Exercise the live physical census as well as the verdict, rather than
+// extracting a stale implementation string from the browser entrypoint.
+{
+  const root=new THREE.Group(),marker=new THREE.Group();
+  marker.userData={fittingRoot:true,fitting:'pintleMG'};root.add(marker);
+  const reject=label=>{const census=censusEquipment(root);assert.equal(census.mg,0,label);assert.equal(census.invalidWeaponMarkers,1,label);assert.equal(standardWeaponPass({census}),false,label);};
+  reject('empty marker is not a roof weapon');
+  const mesh=new THREE.Mesh(new THREE.BoxGeometry(.1,.1,.1),new THREE.MeshBasicMaterial());marker.add(mesh);
+  assert.equal(standardWeaponPass({census:censusEquipment(root)}),true,'actual visible nondegenerate stock is countable');
+  mesh.visible=false;reject('hidden weapon stock cannot pass');mesh.visible=true;
+  mesh.material.transparent=true;mesh.material.opacity=0;reject('zero-opacity stock cannot pass');mesh.material.transparent=false;mesh.material.opacity=1;
+  mesh.geometry.setDrawRange(0,0);reject('undrawn stock cannot pass');mesh.geometry.setDrawRange(0,Infinity);
+  mesh.scale.setScalar(0);reject('collapsed stock cannot pass');
+  mesh.geometry.dispose();mesh.material.dispose();
+}
 function visible(root){const out=[];root.traverseVisible(o=>{if(o.isMesh&&!o.userData.shadowOnly&&(Array.isArray(o.material)?o.material:[o.material]).some(m=>m.visible&&m.colorWrite!==false&&!m.transparent))out.push(o);});return out;}
 function frame(t,id,s){
   for(const[name,p]of [['rig_turret',s.yaw],['rig_gun',s.gun]]){
@@ -48,13 +65,8 @@ function frame(t,id,s){
 }
 function bore(t,s){
   const m=t.root.getObjectByName('gun'),all=visible(t.root);near(new THREE.Box3().setFromObject(m).max.z,s.tip,.000003,'physical source muzzle terminal');
-  for(const[x,y]of [[0,0],[.03,0],[-.03,0],[0,.03],[0,-.03]]){
-    const ray=new THREE.Raycaster(new THREE.Vector3(s.gun[0]+x,s.gun[1]+y,s.tip+.2),new THREE.Vector3(0,0,-1),0,2);
-    near(ray.intersectObject(m,false)[0]?.point.z,s.floor,.00002,'source true opaque-metal bore recess');
-    const h=ray.intersectObjects(all,false)[0];assert.equal(h?.object.name,'muzzleBoreShadowFallbackDisc');
-    near(h?.point.z,s.floor+.0012,.00002,'complete source-sized bore contains only its seated lining');
-  }
-  assert.ok(measureTurretBarrelCircularity(t,{requireMeasurement:true}).pass,'physical125mm circular bore and stock');
+  assertHollowMuzzle(t.root,s.tip);
+    assert.ok(measureTurretBarrelCircularity(t,{requireMeasurement:true}).pass,'physical125mm circular bore and stock');
 }
 function gear(t,s){
   const im=t.root.getObjectByName('gearRoadWheelTires'),m=new THREE.Matrix4(),p=new THREE.Vector3();assert.equal(im.count,12);
@@ -73,7 +85,7 @@ function wheelMatrices(t,s){
   }return out;
 }
 function staggerMotion(t,id,s){
-  if(id!=='t90ms_x')return;
+  if(id!=='t90ms_tagil')return;
   const state=createTankState(getSpec(id),new THREE.Vector3(),0);t.setGroundSampler(()=>0);
   t.syncFromState(state,1/60,20);const before=wheelMatrices(t,s);
   const im=t.root.getObjectByName('gearRoadWheelTires'),version=im.instanceMatrix.version;
@@ -101,24 +113,38 @@ function reactive(t,s){
     assert.equal(t.resetEra(),true);
   }
 }
+// 264 (856d6b11cd; owner 2026-10-28: "show actual machine guns that need to be actual machine guns of current
+// dimensions"): the Burlak X's traced NSVT is the fleet's true-scale NSVT in a working station (libraryRoofMg.ts), whose
+// body is the complete weapon: rig_turret > station > remote fitting > auxiliaryWeaponPitch > recoil > body. Its forward
+// terminal is that gun's own. Before 264 lands, the traced source gun still stands and is held as before.
+const LIBRARY_ROOF_GUNS=Object.freeze({t90a_burlak:Object.freeze({station:'t90BurlakCommanderNsvtStation',terminalZ:.48100008})});
+const SOURCE_GUN_TERMINAL_Z=Object.freeze({t90a_burlak:.56843});
+function libraryRoofGun(t,id){return LIBRARY_ROOF_GUNS[id]&&t.root.getObjectByName(LIBRARY_ROOF_GUNS[id].station);}
 function roofWeapon(t,id){
-  const mg=t.root.getObjectByName('sourceMachineGun_turretDark'),census=censusFittings(t.root);
-  if(id==='t90_x'){
-    assert.equal(mg,undefined,'source-empty T90 channel is not a fabricated named weapon');
+  const library=libraryRoofGun(t,id),census=censusEquipment(t.root);
+  const mg=t.root.getObjectByName('sourceMachineGun_turretDark')??library?.getObjectByName('browningDerivedMachineGunBody');
+  if(id==='t90'){
+    assert.ok(mg === undefined,'source-empty T90 channel is not a fabricated named weapon');
     const added=t.root.getObjectByName('t90XMountedNsvt');
     const body=added?.getObjectByName('browningDerivedMachineGunBody');
     assert.ok(body?.isMesh&&body.geometry.attributes.position.count>0,
       'added T90 weapon requires a physical complete NSVT body, not a census marker');
-    assert.equal(added.parent,t.root.getObjectByName('rig_turret'));
+    assert.ok(added.parent === t.root.getObjectByName('rig_turret'),'added NSVT belongs to the turret');
     assert.equal(added.userData.weaponClass,'nsvt');
     assert.equal(census.mg,1,'complete owner-added T90 weapon earns exactly one census entry');
     assert.equal(standardWeaponPass({census}),true,'real NSVT satisfies unchanged standard MG rule');
     return added;
   }
   assert.ok(mg?.isMesh,`${id}: complete source weapon remains a real mesh`);
-  assert.equal(mg.parent.parent,t.root.getObjectByName('rig_turret'));
+  // Compare identity without asking assert to inspect the entire cyclic scene on failure.
+  // 2026-09-30 (4c34b3e8b, owner's remote roof weapons): a converted roof gun pitches inside its remote station
+  // (rig_turret > station > auxiliaryWeaponPitch > weapon group); a manned mount still hangs on rig_turret directly.
+  const turretRig=t.root.getObjectByName('rig_turret'),station=mg.parent.parent?.parent;
+  const remoteMount=mg.parent.parent?.name==='auxiliaryWeaponPitch'&&station?.userData.remoteControlled
+    &&(station.parent===turretRig||(library&&station.parent===library&&library.parent===turretRig));
+  assert.ok(remoteMount||mg.parent.parent===turretRig,`${id}: source weapon mount belongs to the turret`);
   assert.equal(census.mg,1,`${id}: actual complete source weapon earns one census entry`);
-  assert.equal(standardWeaponPass({census}),true,`${id}: true weapon satisfies unchanged standard MG rule`);
+  assert.equal(standardWeaponPass({census},id),true,`${id}: true weapon satisfies unchanged standard MG rule`);
   return mg;
 }
 function emptyT90Mount(t){
@@ -132,42 +158,45 @@ function emptyT90Mount(t){
   }
 }
 function historicalEmptyT90Mount(t){
-  // Complete-source held-outs from t90_x.remaining-roof-heldouts.json:
+  // Held-out datums:
   // retain the interrupted lower web, flanking rim and real axial opening.
-  // Only the named owner-added NSVT is detached; every source mesh remains.
-  const census=censusFittings(t.root);
+  // Only the named owner-added NSVT is detached; every other mesh remains.
+  const census=censusEquipment(t.root);
   assert.equal(census.mg,0,'retained unarmed source mount has no false recognized MG');
   assert.equal(standardWeaponPass({census}),false,'actual full-standard MG0 rejection remains required');
   const meshes=visible(t.root);
   const hit=(p,d,far)=>new THREE.Raycaster(new THREE.Vector3(...p),new THREE.Vector3(...d),0,far).intersectObjects(meshes,false)[0];
   near(hit([-.6,2.65,.11],[0,-1,0],.025)?.point.y,2.636280059814453,.00001,'actual source channel lower web remains present');
   near(hit([-.624,2.75,.29],[0,-1,0],.13)?.point.y,2.659679889678955,.00001,'actual source channel rim remains present');
-  assert.equal(hit([-.6,2.65,.42],[0,-1,0],.025),undefined,'source lower-web slot stays genuinely open');
-  assert.equal(hit([-.58615,2.66803,.8],[0,0,-1],.7),undefined,'empty source weapon axis contains no fictitious barrel');
-  assert.equal(hit([-.42,2.72,.40],[0,-1,0],.10),undefined,'source guard and chute retain their open mouth');
-  assert.throws(()=>roofWeapon(t,'t90a_burlak_x'),/complete source weapon remains a real mesh/,
+  assert.ok(hit([-.6,2.65,.42],[0,-1,0],.025) === undefined,'source lower-web slot stays genuinely open');
+  assert.ok(hit([-.58615,2.66803,.8],[0,0,-1],.7) === undefined,'empty source weapon axis contains no fictitious barrel');
+  assert.ok(hit([-.42,2.72,.40],[0,-1,0],.10) === undefined,'source guard and chute retain their open mouth');
+  assert.throws(()=>roofWeapon(t,'t90a_burlak'),/complete source weapon remains a real mesh/,
     'negative control: absence cannot satisfy the armed-family requirement');
   const fake=new THREE.Group();fake.name='t90XMountedNsvt';fake.userData={fittingRoot:true,fitting:'pintleMG',weaponClass:'nsvt'};t.root.add(fake);
-  try{assert.throws(()=>roofWeapon(t,'t90_x'),/physical complete NSVT body/,
+  try{assert.throws(()=>roofWeapon(t,'t90'),/physical complete NSVT body/,
     'negative control: a marker-only weapon cannot certify this empty source mount');}
   finally{t.root.remove(fake);}
 }
 function equipment(t,id){
   const mg=roofWeapon(t,id);
-  if(id==='t90_x')emptyT90Mount(t);
-  if(id==='t90_x'||id==='t90a_burlak_x'){
+  if(id==='t90')emptyT90Mount(t);
+  // 2026-10-31 (lane t90-family-266; Main: the gate measures against what the build follows): the source builds keep
+  // their references' empty cradles; the earlier marks carry their drums in their own kits (t90CradleDrums.ts).
+  if(id==='t90'||id==='t90a_burlak'){
     const details=t.root.getObjectByName('hullDetail');
     for(const x of [-.6,.6]){
       const air=new THREE.Raycaster(new THREE.Vector3(x,1.77,-3.53),new THREE.Vector3(0,-1,0),0,.35).intersectObject(details,false);
       assert.equal(air.length,0,'source genuinely empty rear drum cradles');
     }
   }
-  if(id==='t90a_burlak_x'){
+  if(id==='t90a_burlak'){
     const hit=new THREE.Raycaster(new THREE.Vector3(0,3,-2),new THREE.Vector3(0,-1,0)).intersectObject(t.root.getObjectByName('turret'),false)[0];
     near(hit.point.y,2.26367998123,.000002,'source welded bustle roof, independent of fittings');
-    near(new THREE.Box3().setFromObject(mg).max.z,.56843,.000002,'actual complete forward-facing Object17 gun terminal');
+    const terminalZ=libraryRoofGun(t,id)?LIBRARY_ROOF_GUNS[id].terminalZ:SOURCE_GUN_TERMINAL_Z[id];
+    near(new THREE.Box3().setFromObject(mg).max.z,terminalZ,.000002,'actual complete forward-facing roof gun terminal');
   }
-  if(id==='t90ms_x'){
+  if(id==='t90ms_tagil'){
     const detail=t.root.getObjectByName('turretDetail');
     for(const y of [1.87,1.98,2.035,2.095]){
       const hit=new THREE.Raycaster(new THREE.Vector3(.12,y,-3.1),new THREE.Vector3(0,0,1),0,.35).intersectObject(detail,false);
@@ -180,7 +209,7 @@ function equipment(t,id){
   }
 }
 function antennas(t,id){
-  const poles={t90_x:[[-.27255,2.18015,-.89241],[1.05213,1.99952,.52246]],t90a_burlak_x:[[-.1912,2.33669,-.8695]],t90ms_x:[[.55525,2.45610,-1.42175]]};
+  const poles={t90:[[-.27255,2.18015,-.89241],[1.05213,1.99952,.52246]],t90a_burlak:[[-.1912,2.33669,-.8695]],t90ms_tagil:[[.55525,2.45610,-1.42175]]};
   for(const[x,y,z]of poles[id])for(const[dy,r]of [[.4,.0115+(.4-.1385)*.0005/.4604],[1.2,.0082-(1.2-1.0165)*.0004/.2124]]){
     const hit=new THREE.Raycaster(new THREE.Vector3(x+.08,y+dy,z+.00001),new THREE.Vector3(-1,0,0),0,.14).intersectObject(t.root.getObjectByName('turretDetail'),false)[0];
     near(hit?.point.x,x+r-.00001/Math.sqrt(3),.000003,'source stepped/tapered hexagonal whip, not uniform needle or pole');
@@ -188,8 +217,9 @@ function antennas(t,id){
 }
 const selected=process.env.AW_SOURCE_IDS?.split(',');
 for(const[id,s]of Object.entries(SOURCES))for(const quality of ['high','low']){
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   if(selected&&!selected.includes(id))continue;
   const t=createTank(id,null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
   try{t.root.updateMatrixWorld(true);frame(t,id,s);bore(t,s);gear(t,s);reactive(t,s);equipment(t,id);antennas(t,id);staggerMotion(t,id,s);}finally{t.dispose();}
 }
-console.log('awSecondWaveGeometry: actual high/low source joints, metal bore depth, native axles, reactive backing and fitting ownership pass; added T90 NSVT and retained unarmed carrier/MG0 negative controls pass; visual/release gates separate');
+console.log('awSecondWaveGeometry: actual high/low source joints, closed metal tips over the recorded bore depths, native axles, reactive backing and fitting ownership pass; added T90 NSVT and retained unarmed carrier/MG0 negative controls pass; visual/release gates separate');

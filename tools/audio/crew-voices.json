@@ -1,0 +1,842 @@
+{
+  "$comment": "Crew radio cast per language (commander = voice A; gunner, loader and driver = voice B). Serious, mature Voice Library voices chosen by tools/audio/voice-audition.mjs (2026-10-02 recast: speech-to-text clean on the working-register test calls, lower and darker voices preferred; upbeat and energetic profiles removed). Spoken with eleven_v4 at stability 0.6. 2026-11-03 (crew voices 269): Danish, Brazilian Portuguese, Australian English and Afrikaans casts auditioned the same way; both Afrikaans voices are native speakers and scribe_v2 verifies their takes. 2026-11-04 (crew-languages-270): 21 crews for languages with no country in the game (Spanish of Spain and of Latin America, European Portuguese, Dutch, Norwegian, Finnish, Greek, Czech, Hungarian, Romanian, Turkish, Arabic, Persian, Hindi, Urdu, Bengali, Indonesian, Malay, Vietnamese, Thai, Filipino): native voices only (the library voice's own language is the crew's), auditioned the same way with the language code forced on scribe_v2.",
+  "model": "eleven_v4",
+  "cast": {
+    "en-US": {
+      "commander": {
+        "voice_id": "IRHApOXLvnW57QJPQH2P",
+        "name": "Adam - American, Dark and Tough",
+        "public_owner_id": "7f002cc08b25f133975f64e7400e04182de633b1fc447e277e57871888ffead6",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 156,
+          "centroidHz": 2196
+        }
+      },
+      "crew": {
+        "voice_id": "EkK5I93UQWFDigLMpZcX",
+        "name": "James - Husky, Engaging and Bold",
+        "public_owner_id": "4924aa9f5b71211c5655bbeed2ee9b9e8e58e840807ba5d783a0fe0d339afc54",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 156,
+          "centroidHz": 2256
+        }
+      }
+    },
+    "en-GB": {
+      "commander": {
+        "voice_id": "Ix8C14HEHgIQkJswik2o",
+        "name": "Peter Baker -  Deep, Clear and Mature",
+        "public_owner_id": "967a5f5942acb44079855690c3a292c8637dbc54ca90436a477c5551af7d761c",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 152,
+          "centroidHz": 2123
+        }
+      },
+      "crew": {
+        "voice_id": "Gsndh0O5AnuI2Hj3YUlA",
+        "name": "Adam - Steady, Rich and Round",
+        "public_owner_id": "d2c2f89bbead23fbd2c6725057b6e2aaf2d1404110ba5b3829e236b8039a4d0a",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 152,
+          "centroidHz": 1969
+        }
+      }
+    },
+    "de": {
+      "commander": {
+        "voice_id": "Ay1WwRHxUsu3hEeAp8JZ",
+        "name": "Anton - Formal and Strong",
+        "public_owner_id": "bc00a8580b93152a9f05dfd2a01d208731202b2105a3e9ba65e30362c8b0cb92",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 158,
+          "centroidHz": 1787
+        }
+      },
+      "crew": {
+        "voice_id": "Fghah4fztZORbiKfIGAs",
+        "name": "Thomas Schendel - Authoritative and Calm",
+        "public_owner_id": "ae9ca4e5f4730fbc0b0ff86638b3ea0eab70f50e349810eeb934c618e4eb0c0e",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 150,
+          "centroidHz": 2491
+        }
+      }
+    },
+    "ru": {
+      "commander": {
+        "voice_id": "rQOBu7YxCDxGiFdTm28w",
+        "name": "Artem Lebedev - Captivating and Engaging",
+        "public_owner_id": "74f589f9cfb9090408e0218fa1fe0bcb30e746f76c9fe6b100d4b694973075ac",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 132,
+          "centroidHz": 2212
+        }
+      },
+      "crew": {
+        "voice_id": "iYMRkaJMA0qIuY9moBHL",
+        "name": "Arthur - Deep, Elegant and Clear",
+        "public_owner_id": "0d79cacf389610b453daa5793f93b8ac10d70861b97e88088c7fccd9dbc69304",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 147,
+          "centroidHz": 1734
+        }
+      }
+    },
+    "uk": {
+      "commander": {
+        "voice_id": "jn6ifzU1eO5tfUZ2ZJVg",
+        "name": "Bogdan - Melodic and Calm",
+        "public_owner_id": "bfc377778415e5566d7450f776d8ce750827708f1567aa86476bf24415aa7fc0",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 146,
+          "centroidHz": 1827
+        }
+      },
+      "crew": {
+        "voice_id": "0p9W8EFOJbkw3zD1oNop",
+        "name": "Alex - Warm Storyteller",
+        "public_owner_id": "0406f818be93b47c27d32708bf498239176d16ee33275c4a39691af7415dcb1f",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 142,
+          "centroidHz": 1618
+        }
+      }
+    },
+    "zh": {
+      "commander": {
+        "voice_id": "EttSxNTvxX50EUdRPQQl",
+        "name": "Jordan Li - Calm, Natural and Grounded",
+        "public_owner_id": "0e6727b7d53597ce7629413dbe71eba6c1e077ca3309013a30a82e9d5230317b",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 157,
+          "centroidHz": 1866
+        }
+      },
+      "crew": {
+        "voice_id": "hZTuv9Zqrq4yHYrEmF1r",
+        "name": "Adam Li -  Deep, Steady and Calm",
+        "public_owner_id": "29f5388195d2631d13993e7f988c8f402c68c1499a227969fefa53566d228f1c",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 152,
+          "centroidHz": 2005
+        }
+      }
+    },
+    "fr": {
+      "commander": {
+        "voice_id": "2AGrjHJgmTgUqzy68M9W",
+        "name": "Nicolas Petit - Deep Narrator",
+        "public_owner_id": "503a10b22ad444d808b24a0e3e365c945996c112b6b937d3114b24cbc7b9ea47",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 136,
+          "centroidHz": 3410
+        }
+      },
+      "crew": {
+        "voice_id": "TTtB1x9U8PF0Vgf20IAP",
+        "name": "Adrien - Deep, Comforting and Warm",
+        "public_owner_id": "b01d096c1d3c905a07c4eacdf5dbf7223c1dfda6c83388343b9ffe128d7f5262",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 148,
+          "centroidHz": 2984
+        }
+      }
+    },
+    "sv": {
+      "commander": {
+        "voice_id": "nEJYXtiAMFuP7hh9yoi4",
+        "name": "Brage - Nordic Storyteller",
+        "public_owner_id": "faacc517dbdd346e5253112e13a4eb4d5fb77a30a710a9544acc4e90ebe2e384",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 154,
+          "centroidHz": 2041
+        }
+      },
+      "crew": {
+        "voice_id": "x0u3EW21dbrORJzOq1m9",
+        "name": "Adam Composer - Resonant and Smooth",
+        "public_owner_id": "e3470d888d1ee2ed0d0c0ac223b8eb1ac417f8e4b8b6833373ad17f95fac46e0",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 146,
+          "centroidHz": 2518
+        }
+      }
+    },
+    "ja": {
+      "commander": {
+        "voice_id": "H8ZPDxbrPcks5hEsi2fq",
+        "name": "Koichi - Japanese Deep Calm Narrator",
+        "public_owner_id": "5db4c2458e8397ce6834feb836352f42b20882511d9864b351d595c5d93f7bc1",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 172,
+          "centroidHz": 3582
+        }
+      },
+      "crew": {
+        "voice_id": "sRYzP8TwEiiqAWebdYPJ",
+        "name": "Hatake Kohei - Warm, Smooth and Husky",
+        "public_owner_id": "fd24232e0b62ec80be22d933823439610c9db9c00e81e6a1577de8d043dd72fe",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 187,
+          "centroidHz": 2843
+        }
+      }
+    },
+    "ko": {
+      "commander": {
+        "voice_id": "ibCGc01503OQd2R6i1n1",
+        "name": "Marcus - Baritone(Stoic)",
+        "public_owner_id": "49ce9e2f054460c54daadf6eb6043a2cd66a094b84216ab0bf3e4dfffc5708f2",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 158,
+          "centroidHz": 1952
+        }
+      },
+      "crew": {
+        "voice_id": "8yL2rVx40vjDeu5pTbg6",
+        "name": "Kim - Neutral, Steady and Calm",
+        "public_owner_id": "1d453c1f6672c92fa28ee2c72ddcd9cacff954d45df495b0c3aa8600ce977156",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 164,
+          "centroidHz": 1893
+        }
+      }
+    },
+    "it": {
+      "commander": {
+        "voice_id": "UlwxMDtxqMDYmG6pk2q6",
+        "name": "Luca Brasi - Potente, Deep and Low",
+        "public_owner_id": "e9a6840c69b79812b77ea81fa11d55aaf80dcf1938fa0137bf7f514f67f75c99",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 124,
+          "centroidHz": 1962
+        }
+      },
+      "crew": {
+        "voice_id": "wNIMZNAVa95a3UpgwWJr",
+        "name": "Giulio - Calm & Authoritative",
+        "public_owner_id": "e4f6ac0358f5a9ca829d701e94543521955a46a76c7b99d7b8ad3b45b546de1f",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 146,
+          "centroidHz": 1678
+        }
+      }
+    },
+    "pl": {
+      "commander": {
+        "voice_id": "NVY0keDZfvfaxrTUzhSK",
+        "name": "Arkadiusz - Dark, Calm and Imperative",
+        "public_owner_id": "e9eb55499c9fba1a16c321ae000a51e47ebe02d322f50a6068a05904b1cff116",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 144,
+          "centroidHz": 2030
+        }
+      },
+      "crew": {
+        "voice_id": "bX8ZXtFbQtanSpI1KPZ1",
+        "name": "Ksawery - Cold, Guttural, and Steady",
+        "public_owner_id": "c70c0c7a0d16e77e5940f2b254a4aa68e89b16ddbae083f650cfd317f7675028",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 155,
+          "centroidHz": 1809
+        }
+      }
+    },
+    "he": {
+      "commander": {
+        "voice_id": "uwHajH4FhtzVp6X17pr7",
+        "name": "Amit - Calm, Curious Narrator",
+        "public_owner_id": "64cbc624eb5aab4e95a968e1f41d75402277cca6e549036ed17e56ea33bbbc9e",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 145,
+          "centroidHz": 2579
+        }
+      },
+      "crew": {
+        "voice_id": "yGpVFXFoImvRvaURKypy",
+        "name": "Tomer - Calm, Curious Narrator",
+        "public_owner_id": "64cbc624eb5aab4e95a968e1f41d75402277cca6e549036ed17e56ea33bbbc9e",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 142,
+          "centroidHz": 2393
+        }
+      }
+    },
+    "da": {
+      "commander": {
+        "voice_id": "KLwMtB9otYg9CFf7AUWc",
+        "name": "Claus  Christensen",
+        "public_owner_id": "4dd8d6029ca59890b256cf1b4190de0b79a8ba78dcef938a98deb2c09499cbdf",
+        "audition": {
+          "sim": 0.94,
+          "pitchHz": 151,
+          "centroidHz": 2274
+        }
+      },
+      "crew": {
+        "voice_id": "qhEux886xDKbOdF7jkFP",
+        "name": "Peter - Natural, Crisp and Clear",
+        "public_owner_id": "1273e7ce7c67eafa8fe08178fa65acba3e0e1e51d0f83806be97de30415edf3d",
+        "audition": {
+          "sim": 0.94,
+          "pitchHz": 166,
+          "centroidHz": 1948
+        }
+      }
+    },
+    "pt-BR": {
+      "commander": {
+        "voice_id": "y3X5crcIDtFawPx7bcNq",
+        "name": "Eliel - Deep, Gravly and Commanding",
+        "public_owner_id": "af083559dc237b654a9a5cd11fa2a01323a971dcf7e0a84711ae50323d4ecc90",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 124,
+          "centroidHz": 1743
+        }
+      },
+      "crew": {
+        "voice_id": "TY3h8ANhQUsJaa0Bga5F",
+        "name": "Cassio Cruz - Confident and Direct",
+        "public_owner_id": "4a1e1e70443389dbbe011369dd2b5fa512154fed6d8299139adf74fdd140b216",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 156,
+          "centroidHz": 2168
+        }
+      }
+    },
+    "en-AU": {
+      "commander": {
+        "voice_id": "9B2Vd5yQ7rKaqNmzGdy1",
+        "name": "Steve Hogan - Australian deep tone",
+        "public_owner_id": "e33eb547f8af39719b57253a6230915455d19c17d3f7781cabe273337a2e5df2",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 159,
+          "centroidHz": 2096
+        }
+      },
+      "crew": {
+        "voice_id": "tWGXkYJGea4wMBN4mLD1",
+        "name": "CS New ",
+        "public_owner_id": "827b91fe3d066cb5a21cae526b174b54af914b4d10e2451be1438e16acfc031a",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 166,
+          "centroidHz": 1878
+        }
+      }
+    },
+    "af": {
+      "commander": {
+        "voice_id": "IT5cb4lfodSX8eyXUzyO",
+        "name": "Charles Onselen - Deep and Inviting",
+        "public_owner_id": "e203f96653293c0764cd4212bd065adf255eb9774f6b00eec18cd3ded5979d3b",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 147,
+          "centroidHz": 2395
+        }
+      },
+      "crew": {
+        "voice_id": "oCiGCF0Ba08sC5DE7Cfe",
+        "name": "Frederik - Corporate Resonant Narration",
+        "public_owner_id": "d572245729acf8303961f5a03fbcf4ecbeb0f4c889ec71c56c53af5c7309c5e1",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 168,
+          "centroidHz": 2293
+        }
+      }
+    },
+    "es-ES": {
+      "commander": {
+        "voice_id": "5IDdqnXnlsZ1FCxoOFYg",
+        "name": "Jesus - Firm, Deep and Reassuring",
+        "public_owner_id": "b2b33f2887840d1430148369feff179d0e8167fab8006a6918b4053a227384fc",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 153,
+          "centroidHz": 2126
+        }
+      },
+      "crew": {
+        "voice_id": "DZyrV4biPT5EX8YED3PT",
+        "name": "Mario - Warm, Solid and Agile",
+        "public_owner_id": "b41e05881a7bdc4975ac90686e91e9a2977625ee1d3ee12196cf01ca615ba8db",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 169,
+          "centroidHz": 2148
+        }
+      }
+    },
+    "es-419": {
+      "commander": {
+        "voice_id": "HNSF1CTQmub252yhXROX",
+        "name": "God - Deep, Powerful and Authoritative",
+        "public_owner_id": "73f03bf68255e84de508574aeb0977528b7c7e39e025e2b71b6dd9655b11a194",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 121,
+          "centroidHz": 2669
+        }
+      },
+      "crew": {
+        "voice_id": "YqZLNYWZm98oKaaLZkUA",
+        "name": "Edoardo - Dark, Measured, Natural",
+        "public_owner_id": "fb580f4adc1c6ca6f2aabe4add40188c5e4996c36c0a2ef6bcec2850d80c08a2",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 150,
+          "centroidHz": 2248
+        }
+      }
+    },
+    "pt-PT": {
+      "commander": {
+        "voice_id": "ejarTsrf33xoVlH9hMuy",
+        "name": "Luis - European Portuguese",
+        "public_owner_id": "24630066fbdda6b5eb590fa85cdfb2ef594c0502d8a807d1deaaab4043a1a96a",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 155,
+          "centroidHz": 1927
+        }
+      },
+      "crew": {
+        "voice_id": "yLNlwWeETM7NDHPI4qEL",
+        "name": "Carlos - Radio Narrator",
+        "public_owner_id": "31505c4ae35ed4ea69c739b34267bf7e91d30e82e43c6194bacbf9e129dbb2ed",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 160,
+          "centroidHz": 2068
+        }
+      }
+    },
+    "nl": {
+      "commander": {
+        "voice_id": "vjeU1L5RIGPyrwuboFwz",
+        "name": "Remko - Calm Dutch Narrator",
+        "public_owner_id": "ae1d87743dfe1a25033ce62ac041bed23ec09c80693c7187f98c67f41963a18c",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 174,
+          "centroidHz": 2050
+        }
+      },
+      "crew": {
+        "voice_id": "vY9oBYvK4JJ9fCOB5lmn",
+        "name": "Eric - Engaging Commercial Storyteller",
+        "public_owner_id": "1d45d2a8a4369cc816a7ad0240f95e7df1fae58ec1ca81a9dbba4ecdf324f13d",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 191,
+          "centroidHz": 2367
+        }
+      }
+    },
+    "no": {
+      "commander": {
+        "voice_id": "ei6ah5sRupNv5tIBtewr",
+        "name": "Magnus - Steady & authentic character",
+        "public_owner_id": "181e4cbae65d209d5090dafe29473311ed5f470c5d24272e649846e93229952b",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 145,
+          "centroidHz": 2020
+        }
+      },
+      "crew": {
+        "voice_id": "s2xtA7B2CTXPPlJzch1v",
+        "name": "Dennis - Clear and Pleasant",
+        "public_owner_id": "3ecf7d5a3435a45c391d35aa79fff38fbf397fa8b2d18e62f33c34707f552fba",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 156,
+          "centroidHz": 2240
+        }
+      }
+    },
+    "fi": {
+      "commander": {
+        "voice_id": "XFCwH7g0WlOZiFnelted",
+        "name": "Ville - Serious and Condescending",
+        "public_owner_id": "97d19225b6290de212bf93d823626448a0ebbbb7b42e29e29b7b6d638cd87032",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 144,
+          "centroidHz": 1955
+        }
+      },
+      "crew": {
+        "voice_id": "3ubwqE3ki2fsQffhmJC3",
+        "name": "Kyosti - Convincing & Calm",
+        "public_owner_id": "56849366de1895481fe39494e75aa6a136cd35e7f3511f74478fb4f85e4794ac",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 146,
+          "centroidHz": 2728
+        }
+      }
+    },
+    "el": {
+      "commander": {
+        "voice_id": "YjbHBTWH8WkGAhNrkp0i",
+        "name": "Miltiadis - Deep, Clear",
+        "public_owner_id": "2bbd8171b39c7d10503e84cf4e7045a3503dd1cb13384e4c7af2ac973446ff1b",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 135,
+          "centroidHz": 2037
+        }
+      },
+      "crew": {
+        "voice_id": "PaZ8laODC1yRxHTPYJFh",
+        "name": "Christos - Casual, Calm and Serious",
+        "public_owner_id": "cd05405c9871bb299b331e7a3c9ccd477ae3928bfe247d22dd22d7514b2785ea",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 149,
+          "centroidHz": 2498
+        }
+      }
+    },
+    "cs": {
+      "commander": {
+        "voice_id": "bfy52CN42mIGk4Q8TZV5",
+        "name": "Jakub - Deep manly movie",
+        "public_owner_id": "81a77c52b222780e930e4c5fc476b773c59d32c06da359290194f36fabf73cca",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 158,
+          "centroidHz": 2120
+        }
+      },
+      "crew": {
+        "voice_id": "nc9b7RT3BfcdfXYGv9uO",
+        "name": "Lukas - Calm, Neutral and Educational",
+        "public_owner_id": "66e3b50b7bbbe898eac73acef1ccd9bb778dfefcbb433a803ad28e7b753bddd0",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 152,
+          "centroidHz": 2557
+        }
+      }
+    },
+    "hu": {
+      "commander": {
+        "voice_id": "A9fIUjJSvi6o6ft9W7Eh",
+        "name": "Erik - Deep Hungarian Baritone",
+        "public_owner_id": "79f40170eb573ae93f9181941c80739dc44c0b28bdf9f9387d4a9585fd3989d9",
+        "audition": {
+          "sim": 0.98,
+          "pitchHz": 138,
+          "centroidHz": 2531
+        }
+      },
+      "crew": {
+        "voice_id": "7B7mSWflzRSaO1yGeJH6",
+        "name": "Gábor - Warm, Natural and Confident",
+        "public_owner_id": "796f0e377be1126e4f1504b3dea33deb6312846b3aa4e3e2ad21fabf5b60f7fc",
+        "audition": {
+          "sim": 0.98,
+          "pitchHz": 169,
+          "centroidHz": 2449
+        }
+      }
+    },
+    "ro": {
+      "commander": {
+        "voice_id": "OlBp4oyr3FBAGEAtJOnU",
+        "name": "Jora Slobod - Calm, Deep and Reassuring",
+        "public_owner_id": "495a061f9b7930e3c37627d5b711c6f999daccbb88f8b98d76ca5db18eaa98cd",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 154,
+          "centroidHz": 2095
+        }
+      },
+      "crew": {
+        "voice_id": "Ln7USjRMilsx2J6nwiCP",
+        "name": "Denis - Deep & Professional",
+        "public_owner_id": "04cb0236d8145363185d2f186b87be55e49aaacbbdc637cbc67d840ffc560579",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 173,
+          "centroidHz": 2459
+        }
+      }
+    },
+    "tr": {
+      "commander": {
+        "voice_id": "j82ax9yhzfYwq9lDvRWL",
+        "name": "Kadir Kayışcı - Deep, Mature and Soft",
+        "public_owner_id": "50fa846ac7597ddc729c33b64e3bec6347727ebc8131f83546a724b817bc2b5b",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 133,
+          "centroidHz": 2736
+        }
+      },
+      "crew": {
+        "voice_id": "ZsYcqahfiS2dy4J6XYC5",
+        "name": "Ahmet - Steady, Confident and Deep",
+        "public_owner_id": "1b406750115f351f32059ef162aee43f650ff125533aa1e7d01095f171423ecf",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 132,
+          "centroidHz": 2374
+        }
+      }
+    },
+    "ar": {
+      "commander": {
+        "voice_id": "3nav5pHC1EYvWOd5LmnA",
+        "name": "Saud - Deep, Formal and Clear",
+        "public_owner_id": "be5f61f0b3a46a321e11690da51e799f3bbd9d9ce2caf24b89ec57bfc9362e4e",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 166,
+          "centroidHz": 2209
+        }
+      },
+      "crew": {
+        "voice_id": "F2jHHIMyJTh1pdwoLzNQ",
+        "name": "Rawi - Calm & Clear Fusha Narrator",
+        "public_owner_id": "7e500019a15ca534f85ebffe65a4370fe8f635c7829c7813c85d31dece855ed3",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 180,
+          "centroidHz": 2068
+        }
+      }
+    },
+    "fa": {
+      "commander": {
+        "voice_id": "PEdcOLzbXYhL8IKOswXB",
+        "name": "Aran - Parsi",
+        "public_owner_id": "166d0a9cb25747bcd01ab4adfed709691f412e3140afdaaed67003153cd5badb",
+        "audition": {
+          "sim": 0.95,
+          "pitchHz": 149,
+          "centroidHz": 2778
+        }
+      },
+      "crew": {
+        "voice_id": "Mn0jJ3FC9Ijz7lQe8ELI",
+        "name": "Arash - Clear, Confident Narrator",
+        "public_owner_id": "e31a3edd51358a6536f2c971ef39c3499615d39cc49a01bff2eaeb7150dec87a",
+        "audition": {
+          "sim": 0.97,
+          "pitchHz": 161,
+          "centroidHz": 2082
+        }
+      }
+    },
+    "hi": {
+      "commander": {
+        "voice_id": "qDuRKMlYmrm8trt5QyBn",
+        "name": "Taksh - Calm, Serious and Smooth",
+        "public_owner_id": "7398804d9eaf2f463899a907587c33a390591775784f87857b6d0e1e4e3e66f6",
+        "audition": {
+          "sim": 0.73,
+          "pitchHz": 156,
+          "centroidHz": 1897
+        }
+      },
+      "crew": {
+        "voice_id": "4BoDaQ6aygOP6fpsUmJe",
+        "name": "Raghav - Calm, Confident and Engaging",
+        "public_owner_id": "7398804d9eaf2f463899a907587c33a390591775784f87857b6d0e1e4e3e66f6",
+        "audition": {
+          "sim": 0.83,
+          "pitchHz": 169,
+          "centroidHz": 2270
+        }
+      }
+    },
+    "ur": {
+      "commander": {
+        "voice_id": "vH5LP38dcYJ3CIbC2rKX",
+        "name": "Amjid - Urdu Documentary Narrator",
+        "public_owner_id": "6706bd0c1eef369d8d0d422a67ec25b2e0028aed02fa5d04594fce3a9d99f19c",
+        "audition": {
+          "sim": 0,
+          "pitchHz": 165,
+          "centroidHz": 2043
+        }
+      },
+      "crew": {
+        "voice_id": "L1f58R08RFtEqY28c3BT",
+        "name": "Naqsh - Documentary",
+        "public_owner_id": "9807482bc8d64c029eb3e350412fb7e1faab80f063134f688aa16c9f115acbea",
+        "audition": {
+          "sim": 0,
+          "pitchHz": 177,
+          "centroidHz": 2212
+        }
+      }
+    },
+    "bn": {
+      "commander": {
+        "voice_id": "VizHiwkPO7hXc967v4tE",
+        "name": "Rakib - Deep, Authoritative",
+        "public_owner_id": "ceda6433f8de4fda9d32412397830f3c51934c7e5731464d5bfd126e6da1620f",
+        "audition": {
+          "sim": 0.5,
+          "pitchHz": 223,
+          "centroidHz": 2209
+        }
+      },
+      "crew": {
+        "voice_id": "1JOQMQINvsOLiEu2pZFd",
+        "name": "Ashwat - Calm, Pleasant Storyteller",
+        "public_owner_id": "7398804d9eaf2f463899a907587c33a390591775784f87857b6d0e1e4e3e66f6",
+        "audition": {
+          "sim": 0.86,
+          "pitchHz": 171,
+          "centroidHz": 2932
+        }
+      }
+    },
+    "id-ID": {
+      "commander": {
+        "voice_id": "xChNffR8mWkGIrdSUYsg",
+        "name": "Mizani - Diplomatic, Serious and Steady",
+        "public_owner_id": "89161038251c9876bd945a15c830cf61ac5e45eebc3778cef2525e7960272a83",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 175,
+          "centroidHz": 2437
+        }
+      },
+      "crew": {
+        "voice_id": "zmqLb9Ysr8fUvDD7hXK8",
+        "name": "Zan - Conversational",
+        "public_owner_id": "51f1f0cdb1fc30c4f42547205bb329f64d340a2a2eddc62b939568e5fd9dcf6f",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 177,
+          "centroidHz": 2727
+        }
+      }
+    },
+    "ms": {
+      "commander": {
+        "voice_id": "VbhRlZCHaUh9hxeUyRBD",
+        "name": "Daud M - Deep & Confident Narrator",
+        "public_owner_id": "7398804d9eaf2f463899a907587c33a390591775784f87857b6d0e1e4e3e66f6",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 151,
+          "centroidHz": 2322
+        }
+      },
+      "crew": {
+        "voice_id": "TXfZrONKsgH1CoxNoMuO",
+        "name": "Ahmad Yusuf",
+        "public_owner_id": "48472fe18fa276a2e8b97e3e7be5583a4747591c22ad0571b27d5398f997a2dd",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 198,
+          "centroidHz": 2105
+        }
+      }
+    },
+    "vi": {
+      "commander": {
+        "voice_id": "ZsjEJaLQy3sgvwxicmDx",
+        "name": "Quang Toan - Deep Vietnamese Storyteller",
+        "public_owner_id": "5c3a5371161ed2a7a4b3ed617dad7247ff46a4c9a2d4f9e7af18fb635e971dc6",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 156,
+          "centroidHz": 1863
+        }
+      },
+      "crew": {
+        "voice_id": "7hsfEc7irDn6E8br0qfw",
+        "name": "Hai Ly - Deep, Serious and Resonant",
+        "public_owner_id": "d834b177a5ca80e7f30cdb933a9c65479a6bb51bcb969da4bac773a3931cda94",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 190,
+          "centroidHz": 1831
+        }
+      }
+    },
+    "th": {
+      "commander": {
+        "voice_id": "xYmBpJREC3WfqEFpbPvO",
+        "name": "Songkran - Calm & Humble",
+        "public_owner_id": "f48f4a99f3882f6dc3bf39b83a4da8ee4222f77636053f2b67b3fe2bdc9ca311",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 168,
+          "centroidHz": 1895
+        }
+      },
+      "crew": {
+        "voice_id": "0CcQkRq8QY9wJYlEFyzz",
+        "name": "Nook - Native",
+        "public_owner_id": "bb9a07f44a5b190b5676d0d77fc5bff63a4ea479b3b5f44d7d965122a4d46974",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 192,
+          "centroidHz": 2176
+        }
+      }
+    },
+    "fil": {
+      "commander": {
+        "voice_id": "pdyi3luhbIqZo983cuhK",
+        "name": "Kalma - Calm & Deep",
+        "public_owner_id": "abbf2883c460af72ef1b15268910c8dc7e7d96431ebed2d10daf4583ee7ebb6a",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 167,
+          "centroidHz": 2369
+        }
+      },
+      "crew": {
+        "voice_id": "rVz5W5gAIQHsFZox2HtT",
+        "name": "Kuya VoiceOver - Documentary Narrator",
+        "public_owner_id": "18b6f038186ba974fe33d7f281cb40fd9146c95a452425bd6a582689ad9c585e",
+        "audition": {
+          "sim": 1,
+          "pitchHz": 200,
+          "centroidHz": 1918
+        }
+      }
+    }
+  }
+}

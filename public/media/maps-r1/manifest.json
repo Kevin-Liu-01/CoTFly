@@ -1,0 +1,1131 @@
+{
+  "libraryId": "claude-of-tanks-maps-r1",
+  "schemaVersion": 1,
+  "author": "Kevin B. Liu",
+  "copyright": "Copyright © 2026 Kevin B. Liu",
+  "description": "The battlefield picker's card stills and hover loops: each battlefield's signature at its default hour, filmed by the deterministic Scene Studio on release 280 from the lenses saved in tools/media-production/maps-r1-lenses (map-landmarks-280, 2026-12-01; first filmed on 251, 2026-10-26). Moon has a new lens (Kevin 2026-12-01: the station moved in 278).",
+  "maps": [
+    {
+      "id": "verdant",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/verdant-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 40344
+          },
+          {
+            "path": "/media/maps-r1/verdant-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 138190
+          },
+          {
+            "path": "/media/maps-r1/verdant-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 298246
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/verdant-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 982719
+      }
+    },
+    {
+      "id": "desert",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/desert-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 35132
+          },
+          {
+            "path": "/media/maps-r1/desert-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 112594
+          },
+          {
+            "path": "/media/maps-r1/desert-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 256336
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/desert-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 997299
+      }
+    },
+    {
+      "id": "winter",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/winter-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 40328
+          },
+          {
+            "path": "/media/maps-r1/winter-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 126520
+          },
+          {
+            "path": "/media/maps-r1/winter-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 269754
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/winter-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1035984
+      }
+    },
+    {
+      "id": "urban",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/urban-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 40918
+          },
+          {
+            "path": "/media/maps-r1/urban-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 145458
+          },
+          {
+            "path": "/media/maps-r1/urban-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 301168
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/urban-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 982852
+      }
+    },
+    {
+      "id": "coastal",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/coastal-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 41080
+          },
+          {
+            "path": "/media/maps-r1/coastal-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 138514
+          },
+          {
+            "path": "/media/maps-r1/coastal-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 296014
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/coastal-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1001086
+      }
+    },
+    {
+      "id": "autumn",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/autumn-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 42274
+          },
+          {
+            "path": "/media/maps-r1/autumn-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 140462
+          },
+          {
+            "path": "/media/maps-r1/autumn-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 284806
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/autumn-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1015082
+      }
+    },
+    {
+      "id": "steppe",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/steppe-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 42186
+          },
+          {
+            "path": "/media/maps-r1/steppe-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 143008
+          },
+          {
+            "path": "/media/maps-r1/steppe-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 298156
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/steppe-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 988619
+      }
+    },
+    {
+      "id": "railyard",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/railyard-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 43068
+          },
+          {
+            "path": "/media/maps-r1/railyard-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 139190
+          },
+          {
+            "path": "/media/maps-r1/railyard-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 292680
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/railyard-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 981460
+      }
+    },
+    {
+      "id": "frontier",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/frontier-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 40768
+          },
+          {
+            "path": "/media/maps-r1/frontier-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 134466
+          },
+          {
+            "path": "/media/maps-r1/frontier-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 290324
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/frontier-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 985100
+      }
+    },
+    {
+      "id": "fjord",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/fjord-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 16306
+          },
+          {
+            "path": "/media/maps-r1/fjord-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 49680
+          },
+          {
+            "path": "/media/maps-r1/fjord-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 123038
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/fjord-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 974629
+      }
+    },
+    {
+      "id": "delta",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/delta-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 32680
+          },
+          {
+            "path": "/media/maps-r1/delta-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 110274
+          },
+          {
+            "path": "/media/maps-r1/delta-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 272794
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/delta-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 987911
+      }
+    },
+    {
+      "id": "badlands",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/badlands-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 25430
+          },
+          {
+            "path": "/media/maps-r1/badlands-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 88048
+          },
+          {
+            "path": "/media/maps-r1/badlands-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 219816
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/badlands-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 971720
+      }
+    },
+    {
+      "id": "monsoon",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/monsoon-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 45146
+          },
+          {
+            "path": "/media/maps-r1/monsoon-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 142308
+          },
+          {
+            "path": "/media/maps-r1/monsoon-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 299584
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/monsoon-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1007657
+      }
+    },
+    {
+      "id": "alpine",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/alpine-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 33990
+          },
+          {
+            "path": "/media/maps-r1/alpine-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 115142
+          },
+          {
+            "path": "/media/maps-r1/alpine-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 258164
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/alpine-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 993001
+      }
+    },
+    {
+      "id": "caldera",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/caldera-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 25778
+          },
+          {
+            "path": "/media/maps-r1/caldera-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 79098
+          },
+          {
+            "path": "/media/maps-r1/caldera-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 187250
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/caldera-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1005541
+      }
+    },
+    {
+      "id": "foundry",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/foundry-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 21346
+          },
+          {
+            "path": "/media/maps-r1/foundry-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 62236
+          },
+          {
+            "path": "/media/maps-r1/foundry-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 161136
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/foundry-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 956707
+      }
+    },
+    {
+      "id": "ruinspires",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/ruinspires-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 25010
+          },
+          {
+            "path": "/media/maps-r1/ruinspires-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 73674
+          },
+          {
+            "path": "/media/maps-r1/ruinspires-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 164512
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/ruinspires-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 969646
+      }
+    },
+    {
+      "id": "blackglass",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/blackglass-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 38348
+          },
+          {
+            "path": "/media/maps-r1/blackglass-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 133312
+          },
+          {
+            "path": "/media/maps-r1/blackglass-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 317908
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/blackglass-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 991090
+      }
+    },
+    {
+      "id": "titan_gorge",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/titan_gorge-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 29228
+          },
+          {
+            "path": "/media/maps-r1/titan_gorge-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 89794
+          },
+          {
+            "path": "/media/maps-r1/titan_gorge-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 203714
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/titan_gorge-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1008685
+      }
+    },
+    {
+      "id": "skybridge",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/skybridge-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 36066
+          },
+          {
+            "path": "/media/maps-r1/skybridge-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 111760
+          },
+          {
+            "path": "/media/maps-r1/skybridge-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 264996
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/skybridge-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 981923
+      }
+    },
+    {
+      "id": "polders",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/polders-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 40874
+          },
+          {
+            "path": "/media/maps-r1/polders-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 143346
+          },
+          {
+            "path": "/media/maps-r1/polders-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 314924
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/polders-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1008461
+      }
+    },
+    {
+      "id": "copper_mesa",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/copper_mesa-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 49052
+          },
+          {
+            "path": "/media/maps-r1/copper_mesa-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 160568
+          },
+          {
+            "path": "/media/maps-r1/copper_mesa-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 324820
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/copper_mesa-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 999688
+      }
+    },
+    {
+      "id": "airfield",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/airfield-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 37466
+          },
+          {
+            "path": "/media/maps-r1/airfield-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 131532
+          },
+          {
+            "path": "/media/maps-r1/airfield-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 308338
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/airfield-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 980997
+      }
+    },
+    {
+      "id": "oasis",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/oasis-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 47564
+          },
+          {
+            "path": "/media/maps-r1/oasis-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 181790
+          },
+          {
+            "path": "/media/maps-r1/oasis-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 372108
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/oasis-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1060956
+      }
+    },
+    {
+      "id": "whiteout",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/whiteout-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 22670
+          },
+          {
+            "path": "/media/maps-r1/whiteout-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 75180
+          },
+          {
+            "path": "/media/maps-r1/whiteout-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 171944
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/whiteout-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1016050
+      }
+    },
+    {
+      "id": "orchard",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/orchard-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 39502
+          },
+          {
+            "path": "/media/maps-r1/orchard-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 130174
+          },
+          {
+            "path": "/media/maps-r1/orchard-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 311826
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/orchard-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1035847
+      }
+    },
+    {
+      "id": "longleaf",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/longleaf-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 43254
+          },
+          {
+            "path": "/media/maps-r1/longleaf-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 143622
+          },
+          {
+            "path": "/media/maps-r1/longleaf-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 289996
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/longleaf-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1019105
+      }
+    },
+    {
+      "id": "mangrove",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/mangrove-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 18872
+          },
+          {
+            "path": "/media/maps-r1/mangrove-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 66698
+          },
+          {
+            "path": "/media/maps-r1/mangrove-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 173068
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/mangrove-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 985566
+      }
+    },
+    {
+      "id": "saltwind",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/saltwind-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 25016
+          },
+          {
+            "path": "/media/maps-r1/saltwind-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 84614
+          },
+          {
+            "path": "/media/maps-r1/saltwind-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 207480
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/saltwind-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 990327
+      }
+    },
+    {
+      "id": "reservoir",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/reservoir-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 29700
+          },
+          {
+            "path": "/media/maps-r1/reservoir-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 108034
+          },
+          {
+            "path": "/media/maps-r1/reservoir-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 275778
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/reservoir-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1003614
+      }
+    },
+    {
+      "id": "mars",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/mars-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 51266
+          },
+          {
+            "path": "/media/maps-r1/mars-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 156820
+          },
+          {
+            "path": "/media/maps-r1/mars-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 316900
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/mars-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 999868
+      }
+    },
+    {
+      "id": "moon",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/moon-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 17486
+          },
+          {
+            "path": "/media/maps-r1/moon-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 50072
+          },
+          {
+            "path": "/media/maps-r1/moon-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 113532
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/moon-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 1017659
+      }
+    },
+    {
+      "id": "cliffbridge",
+      "hour": "day",
+      "poster": {
+        "rungs": [
+          {
+            "path": "/media/maps-r1/cliffbridge-640.webp",
+            "width": 640,
+            "height": 360,
+            "bytes": 43934
+          },
+          {
+            "path": "/media/maps-r1/cliffbridge-1280.webp",
+            "width": 1280,
+            "height": 720,
+            "bytes": 144176
+          },
+          {
+            "path": "/media/maps-r1/cliffbridge-1920.webp",
+            "width": 1920,
+            "height": 1080,
+            "bytes": 295082
+          }
+        ]
+      },
+      "loop": {
+        "path": "/media/maps-r1/cliffbridge-loop-960.mp4",
+        "type": "video/mp4",
+        "width": 960,
+        "height": 540,
+        "seconds": 6.0,
+        "bytes": 991865
+      }
+    }
+  ]
+}

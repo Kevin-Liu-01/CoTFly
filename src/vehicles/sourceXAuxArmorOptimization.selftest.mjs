@@ -1,46 +1,17 @@
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import {Vector3,Matrix4,Euler,Quaternion} from 'three';
 import {createTank} from './tankFactory.ts';
 import {getSpec} from './specs.ts';
 import {applySourceXOtherAuxArmor} from './sourceXOtherAuxArmor.ts';
 import {traceTank,tankPoseFromState} from '../sim/armor.ts';
 import {assertArmorTraceBounds} from '../sim/armorOutline.test-support.mjs';
-const ids=['k1a1_x','amx30_x','leclerc_x','leclerc_classic_x','type10_x','type90_x','amx40_x'];
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
+const ids=['k1a1','amx30b','leclerc_xlr','amx56','type10','type90','amx40'];
 const serialize=v=>JSON.stringify(v,(key,value)=>key==='traceBounds'?undefined:value);
-const hash=v=>crypto.createHash('sha256').update(serialize(v)).digest('hex');
-function beforeType10TrackCalibration(armor){
-  const copy=structuredClone(armor);
-  // Independently compared against 9919b26b9's generated calibration, loaded
-  // through the same spec finalizer: only these 16 scalar leaves changed.
-  // Keep the original whole-armor golden; never substitute this witness in
-  // the current-candidate trace/geometry checks below.
-  for(const side of ['trackL','trackR']){
-    const tracks=copy.modules.filter(m=>m.module===side);assert.equal(tracks.length,1);
-    const m=tracks[0];assert.equal(m.shapes.length,1);assert.equal(m.shapes[0].kind,'ellipsoid');
-    for(const [values,current,previous] of [
-      [m.min,[-.0242,-3.2563],[.063,-3.2251]],
-      [m.max,[1.2875,3.6363],[1.23,3.6056]],
-      [m.shapes[0].center,[.63165,.18999999999999995],[.6465,.19025000000000003]],
-      [m.shapes[0].radii,[.590265,3.170596],[.52515,3.142122]],
-    ]){
-      assert.deepEqual(values.slice(1),current,'only the declared fitted-track calibration may be reversed');
-      values.splice(1,2,...previous);
-    }
-  }
-  return copy;
-}
-const type10Armor=getSpec('type10_x').armor,type10Before=serialize(type10Armor);
-const invalidTrack=structuredClone(type10Armor);
-invalidTrack.modules.find(m=>m.module==='trackL').min[1]-=.001;
-assert.throws(()=>beforeType10TrackCalibration(invalidTrack));
-assert.equal(hash(ids.map(id=>({id,armor:id==='type10_x'
-  ?beforeType10TrackCalibration(getSpec(id).armor):getSpec(id).armor}))),
-  'f78d1ab99291e9963524addc676fb087da802a82de3e345b692852202e95f59e',
-  'all seven pre-optimization armor objects retain their golden, with the declared Type 10 track-only inverse');
-assert.equal(serialize(type10Armor),type10Before,'historical witness must not mutate the current candidate');
-
-for(const[id,donor]of[['type10_x','type10'],['leclerc_x','leclerc']]){
+// 2026-10-01 (owner: retire frozen pins): the pinned sha256 of all seven pre-optimization armor objects,
+// the declared Type 10 track-calibration inverse that reached it and its negative control are gone. Cache
+// isolation and exact full-result trace equivalence with and without trace bounds remain the contract.
+for(const[id,donor]of[['type10','type10_tk_x'],['leclerc_xlr','leclerc_s2']]){
   const original=structuredClone(getSpec(donor)),first=structuredClone(original),second=structuredClone(original);
   applySourceXOtherAuxArmor(first,id);const before=serialize(first);
   for(const p of second.armor.hullPlates.filter(p=>/^skirt_[LR]$/.test(p.name))){p.physicalMm+=7;p.keMm+=11;p.ceMm+=13;}
@@ -59,6 +30,7 @@ for(const[id,donor]of[['type10_x','type10'],['leclerc_x','leclerc']]){
 
 let total=0,bounds=0,fallback=0;
 for(const id of ids){
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank=createTank(id,null,{quality:'high',proceduralOnly:true,geometryReceipt:true,camoSeed:4242});tank.dispose();
   const armor=getSpec(id).armor,exact=JSON.parse(serialize(armor));
   const points=[];
@@ -81,4 +53,4 @@ for(const id of ids){
       `${id}/${i}: full ordered hit results retain all geometric fields, layers, normals, owners and exact seam behavior`);total++;
   }
 }
-console.log(`sourceXAuxArmorOptimization: PASS — ${total} actual full-result controls; ${bounds} conservative bounds, ${fallback} exact fallbacks; unchanged seven-ID contour/donor hashes and isolated cache instances`);
+console.log(`sourceXAuxArmorOptimization: PASS — ${total} actual full-result controls; ${bounds} conservative bounds, ${fallback} exact fallbacks; isolated cache instances`);

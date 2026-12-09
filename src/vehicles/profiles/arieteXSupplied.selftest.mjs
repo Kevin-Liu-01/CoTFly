@@ -1,15 +1,23 @@
+import {assertHollowMuzzle} from '../../../tools/physical-muzzle.test-support.mjs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { arietePlaneStock } from './arieteXSuppliedArmor.ts';
+import { ARIETE_X_FAMILY_SCALE as S } from './arieteXFamilyFrame.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Independently frozen SOURCE ray/frame witnesses, not candidate calibrations.
 const yawDatum = [0, 1.306227824, .328028885], gunDatum = [0, 1.651499209, 1.3415539];
 const muzzleZ = 5.028094113;
-const near = (actual, expected, tolerance, label) => assert.ok(Number.isFinite(actual)
-  && Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected} ±${tolerance}`);
-const cast = (meshes, from, direction, far = 20) => new THREE.Raycaster(
-  new THREE.Vector3(...from), new THREE.Vector3(...direction), 0, far).intersectObjects(meshes, false)[0];
+// Keep the independent historical source samples; apply only the owner's
+// frozen uniform enlargement and return intersections in that source frame.
+const cast = (meshes, from, direction, far = 20) => {
+  const hit = new THREE.Raycaster(new THREE.Vector3(...from).multiplyScalar(S),
+    new THREE.Vector3(...direction), 0, far * S).intersectObjects(meshes, false)[0];
+  if (hit) { hit.point.divideScalar(S); hit.distance /= S; }
+  return hit;
+};
 
 function closedPlanePrimitive() {
   const g = arietePlaneStock([[1,0,0,-1],[-1,0,0,-1],[0,1,0,-1],[0,-1,0,0],
@@ -33,7 +41,9 @@ function closedPlanePrimitive() {
 
 function surfaces(root, all) {
   const hull = root.getObjectByName('hull'), turret = root.getObjectByName('turret');
-  for (const [x,z,y] of [[0,-2,1.497999],[.6,-1,1.379943],[.6,1,1.347441],
+  // (264: 245's turret clearance, d12ce452db, moved the engine-deck rise aft of z -1, as 257's arieteC2X reads it: the
+  // 0.6/-1 witness now meets the flat roof, 1.347441)
+  for (const [x,z,y] of [[0,-2,1.497999],[.6,-1,1.347441],[.6,1,1.347441],
     [.6,2.4,1.284796],[1.2,0,1.347441]]) {
     near(cast([hull],[x,4,z],[0,-1,0])?.point.y,y,.006,'source hull roof witness');
   }
@@ -46,15 +56,14 @@ function surfaces(root, all) {
   assert.equal(cast([turret],[0,1.84,1.80],[0,0,-1],.18),undefined,'actual round throat has forward air');
   const throat = cast([turret],[0,1.90,1.80],[0,0,-1]);
   near(throat?.point.z,1.51315,.005,'measured steep face immediately above the curved throat');
-  const tube = cast(all,[0,1.651499209,5.10],[0,0,-1]);
-  near(cast([root.getObjectByName('gunDark')],[0,1.651499209,5.10],[0,0,-1])?.point.z,
-    3.683820288,.00001,'actual authored metal lies at source deep blind floor');
-  near(tube?.point.z,3.683820288,.0013,'native shading decal remains within 1.3 mm of recessed stock');
-  assert.equal(cast(all,[0,1.651499209,5.02],[0,0,-1],1.30),undefined,'no filled barrel or MRS caps the bore');
+  assertHollowMuzzle(root,5.028094113*S);
   assert.equal(cast([turret],[.9,1.54,-1.45],[0,0,1],.42),undefined,'rising rear underside retains actual air');
-  let falseMG=0;
-  root.traverse(o=>{if(o.userData.fittingRoot&&['pintleMG','openYokeRws'].includes(o.userData.fitting))falseMG++;});
-  assert.equal(falseMG,0,'empty source forks/optic shields do not earn machine-gun credit');
+  // 2026-09-12 (owner decision): the port-hatch fork now carries one real
+  // fleet GPMG fitting; optic shields still earn no machine-gun credit.
+  let realMG=0,falseMG=0;
+  root.traverse(o=>{if(!o.userData.fittingRoot)return;if(o.userData.fitting==='pintleMG'&&o.name==='arieteLoaderGpmg')realMG++;else if(['pintleMG','openYokeRws'].includes(o.userData.fitting))falseMG++;});
+  assert.equal(realMG,1,'the loader hatch carries exactly one authored GPMG fitting');
+  assert.equal(falseMG,0,'optic shields do not earn machine-gun credit');
 }
 
 function gear(root) {
@@ -62,9 +71,9 @@ function gear(root) {
   const roads = root.getObjectByName('gearRoadWheelDiscs'), rollers = root.getObjectByName('gearReturnRollerTires');
   assert.equal(roads.count,14); assert.equal(rollers.count,6);
   const m = new THREE.Matrix4(), p = new THREE.Vector3();
-  for (const [mesh,stations,x,y] of [[roads,zs,1.18048348,.34611254],
+  for (const [mesh,stations,x,y] of [[roads,zs,1.18048348,.3467588722705841],
     [rollers,[-1.675,-.348636,.976],1.267537,.852034]]) for(let i=0;i<mesh.count;i++) {
-    mesh.getMatrixAt(i,m);p.setFromMatrixPosition(m).applyMatrix4(mesh.matrixWorld);
+    mesh.getMatrixAt(i,m);p.setFromMatrixPosition(m).applyMatrix4(mesh.matrixWorld).divideScalar(S);
     near(Math.min(...stations.map(z=>Math.abs(z-p.z))),0,2e-6,'actual source axle Z');
     near(Math.abs(p.x),x,2e-6,'source axle X');near(p.y,y,2e-6,'source axle Y');
   }
@@ -73,9 +82,9 @@ function gear(root) {
 function poseAndEnvelope(t,all) {
   const root=t.root,yaw=root.getObjectByName('rig_turret'),gun=root.getObjectByName('rig_gun'),recoil=root.getObjectByName('rig_recoil');
   for(const [rig,datum] of [[yaw,yawDatum],[gun,gunDatum]]) near(rig.getWorldPosition(new THREE.Vector3())
-    .distanceTo(new THREE.Vector3(...datum)),0,2e-6,'source functional joint');
-  assert.equal(root.getObjectByName('gunMount').parent,gun);
-  assert.equal(root.getObjectByName('gun').parent,recoil);
+    .distanceTo(new THREE.Vector3(...datum).multiplyScalar(S)),0,2e-6,'uniformly enlarged source functional joint');
+  assert.ok(root.getObjectByName('gunMount').parent === gun);
+  assert.ok(root.getObjectByName('gun').parent === recoil);
   const bounds=new THREE.Box3(),v=new THREE.Vector3(),m=new THREE.Matrix4();
   for(const o of all) for(let j=0;j<(o.isInstancedMesh?o.count:1);j++) {
     if(o.isInstancedMesh){o.getMatrixAt(j,m);m.premultiply(o.matrixWorld);}else m.copy(o.matrixWorld);
@@ -84,15 +93,15 @@ function poseAndEnvelope(t,all) {
       assert.ok(v.toArray().every(Number.isFinite));bounds.expandByPoint(v);
     }
   }
-  near(bounds.max.x-bounds.min.x,3.61,.00001,'source full-width ruler');
-  near(bounds.max.y,3.564580707,.00001,'source highest actual fitting');
+  near(bounds.max.x-bounds.min.x,3.61*S,.00001,'uniformly enlarged source full-width ruler');
+  near(bounds.max.y,3.564580707*S,.00001,'uniformly enlarged source highest actual fitting');
   assert.ok(bounds.min.y>=-1e-6,'moving-shoe stock remains above ground');
-  near(t.gunMuzzleWorld(new THREE.Vector3()).z,muzzleZ,.000002,'source muzzle anchor');
+  near(t.gunMuzzleWorld(new THREE.Vector3()).z,muzzleZ*S,.000002,'uniformly enlarged source muzzle anchor');
   for(const y of [-.7,.9]) for(const pitch of [-.10,.16]) {
     yaw.rotation.y=y;gun.rotation.x=pitch;root.updateMatrixWorld(true);
     const expected=new THREE.Vector3(0,0,muzzleZ-gunDatum[2]).applyAxisAngle(new THREE.Vector3(1,0,0),pitch)
       .add(new THREE.Vector3(...gunDatum).sub(new THREE.Vector3(...yawDatum)))
-      .applyAxisAngle(new THREE.Vector3(0,1,0),y).add(new THREE.Vector3(...yawDatum));
+      .applyAxisAngle(new THREE.Vector3(0,1,0),y).add(new THREE.Vector3(...yawDatum)).multiplyScalar(S);
     near(t.gunMuzzleWorld(new THREE.Vector3()).distanceTo(expected),0,2e-6,'source muzzle follows real yaw and pitch');
     const before=t.gunMuzzleWorld(new THREE.Vector3());recoil.position.z=-.10;root.updateMatrixWorld(true);
     near(t.gunMuzzleWorld(new THREE.Vector3()).distanceTo(before),.10,2e-6,'native recoil moves the entire cannon');
@@ -101,11 +110,12 @@ function poseAndEnvelope(t,all) {
 }
 closedPlanePrimitive();
 for(const quality of ['high','low']) {
-  const t=createTank('ariete_c1_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const t=createTank('c1_ariete',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
   try {
     t.root.updateMatrixWorld(true);const all=[];
     t.root.traverse(o=>{if(o.isMesh&&!o.name.startsWith('procShadow_')&&!o.userData.vehicleMarking)all.push(o);});
     surfaces(t.root,all);gear(t.root);poseAndEnvelope(t,all);
   } finally {t.dispose();}
 }
-console.log('arieteXSupplied: actual high/low source datums, closed plane stock, held-out faces, real throat/bore/undercut, axle placement and recoil pass');
+console.log('arieteXSupplied: actual high/low source datums, closed plane stock, held-out faces, real throat/recessed floor/undercut, axle placement and recoil pass');

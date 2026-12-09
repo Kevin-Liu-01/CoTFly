@@ -66,8 +66,8 @@ function fixture(autoClear = true) {
     copyTextureToTexture: (input, output) => {
       events.push({ kind: 'depth', input, output });
       if (failure === 'depth') throw new Error('owned depth failure');
-      assert.equal(input, sceneTarget.depthTexture);
-      assert.equal(output, lateTarget.depthTexture);
+      assert.ok(input === sceneTarget.depthTexture);
+      assert.ok(output === lateTarget.depthTexture);
       assert.notEqual(input, output);
       lineage.set(output, lineage.get(input));
     },
@@ -87,12 +87,12 @@ function fixture(autoClear = true) {
       if (failure === kind || failure === copyKind) throw new Error(`owned ${copyKind} failure`);
       if (renderer.autoClear) renderer.clear(true, true, false);
       if (isScene) {
-        assert.equal(view, camera);
+        assert.ok(view === camera);
         assert.equal(renderer.autoClear, false);
         if (fx) {
           assert.equal(camera.layers.mask, 1 << LATE_FX_LAYER);
           assert.equal(scene.background, null);
-          assert.equal(softState.uSceneDepth.value, sceneTarget.depthTexture);
+          assert.ok(softState.uSceneDepth.value === sceneTarget.depthTexture);
           assert.equal(lineage.get(lateTarget.depthTexture), `depth-${frame}`);
           assert.ok(lineage.has(lateTarget.texture), 'FX must blend over this frame\'s world color');
           lineage.set(lateTarget.texture, `${lineage.get(lateTarget.texture)}+fx`);
@@ -351,8 +351,8 @@ for (const autoClear of [true, false]) {
   f.aerial.beginDirectColorFrame(f.lateTarget);
   f.composer.setPixelRatio(1.5);
   f.composer.setSize(1440, 900);
-  assert.equal(f.lateTarget.texture, color);
-  assert.equal(f.lateTarget.depthTexture, depth);
+  assert.ok(f.lateTarget.texture === color);
+  assert.ok(f.lateTarget.depthTexture === depth);
   assert.deepEqual([f.lateTarget.width, f.lateTarget.height], [2160, 1350]);
   assert.deepEqual(f.softState.uSoftViewport.value.toArray(), [2160, 1350]);
   assert.equal(f.aerial.consumeDirectColor(f.lateTarget, f.composer.readBuffer), false);
@@ -448,6 +448,45 @@ for (const failure of ['input-copy', 'output-copy']) {
   f.setAfterAerial(() => f.setActive(false));
   f.setFailure('output-copy');
   assert.throws(() => f.render(), /owned .* failure/);
+  f.restored();
+}
+
+// (battle-spikes-253) The post warm's switch (warmGated): with no effect live, or no FX state yet, the one-pass warm
+// draws the late pass's active path, so LateFxPass.Copy and the depth copy link under the loading cover (nav-perf's MP
+// program log: the copy linked at a room's first live effect). The diagnostics count only live depth copies, and the
+// next live frame is the ordinary inactive one.
+for (const state of ['inactive', 'none']) {
+  const f = fixture();
+  f.render();
+  if (state === 'none') f.lateFx.setSoftState(null);
+  else f.setActive(false);
+  const enabled = f.composer.passes.map(pass => pass.enabled);
+  const warmOnce = (gated) => {
+    f.events.length = 0;
+    f.composer.renderToScreen = false;
+    // a pass warmed alone reads whatever the chain's read buffer last held, as every other pass the warm draws alone
+    f.lineage.set(f.composer.readBuffer.texture, 'warm-input');
+    for (const pass of f.composer.passes) pass.enabled = pass === f.lateFx;
+    if (gated) f.lateFx.warmGated(true);
+    try { f.composer.render(1 / 60); } finally {
+      if (gated) f.lateFx.warmGated(false);
+      f.composer.passes.forEach((pass, index) => { pass.enabled = enabled[index]; });
+      f.composer.renderToScreen = true;
+    }
+  };
+  warmOnce(false);
+  assert.equal(f.copies().length, 0, `${state}: an inactive late pass draws nothing, so its copy waited for a live effect`);
+  const depthCopies = f.lateFx.softDepthCopies;
+  warmOnce(true);
+  assert.deepEqual(f.copies().map(copy => copy.target === f.lateTarget ? 'input' : 'output'), ['input', 'output'],
+    `${state}: the switch draws both copies`);
+  assert.equal(f.events.filter(event => event.kind === 'depth').length, 1, `${state}: and the depth copy`);
+  assert.equal(f.events.filter(event => event.kind === 'fx').length, 1, `${state}: and the FX layer`);
+  assert.equal(f.lateFx.softDepthCopies, depthCopies, 'a warm is not a live depth copy');
+  f.events.length = 0;
+  f.render();
+  assert.equal(f.copies().length, 0, `${state}: the next live frame is the inactive frame`);
+  assert.equal(f.lateFx.needsSwap, false);
   f.restored();
 }
 

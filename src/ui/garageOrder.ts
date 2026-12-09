@@ -6,23 +6,23 @@ const NAME_COLLATOR = new Intl.Collator('en', {
   sensitivity: 'base',
 });
 
-export interface GarageOrderSpec {
+interface GarageOrderSpec {
   readonly id: string;
   readonly name?: string;
   readonly nation: string;
 }
 
-export interface GarageMapChoice {
+interface GarageMapChoice {
   readonly id: string;
 }
 
-export interface CountryFilterGroup<Spec> {
+interface CountryFilterGroup<Spec> {
   readonly id: string;
   readonly representative: Spec;
   readonly count: number;
 }
 
-export interface HorizontalRailState {
+interface HorizontalRailState {
   readonly maxScroll: number;
   readonly hasLeft: boolean;
   readonly hasRight: boolean;
@@ -33,46 +33,113 @@ interface GarageSelectionStorage {
   setItem(key: string, value: string): void;
 }
 
-export interface GarageCountrySelectionMemory<Spec extends GarageOrderSpec> {
+interface GarageCountrySelectionMemory<Spec extends GarageOrderSpec> {
   preferredSpec(countryId: string): Spec | undefined;
   remember(specId: string): boolean;
 }
 
-// Owner-directed leading runs at the left edge of each national fleet. These
-// are the previous right-edge showcases in reverse, matching the Garage's new
-// high-to-low presentation while preserving the intended hero progression.
+// Owner-directed leading runs; China, Poland and the Italian pair are
+// explicitly featured across tiers. Stable IDs preserve saved selections.
 export const GARAGE_LEADING_VEHICLE_IDS_BY_NATION = Object.freeze({
   USA: Object.freeze([
     'm1a3',
-    'm1a2_tusk',
+    'm1a2_abrams_sepv3',
+    'm1a2_abrams_sepv2',
+    'm1a2_abrams_tusk',
+    'abramsx',
     'm551a1_tts',
-    'm3a3_bradley',
+    'm6_linebacker', 'griffin50mm', 'griffin_viper', 'm3a3_bradley',
   ]),
   Japan: Object.freeze([
-    'type10b',
+    // owner 2026-10-22: "make this the first tannk u see in japannnn" (the Type 10 Kaitaku)
+    'type10_dozer',
     'type10',
-    'type89_light_tiger',
+    'type10b',
+    'raiju_ifv', 'type89',
+    'type90', 'type90b',
   ]),
   Sweden: Object.freeze([
     'strv122',
-    'strv103',
-    'cv90_mkiv',
+    'strv103e',
+    'strv152',
+    'cv90_mk4',
+    'strv103b',
+    'strv121',
+    'cv90_mk4_concept', 'cv90', 'cv9040c',
   ]),
   Germany: Object.freeze([
-    'kf51b',
-    'kf51',
-    'leo2a7v',
-    'leo2a5_a5nl',
-    'leo2a5',
-    'leo2a6m',
-    'mbt70',
-    'leo2_revolution',
-    'spz_puma_s1',
+    // owner 2026-09-16: "german tank order should be kf51_evo panther, leopard 2a7v, leopard 2 revolution,
+    // leopard 2a6m, leopard 2a6, leopard 2a5m, leopard 2a5, kf51_evo evo, kf51-U, puma s1, mbt 70, and so on"
+    'kf51_panther', 'leo2a7v', 'leo2_revolution', 'leo2a6m', 'leo2a6', 'leo2a5m', 'leo2a5',
+    'kf41_lynx', 'kf51_evo', 'kf51_u', 'puma_s1', 'spz_wotan', 'marder2', 'mbt70', 'leo2_improved',
   ]),
   China: Object.freeze([
-    'vt4a1',
-    'ztz99a2',
-    'ztz99a2_prototype',
+    // owner 2026-11-24: "move the vt 4a1, ztz 99a2, and ztz 99a to behind the 96072m lei and move the zhu que and
+    // xuan wu behind those. then move the ztz 20, ztz 100, type 100 ifv, and ztz 100 proto up in front of the
+    // qinglong" and "ztz 20 proto stays next to aft 10"
+    'ztz20', 'ztz100', 'type100', 'ztz100_prototype',
+    'ztz99a2_qinglong', 'vt4a1_baihu', 't72b3_qilin', 't72b3m_kunlun', 't80u_yun',
+    'type96b', 'type96_80_feng', 'type96_72m_lei',
+    'vt4a1', 'ztz99a2', 'ztz99a', 't72b3_zhuque', 't72b3m_xuanwu',
+    'aft10', 'ztz20_prototype', 'type96_72_long',
+    'ztz99_longwei', 'ztz85_iii', 'type59',
+  ]),
+  // 2026-09-15 owner roster pass ("our x tanks are better models, i like featuring them
+  // more"): the X studies lead their tier in every nation that has them; the four T-90 X
+  // studies are tier X and open the Russian fleet.
+  Russia: Object.freeze([
+    't90m',
+    't90sm',
+    't90ms_tagil',
+    't90a_burlak',
+    't14_armata',
+    't80u_bars_m', 't72b3m_bulat_m', 't72b3_bastion_m',
+    'kurganets25',
+    'bmp3m_dragun125',
+    't90a_vladimir',
+    't90a',
+    'object695',
+    'tos1a_tagil',
+    'object148_proto', 't90ms_2011',
+  ]),
+  'USSR/Russia': Object.freeze([
+    't90',
+    't80u',
+    't72bu',
+    't72b_1987',
+    't62mv1',
+  ]),
+  UK: Object.freeze([
+    // 275 (Kevin, 2026-11-22: "make the challenger 3 tds ahead of challegner 3"): the tier-X demonstrator and its
+    // field fit lead the Challenger 3; VEH-11 (2026-10-13): the tier-X Warrior type follows the Challenger 3
+    'challenger3_td', 'challenger3_td_rws',
+    'challenger3',
+    'warrior_tes_h',
+    'challenger1_mk3',
+    'chieftain_mk10',
+    'chieftain5',
+  ]),
+  France: Object.freeze([
+    'leclerc_xlr',
+    'amx56',
+    'amx40',
+    'amx30b',
+  ]),
+  Israel: Object.freeze([
+    'merkava3d',
+    'merkava4',
+  ]),
+  Italy: Object.freeze([
+    'c2_ariete',
+    'c1_ariete',
+  ]),
+  'South Korea': Object.freeze([
+    'k2_black_panther',
+    'k1a1',
+  ]),
+  Poland: Object.freeze(['pl01_105', 'pl01']),
+  Ukraine: Object.freeze([
+    'ua_m1a2_abrams',
   ]),
 });
 
@@ -88,11 +155,31 @@ const GARAGE_LEADING_VEHICLE_RANK_BY_NATION = new Map(
   ]),
 );
 
+// Russia and USSR/Russia share one flag. Use the same table in both
+// comparator directions: separate maps made mixed-generation sorting asymmetric.
+const russianRanks = new Map([
+  ...GARAGE_LEADING_VEHICLE_IDS_BY_NATION.Russia,
+  ...GARAGE_LEADING_VEHICLE_IDS_BY_NATION['USSR/Russia'],
+].map((id, rank) => [id, rank]));
+GARAGE_LEADING_VEHICLE_RANK_BY_NATION.set('Russia', russianRanks);
+GARAGE_LEADING_VEHICLE_RANK_BY_NATION.set('USSR/Russia', russianRanks);
+GARAGE_LEADING_VEHICLE_RANK_BY_NATION.set('USSR', russianRanks);
+
+function countryOrderKey(nation: string): string {
+  return nation === 'USSR' || nation === 'USSR/Russia' ? 'Russia' : nation;
+}
+
+function compareFeaturedRun(a: GarageOrderSpec, b: GarageOrderSpec): number {
+  if (!['Italy', 'China', 'Poland'].includes(a.nation)) return 0;
+  const featured = GARAGE_LEADING_VEHICLE_RANK_BY_NATION.get(a.nation)!;
+  return (featured.get(a.id) ?? featured.size) - (featured.get(b.id) ?? featured.size);
+}
+
 /**
  * Order cards inside one catalog group by country, descending gameplay tier,
  * then descending display name. Owner-directed leading runs refine the order
- * within a tier, never allowing a lower-tier vehicle to precede a higher-tier
- * one. The id tie-break keeps duplicate public names deterministic.
+ * within a tier, apart from the explicit Chinese lineup, Polish PL-01s and
+ * definitive Italian C2/C1 pair ahead of their remaining vehicles. The id tie-break keeps duplicate public names deterministic.
  */
 export function compareCountryThenTierThenName<Spec extends GarageOrderSpec>(
   a: Spec,
@@ -102,6 +189,10 @@ export function compareCountryThenTierThenName<Spec extends GarageOrderSpec>(
 ): number {
   const nationDelta = (nationRank.get(a.nation) ?? 99) - (nationRank.get(b.nation) ?? 99);
   if (nationDelta) return nationDelta;
+  const countryDelta = NAME_COLLATOR.compare(countryOrderKey(a.nation), countryOrderKey(b.nation));
+  if (countryDelta) return countryDelta;
+  const featuredLead = compareFeaturedRun(a, b);
+  if (featuredLead) return featuredLead;
   const tierDelta = tierOf(b.id) - tierOf(a.id);
   if (tierDelta) return tierDelta;
   const leadingRanks = GARAGE_LEADING_VEHICLE_RANK_BY_NATION.get(a.nation);
@@ -190,6 +281,19 @@ export function countryFilterGroups<Spec>(
   return groups;
 }
 
+/**
+ * The national strip to show after a roster filter change (garageFacetPanel.ts): the current nation while it
+ * still has a matching vehicle, otherwise the first nation in rail order that has one; null when nothing matches.
+ */
+export function facetFilteredCountry(
+  current: string,
+  countryOrder: readonly string[],
+  hasMatch: (countryId: string) => boolean,
+): string | null {
+  if (hasMatch(current)) return current;
+  return countryOrder.find(hasMatch) ?? null;
+}
+
 /** The garage is opt-out random: a concrete battlefield is used only after
  * the player deliberately selects one of its cards. Keep this policy pure so
  * createGarage callers cannot accidentally make the first catalog row the
@@ -217,6 +321,16 @@ export function horizontalRailState(
     hasLeft: maxScroll > 1 && position > epsilon,
     hasRight: maxScroll > 1 && position < maxScroll - epsilon,
   };
+}
+
+/** The extra end padding that lets a snapping rail's last stop rest on an item's start like every other stop, so
+ * the item before it never shows as a sliver at the start edge (owner 10-24). `stops` are the scroll offsets at which
+ * each item meets the snap line; `maxScroll` is the rail's reach without the extra. */
+export function horizontalRailEndPad(maxScroll: number, stops: readonly number[]): number {
+  if (!(maxScroll > 1)) return 0;
+  let next = Infinity;
+  for (const stop of stops) if (stop >= maxScroll - 0.5 && stop < next) next = stop;
+  return Number.isFinite(next) ? Math.max(0, Math.round((next - maxScroll) * 10) / 10) : 0;
 }
 
 /** Convert either a mouse wheel or a two-axis trackpad gesture into one

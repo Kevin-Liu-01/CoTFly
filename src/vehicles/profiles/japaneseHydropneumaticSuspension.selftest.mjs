@@ -4,11 +4,13 @@ import { createTank } from '../tankFactory.ts';
 import { getSpec } from '../specs.ts';
 import { createTankState, SIM_DT, updateTank } from '../../sim/movement.ts';
 import { SPECIAL_ACTION_KINDS, specialActionKind } from '../../sim/specialActions.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const IDS = ['type74', 'stb1'];
 const flatTerrain = { getHeightAt: () => 0, getGroundType: () => 'hard' };
 
 for (const id of IDS) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const spec = getSpec(id);
   assert.equal(specialActionKind(spec), SPECIAL_ACTION_KINDS.HYDROPNEUMATIC_AIM,
     `${id}: exposes suspension aim as its context action`);
@@ -51,8 +53,8 @@ for (const id of IDS) {
       `${id}: both sides of all five road-wheel stations remain articulated`);
 
     if (id === 'type74') {
-      assert.equal(receipt.botY, 0.055,
-        'Type 74 lower track run shares the loaded tire contact datum');
+      assert.ok(Math.abs(receipt.botY + receipt.trackTh / 2 - (receipt.wheelY - receipt.wheelR)) < 1e-9,
+        'Type 74 lower track run carries the loaded tire feet (ground-datum seat, 2026-09-17)');
       visual.root.updateMatrixWorld(true);
       const restBounds = new THREE.Box3().setFromObject(visual.root);
       assert.ok(restBounds.min.y > -0.08,

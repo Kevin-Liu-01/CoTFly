@@ -7,9 +7,11 @@
 // toward (or ballistically above) the camera marker.
 //
 // Usage: node tools/reticle-shot-parity-probe.mjs [--screenshot /tmp/reticle.png]
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
 import { GRAVITY_SCALE } from '../src/sim/ballistics.ts';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 const args = process.argv.slice(2);
 const screenshotAt = args.indexOf('--screenshot');
@@ -43,7 +45,7 @@ try {
   await server.listen();
   const url = `http://localhost:${server.config.server.port}/?nosplash`;
   console.log(`[reticle-shot-parity] target ${url}`);
-  browser = await puppeteer.launch({
+  browser = await launchGuardedBrowser(puppeteer, {
     headless: 'new',
     protocolTimeout: 360000,
     args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
@@ -63,9 +65,9 @@ try {
     } catch (_) { /* private mode */ }
   });
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 180000 });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 180000 });
+  await waitForBootLoaded(page, { timeout: 180000 });
 
-  await page.evaluate(() => window.__DEBUG.startBattle('m1a2'));
+  await page.evaluate(() => window.__DEBUG.startBattle('m1a1_abrams_hc'));
   await sleep(500);
   const target = await page.evaluate(() => {
     const D = window.__DEBUG;

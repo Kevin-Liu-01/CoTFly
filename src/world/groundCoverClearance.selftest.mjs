@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { sourceSlice } from '../../tools/source-slice.test-support.mjs';
 import { createHash } from 'node:crypto';
 import { BoxGeometry, DoubleSide, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Raycaster, Vector3 } from 'three';
-import { createObstacleGrid, setObbShape, setCircleShape, setCompoundShape } from './collision.ts';
+import { createObstacleGrid, setObbShape, setCircleShape, setCompoundShape, setConvexShape } from './collision.ts';
 import {
   createGroundCoverClearance, compactGroundCoverInstances, createGroundCoverSolidProfile,
-  attachGroundCoverSolidProfile, GROUND_COVER_PLACEMENT_BYTES,
+  attachGroundCoverSolidProfile, GROUND_COVER_PLACEMENT_BYTES, letGroundCoverLap,
 } from './groundCoverClearance.ts';
 import {
   applyStructureCollisionBand, deriveRuntimeStructureCollisionProfile,
@@ -37,6 +38,24 @@ assert.equal(blocked(10, -0.03, 10, 0.7, 0.2), true, 'trunk, not entire canopy')
 assert.equal(blocked(11, -0.03, 10, 0.7, 0.2), false);
 assert.equal(blocked(20, -0.03, 0, 0.7, 0.2), false, 'compound open passage preserved');
 assert.equal(blocked(18.5, -0.03, 0, 0.7, 0.2), true);
+// (the scenery lane, b14; wave 97: boulders "sitting on a clean lawn … no grass … creeping up its skirt") a boulder's
+// footprint takes the turf to its foot: a tuft is cleared only when its own root lies in the stone's footprint, where
+// any other footprint clears every tuft whose disc reaches it; the record itself is unchanged
+{
+  const ring = [];
+  for (let k = 0; k < 8; k++) ring.push(40 + Math.cos((k / 8) * Math.PI * 2) * 1.5, Math.sin((k / 8) * Math.PI * 2) * 1.5);
+  const stone = setConvexShape({ min: [40, 0, 0], max: [40, 1.6, 0] }, ring);
+  const plain = setConvexShape({ min: [50, 0, 0], max: [50, 1.6, 0] }, ring.map((v, i) => (i % 2 === 0 ? v + 10 : v)));
+  const frozen = JSON.stringify([stone, plain]);
+  letGroundCoverLap(stone);
+  const clear = createGroundCoverClearance(createObstacleGrid([stone, plain]));
+  assert.equal(clear(41.6, -0.03, 0, 0.7, 0.4), false, 'a tuft rooted just outside a boulder stands against it');
+  assert.equal(clear(51.6, -0.03, 0, 0.7, 0.4), true, 'the same tuft beside any other footprint is cleared by its disc');
+  assert.equal(clear(41.2, -0.03, 0, 0.7, 0.4), true, 'a tuft rooted inside the boulder is still cleared');
+  assert.equal(JSON.stringify([stone, plain]), frozen, 'the boulder\'s record is unchanged (cosmetic ownership)');
+  const props = readFileSync(new URL('./props.ts', import.meta.url), 'utf8');
+  assert.match(props, /obstacles\.push\(rec\); colliders\.push\(col\);\n\s*letGroundCoverLap\(rec\);/, 'every boulder\'s obstacle lets the turf lap it');
+}
 assert.equal(JSON.stringify(records), before,
   'solid-footprint admission must not mutate collision/spotting records');
 crate.dead = true; crate.crushed = true;
@@ -117,18 +136,24 @@ const material = new MeshBasicMaterial({ side: DoubleSide });
 const mesh = new Mesh(guardGeometry, material);
 mesh.updateMatrixWorld(true);
 const caster = new Raycaster(new Vector3(), new Vector3(0, 1, 0));
+// (the looks lane's craft, 2026-10-14: the guard post's floor is framed — joists under the deck, their undersides at
+// 1.39 m, the deck's at 1.53 m between them — so the cabin's underside is measured, not pinned at the old box's 1.2 m)
+let underside = Infinity;
 for (const x of [-0.7, 0, 0.7]) for (const z of [-0.7, 0, 0.7]) {
   caster.ray.origin.set(x, 0, z);
   const first = caster.intersectObject(mesh)[0];
-  assert.ok(first && Math.abs(first.point.y - 1.2) < 1e-6,
+  assert.ok(first && first.point.y >= 1.2 - 1e-6,
     'actual generated cabin underside is above the entire short-tuft test footprint');
+  underside = Math.min(underside, first.point.y);
 }
+// a tuft that reaches a quarter metre past the cabin's lowest underside (the old box's 1.4 m over its 1.2 m)
+const tallTuft = underside + 0.23;
 assert.equal(attachGroundCoverSolidProfile(guard.record, detail, guard.actualMatrix.elements), true);
 assert.equal(guard.blocked(0, -0.03, 0, 0.7, 0.7), false, 'short grass survives beneath actual raised cabin');
 for (const x of [-1.2, 1.2]) for (const z of [-1.2, 1.2]) {
   assert.equal(guard.blocked(x, -0.03, z, 0.7, 0.1), true, 'actual support post remains clear');
 }
-assert.equal(guard.blocked(0, -0.03, 0, 1.4, 0.3), true, 'taller tuft intersects cabin');
+assert.equal(guard.blocked(0, -0.03, 0, tallTuft, 0.3), true, 'taller tuft intersects cabin');
 assert.equal(guard.blocked(1.02, -0.03, 1.02, 0.7, 0.16), true, 'full card width clears post edge');
 assert.equal(guard.blocked(0, 4.2, 0, 0.7, 0.3), false, 'above all actual solids');
 assert.equal(JSON.stringify(guard.record), authoritativeBefore, 'cosmetic attachment adds no serialized record data');
@@ -145,7 +170,7 @@ for (const [yaw, instanceScale, translation] of [
   assert.equal(attachGroundCoverSolidProfile(instance.record, detail, instance.actualMatrix.elements), true);
   const worldPoint = new Vector3();
   for (const [x, z, tuftHeight, tuftRadius, expected] of [
-    [0, 0, 0.7, 0.7, false], [-1.2, 1.2, 0.7, 0.1, true], [0, 0, 1.4, 0.3, true],
+    [0, 0, 0.7, 0.7, false], [-1.2, 1.2, 0.7, 0.1, true], [0, 0, tallTuft, 0.3, true],
   ]) {
     worldPoint.set(x, -0.03, z).applyMatrix4(instance.actualMatrix);
     assert.equal(instance.blocked(worldPoint.x, worldPoint.y, worldPoint.z,
@@ -175,14 +200,67 @@ assert.equal(createGroundCoverSolidProfile(solidSource.solids, solidSource.conta
 assert.equal(geometryHash(guardGeometry), guardBits, 'admission leaves normals, colors, UVs and triangles untouched');
 solidBox.dispose(); guardGeometry.dispose(); material.dispose();
 
+// 2026-10-03 (the physics lane's winding fix, 14c43cca5, found the same counter-clockwise assumption here): footprints
+// reach this module in either winding, and a clockwise one used to hold no upper solid and to face its packed planes
+// outward. A cabin raised on four posts and a solid two-storey block, each built once with counter-clockwise footprints
+// and once with the same squares clockwise, answer alike.
+{
+  const square = (cx, cz, half, clockwise) => {
+    const ccw = [cx - half, cz - half, cx + half, cz - half, cx + half, cz + half, cx - half, cz + half]; // positive area
+    if (!clockwise) return ccw;
+    const cw = [];
+    for (let i = ccw.length - 2; i >= 0; i -= 2) cw.push(ccw[i], ccw[i + 1]);
+    return cw;
+  };
+  for (const clockwise of [false, true]) {
+    const label = clockwise ? 'clockwise' : 'counter-clockwise';
+    const cabin = [
+      ...[[-1.2, -1.2], [1.2, -1.2], [1.2, 1.2], [-1.2, 1.2]].map(([x, z]) =>
+        ({ bucket: 'wall', minY: 0, maxY: 1.2, points: square(x, z, 0.15, clockwise) })),
+      { bucket: 'wall', minY: 1.2, maxY: 3, points: square(0, 0, 1.5, clockwise) },
+    ];
+    const profile = createGroundCoverSolidProfile(cabin, 1.2);
+    assert.ok(profile, `${label}: a cabin raised on posts takes its cosmetic profile`);
+    const record = setObbShape({ min: [-1.5, 0, -1.5], max: [1.5, 3, 1.5], kind: 'guardpost' }, 0, 0, 1.5, 1.5, 0);
+    const blockedHere = createGroundCoverClearance(createObstacleGrid([record]));
+    assert.equal(attachGroundCoverSolidProfile(record, profile, new Matrix4().elements), true);
+    assert.equal(blockedHere(0, -0.03, 0, 0.7, 0.3), false, `${label}: short grass grows under the raised cabin`);
+    assert.equal(blockedHere(1.2, -0.03, 1.2, 0.7, 0.1), true, `${label}: a post clears the ground cover under itself`);
+    assert.equal(blockedHere(-1.2, -0.03, 1.2, 0.7, 0.1), true, `${label}: every post does`);
+    assert.equal(blockedHere(0, -0.03, 0, 1.4, 0.3), true, `${label}: a tall tuft meets the cabin's floor`);
+    assert.equal(blockedHere(0.55, -0.03, 1.2, 0.7, 0.1), false, `${label}: the ground between two posts stays`);
+    const block = [
+      { bucket: 'wall', minY: 0, maxY: 3, points: square(0, 0, 2, clockwise) },
+      { bucket: 'wall', minY: 3, maxY: 6, points: square(0, 0, 1.8, clockwise) },
+    ];
+    assert.equal(createGroundCoverSolidProfile(block, 3), null,
+      `${label}: a solid block's upper floor stands on its base (no cosmetic profile, the footprint clears it all)`);
+  }
+}
+
+// (garage-env-276) makeTuft through createTuftFilter's return, by the shared slice harness: a missing anchor fails by
+// name (its old end anchor had gone and the indexOf slice silently ran to the file's end)
 const vegetation = readFileSync(new URL('./vegetation.ts', import.meta.url), 'utf8');
-const makeTuft = vegetation.slice(vegetation.indexOf('  function makeTuft('), vegetation.indexOf('  // write a tuft stored'));
+const makeTuft = sourceSlice(new URL('./vegetation.ts', import.meta.url)).section('  function makeTuft(', '  return { makeTuft,');
 assert.ok(makeTuft.indexOf('groundCoverBlocked?.') > makeTuft.lastIndexOf('crng()'), 'clearance cannot shift RNG draws');
 assert.match(vegetation, /entry\.total = mesh\.count = kept/, 'density updates cannot restore rejected instances');
 assert.match(vegetation, /carpetCache\.clear\(\)/, 'no previously cached grass resurrects');
 const map = readFileSync(new URL('./map.ts', import.meta.url), 'utf8');
-assert.match(map, /setGroundCoverClearance\(createGroundCoverClearance\(queryObstacles\)\)/,
+// 2026-10-03 (the scenery lane): the world's ground cover is the sealed movement-solid grid plus the scenery's holes
+// (a pavement's clints, a scree fan), composed once in map.ts and handed to the grass, the litter and the tall grass
+// 2026-10-07 (the hitbox lane): the stones' colliders became their own (props.ts refitRockColliders), so the ground cover
+// reads the movement solids plus the cosmetic twins of the stones' legacy records — the footprints it was sealed against
+// 2026-10-11 (the destructible-buildings lane, round 2): a pillbox's earth bank keeps its cover — the grass is lifted onto
+// the bank by the ground cover law (groundCoverCraters static lifts), so the bank's record is left out of the clearance
+assert.match(map, /const coverSolids = obstacles\.filter\(\(ob\) => \(ob as \{ kind\?: string \}\)\.kind !== 'earthwork'\);/,
+  'the ground cover clears every movement solid but the pillboxes\' earth banks');
+assert.match(map, /const queryGroundCover = rockGroundCover\.length \|\| coverSolids\.length !== obstacles\.length\s*\? createObstacleGrid\(\[\.\.\.coverSolids, \.\.\.rockGroundCover\]\) : queryObstacles;/,
+  'the movement-solid grid less the banks, plus the stones\' cosmetic twins');
+assert.match(map, /for \(const lift of \(props\.group\.userData\.fortBankLifts as GroundCoverStaticLift\[\] \| undefined\) \?\? \[\]\) groundCoverCraters\.addStaticLift\(lift\);/,
+  'the banks\' grass is lifted onto them, not cleared');
+assert.match(map, /const groundCoverClearance = \(\) => withGroundCoverHoles\(createGroundCoverClearance\(queryGroundCover\), groundCoverHoles\)/,
   'share actual accepted movement-solid grid, including crates absent from shell colliders');
+assert.match(map, /groundCoverSealSteps\(groundCoverClearance\(\)\)/, 'the grass carpet takes the composed admission');
 const props = readFileSync(new URL('./props.ts', import.meta.url), 'utf8');
 assert.match(props, /DESTRUCTIBLE_BUILDING_TYPES\[kind\]\s*\? deriveRuntimeStructureCollisionWithSolids/,
   'ordinary crates, walls and moving props do not acquire cosmetic detail');
@@ -195,7 +273,8 @@ const poolHeaders = [
 ];
 const preparationSteps = [
   'refitDestructibleColliders(geoI, pool, kind)',
-  'fitWallSpan(pool.mats4[record.slot], geoI, heightField, span, record, WALL_SEG)',
+  // (LANE A #6, 1c9c03bf7: a coursed wall fits on its own fit geometry where its kit names one)
+  'fitWallSpan(pool.mats4[record.slot], pool.meta.fitGeometry ?? geoI, heightField, span, record, WALL_SEG)',
   'transferred = true;',
   'return { geoI, groundCoverDetail };',
 ];
@@ -249,5 +328,5 @@ for (const [first, second] of [
 assert.throws(() => assertFinalPlacementOrder(props.replace(publicationSteps[0],
   'prepareDestructiblePoolGeometry(kind, pool)')), /missing/,
 'calling a generator without yield* cannot stand in for completed preparation');
-console.log('groundCoverClearance.selftest: actual raised guardpost, source/collision parity, final instance transforms, unsupported fallbacks, solid/bridge/crate contact, stable compaction and streaming pass');
+console.log('groundCoverClearance.selftest: actual raised guardpost, source/collision parity, final instance transforms, unsupported fallbacks, solid/bridge/crate contact, either footprint winding, stable compaction and streaming pass');
 console.log(JSON.stringify({ guardpost: detail, placementBytes: GROUND_COVER_PLACEMENT_BYTES }));

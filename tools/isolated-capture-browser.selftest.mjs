@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { withIsolatedCaptureBrowser } from './isolated-capture-browser.mjs';
 
 const closeOrder = ['browser:close', 'server:close', 'cache:close'];
@@ -148,14 +151,142 @@ finishFirst();
 assert.equal(await firstRun, first.value);
 assert.deepEqual(first.resources, { cache:null, server:null, browser:null });
 
+// capture (2026-10-22, tools/capture-hold.mjs): the cache, server, browser and warm open while the ticket waits (the
+// lock's prepare); the lock is released after the browser closes and before the server and cache.
+{
+  const fakeLock = (events, { failAcquire = false } = {}) => ({
+    async acquire(_ms, { prepare }) {
+      events.push('lock:queue');
+      await prepare();
+      if (failAcquire) throw new Error('cot-shots lock timeout');
+      events.push('lock:hold');
+    },
+    refresh() { return true; },
+    release() { events.push('lock:release'); return true; },
+  });
+  const held = fixture();
+  const warm = async (received) => { assert.deepEqual(received, { server:held.server, browser:held.browser }); held.events.push('warm'); };
+  held.dependencies.capture = { lock:fakeLock(held.events), warm };
+  assert.equal(await withIsolatedCaptureBrowser(options, launchOptions, held.callback, held.dependencies), held.value);
+  assert.deepEqual(held.events, ['lock:queue', 'tmpdir', 'cache:create', 'server:create', 'server:listen', 'browser:launch', 'warm',
+    'lock:hold', 'callback', 'browser:close', 'lock:release', 'server:close', 'cache:close'],
+  'open and warm while queued; release after the browser closes and before the server and cache');
+
+  const failed = fixture('browser:launch');
+  failed.dependencies.capture = { lock:fakeLock(failed.events) };
+  await assert.rejects(withIsolatedCaptureBrowser(options, launchOptions, failed.callback, failed.dependencies),
+    error => error === failed.primary, 'a failure while warming is the primary error');
+  assert.equal(failed.events.includes('lock:release'), false, 'nothing was held, so nothing is released');
+  assert.deepEqual(failed.resources, { cache:null, server:null, browser:null });
+
+  const timedOut = fixture();
+  timedOut.dependencies.capture = { lock:fakeLock(timedOut.events, { failAcquire:true }) };
+  await assert.rejects(withIsolatedCaptureBrowser(options, launchOptions, timedOut.callback, timedOut.dependencies), /lock timeout/);
+  assert.deepEqual(timedOut.resources, { cache:null, server:null, browser:null }, 'a wait that times out closes what it warmed');
+}
+
 for (const name of ['geometry-gate', 'track-clip-audit', 'tank-standard-check',
   'module-visual-align-probe', 'track-duplicate-audit']) {
   const source = readFileSync(new URL(`./${name}.mjs`, import.meta.url), 'utf8');
   assert.match(source, /import \{ withIsolatedCaptureBrowser \} from '\.\/isolated-capture-browser\.mjs'/,
     `${name}: acquire through the isolated lifecycle`);
   assert.equal((source.match(/await withIsolatedCaptureBrowser\(/g) || []).length, 1);
-  assert.doesNotMatch(source, /(?:createServer\(|puppeteer\.launch\()/,
+  assert.doesNotMatch(source, /(?:createServer\(|puppeteer\.launch\(|launchGuardedBrowser\()/,
     `${name}: no unguarded shared-cache acquisition`);
 }
 
-console.log('isolated-capture-browser: startup/callback failures, independent cleanup, primary errors, unchanged options, concurrent ownership and five release callers pass');
+// (round 2 U39) a SIGTERM to a held run: the hold's signal owner tears down, releases and exits, so this function's finally
+// never runs. On the lane head the teardown closed only the browser, leaving the Vite server and the cot-release-vite-*
+// optimizer cache behind (the base's puppeteer path had cleaned both up). A child process holds a private lock with stand-in
+// server and browser and a real cache directory under a private root; it must leave neither.
+{
+  const root = mkdtempSync(join(tmpdir(), 'cot-isolated-signal-'));
+  try {
+    const marks = join(root, 'marks');
+    const script = `
+      import { mkdirSync, writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      import { createCaptureLock } from ${JSON.stringify(new URL('./capture-lock.mjs', import.meta.url).href)};
+      import { withIsolatedCaptureBrowser } from ${JSON.stringify(new URL('./isolated-capture-browser.mjs', import.meta.url).href)};
+      const root = ${JSON.stringify(root)}, marks = ${JSON.stringify(marks)};
+      mkdirSync(marks);
+      const mark = (name) => writeFileSync(join(marks, name), '');
+      const lock = createCaptureLock({ lockDir: join(root, 'lock'), queueDir: join(root, 'queue'), log: () => {} });
+      await withIsolatedCaptureBrowser({ root }, {}, () => { console.log('held'); setInterval(() => {}, 1000); return new Promise(() => {}); }, {
+        temporaryDirectory: () => root,
+        createViteServer: async () => ({ async listen() {}, async close() { mark('server-closed'); } }),
+        launchBrowser: async () => ({ async close() { mark('browser-closed'); } }),
+        logCleanupError: (resource, error) => console.error('cleanup', resource, String(error)),
+        capture: { lock, waitMs: 60_000, label: 'signal-probe' },
+      });`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { out += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { err += chunk; });
+    const closed = new Promise((done) => child.once('close', (code, signal) => done({ code, signal })));
+    for (let i = 0; i < 2400 && !out.includes('held') && child.exitCode === null; i++) await new Promise((done) => setTimeout(done, 25));
+    assert.ok(out.includes('held'), `the child holds its private lock: ${err.slice(-600)}`);
+    assert.equal(readdirSync(root).filter((name) => name.startsWith('cot-release-vite-')).length, 1, 'its optimizer cache exists while held');
+    child.kill('SIGTERM');
+    const end = await closed;
+    assert.deepEqual(end, { code: 143, signal: null }, `the signal owner exits 128 + 15: ${err.slice(-600)}`);
+    assert.ok(existsSync(join(marks, 'browser-closed')), 'the browser closed');
+    assert.ok(existsSync(join(marks, 'server-closed')), 'the Vite server closed before the exit');
+    assert.deepEqual(readdirSync(root).filter((name) => name.startsWith('cot-release-vite-')), [], 'and the optimizer cache is gone');
+    assert.equal(existsSync(join(root, 'lock')), false, 'the lock is released');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+// (round 3 B16) the same on SIGINT, through the real launch path: launchGuardedBrowser and @puppeteer/browsers' own launch
+// with puppeteer-core's defaults (a node child stands in for Chrome). puppeteer's SIGINT listener killed the browser and
+// called process.exit(130) right after the hold's signal owner began its teardown, which stopped at its first await (the
+// browser's close): the Vite server and the cot-release-vite-* cache were left behind on Ctrl-C.
+{
+  const root = mkdtempSync(join(tmpdir(), 'cot-isolated-sigint-'));
+  try {
+    const marks = join(root, 'marks');
+    const script = `
+      import { mkdirSync, writeFileSync } from 'node:fs';
+      import { join } from 'node:path';
+      import { launch } from ${JSON.stringify(import.meta.resolve('@puppeteer/browsers'))};
+      import { launchGuardedBrowser } from ${JSON.stringify(new URL('./browser-launch.mjs', import.meta.url).href)};
+      import { createCaptureLock } from ${JSON.stringify(new URL('./capture-lock.mjs', import.meta.url).href)};
+      import { withIsolatedCaptureBrowser } from ${JSON.stringify(new URL('./isolated-capture-browser.mjs', import.meta.url).href)};
+      const root = ${JSON.stringify(root)}, marks = ${JSON.stringify(marks)};
+      mkdirSync(marks);
+      const mark = (name) => writeFileSync(join(marks, name), '');
+      const puppeteerLike = { launch: async ({ args = [], handleSIGINT = true, handleSIGTERM = true, handleSIGHUP = true }) => {
+        const proc = launch({ executablePath: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)', '--', ...args],
+          handleSIGINT, handleSIGTERM, handleSIGHUP });
+        return { process: () => proc.nodeProcess, close: async () => { await proc.close(); mark('browser-closed'); } };
+      } };
+      const lock = createCaptureLock({ lockDir: join(root, 'lock'), queueDir: join(root, 'queue'), log: () => {} });
+      await withIsolatedCaptureBrowser({ root }, {}, () => { console.log('held'); setInterval(() => {}, 1000); return new Promise(() => {}); }, {
+        temporaryDirectory: () => root,
+        createViteServer: async () => ({ async listen() {}, async close() { mark('server-closed'); } }),
+        launchBrowser: (options) => launchGuardedBrowser(puppeteerLike, options, { label: 'stand-in', intervalMs: 60_000 }),
+        logCleanupError: (resource, error) => console.error('cleanup', resource, String(error)),
+        capture: { lock, waitMs: 60_000, label: 'sigint-probe' },
+      });`;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let out = '', err = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk) => { out += chunk; });
+    child.stderr.setEncoding('utf8').on('data', (chunk) => { err += chunk; });
+    const closed = new Promise((done) => child.once('close', (code, signal) => done({ code, signal })));
+    for (let i = 0; i < 2400 && !out.includes('held') && child.exitCode === null; i++) await new Promise((done) => setTimeout(done, 25));
+    assert.ok(out.includes('held'), `the child holds its private lock: ${err.slice(-600)}`);
+    child.kill('SIGINT');
+    const end = await closed;
+    assert.deepEqual(end, { code: 130, signal: null }, `the signal owner exits 128 + 2: ${err.slice(-600)}`);
+    assert.ok(existsSync(join(marks, 'browser-closed')), 'the browser closed');
+    assert.ok(existsSync(join(marks, 'server-closed')), 'the Vite server closed before the exit');
+    assert.deepEqual(readdirSync(root).filter((name) => name.startsWith('cot-release-vite-')), [], 'and the optimizer cache is gone');
+    assert.equal(existsSync(join(root, 'lock')), false, 'the lock is released');
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+console.log('isolated-capture-browser: startup/callback failures, independent cleanup, primary errors, unchanged options, concurrent ownership, capture holds (warm while queued), a SIGTERM or SIGINT that leaves no server or cache, and five release callers pass');

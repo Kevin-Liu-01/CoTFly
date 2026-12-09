@@ -2,7 +2,7 @@ import type { RuntimeValue } from '../runtimeTypes.ts';
 import type { SourcedComposeOptions } from './sourcedTextureComposer.ts';
 
 export const SOURCED_TEXTURE_COMPOSITION_PROTOCOL = 'sourced-texture-composition-v1';
-export const SOURCED_TEXTURE_COMPOSITION_MAX_SIZE = 1024;
+const SOURCED_TEXTURE_COMPOSITION_MAX_SIZE = 1024;
 export type SourcedTextureCompositionPixels = Uint8ClampedArray<ArrayBuffer>;
 
 export interface SourcedTextureCompositionRequest {
@@ -41,7 +41,7 @@ export interface SourcedTextureCompositionError {
 }
 
 export type SourcedTextureCompositionReply = SourcedTextureCompositionComplete | SourcedTextureCompositionError;
-export interface SourcedTextureCompositionExpectation {
+interface SourcedTextureCompositionExpectation {
   requestId: number;
   key: string;
   size: number;
@@ -71,12 +71,15 @@ function finiteRange(value: RuntimeValue, maximum: number): boolean {
 
 function validateOptions(value: RuntimeValue): SourcedComposeOptions {
   const options = record(value);
-  fields(options, ['roughInAlpha', 'separateSurface', 'roughMul', 'tint', 'desat', 'lift'], []);
+  fields(options, ['roughInAlpha', 'separateSurface', 'roughMul', 'tint', 'desat', 'lift', 'roughChannel'], []);
   for (const name of ['roughInAlpha', 'separateSurface']) {
     if (options[name] !== undefined && typeof options[name] !== 'boolean') throw new Error(`Invalid ${name}`);
   }
   for (const [name, maximum] of [['roughMul', 4], ['desat', 1], ['lift', 1]] as const) {
     if (options[name] !== undefined && !finiteRange(options[name], maximum)) throw new Error(`Invalid ${name}`);
+  }
+  if (options.roughChannel !== undefined && options.roughChannel !== 0 && options.roughChannel !== 1) {
+    throw new Error('Invalid roughChannel');
   }
   const tint = options.tint;
   if (tint != null && (!Array.isArray(tint) || tint.length !== 3

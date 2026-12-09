@@ -3,23 +3,17 @@ import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { createTank } from './tankFactory.ts';
 import { TANK_SPECS } from './specs.ts';
+import { donorSpec } from './donorSpecs.ts'; // 2026-09-24: retired donor records resolve through the unregistered templates (owner: no hidden tanks)
 import { SECOND_WAVE_X_DONORS, synchronizeSecondWaveXCombatMetadata } from './sourceXSecondWaveSpecs.ts';
-import { geometryFingerprint } from './tankAssets.ts';
 import { tankPoseFromState, traceTank } from '../sim/armor.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
+// 2026-10-01 (owner: retire frozen pins): the pinned donor-spec, hull-plate, collision-cell,
+// module/crew and whole-model geometry digests are gone; the fleet geometry ledger owns
+// whole-tank change detection. Every check below is a live gameplay, seating or same-run contract.
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const donorRows = () => [...new Set(Object.values(SECOND_WAVE_X_DONORS))].sort()
-  .map(id => [id, TANK_SPECS[id]]);
-// Captured before this metadata correction. No source meshes or generated
-// armor vertices are embedded in the regression.
-const donorHash = '5a4f40320368135501f960241752d4f77122a3f6ae0251d90ec5bdb2c26e8b6e';
-const hullHash = '60571a41bc152a5aae624f029db842df453b49d8b826dc153db541aa0834f833';
-const hullCellsHash = 'e546ccd22261d60cd24fd5eae85fc268d12a432437f0becce61bc67219cf3ce7';
-const moduleCrewHash = 'f59555c2d9c5e31a1a17417807ff155df63dbd089589b2bce30b6b6088c0aec5';
-const geometryHashes = {
-  jpz_e100_x: { high: 'f0a66567', low: 'a15c8662' },
-  jpz_e100: { high: '6f2fb18f', low: '440e17b8' },
-};
+  .map(id => [id, donorSpec(TANK_SPECS, id)]); // 2026-09-24: retired donors come back verbatim from donorSpecs.ts
 const pose = (turretYaw = 0, gunPitch = 0) => tankPoseFromState({
   pos: new THREE.Vector3(), yaw: 0, visualPitch: 0, visualRoll: 0, turretYaw, gunPitch,
 });
@@ -33,12 +27,8 @@ const close = (actual, expected, tolerance, label) => assert.ok(
 
 function checkArmor(armor) {
   assert.equal(armor.turretPlates.length, 0, 'no second floating casemate or inherited gun-follow rectangle');
-  assert.equal(hash(armor.hullPlates.filter(plate => plate.name !== 'mantlet')), hullHash,
-    'all original calibrated hull plates remain byte-identical');
-  assert.equal(hash(armor.collisionShells.hull), hullCellsHash, 'all eleven actual hull collision cells remain identical');
-  assert.equal(armor.collisionShells.hull.length, 11);
+  assert.equal(armor.collisionShells.hull.length, 11, 'eleven actual hull collision cells');
   assert.equal(armor.collisionShells.turret.length, 0, 'fixed casemate must not gain a rotating collision shell');
-  assert.equal(hash([armor.modules, armor.crew]), moduleCrewHash, 'all module and crew shapes remain identical');
   assert.deepEqual(armor.gunBarrel, { lengthM: 6.846872139999999, radiusM: .11 });
   assert.equal(capFaces(armor).length, 1, 'one complete native cap, not a stack of coincident triangles');
   for (const plate of capFaces(armor)) {
@@ -67,9 +57,8 @@ function checkArmor(armor) {
     .some(hit => hit.kind === 'module' && hit.module === 'gun'), 'unchanged physical barrel remains hittable');
 }
 
-assert.equal(hash(donorRows()), donorHash, 'all 22 original donor specs unchanged');
-checkArmor(TANK_SPECS.jpz_e100_x.armor);
-const armor = TANK_SPECS.jpz_e100_x.armor;
+checkArmor(TANK_SPECS.jpz_e100.armor);
+const armor = TANK_SPECS.jpz_e100.armor;
 
 // Counterfactual: resurrecting the historical roof must reproduce the miss
 // assertion's failure; the negative test is not hidden by bounding clipping.
@@ -82,12 +71,10 @@ assert.ok(trace(mutant, [0, 7, 0], [0, 3.8, 0]).some(hit => hit.kind === 'plate'
   'counterfactual old-height roof remains detectable by the real trace path');
 
 for (const quality of ['high', 'low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const options = { quality, proceduralOnly: true, geometryReceipt: true, camoSeed: 4242 };
-  const tank = createTank('jpz_e100_x', null, options);
-  const donor = createTank('jpz_e100', null, options);
+  const tank = createTank('jpz_e100', null, options);
   try {
-    assert.equal(geometryFingerprint(tank.root), geometryHashes.jpz_e100_x[quality], 'actual X model geometry unchanged');
-    assert.equal(geometryFingerprint(donor.root), geometryHashes.jpz_e100[quality], 'old JPz model geometry unchanged');
     const mount = tank.root.getObjectByName('gunMount');
     const yaw = tank.root.getObjectByName('rig_turret');
     const gun = tank.root.getObjectByName('rig_gun');
@@ -138,7 +125,7 @@ for (const quality of ['high', 'low']) {
         pose(turretYaw, gunPitch), armor).filter(hit => hit.plate?.name === 'mantlet').length, 0,
       'outside the measured circular cap remains air');
     }
-  } finally { tank.dispose(); donor.dispose(); }
+  } finally { tank.dispose(); }
 }
 // Startup synchronization calls the same scoped normalization before the
 // fleet's final anatomy pass. Exercise its authored plate/frame output here;
@@ -148,8 +135,8 @@ const capBefore = hash(capFaces(armor));
 // runtime behavior is not a synchronization mutation; pin this exact state.
 const donorsBeforeSync = hash(donorRows());
 synchronizeSecondWaveXCombatMetadata();
-assert.equal(hash(capFaces(TANK_SPECS.jpz_e100_x.armor)), capBefore,
+assert.equal(hash(capFaces(TANK_SPECS.jpz_e100.armor)), capBefore,
   'combat synchronization reapplies the exact authored cap');
-assert.equal(TANK_SPECS.jpz_e100_x.armor.turretPlates.length, 0);
+assert.equal(TANK_SPECS.jpz_e100.armor.turretPlates.length, 0);
 assert.equal(hash(donorRows()), donorsBeforeSync, 'synchronization cannot mutate original donors');
-console.log('jagdpanzerE100XArmor: no ghost armor; fixed casemate/barrel preserved; one native 48-edge 420mm moving cap; high/low geometry and all original donor specs unchanged');
+console.log('jagdpanzerE100XArmor: no ghost armor; fixed casemate/barrel preserved; one native 48-edge 420mm moving cap seated at high/low; synchronization idempotent and donor-safe');

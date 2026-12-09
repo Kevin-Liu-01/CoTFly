@@ -1,4 +1,7 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
+import { fieldHulls } from '../sim/hullField.ts';
+import { strikeView } from './strikeViewState.ts';
+import { lifeScopeFrame } from './lifeScope.ts';
 import { Object3D, PerspectiveCamera, Vector3 } from 'three';
 
 import type { AimController, AimFrame } from './aimController.ts';
@@ -7,6 +10,10 @@ import type {
   ArmorOverlayTarget,
 } from './armorAimOverlay.ts';
 import type { GameState } from './stateCore.ts';
+import { matchRulesetFor } from '../sim/matchRuleset.ts';
+import { normalizeGameMode } from '../sim/gameModeCatalog.ts';
+import { SPECIAL_ACTION_KINDS, specialActionKind, type SpecialActionSpec } from '../sim/specialActionPolicy.ts';
+import { createBattleKeyCaps, type KeyCapInput, type PadSystem } from './battleKeyCaps.ts';
 import type { DamagePanelController } from '../ui/damagePanel.ts';
 import type {
   ConcealmentView,
@@ -31,33 +38,30 @@ interface HudSpottingState<TEntity extends HudTankEntity> {
 type HudUpdateRuntime = Pick<HudRuntime, 'update'>;
 type DamagePanelRuntime = Pick<DamagePanelController, 'update'>;
 
-interface NetworkBridgeView {
-  entities: ReadonlyMap<string, RuntimeValue>;
-  roster?: HudTank[];
-  setPerspective?(entityId: string): RuntimeValue;
-}
-
-interface NetworkSessionView {
-  match: {
-    client?: { getStats?(): Record<string, RuntimeValue> | null } | null;
-  } | null;
-  spectator: boolean;
-  bridge: NetworkBridgeView | null;
-}
-
 interface KillcamView {
   isActive(): boolean;
   spectate: { active: boolean; targetId: string | null };
 }
 
-interface InputView {
+interface InputView extends KeyCapInput {
   getSettings(): { armorAimOverlay?: boolean };
-  getBinding(actionId: 'selfRight'): string | null;
-  labelFor(code: string | null): string;
 }
 
 interface CameraRigView {
   mode: string;
+}
+
+/** Watch mode (watch-mode-243; game/watchController.ts): whose HUD a watcher sees, read-only. */
+interface WatchHudView<TEntity> {
+  /** The hull ridden along (or, flying, the human seat the frame is anchored to); null outside a watched battle. */
+  focus(): TEntity | null;
+  /** Flying the drone: the focus is only the frame's anchor, no tank is the HUD's own. */
+  flying(): boolean;
+  /** The ride-along's gunner sight and its zoom. */
+  sight(): boolean;
+  zoom(): number;
+  /** No driver in a watched battle: every hull is shown. */
+  revealAll(): boolean;
 }
 
 function isHudTankEntity(value: RuntimeValue): value is HudTankEntity {
@@ -74,14 +78,14 @@ function isHudTankEntity(value: RuntimeValue): value is HudTankEntity {
       || typeof Reflect.get(value, 'visual') === 'object');
 }
 
-export interface BattleHudSpotFrame<TEntity extends HudTankEntity = HudTankEntity>
+interface BattleHudSpotFrame<TEntity extends HudTankEntity = HudTankEntity>
   extends HudSpottingView {
   receiver: TEntity | null;
   isSpotted(id: string): boolean;
   player: ConcealmentView | null;
 }
 
-export interface BattleHudFrameInfo<TEntity extends HudTankEntity = HudTankEntity>
+interface BattleHudFrameInfo<TEntity extends HudTankEntity = HudTankEntity>
   extends HudFrame {
   timeS: number;
   pingMs: number;
@@ -95,6 +99,7 @@ export interface BattleHudFrameInfo<TEntity extends HudTankEntity = HudTankEntit
   killfeedHandledByBus: boolean;
   spotting: BattleHudSpotFrame<TEntity> | null;
   matchModeState: HudMatchModeState | null;
+  respawn: { inS: number | null; nextWave?: boolean } | null;
 }
 
 type BattleHudGameState<TEntity extends HudTankEntity> = Omit<
@@ -102,19 +107,20 @@ type BattleHudGameState<TEntity extends HudTankEntity> = Omit<
   'matchModeState'
 > & { matchModeState: HudMatchModeState | null };
 
-export interface BattleHudFrameRuntimeOptions<TEntity extends HudTankEntity> {
+interface BattleHudFrameRuntimeOptions<TEntity extends HudTankEntity> {
   game: BattleHudGameState<TEntity>;
   camera: PerspectiveCamera;
   rig: CameraRigView;
   input: InputView;
   aimController: AimController;
   armorAimOverlay: ArmorAimOverlayRuntime;
-  networkSession: NetworkSessionView;
   killcam: KillcamView;
-  muzzleScratch: Vector3;
   getHud(): HudUpdateRuntime | null;
   getDamagePanel(): DamagePanelRuntime | null;
   now?: () => number;
+  /** A measured round trip from the multiplayer status model (null outside a network round). */
+  pingMs?: () => number | null;
+  watch?: WatchHudView<TEntity> | null;
 }
 
 export interface BattleHudFrameRuntime<TEntity extends HudTankEntity = HudTankEntity> {
@@ -138,12 +144,12 @@ export function createBattleHudFrameRuntime<TEntity extends HudTankEntity>({
   input,
   aimController,
   armorAimOverlay,
-  networkSession,
   killcam,
-  muzzleScratch,
   getHud,
   getDamagePanel,
   now = () => performance.now(),
+  pingMs = () => null,
+  watch = null,
 }: BattleHudFrameRuntimeOptions<TEntity>): BattleHudFrameRuntime<TEntity> {
   const required = [aimController?.update, armorAimOverlay?.update,
     armorAimOverlay?.hide, killcam?.isActive, getHud, getDamagePanel, now];
@@ -168,7 +174,8 @@ export function createBattleHudFrameRuntime<TEntity extends HudTankEntity>({
     mode: 'battle',
     camera,
     player: null,
-    tanks: game.tanks,
+    // (the hulls on the field, written each frame: writeFrameInfo, reset)
+    tanks: [],
     shells: game.shells,
     aim: {
       point: new Vector3(),
@@ -184,7 +191,7 @@ export function createBattleHudFrameRuntime<TEntity extends HudTankEntity>({
       atGunLimit: false,
       gunLimitSpec: false,
       reload: { t: 0, totalS: 1, kind: 'ready' },
-      magazine: { rounds: 0, capacity: 0 },
+      magazine: { rounds: 0, capacity: 0, launcher: false },
       shellSlot: 0,
       shells: [],
       zoom: 1,
@@ -192,23 +199,50 @@ export function createBattleHudFrameRuntime<TEntity extends HudTankEntity>({
     killfeedHandledByBus: true,
     spotting: null,
     matchModeState: null,
+    respawn: null,
     selfRightKeyLabel: 'F',
+    auxiliaryKeyLabels: {smoke:'G',lights:'N',roofGun:'B',atgm:'Q'},
   };
 
+  // the battle's key caps (battleKeyCaps.ts): a pad's LB runs the hull's own system where it has no suspension
+  // (sim/specialActionPolicy.ts), so that system's tile names LB on a pad layout
+  const keyCaps = createBattleKeyCaps(input);
+  const padSystemOf = (spec: unknown): PadSystem => {
+    const kind = specialActionKind(spec as SpecialActionSpec | null | undefined);
+    return kind === SPECIAL_ACTION_KINDS.GUIDED_MISSILE ? 'atgm' : kind === SPECIAL_ACTION_KINDS.MAGAZINE_RELOAD ? 'reloadMagazine' : null;
+  };
   const armorTargets: TEntity[] = [];
+  const watchAimView = { sight: false, zoom: 1 };
   const spotFrame: BattleHudSpotFrame<TEntity> = {
     receiver: null,
     isSpotted(id) {
       const spotting = game.spotting;
+      if (watch?.revealAll()) return true;
       return spotting
-        ? spotting.isSpotted(id, 'player', spotFrame.receiver || player())
+        ? spotting.isSpotted(id, (spotFrame.receiver || player())?.team ?? 'player', spotFrame.receiver || player())
         : true;
     },
     player: null,
   };
 
-  const tanks = (): TEntity[] => game.tanks;
+  // (273) the HUD reads the hulls on the field only (sim/hullField.ts): a parked hull is neither plated, listed, mapped nor
+  // painted; its HUD spot map, which takes a hull with no entry as seen, never meets it
+  const fieldTanks: TEntity[] = [];
+  const fieldRoster: TEntity[] = [];
+  const tanks = (): TEntity[] => fieldHulls(game.tanks, fieldTanks);
+  const roster = (): TEntity[] => (game.rosterTanks ? fieldHulls(game.rosterTanks, fieldRoster) : tanks());
   const player = (): TEntity | null => game.player;
+  /**
+   * (death-flow-275) the HUD's own seat's wait for its revive, whatever the camera follows: the solo controller answers
+   * for any hull (a couch pane's seat), a room's mode state carries the viewer's own (sim/matchModes.ts respawnFor).
+   */
+  const respawnWait = (): { inS: number | null; nextWave?: boolean } | null => {
+    const own = player();
+    if (!own?.combat?.destroyed) return null;
+    const controller = game.matchModeController as { respawnFor?(id: string): { inS: number | null; nextWave?: boolean } | null } | null;
+    if (controller?.respawnFor) return controller.respawnFor(own.id);
+    return (game.matchModeState as { respawn?: { inS: number | null; nextWave?: boolean } } | null)?.respawn ?? null;
+  };
 
   const bridgeEntity = (value: RuntimeValue): TEntity | null => {
     // Network presentation entities implement the same HUD contract as the
@@ -226,47 +260,73 @@ export function createBattleHudFrameRuntime<TEntity extends HudTankEntity>({
     frameInfo.spotting = spotFrame;
   };
 
+  // RULESETS: the HUD clock is the ruleset's; a network battle's local session keeps the Standard
+  // ruleset object, so the mode's own table answers there (the authority applies the same one)
+  const clockLimitS = (): number | null => (game.ruleset && game.ruleset.mode === normalizeGameMode(game.gameMode)
+    ? game.ruleset : matchRulesetFor(normalizeGameMode(game.gameMode))).timeLimitS;
+
   const reset = (): void => {
     frameInfo.player = null;
-    frameInfo.tanks = game.tanks;
+    frameInfo.tanks = tanks();
+    frameInfo.rosterTanks = roster();
     frameInfo.shells = game.shells;
     frameInfo.matchModeState = game.matchModeState;
+    frameInfo.respawn = null;
+    frameInfo.timeLimitS = clockLimitS();
   };
 
-  const observerFocus = (bridge: NetworkBridgeView | null): TEntity | null => {
-    if (!networkSession.spectator || !killcam.spectate.active) return null;
-    return bridgeEntity(bridge?.entities.get(killcam.spectate.targetId || ''));
+  /** A spectator's focus: the entity the killcam follows, from the presentation registry. */
+  const observerFocus = (): TEntity | null => {
+    if (!killcam.spectate.active) return null;
+    return bridgeEntity(game.tankById?.get(killcam.spectate.targetId || ''));
   };
 
-  const writeFrameInfo = (
-    focus: TEntity,
-    bridge: NetworkBridgeView | null,
-  ): void => {
+  const writeFrameInfo = (focus: TEntity): void => {
     frameInfo.timeS = game.timeS;
-    const rttMs = networkSession.match?.client?.getStats?.()?.rttMs;
+    const rttMs = pingMs();
     frameInfo.pingMs = Number.isFinite(Number(rttMs)) ? Number(rttMs) : 0;
-    frameInfo.mode = rig.mode === 'SNIPER' ? 'sniper' : 'battle';
+    const watched = !player() && !!watch?.focus();
+    // Air Support: the strike view's binoculars ride the scope's camera, never its gun sight (ui/airSupportHud.ts)
+    frameInfo.mode = (watched ? watch!.sight() : rig.mode === 'SNIPER' && !strikeView.open) ? 'sniper' : 'battle';
     frameInfo.player = focus;
-    frameInfo.tanks = game.tanks;
-    frameInfo.rosterTanks = bridge?.roster || game.tanks;
+    frameInfo.tanks = tanks();
+    frameInfo.rosterTanks = roster();
     frameInfo.shells = game.shells;
     frameInfo.matchModeState = game.matchModeState;
-    frameInfo.selfRightKeyLabel = input.labelFor(input.getBinding('selfRight'));
+    frameInfo.respawn = respawnWait();
+    frameInfo.timeLimitS = clockLimitS();
+    // every key cap from the live bindings (battleKeyCaps.ts), made again only when they or the layout change
+    const caps = keyCaps.read(padSystemOf(focus?.spec));
+    if (caps !== frameInfo.keyCaps) {
+      frameInfo.keyCaps = caps;
+      frameInfo.selfRightKeyLabel = caps.selfRight;
+      const keys = frameInfo.auxiliaryKeyLabels!;
+      for (const action of ['smoke', 'lights', 'roofGun', 'supplyAmmo', 'supplyHeal', 'aerialVision', 'drone', 'specialAction', 'atgm',
+        'reloadMagazine', 'rangeReset', 'rangeMoving', 'strikeView'] as const) keys[action] = caps[action];
+    }
     updateSpotting(focus);
   };
 
   const collectArmorTargets = (localPlayer: TEntity, enabled: boolean): void => {
     armorTargets.length = 0;
     if (!enabled) return;
-    for (const entity of tanks()) {
+    for (const entity of fieldTanks) {
       if (entity === localPlayer || entity.team === localPlayer.team) continue;
       if (entity.combat?.destroyed || !entity.visual?.root?.visible) continue;
       armorTargets.push(entity);
     }
   };
 
+  // (274 fix; Kevin, 2026-11-22: "the armour shading actually changes depending on how you angle right rn not working")
+  // The paint judges each panel along the line from the reticle's own muzzle, filled here each frame from the gun-centre
+  // ray the reticle reads (aimController.gunCenterRay: the gun's muzzle, a launcher's own, a gunship's sight). It was
+  // handed a scratch nothing wrote, so every line ran from the world origin: the shooter's place and angle never counted.
+  const aimsAGun = (entity: TEntity): entity is TEntity & Parameters<AimController['gunCenterRay']>[0] => !!entity.spec?.gun;
+  const armorMuzzle = new Vector3();
+  const armorBore = new Vector3();
+  const armorGunTarget = new Vector3();
   const updateArmorOverlay = (localPlayer: TEntity | null): void => {
-    if (!localPlayer) {
+    if (!localPlayer || !aimsAGun(localPlayer) || (!localPlayer.visual && !localPlayer.aerial?.active)) {
       armorAimOverlay.hide();
       return;
     }
@@ -274,21 +334,29 @@ export function createBattleHudFrameRuntime<TEntity extends HudTankEntity>({
     const armorScoped = rig.mode === 'SNIPER' && !!camera.userData.scoped;
     collectArmorTargets(localPlayer, armorEnabled && armorScoped);
     const shellSlot = localPlayer.combat?.shellSlot ?? 0;
+    if (armorEnabled && armorScoped) aimController.gunCenterRay(localPlayer, frameInfo.aim.point, armorMuzzle, armorBore, armorGunTarget);
     armorAimOverlay.update({
       enabled: armorEnabled,
       scoped: armorScoped,
       targets: armorTargets,
       shellSpec: localPlayer.spec?.gun?.shells?.[shellSlot],
-      muzzle: muzzleScratch,
+      muzzle: armorMuzzle,
       nowMs: now(),
     });
   };
 
+  /** The hull this frame owner last reported to the life scope (its seat's life ends when the seat leaves it). */
+  let lifeSeat: string | null = null;
   const update = (inBattle: boolean, killcamActive: boolean): void => {
-    const bridge = networkSession.bridge;
-    const observer = observerFocus(bridge);
-    const focus = player() || observer;
-    if (observer) bridge?.setPerspective?.(observer.id);
+    // the seat's life edge first (lifeScope.ts), killcam or not: a death seen under the killcam still ends the life
+    if (inBattle) {
+      const seat = player();
+      lifeScopeFrame(seat, lifeSeat);
+      lifeSeat = seat?.id ?? null;
+    }
+    const observer = observerFocus();
+    const watched = watch?.focus() ?? null;
+    const focus = player() || watched || observer;
 
     // Use both the frame-top latch and the live state. A replay can begin in
     // the simulation step immediately before this operation.
@@ -297,9 +365,14 @@ export function createBattleHudFrameRuntime<TEntity extends HudTankEntity>({
       return;
     }
 
-    writeFrameInfo(focus, bridge);
+    writeFrameInfo(focus);
     const localPlayer = player();
     if (localPlayer) aimController.update(frameInfo.aim);
+    else if (watched && watch && !watch.flying()) {
+      watchAimView.sight = watch.sight();
+      watchAimView.zoom = watch.zoom();
+      aimController.observe(frameInfo.aim, watched.id, watchAimView);
+    }
     requireHud().update(frameInfo);
     updateArmorOverlay(localPlayer);
     if (focus.combat) requireDamagePanel().update(focus.combat);

@@ -1,39 +1,33 @@
 import assert from 'node:assert/strict';
-import {createHash} from 'node:crypto';
 import * as THREE from 'three';
 import {createTank} from './tankFactory.ts';
+import {ALL_TANK_IDS} from './specs.ts';
 import {SECOND_WAVE_X_IDS} from './sourceXSecondWaveSpecs.ts';
+import {SUPPLIED_SOURCE_IDS} from './suppliedSourceFleetSpecs.ts';
 import {SURFACE_MARKING_STYLE,VEHICLE_MARKING_ANCHORS} from './vehicleMarkings.ts';
+import {renderedMarkingFootprints} from './markingFootprints.test-support.mjs';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
-// This immutable hash is the 151 original anchor records at c26b3194200f52b,
-// not an acceptance baseline generated from the new candidate anchors.
+// 2026-10-01 (owner: retire frozen pins): the pinned count and sha256 of the 141 original c26b319 anchor
+// records (and the later-addition bookkeeping that isolated them) are gone. The live contract is that
+// every registered tank keeps its own explicit anchor; the footprint checks below are unchanged.
 const newIds=new Set(SECOND_WAVE_X_IDS);
-// These seven records were added after this regression's immutable baseline.
-// Do not mistake later additions for modifications of its original 151 records.
-const laterAbramsIds=new Set(['m1a1_x','m1a1ha_x','m1a2_x','m1a2_tusk_x',
-  'm1a2_sepv2_x','m1a2_sepv3_x','ua_m1a1_x']);
+const laterAbramsIds=new Set(['m1a2_abrams','m1a2_abrams_tusk',
+  'm1a2_abrams_sepv2','m1a2_abrams_sepv3','ua_m1a2_abrams']);
+assert.equal(newIds.size,23,'the C2 addition does not change the original second-wave batch');
+assert.equal(newIds.has('c2_ariete'),false);
+assert.deepEqual(VEHICLE_MARKING_ANCHORS.c2_ariete,{
+  schemaVersion:1,owner:'turret',side:'left',longitudinal:.31,vertical:.43,sizeM:.24,designationDirection:1,
+},'C2 has its own explicit permanent-armor anchor, separately from the historical151');
+assert.ok(VEHICLE_MARKING_ANCHORS.griffin_viper, 'new American concept has its own anchor');
+assert.ok(VEHICLE_MARKING_ANCHORS.tos1a_tagil,'the later TOS concept has its own anchor');
+assert.ok(VEHICLE_MARKING_ANCHORS.ztz100_prototype,'the separately restored historical prototype has its own anchor');
+for(const id of SUPPLIED_SOURCE_IDS)assert.ok(VEHICLE_MARKING_ANCHORS[id],`${id}: new supplied-source anchor is present`);
 for(const id of laterAbramsIds)assert.ok(VEHICLE_MARKING_ANCHORS[id],`${id}: later Abrams anchor remains present`);
-const oldAnchors=Object.fromEntries(Object.entries(VEHICLE_MARKING_ANCHORS)
-  .filter(([id])=>!newIds.has(id)&&!laterAbramsIds.has(id)).sort(([a],[b])=>a.localeCompare(b)));
-assert.equal(Object.keys(oldAnchors).length,151,'all pre-second-wave anchors remain');
-assert.equal(createHash('sha256').update(JSON.stringify(oldAnchors)).digest('hex'),
-  '229edfafa18e3982c097bbc48d1b3778ac2db97601bdee218b2816674cc2209f',
-  'the complete original 151 anchor records are unchanged');
-
-function markingNodes(mesh) {
-  const p=mesh.geometry.attributes.position,index=mesh.geometry.index,nodes=new Map();
-  for(let offset=0;offset<(index?.count??p.count);offset+=3) {
-    const triangle=[0,1,2].map(j=>new THREE.Vector3()
-      .fromBufferAttribute(p,index?index.getX(offset+j):offset+j).applyMatrix4(mesh.matrixWorld));
-    const normal=new THREE.Triangle(...triangle).getNormal(new THREE.Vector3());
-    const keys=triangle.map(point=>point.toArray().map(v=>v.toFixed(8)).join(','));
-    for(let j=0;j<3;j++) {
-      if(!nodes.has(keys[j]))nodes.set(keys[j],{point:triangle[j],normal,neighbors:new Set()});
-      for(const key of keys)nodes.get(keys[j]).neighbors.add(key);
-    }
-  }
-  return nodes;
-}
+for(const id of ['amx10p','amx10p_25'])assert.ok(VEHICLE_MARKING_ANCHORS[id],`${id}: new French IFV anchor is present`);
+for(const id of ALL_TANK_IDS)assert.ok(VEHICLE_MARKING_ANCHORS[id],`${id}: every registered tank keeps its own explicit marking anchor`);
+// Owner 2026-09-21: XK2 now wears the current K1A1 turret and its marking seat.
+assert.deepEqual(VEHICLE_MARKING_ANCHORS.xk2_black_panther, VEHICLE_MARKING_ANCHORS.k1a1);
 
 function footprintOwner(mesh) {
   for(let node=mesh;node;node=node.parent) {
@@ -43,25 +37,18 @@ function footprintOwner(mesh) {
   assert.fail('actual marking buffer has no hull/turret owner');
 }
 
+// 2026-10-23 (lane 243): markings are films cut to the armour under their seats (markingFilm.ts), so a footprint is no
+// longer a quad's four corners. Each draw records its seats' footprints (low detail's batch included);
+// renderedMarkingFootprints holds the rendered paint to them: every painted triangle inside one, each mostly painted
+// (the 23 second-wave seats carry paint over most of their footprints; plate edges and hatch rims cut the rest).
+const MIN_PAINT_COVERAGE=.75;
 function connectedFootprints(mesh) {
-  const nodes=markingNodes(mesh),pending=new Set(nodes.keys()),footprints=[];
-  while(pending.size) {
-    const seed=pending.values().next().value,stack=[seed],points=[];
-    while(stack.length) {
-      const key=stack.pop();
-      if(!pending.delete(key))continue;
-      const vertex=nodes.get(key);points.push(vertex.point);stack.push(...vertex.neighbors);
-    }
-    assert.equal(points.length,4,'each actual connected paint buffer has four corners');
-    const center=points.reduce((sum,point)=>sum.add(point),new THREE.Vector3()).multiplyScalar(.25);
-    const adjacent=points.slice(1).sort((a,b)=>a.distanceToSquared(points[0])-b.distanceToSquared(points[0]));
-    const u=adjacent[0].clone().sub(points[0]),v=adjacent[1].clone().sub(points[0]);
+  return renderedMarkingFootprints(mesh,{minCoverage:MIN_PAINT_COVERAGE}).map(({center,u,v,normal})=>{
     assert.ok(Math.abs(u.dot(v))<1e-7,'actual marking retains perpendicular edges');
     assert.ok(Math.min(u.length(),v.length())>=SURFACE_MARKING_STYLE.minimumReadableSizeM-1e-6,
       'the actual high/low quad remains readable, not a tiny success marker');
-    footprints.push({center,u,v,normal:nodes.get(seed).normal,owner:footprintOwner(mesh)});
-  }
-  return footprints;
+    return {center,u,v,normal,owner:footprintOwner(mesh)};
+  });
 }
 
 function markingMeshes(tank) {
@@ -84,23 +71,23 @@ function visiblePhysicalMeshes(tank) {
 function assertActualFootprints(tank,id,phase,checkExternalVisibility=true) {
   tank.root.updateMatrixWorld(true);
   const footprints=markingMeshes(tank).flatMap(connectedFootprints),physical=visiblePhysicalMeshes(tank);
-  assert.equal(footprints.length,2,`${id}/${phase}: actual insignia and designation buffers`);
+  // 2026-10-01: the 2026-09-30 T-62 rebuild (4c34b3e8b) kept the 1975 turret's two numbered cheeks; the owner's
+  // national-modernization rebuild (cdbfe54dc) replaced that turret with the complete T-72B 1987 upper assembly, so
+  // the old cheek numbers left with it and the T-62MV-1 carries its anchor's designation and insignia like the
+  // T-72B 1987 X. No vehicle keeps donor cheek numbers any more.
+  const expectedCount=2;
+  assert.equal(footprints.length,expectedCount,`${id}/${phase}: actual insignia and designation buffers`);
   const intended=VEHICLE_MARKING_ANCHORS[id].owner,supportNames=new Set();
   const sides=[];
   for(const mark of footprints) {
     assert.equal(mark.owner,intended,`${id}/${phase}: explicit intended articulation owner, not other-owner fallback`);
     const local=tank.root.getObjectByName(`rig_${mark.owner}`).worldToLocal(mark.center.clone());
     const side=VEHICLE_MARKING_ANCHORS[id].side==='left'?-1:1;
-    if(id==='t72b3m_x') {
-      // Source skirt gap -1.73..-1.389 exposes one fixed tub face on each
-      // side. Two same-side readable planes do not fit; pin the intentional
-      // pair instead of permitting arbitrary other-side/other-owner fallback.
-      assert.ok(Math.abs(Math.abs(local.x)-1.1509999809265137)<1e-6
-        &&Math.abs(local.y-.9587388834357262)<1e-6
-        &&Math.abs(local.z+1.5853100113868712)<1e-6,
-      `${id}/${phase}: exact permanent-tub exposed-gap centers`);
-      sides.push(Math.sign(local.x));
-    }else assert.ok(local.x*side>.10,`${id}/${phase}: both marks stay on their explicitly chosen side`);
+    // 2026-09-14: the T-72B3M X skirt gap is closed (owner ruling); its marks now sit on the
+    // turret's right cheek like every other explicitly sided anchor.
+    assert.ok(local.x*side>.10,
+      `${id}/${phase}: markings remain on the intended cheek`);
+    sides.push(Math.sign(local.x));
     for(const u of [-.28,0,.28])for(const v of [-.28,0,.28]) {
       const point=mark.center.clone().addScaledVector(mark.u,u).addScaledVector(mark.v,v);
       const ray=new THREE.Raycaster(point.clone().addScaledVector(mark.normal,.03),
@@ -122,22 +109,22 @@ function assertActualFootprints(tank,id,phase,checkExternalVisibility=true) {
       `${id}/${phase}: no equipment obscures paint (${u},${v}); offset=${offset}; hit=${outside.object.name}`);
     }
   }
-  if(id==='t72b3m_x')assert.deepEqual(sides.sort(),[-1,1],`${id}: one real footprint on each required side`);
+  assert.equal(sides.length,expectedCount,`${id}: complete real footprints`);
   return{footprints,supportNames:[...supportNames].sort()};
 }
 
 function assertHighMetadata(tank,id) {
   const marks=markingMeshes(tank);
+  // 2026-10-01: no donor cheek numbers remain (see assertActualFootprints).
   assert.deepEqual(marks.map(m=>m.userData.markingKind).sort(),['designation','insignia'],
-    `${id}: two real marking kinds`);
+    `${id}: complete authored marking kinds`);
   for(const mark of marks) {
     assert.equal(mark.userData.markingAnchorProfile,id,`${id}: explicit own anchor`);
     assert.equal(mark.userData.surfaceSupported,true,`${id}: authoritative physical solver seat`);
     assert.equal(mark.userData.visibilityClearSamples,9,`${id}: all nine footprint rays clear`);
     assert.ok(mark.userData.maximumSurfaceErrorM<=SURFACE_MARKING_STYLE.visibilityToleranceM,
       `${id}: no decal bridge across missing or sharply bent armor`);
-    if(id==='t72b3m_x')assert.equal(Math.sign(mark.position.x),mark.userData.markingKind==='insignia'?1:-1,
-      `${id}: deliberate right insignia and left designation, never swapped`);
+
   }
 }
 
@@ -145,7 +132,9 @@ function verify(id,quality) {
   assert.ok(VEHICLE_MARKING_ANCHORS[id],`${id}: explicit second-wave anchor, no donor fallback`);
   const tank=createTank(id,null,{proceduralOnly:true,geometryReceipt:true,quality,materialMode:'geometry-only'});
   try {
-    assert.equal(tank.root.userData.markingSeatPath,'surface-solver',`${id}: no empty/stale generated receipt substituted`);
+    // 2026-10-05: receipt builds apply the generated seats (the solver runs in gen-vehicle-marking-seats); the actual
+    // footprint checks below hold those seats to the built armor at neutral, spent, reset and turned poses.
+    assert.equal(tank.root.userData.markingSeatPath,'generated',`${id}: the generated seats are applied`);
     if(quality==='high')assertHighMetadata(tank,id);
     const live=assertActualFootprints(tank,id,'live');
     const zones=[...new Set((tank.root.userData.eraVisualBindingReceipt?.plates??[])
@@ -167,16 +156,19 @@ function verify(id,quality) {
       assert.ok(VEHICLE_MARKING_ANCHORS[id].owner==='hull'?distance<1e-6:distance>.02,
         `${id}: actual high/low paint follows only its owning hull/turret rig`);
     }
-    console.log(`${id}/${quality}: two readable permanent footprints, nine visible rays, ERA spent/reset and owner pose PASS`);
+    console.log(`${id}/${quality}: all readable permanent footprints, nine visible rays, ERA spent/reset and owner pose PASS`);
   } finally {tank.dispose();}
 }
 
 const selectedFlag=process.argv.find(arg=>arg.startsWith('--ids='));
-const selected=selectedFlag?selectedFlag.slice(6).split(','):SECOND_WAVE_X_IDS;
-assert.ok(selected.length>0&&selected.every(id=>newIds.has(id)),'only explicit current second-wave IDs may be selected');
+const checkedIds=new Set([...SECOND_WAVE_X_IDS,'c2_ariete']);
+const selected=selectedFlag?selectedFlag.slice(6).split(','):[...checkedIds];
+assert.ok(selected.length>0&&selected.every(id=>checkedIds.has(id)),
+  'only explicit second-wave IDs and the separately registered C2 upgrade may be selected');
 const failures=[];
 for(const id of selected)for(const quality of ['high','low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   try {verify(id,quality);} catch(error) {failures.push({id,quality,error:error.message});console.error(error);}
 }
 assert.deepEqual(failures,[],'every requested actual-model marking footprint must pass');
-console.log(`sourceXSecondWaveMarkings: ${selected.length} actual native IDs pass high/low permanent paint support; original 151 anchors unchanged`);
+console.log(`sourceXSecondWaveMarkings: ${selected.length} actual native IDs pass high/low permanent paint support; every registered tank keeps an explicit anchor`);

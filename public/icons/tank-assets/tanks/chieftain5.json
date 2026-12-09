@@ -1,0 +1,629 @@
+{
+  "id": "chieftain5",
+  "name": "Chieftain Mk 5",
+  "label": {
+    "id": "chieftain5",
+    "displayName": "Chieftain Mk 5",
+    "shortName": "Chieftain Mk 5",
+    "searchAliases": ["Chieftain Mk 5","chieftain5"],
+    "noteKey": null
+  },
+  "markings": {
+    "schemaVersion": 1,
+    "countryCode": "gb",
+    "countryLabel": "United Kingdom",
+    "filterLabel": "UK",
+    "insignia": "gb-roundel",
+    "tacticalNumber": "22",
+    "designation": "UK-22",
+    "markingCode": "GB:gb-roundel:22"
+  },
+  "nation": "UK",
+  "countryCode": "gb",
+  "era": "cold-war",
+  "tier": 2,
+  "tierNumeral": "II",
+  "dimensionsM": {
+    "hullLength": 6.5754,
+    "overallLength": 10.4708,
+    "width": 3.51,
+    "height": 2.3152
+  },
+  "gun": {
+    "caliberMm": 120,
+    "shells": [
+      {
+        "name": "L23A1 APFSDS",
+        "type": "APFSDS",
+        "pen100Mm": 488,
+        "pen1000Mm": 444,
+        "pen2000Mm": 400
+      },
+      {
+        "name": "L31A7 HESH",
+        "type": "HE",
+        "pen100Mm": 150,
+        "pen1000Mm": 150,
+        "pen2000Mm": null
+      },
+      {
+        "name": "L34 WP Smoke",
+        "type": "HE",
+        "pen100Mm": 10,
+        "pen1000Mm": 10,
+        "pen2000Mm": null
+      }
+    ]
+  },
+  "armor": {
+    "schemaVersion": 3,
+    "turretPivot": [0.0031,1.476,0.3693],
+    "plates": [
+      {
+        "hitboxId": "H01",
+        "name": "upper_glacis",
+        "physicalMm": 120,
+        "keMm": 300,
+        "ceMm": 300,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.311,0.8358,3.2877],
+          [1.311,0.8358,3.2877],
+          [1.311,1.6824,1.1884],
+          [-1.311,1.6824,1.1884]
+        ]
+      },
+      {
+        "hitboxId": "H02",
+        "name": "lower_front",
+        "physicalMm": 95,
+        "keMm": 120,
+        "ceMm": 120,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.2825,0.2714,2.7546],
+          [1.2825,0.2714,2.7546],
+          [1.2825,0.8358,3.2877],
+          [-1.2825,0.8358,3.2877]
+        ]
+      },
+      {
+        "hitboxId": "H03",
+        "name": "hull_side_upper_R",
+        "physicalMm": 38,
+        "keMm": 60,
+        "ceMm": 60,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.425,1.0178,1.6883],
+          [1.425,1.0178,-3.31],
+          [1.425,1.6824,-3.31],
+          [1.425,1.6824,1.6883]
+        ]
+      },
+      {
+        "hitboxId": "H04",
+        "name": "hull_side_upper_L",
+        "physicalMm": 38,
+        "keMm": 60,
+        "ceMm": 60,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.425,1.0178,-3.31],
+          [-1.425,1.0178,1.6883],
+          [-1.425,1.6824,1.6883],
+          [-1.425,1.6824,-3.31]
+        ]
+      },
+      {
+        "hitboxId": "H05",
+        "name": "hull_side_lower_R",
+        "physicalMm": 38,
+        "keMm": 60,
+        "ceMm": 60,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [0.9183,0.2714,3.0211],
+          [0.9183,0.2714,-3.1434],
+          [0.9183,1.0178,-3.1434],
+          [0.9183,1.0178,3.0211]
+        ]
+      },
+      {
+        "hitboxId": "H06",
+        "name": "hull_side_lower_L",
+        "physicalMm": 38,
+        "keMm": 60,
+        "ceMm": 60,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-0.9183,0.2714,-3.1434],
+          [-0.9183,0.2714,3.0211],
+          [-0.9183,1.0178,3.0211],
+          [-0.9183,1.0178,-3.1434]
+        ]
+      },
+      {
+        "hitboxId": "H07",
+        "name": "track_R",
+        "physicalMm": 20,
+        "keMm": 20,
+        "ceMm": 20,
+        "kind": "external",
+        "turretLocal": false,
+        "verts": [
+          [1.4846,0.0958,3.2877],
+          [1.4846,0.0958,-3.2877],
+          [1.4846,0.8542,-3.2877],
+          [1.4846,0.8542,3.2877]
+        ]
+      },
+      {
+        "hitboxId": "H08",
+        "name": "track_L",
+        "physicalMm": 20,
+        "keMm": 20,
+        "ceMm": 20,
+        "kind": "external",
+        "turretLocal": false,
+        "verts": [
+          [-1.4846,0.0958,-3.2877],
+          [-1.4846,0.0958,3.2877],
+          [-1.4846,0.8542,3.2877],
+          [-1.4846,0.8542,-3.2877]
+        ]
+      },
+      {
+        "hitboxId": "H09",
+        "name": "hull_rear",
+        "physicalMm": 25,
+        "keMm": 25,
+        "ceMm": 25,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.3538,0.2714,-3.31],
+          [-1.3538,0.2714,-3.31],
+          [-1.3538,1.6824,-3.31],
+          [1.3538,1.6824,-3.31]
+        ]
+      },
+      {
+        "hitboxId": "H10",
+        "name": "hull_roof",
+        "physicalMm": 20,
+        "keMm": 20,
+        "ceMm": 20,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.3538,1.6824,1.1884],
+          [1.3538,1.6824,1.1884],
+          [1.3538,1.6824,-3.31],
+          [-1.3538,1.6824,-3.31]
+        ]
+      },
+      {
+        "hitboxId": "T01",
+        "name": "turret_cheek_R",
+        "physicalMm": 300,
+        "keMm": 380,
+        "ceMm": 450,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.1971,0.09,1.4167],
+          [1.2479,0.09,0.4865],
+          [1.2479,0.828,0.3891],
+          [0.1971,0.828,1.3192]
+        ]
+      },
+      {
+        "hitboxId": "T02",
+        "name": "turret_cheek_L",
+        "physicalMm": 300,
+        "keMm": 380,
+        "ceMm": 450,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-1.2541,0.09,0.4865],
+          [-0.2033,0.09,1.4167],
+          [-0.2033,0.828,1.3192],
+          [-1.2541,0.828,0.3891]
+        ]
+      },
+      {
+        "hitboxId": "T03",
+        "name": "mantlet",
+        "physicalMm": 250,
+        "keMm": 340,
+        "ceMm": 400,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-0.3548,0.1571,1.4905],
+          [0.3486,0.1571,1.4905],
+          [0.3486,0.6938,1.4536],
+          [-0.3548,0.6938,1.4536]
+        ]
+      },
+      {
+        "hitboxId": "T04",
+        "name": "turret_side_R",
+        "physicalMm": 95,
+        "keMm": 160,
+        "ceMm": 200,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [1.2479,0.09,0.5123],
+          [1.2479,0.09,-2.0284],
+          [1.2479,0.828,-2.0284],
+          [1.2479,0.828,0.5123]
+        ]
+      },
+      {
+        "hitboxId": "T05",
+        "name": "turret_side_L",
+        "physicalMm": 95,
+        "keMm": 160,
+        "ceMm": 200,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-1.2541,0.09,-2.0284],
+          [-1.2541,0.09,0.5123],
+          [-1.2541,0.828,0.5123],
+          [-1.2541,0.828,-2.0284]
+        ]
+      },
+      {
+        "hitboxId": "T06",
+        "name": "turret_rear",
+        "physicalMm": 45,
+        "keMm": 45,
+        "ceMm": 45,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [1.1853,0.09,-2.0284],
+          [-1.1915,0.09,-2.0284],
+          [-1.1915,0.828,-2.0284],
+          [1.1853,0.828,-2.0284]
+        ]
+      },
+      {
+        "hitboxId": "T07",
+        "name": "turret_roof",
+        "physicalMm": 25,
+        "keMm": 25,
+        "ceMm": 25,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-1.2541,0.8392,0.5123],
+          [1.2479,0.8392,0.5123],
+          [1.2479,0.8392,-2.0284],
+          [-1.2541,0.8392,-2.0284]
+        ]
+      }
+    ],
+    "modules": [
+      {
+        "volumeId": "M01",
+        "name": "gun",
+        "min": [-0.2376,0.1795,-1.0133],
+        "max": [0.2314,0.7162,1.4167],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M02",
+        "name": "turretRing",
+        "min": [-0.7035,1.3103,-0.3751],
+        "max": [0.7097,1.5147,1.1137],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M03",
+        "name": "engine",
+        "min": [-0.5767,0.5067,-2.5136],
+        "max": [0.5767,1.5065,-1.6439],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M04",
+        "name": "transmission",
+        "min": [-0.7503,0.5229,-3.0234],
+        "max": [0.7503,1.2936,-2.5136],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M05",
+        "name": "fuelTank",
+        "min": [-0.8724,0.5366,-1.5773],
+        "max": [0.8724,1.0669,-0.8109],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M06",
+        "name": "ammoRack",
+        "min": [-0.3093,0.5075,-0.5776],
+        "max": [0.3093,0.596,0.9552],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M07",
+        "name": "radio",
+        "min": [0.1282,0.2917,-1.7792],
+        "max": [0.7537,0.4959,-1.1148],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M08",
+        "name": "optics",
+        "min": [-0.9115,0.737,-1.2386],
+        "max": [-0.0659,1.2398,0.0211],
+        "parts": [
+          {
+            "min": [-0.5799,0.8813,-1.2386],
+            "max": [-0.3799,0.9683,-1.2346]
+          },
+          {
+            "min": [-0.8434,0.8813,-1.1881],
+            "max": [-0.6991,0.9683,-1.0438]
+          },
+          {
+            "min": [-0.2607,0.8813,-1.1881],
+            "max": [-0.1165,0.9683,-1.0438]
+          },
+          {
+            "min": [-0.8939,0.8813,-0.9246],
+            "max": [-0.8899,0.9683,-0.7246]
+          },
+          {
+            "min": [-0.0699,0.8813,-0.9246],
+            "max": [-0.0659,0.9683,-0.7246]
+          },
+          {
+            "min": [-0.8434,0.8813,-0.6054],
+            "max": [-0.6991,0.9683,-0.4612]
+          },
+          {
+            "min": [-0.2607,0.8813,-0.6054],
+            "max": [-0.1165,0.9683,-0.4612]
+          },
+          {
+            "min": [-0.579,1.0398,-0.5676],
+            "max": [-0.3576,1.1513,-0.5202]
+          },
+          {
+            "min": [-0.9115,1.049,-0.5309],
+            "max": [-0.7207,1.2398,-0.5279]
+          },
+          {
+            "min": [-0.5799,0.8813,-0.4146],
+            "max": [-0.3799,0.9683,-0.4106]
+          },
+          {
+            "min": [-0.7825,0.737,0.0181],
+            "max": [-0.5602,0.824,0.0211]
+          }
+        ],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M09",
+        "name": "trackL",
+        "min": [-1.5112,0.037,-3.455],
+        "max": [-1.0783,1.1701,3.3831],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M10",
+        "name": "trackR",
+        "min": [1.0783,0.037,-3.455],
+        "max": [1.5112,1.1701,3.3831],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M11",
+        "name": "roofGun",
+        "min": [-0.0839,-0.0924,-0.2688],
+        "max": [0.1138,0.0736,0.6475],
+        "parts": [
+          {
+            "min": [-0.0651,-0.0391,-0.0749],
+            "max": [0.0371,0.0115,0.012]
+          },
+          {
+            "min": [-0.0839,-0.0924,-0.2688],
+            "max": [0.1137,0.0736,0.6475]
+          },
+          {
+            "min": [0.0166,-0.0921,-0.1071],
+            "max": [0.1138,0.0693,0.1294]
+          }
+        ],
+        "turretLocal": false
+      }
+    ],
+    "crew": [
+      {
+        "volumeId": "C01",
+        "name": "driver",
+        "min": [0.1376,0.7452,1.2585],
+        "max": [0.597,1.2916,3.0509],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "C02",
+        "name": "gunner",
+        "min": [-0.5911,-0.4028,-0.4005],
+        "max": [-0.2114,0.6865,0.3101],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "C03",
+        "name": "commander",
+        "min": [-0.3324,-0.8981,-0.6327],
+        "max": [0.0573,0.01,0.1098],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "C04",
+        "name": "loader",
+        "min": [0.2176,-0.9,-0.2585],
+        "max": [0.6673,0.7655,0.1657],
+        "turretLocal": true
+      }
+    ]
+  },
+  "geometryHash": "e07cb3c8",
+  "metadataHash": "da6dba31",
+  "presentationAnchor": {
+    "xM": 0.0159,
+    "zM": -0.08
+  },
+  "presentationHash": "c673ca03",
+  "presentationProjection": {
+    "centerYM": 1.9047,
+    "topHalfM": 7.3745,
+    "sideHalfM": 3.6872
+  },
+  "appearance": {
+    "version": 1,
+    "issues": [],
+    "roles": {
+      "wheelTire": 2,
+      "wheelDish": 6,
+      "wheelInset": 1,
+      "suspensionLink": 1,
+      "suspensionJoint": 1,
+      "trackHardware": 4,
+      "trackBand": 2,
+      "trackPad": 1,
+      "trackPadSimplified": 1,
+      "armorPaint": 10,
+      "gunmetal": 6,
+      "opticGlass": 2,
+      "unclassified": 21,
+      "gearShadow": 1,
+      "machineGun": 4,
+      "fittingPaint": 1
+    }
+  },
+  "muzzleBore": {
+    "tagged": 1,
+    "rims": 0,
+    "physicalRims": 1,
+    "physicalFloors": 1,
+    "discs": 0,
+    "authored": 0,
+    "fallback": 1
+  },
+  "vehicleMarkings": {
+    "total": 2,
+    "insignia": 1,
+    "designation": 1,
+    "verifiedInsignia": 1,
+    "verifiedDesignation": 1,
+    "minimumVisibilityRatio": 1,
+    "codes": ["GB:gb-roundel:22"]
+  },
+  "assets": {
+    "armorSide": {
+      "file": "chieftain5_armor_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 18960,
+      "sha256": "d86e5712984586d5e52d5ba524b6d243f52a295bb91f17811246f9a86577fc79"
+    },
+    "modulesSide": {
+      "file": "chieftain5_modules_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 18904,
+      "sha256": "8a191889d1b3304d4054bd619300cc68e55224fb21bb15d88164e22f1d54df07"
+    },
+    "crewSide": {
+      "file": "chieftain5_crew_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 17118,
+      "sha256": "f9289762d4fa083dcc6c66fabc8de43f83467d8d1bef7b09560b6128581ded79"
+    },
+    "angle": {
+      "file": "chieftain5_angle.webp",
+      "width": 512,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 22342,
+      "sha256": "5aa4f3d787cf07d8739b7446728355c9adf72de7bbad803e8426f04b648b0786",
+      "thumbnail": {
+        "file": "thumbs/chieftain5_angle.webp",
+        "width": 256,
+        "height": 256,
+        "mime": "image/webp",
+        "bytes": 9564,
+        "sha256": "58470ce5d5874ad533de60ef47ab4997bb8c3f7bb17fea81fb77e94a7e745435",
+        "frame": [12,104,225,249]
+      }
+    },
+    "top": {
+      "file": "chieftain5_top.webp",
+      "width": 512,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 8236,
+      "sha256": "539a4bfa880004b48fb65ac6bc1a1064d29ab01b188075d86ec0e98644c9fc1e"
+    },
+    "side": {
+      "file": "chieftain5_side.webp",
+      "width": 512,
+      "height": 256,
+      "mime": "image/webp",
+      "bytes": 8436,
+      "sha256": "3f102568cb211e2f74cbf4a2aaff7ce1fce801c8f20b7f8480301242f2a0e143"
+    },
+    "topSilhouette": {
+      "file": "chieftain5_top_silhouette.png",
+      "width": 128,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 1223,
+      "sha256": "79489df6dfc8c9f5f819c25010d5c6dcfbcd32565263a1a40b012d5a3a99760c"
+    },
+    "sideSilhouette": {
+      "file": "chieftain5_side_silhouette.png",
+      "width": 256,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 4241,
+      "sha256": "3eeb588852c65d5aa4aa74fb43f8bb2e28d67b31fcea088eef5d84d43c362fe1"
+    },
+    "markings": {
+      "file": "chieftain5_markings.png",
+      "width": 256,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 33253,
+      "sha256": "01b45a6217627452b8f1fccecb3868bdea89c751b6752e6596a9836681008bf5"
+    },
+    "technicalLabels": {
+      "file": "chieftain5_technical.json",
+      "mime": "application/json",
+      "bytes": 4527,
+      "sha256": "964006bf15729b97ce6ae199823d6f7af872a80db4060b4aa444c8df87a4e948"
+    }
+  }
+}

@@ -14,6 +14,37 @@ import {
 import type { AimBloom, FleetTankSpec } from './specContracts.ts';
 import { bindFleetRegistries, registerFleetSpecs } from './fleetSpecRegistry.ts';
 
+/** Release 231 (the gun-hull fleet lane): the C1 Ariete pre-series's main-gun depression by absolute turret yaw (degrees;
+ * sim/gunPitchLimits.ts), measured with tools/gun-depression-sweep.mjs after its hull tops came under the turret's sweep
+ * and its mantlet's lower parts were raked (profiles/misc.ts): no mount conflict, nothing blocked at full elevation. The
+ * hull's fore deck holds the barrel to -4.3 ahead; -5.3 over the sides; a notch over the front mudguard crests at
+ * 20-28; +0.2 over the tail deck from 154 (re-measured after the spare links' station moved onto the lowered deck). */
+const C1_ARIETE_PRESERIE_GUN_PITCH_BY_YAW_DEG = Object.freeze([[0, -4.3], [19, -3.6], [20, -1.8], [21, -0.3], [22, 0.1],
+  [25, 0.2], [27, 0], [28, -0.4], [29, -3.1], [33, -3], [44, -4.4], [49, -5.3], [131, -5.3], [136, -4.4], [151, -2.5],
+  [152, -0.5], [153, 0], [154, 0.2], [180, 0.2]] as const);
+
+/** Release 231 (owner 2026-10-21: "make the c2 and c1 prototypes' turrets be lifted a lil so its not fused with hull"):
+ * the Ariete prototypes' turret and gun ride this far (metres, the builder's frame before the family's ×1.10) over the
+ * print seat. profiles/italy.ts lifts the turret by it; the armor frames below carry it. */
+export const ARIETE_PROTO_TURRET_LIFT_M = 0.04;
+
+/** Release 231 (the gun-hull fleet lane): the Ariete prototypes' main-gun depression by absolute turret yaw (degrees;
+ * sim/gunPitchLimits.ts), measured with tools/gun-depression-sweep.mjs (the C2 without its field suit, which is cut to
+ * these stops) after their turrets came up ARIETE_PROTO_TURRET_LIFT_M with every buried underside at the hull's slab,
+ * the gun's block mantlet became a narrow plate in the cheeks' slot and the roof ahead of the turret's front plate came
+ * down to the print's 1.40 fore line (profiles/italy.ts): no mount conflict, nothing blocked at full elevation. The C1
+ * keeps -5.5 to -6.7 over the front arc and -7 over the sides; the C2's glacis add-on rows hold its front to -3.8; both
+ * ride near level over the slab's quarters and +1 to +2 where the deck's lift eyes and stowage pass under the tube. */
+const C1_ARIETE_PROTO_GUN_PITCH_BY_YAW_DEG = Object.freeze([[0, -6.4], [9, -6.2], [10, -5.7], [11, -5.5], [15, -5.5],
+  [16, -6], [17, -6.7], [21, -6.5], [22, -5.1], [23, -2.3], [24, -0.9], [25, -0.6], [43, -0.3], [58, -0.3],
+  [79, -0.6], [80, -0.9], [81, -3.7], [82, -6.7], [97, -7], [99, -6.5], [100, -3.5], [101, -2.4], [103, -0.8],
+  [104, -0.6], [129, -0.3], [149, -0.3], [151, 1.5], [152, 1.9], [155, 1.9], [156, 1.4], [157, 0.2], [165, 1.2],
+  [167, 1.2], [168, 1.1], [177, -0.3], [180, -0.3]] as const);
+const C2_ARIETE_PROTO_GUN_PITCH_BY_YAW_DEG = Object.freeze([[0, -4.6], [1, -4.4], [13, -3.9], [19, -3.8], [22, -3.9],
+  [23, -2.3], [24, -0.9], [25, -0.6], [43, -0.3], [58, -0.3], [79, -0.6], [80, -0.9], [81, -3.7], [82, -6.9],
+  [94, -7.2], [99, -6.5], [100, -3.5], [101, -2.4], [103, -0.8], [104, -0.6], [129, -0.3], [149, -0.3], [151, 1.5],
+  [152, 1.9], [155, 1.9], [156, 1.4], [157, 0.2], [165, 1.2], [167, 1.2], [168, 1.1], [177, -0.3], [180, -0.3]] as const);
+
 const BLOOM_MODERN: Readonly<AimBloom> = {
   move: 0.06,
   hullRot: 0.08,
@@ -65,13 +96,53 @@ function offsetTurretRing(armor: ArmorEnvelope, offsetX: number): void {
   ring.max = [ring.max[0] + offsetX, ring.max[1], ring.max[2]];
 }
 
+/** The Bradley hull and the source turret measured from the owner's supplied model (docs/references/tanks/
+ * m2a2_bradley.md; modern3.ts BRADLEY_HULL, BRADLEY_TURRET). 269 (owner 2026-11-05: "the m3a2 bradley USA should be m2a2
+ * bradley, and our current m2a2 bradley usa should be the m3a2 bradley"): the source turret is the M3A2's and the M2A2
+ * carries the classic turret over the same hull (m3a2BradleySpecs.ts). The M2A2 row below still holds these as the
+ * family's base. */
+export function bradleySourceArmorInput(): Parameters<typeof modernArmor>[0] {
+  return {
+    // AFV r1 rebuild (42manako oracle envelope, docs/references/vertex/
+    // m2a2_bradley.json): hull roof 1.90 with the tall two-man turret
+    // cluster to 2.98; ring plane 1.895 at the print's own z -0.45 seat.
+    // 268: the owner's supplied model registered at the 6.55 m hull (docs/references/tanks/m2a2_bradley.md): deck
+    // 2.06 (was 1.90), track top 1.16 (0.95), hull half-width over the skirts 1.70 (1.635), the ring 0.14 m right of
+    // centre at z -0.40 on the deck (was [0, 1.895, -0.45]), the gun line at 2.525, 6 cm right of the turret centre
+    // (gunPivot [-0.075, 0.375, 0.60] -> [-0.06, 0.465, 0.60]), the M242 to the source's muzzle at world z 2.37
+    // (barrelLenM 2.30 -> 2.17).
+    hl: 3.27, hw: 1.70, inW: 0.95, floor: 0.45, trkTop: 1.16, roofY: 2.06,
+    // gun x -0.075: the print's fused M242 plan band reads x -0.15..0.0
+    // (r3c gate-frame re-measure; the r2 "-0.11 tube center" put my tube
+    // 0.04 left of its band and lit an extra plan-turret column).
+    turretPivot: [-0.14, 2.06, -0.40], gunPivot: [-0.06, 0.465, 0.60],
+    barrelLenM: 2.17, barrelRadM: 0.038,
+    // aluminum + spaced appliqué: everything overmatched by tank guns (§6.2)
+    glacis: [40, 60, 60], lower: [40, 50, 50], side: [30, 30, 30],
+    skirt: [25, 30, 60], rear: 25, roof: 20,
+    // (268: the source turret's roof plate at 0.77 over the ring, its hatch rings to 0.93, the sight head to 1.13)
+    tw: 0.98, tFrontZ: 1.15, tRearZ: -1.20, tH: 0.77,
+    cheek: [35, 60, 60], tSide: [30, 30, 30], tRear: 25, tRoof: 20,
+    mantlet: [40, 60, 60], loader: false,
+  };
+}
+/** The source-turret build's published dims and silhouette reads. Published: the 3.28 m base width and the 6.55 m
+ * length (armyrecognition A2 hull/skirts; the old 3.61 appliqué-stack datum made the width-anchored harness inflate the
+ * 42manako oracle +11.5 % on every axis). OWNER BRADLEY ORDER (2026-08-17) dims true-up: the flank dressing (attached
+ * skirt course + bow closures) re-frames the silhouette reads, so silhouette* carry the dressed build's gate actuals (m3a3
+ * §5.306 convention); §5.365: 2.83 is the seated p95 under the §5.361 rig-anchor law. */
+export function bradleySourceDims(): FleetTankSpec['dims'] {
+  return { hullLengthM: 6.55, overallLengthM: 6.55, widthM: 3.28, heightM: 2.98,
+    silhouetteWidthM: 3.25, silhouetteHullLengthM: 6.28, silhouetteOverallLengthM: 6.25, silhouetteHeightM: 2.83 };
+}
+
 // ---------------------------------------------------------------------------
 // The spec table (values per modern-roster.md sections cited above)
 // ---------------------------------------------------------------------------
 
-export const MODERN3_SPECS = {
-  chieftain_mk10: {
-    id: 'chieftain_mk10', name: 'Chieftain Mk 10', nation: 'UK', era: 'modern', role: 'mbt',
+const MODERN3_SPECS = {
+  chieftain_mk9: {
+    id: 'chieftain_mk9', name: 'Chieftain Mk 9', nation: 'UK', era: 'modern', role: 'mbt',
     hp: 1750,
     enginePowerHp: 750, weightTons: 55, topSpeedKmh: 48, reverseSpeedKmh: 10,
     hullTraverseDegS: 28,
@@ -108,8 +179,8 @@ export const MODERN3_SPECS = {
     },
   },
 
-  k2: {
-    id: 'k2', name: 'K2 Black Panther', nation: 'South Korea', era: 'modern', role: 'mbt',
+  xk2_black_panther: {
+    id: 'xk2_black_panther', name: 'XK2 Black Panther', nation: 'South Korea', era: 'modern', role: 'mbt',
     hp: 2450,
     enginePowerHp: 1500, weightTons: 55, topSpeedKmh: 70, reverseSpeedKmh: 25,
     hullTraverseDegS: 44,
@@ -159,8 +230,8 @@ export const MODERN3_SPECS = {
   // 6 roadwheels on the hybrid (torsion-bar + hydropneumatic) stance,
   // full skirts. Print: public/models/community-candidates/k1a1_kojf.glb
   // (semantic re-bake, LOCAL-ONLY quarantine — measurement/influence only).
-  k1a1: {
-    id: 'k1a1', name: 'K1A1', nation: 'South Korea', era: 'modern', role: 'mbt',
+  k1e1: {
+    id: 'k1e1', name: 'K1E1', nation: 'South Korea', era: 'modern', role: 'mbt',
     hp: 2200,
     enginePowerHp: 1200, weightTons: 53.2, topSpeedKmh: 65, reverseSpeedKmh: 25,
     hullTraverseDegS: 42,
@@ -205,8 +276,8 @@ export const MODERN3_SPECS = {
     },
   },
 
-  type10: {
-    id: 'type10', name: 'Type 10', nation: 'Japan', era: 'modern', role: 'mbt',
+  type10_tk_x: {
+    id: 'type10_tk_x', name: 'Type 10 (TK-X)', nation: 'Japan', era: 'modern', role: 'mbt',
     hp: 2300,
     enginePowerHp: 1200, weightTons: 48, topSpeedKmh: 70, reverseSpeedKmh: 25,
     hullTraverseDegS: 46,
@@ -224,16 +295,16 @@ export const MODERN3_SPECS = {
     },
     // §5.336 OWNER-DECREED ENLARGEMENT (order verbatim 2026-08-17: "make the
     // type 10s larger..."): the §5.248 sovereign datums 6.84 / 9.49 / 3.24 /
-    // 2.68 are re-derived at the ordered ×1.10 (scale judged vs type90
+    // 2.68 are re-derived at the ordered ×1.10 (scale judged vs type90_kyumaru
     // side-by-side, receipts shots/type10-enlarge/scale-probe/). §5.304-class
     // divergence: the registered repaired print now reads ~9.1% SMALL vs
     // this row BY DECREE — adjudicated FALSE-class divergence (never chase
     // the print back). heightM = P95 envelope incl. the mandatory pano head
     // (§5.73-1 law; authored head cap 2.963 physical).
-    // EXACT ×1.10 published values (not rounded): type90's spec clones this
+    // EXACT ×1.10 published values (not rounded): type90_kyumaru's spec clones this
     // row's armor frame through userdrops5 make() + fitArmorToDims — exact
     // scaling makes that refit the exact inverse, so the owner-corrected
-    // type90 hit frame stays byte-invariant (guard law §5.336).
+    // type90_kyumaru hit frame stays byte-invariant (guard law §5.336).
     dims: { hullLengthM: 7.524, overallLengthM: 10.439, widthM: 3.564, heightM: 2.948 },
     // Native authored rig at the ×1.10 frame (§5.336): deck 1.6885 mid /
     // 1.782 engine, ring pivot [1.672, +0.235], bore 1.991, muzzle +6.653 =
@@ -241,15 +312,13 @@ export const MODERN3_SPECS = {
     // edit (§D ERA-def/geometry coupling law); protection mm values are
     // gameplay truth and do not scale with visual size.
     // PIVOT CLONE-FRAME LAW (§5.362 re-auth): the two pivot arrays below are
-    // the §5.336 CLONE FRAME, kept byte-stable because userdrops5's type90
+    // the §5.336 CLONE FRAME, kept byte-stable because userdrops5's type90_kyumaru
     // row clones this armor through make() + fitArmorToDims (which scales
-    // pivots — the type90 hit frame must stay byte-invariant, guard law
-    // §5.336) and japan.ts clones it for type10b. The LIVE rig/sim pivots
-    // for type10 + type10b are re-seated post-clone in japan.ts. Their gun
-    // pivot comes from profiles/type10GunSeat.ts so the mantlet meets the
-    // marked turret throat without moving the certified muzzle station.
-    // rig_turret itself stays builder-pinned at [0, 1.672, 0.2354] (see
-    // P.turretG.position.set in the builder).
+    // pivots — the type90_kyumaru hit frame must stay byte-invariant, guard law
+    // §5.336) and japan.ts clones it for type10b. 267: type10_tk_x and type10b
+    // draw the modern Type 10 (profiles/type10X.ts), so after every clone of
+    // this row their dims, armour fit and rig take the Type 10's
+    // (type10FamilyFrames.ts); the row itself stays the donors' frame.
     armor: modernArmor({
       hl: 3.762, hw: 1.782, inW: 1.144, floor: 0.495, trkTop: 1.045, roofY: 1.683,
       turretPivot: [0, 1.672, 0.231], gunPivot: [0, 0.319, 1.419],
@@ -287,42 +356,15 @@ export const MODERN3_SPECS = {
       shells: [
         shell('M919 APFSDS-T', 'APFSDS', 25, 130, 118, 58, 1345, { pen2000Mm: 106, reloadS: 0.42, count: 225 }),
         shell('BGM-71 TOW-2A', 'HEAT', 152, 900, 900, 540, 195,
-          { reloadS: 2.5, count: 7, guided: true, soundProfile: 'tow-launch' }),
+          { reloadS: 2.5, count: 7, guided: true, soundProfile: 'tow-launch', launcherTubes: 2 }),
         shell('M792 HEI-T', 'HE', 25, 8, 8, 50, 1100, { reloadS: 0.42, count: 300 }),
       ],
     },
-    // dims reconciliation (AFV r1, packet "Oracle status"): widthM rides the
-    // PUBLISHED BASE 3.28 datum (armyrecognition A2 hull/skirts) — the old
-    // 3.61 appliqué-stack datum made the width-anchored harness inflate the
-    // 42manako oracle +11.5% on every axis (safeScale is uniform). The print
-    // itself reads 3.236 as loaded (-1.3%, its untouched anchor axis). The
-    // appliqué READ stays in the dressing, inside the 3.28 dims band.
-    // OWNER BRADLEY ORDER (2026-08-17) dims true-up: the flank dressing
-    // (attached skirt course + bow closures) re-frames the silhouette reads
-    // — silhouette* rows carry the dressed build's honest gate actuals
-    // (m3a3 §5.306 convention); published rows keep the 3.28 datum / 6.55.
-    dims: { hullLengthM: 6.55, overallLengthM: 6.55, widthM: 3.28, heightM: 2.98,
-      silhouetteWidthM: 3.25, silhouetteHullLengthM: 6.28,
-      // §5.365: 2.98 was tuned against the §5.356 pivot-lifted render; the
-      // §5.361 rig-anchor law re-seats the turret — 2.83 is the seated p95.
-      silhouetteOverallLengthM: 6.25, silhouetteHeightM: 2.83 },
-    armor: modernArmor({
-      // AFV r1 rebuild (42manako oracle envelope, docs/references/vertex/
-      // m2a2_bradley.json): hull roof 1.90 with the tall two-man turret
-      // cluster to 2.98; ring plane 1.895 at the print's own z -0.45 seat.
-      hl: 3.27, hw: 1.635, inW: 0.95, floor: 0.45, trkTop: 0.95, roofY: 1.90,
-      // gun x -0.075: the print's fused M242 plan band reads x -0.15..0.0
-      // (r3c gate-frame re-measure; the r2 "-0.11 tube center" put my tube
-      // 0.04 left of its band and lit an extra plan-turret column).
-      turretPivot: [0, 1.895, -0.45], gunPivot: [-0.075, 0.375, 0.60],
-      barrelLenM: 2.30, barrelRadM: 0.038,
-      // aluminum + spaced appliqué: everything overmatched by tank guns (§6.2)
-      glacis: [40, 60, 60], lower: [40, 50, 50], side: [30, 30, 30],
-      skirt: [25, 30, 60], rear: 25, roof: 20,
-      tw: 0.82, tFrontZ: 0.98, tRearZ: -1.05, tH: 0.87,
-      cheek: [35, 60, 60], tSide: [30, 30, 30], tRear: 25, tRoof: 20,
-      mantlet: [40, 60, 60], loader: false,
-    }),
+    // 269 (bradleySourceArmorInput): this row is the Bradley family's base, the source turret's datums and reads, which
+    // the M3A2 and every clone of the M2A2 (the Ukrainian M2A3, the Warrior family, the AMX-10Ps, Dardo, Marder 2) take.
+    // The M2A2's own classic turret datums are set on it in m3a2BradleySpecs.ts, after those clones register.
+    dims: bradleySourceDims(),
+    armor: modernArmor(bradleySourceArmorInput()),
     visual: {
       scheme: 'nato', base: '#49543c', weather: '#525f45',
       patches: ['#23261f', '#4a3a2c'],
@@ -347,7 +389,7 @@ export const MODERN3_SPECS = {
       shells: [
         shell('3UBR8 APDS', 'APFSDS', 30, 74, 66, 42, 1120, { pen2000Mm: 58, reloadS: 0.28, count: 160 }),
         shell('9M113M Konkurs-M', 'HEAT', 135, 750, 750, 430, 162.5,
-          { reloadS: 2.3, count: 5, guided: true, soundProfile: 'konkurs-launch' }),
+          { reloadS: 2.3, count: 5, guided: true, soundProfile: 'konkurs-launch', launcherTubes: 1 }),
         shell('3UOF8 HE-I', 'HE', 30, 6, 6, 38, 960, { reloadS: 0.28, count: 340 }),
       ],
     },
@@ -395,7 +437,7 @@ export const MODERN3_SPECS = {
       shells: [
         shell('MK30 APFSDS-T', 'APFSDS', 30, 180, 164, 70, 1385, { pen2000Mm: 148, reloadS: 0.35, count: 200 }),
         shell('Spike LR', 'HEAT', 152, 760, 760, 520, 117,
-          { reloadS: 2.5, count: 6, guided: true, soundProfile: 'spike-launch' }),
+          { reloadS: 2.5, count: 6, guided: true, soundProfile: 'spike-launch', launcherTubes: 2 }),
         shell('KETF ABM', 'HE', 30, 10, 10, 72, 1100, { reloadS: 0.35, count: 200 }),
       ],
     },
@@ -452,8 +494,8 @@ export const MODERN3_SPECS = {
     },
   },
 
-  spz_puma_s1: {
-    id: 'spz_puma_s1', name: 'SPz Puma S1', nation: 'Germany', era: 'modern', role: 'ifv',
+  spz_wotan: {
+    id: 'spz_wotan', name: 'SPz Wotan', nation: 'Germany', era: 'modern', role: 'ifv',
     hp: 2750,
     enginePowerHp: 1088, weightTons: 43, topSpeedKmh: 70, reverseSpeedKmh: 30,
     hullTraverseDegS: 50,
@@ -469,7 +511,7 @@ export const MODERN3_SPECS = {
         shell('MK30 APFSDS-T S1', 'APFSDS', 30, 245, 224, 95, 1420,
           { pen2000Mm: 202, reloadS: 0.28, count: 240 }),
         shell('Spike LR2 MELLS', 'HEAT', 152, 900, 900, 680, 180,
-          { reloadS: 2.25, count: 8, guided: true, soundProfile: 'spike-launch' }),
+          { reloadS: 2.25, count: 8, guided: true, soundProfile: 'spike-launch', launcherTubes: 2 }),
         shell('KETF ABM S1', 'HE', 30, 14, 14, 105, 1120,
           { reloadS: 0.28, count: 240 }),
       ],
@@ -504,8 +546,8 @@ export const MODERN3_SPECS = {
     },
   },
 
-  type89_light_tiger: {
-    id: 'type89_light_tiger', name: 'Type 89 Light Tiger', nation: 'Japan', era: 'next-generation', role: 'ifv',
+  raiju_ifv: {
+    id: 'raiju_ifv', name: 'Raijū IFV', nation: 'Japan', era: 'next-generation', role: 'ifv',
     hp: 2650,
     enginePowerHp: 1000, weightTons: 38.5, topSpeedKmh: 78, reverseSpeedKmh: 32,
     hullTraverseDegS: 54,
@@ -523,7 +565,7 @@ export const MODERN3_SPECS = {
         shell('KDE-35 LT APFSDS-T', 'APFSDS', 35, 180, 166, 110, 1460,
           { pen2000Mm: 152, reloadS: 0.50, count: 260 }),
         shell('Type 01 Jyu-MAT Kai', 'HEAT', 160, 950, 950, 720, 210,
-          { reloadS: 2.1, count: 12, guided: true, soundProfile: 'jyu-mat-launch' }),
+          { reloadS: 2.1, count: 12, guided: true, soundProfile: 'jyu-mat-launch', launcherTubes: 4 }),
         shell('35 mm AHEAD-Kai', 'HE', 35, 18, 18, 118, 1190,
           { reloadS: 0.50, count: 260 }),
       ],
@@ -596,8 +638,8 @@ export const MODERN3_SPECS = {
     },
   },
 
-  cv90_mkiv: {
-    id: 'cv90_mkiv', name: 'CV90 Mk IV', nation: 'Sweden', era: 'next-generation', role: 'ifv',
+  cv90_mk4_concept: {
+    id: 'cv90_mk4_concept', name: 'CV90 Mk IV', nation: 'Sweden', era: 'next-generation', role: 'ifv',
     hp: 2825,
     enginePowerHp: 1000, weightTons: 40, topSpeedKmh: 74, reverseSpeedKmh: 42,
     hullTraverseDegS: 52,
@@ -613,7 +655,7 @@ export const MODERN3_SPECS = {
         shell('50 mm XM1204 APFSDS-T', 'APFSDS', 50, 290, 266, 145, 1490,
           { pen2000Mm: 242, reloadS: 0.56, count: 180 }),
         shell('Spike ER2', 'HEAT', 170, 1050, 1050, 760, 240,
-          { reloadS: 2.2, count: 8, guided: true, soundProfile: 'spike-launch' }),
+          { reloadS: 2.2, count: 8, guided: true, soundProfile: 'spike-launch', launcherTubes: 2 }),
         shell('50 mm XM1203 Programmable ABM', 'HE', 50, 31, 31, 164, 1090,
           { reloadS: 0.56, count: 180 }),
       ],
@@ -622,7 +664,7 @@ export const MODERN3_SPECS = {
     armor: (() => {
       const a = modernArmor({
         hl: 3.49, hw: 2.02, inW: 1.08, floor: 0.40, trkTop: 1.01, roofY: 1.80,
-        turretPivot: [0, 1.80, -0.44], gunPivot: [0, 0.45, 1.34],
+        turretPivot: [0, 1.80, -0.44], gunPivot: [0, 0.45, 1.16],
         barrelLenM: 3.76, barrelRadM: 0.082,
         glacis: [78, 305, 420], lower: [60, 230, 305], side: [52, 155, 225],
         skirt: [90, 315, 540], rear: 42, roof: 50,
@@ -646,8 +688,8 @@ export const MODERN3_SPECS = {
     },
   },
 
-  type89: {
-    id: 'type89', name: 'Type 89 IFV', nation: 'Japan', era: 'modern', role: 'ifv',
+  hayate_ifv: {
+    id: 'hayate_ifv', name: 'Hayate IFV', nation: 'Japan', era: 'modern', role: 'ifv',
     hp: 1450,
     enginePowerHp: 600, weightTons: 26.5, topSpeedKmh: 70, reverseSpeedKmh: 16,
     hullTraverseDegS: 46,
@@ -663,12 +705,11 @@ export const MODERN3_SPECS = {
       shells: [
         shell('Type 89 APDS-T', 'APFSDS', 35, 112, 100, 82, 1385, { pen2000Mm: 88, reloadS: 0.52, count: 120 }),
         shell('Type 79 Jyu-MAT', 'HEAT', 153, 700, 700, 500, 130,
-          { reloadS: 2.4, count: 6, guided: true, soundProfile: 'jyu-mat-launch' }),
+          { reloadS: 2.4, count: 6, guided: true, soundProfile: 'jyu-mat-launch', launcherTubes: 2 }),
         shell('35mm HEI-T', 'HE', 35, 8, 8, 78, 1175, { reloadS: 0.52, count: 280 }),
       ],
     },
-    // PHOTO-CLASS build (no oracle — the War Thunder rip is REFUSED per THE
-    // ONE ABSOLUTE RULE; PROGRAM-STATE queue entry). Published: 6.8 hull,
+    // PHOTO-CLASS build (PROGRAM-STATE queue entry). Published: 6.8 hull,
     // 3.2 wide, 2.5 high; the KDE muzzle overhangs the bow (overall 7.3).
     dims: { hullLengthM: 6.8, overallLengthM: 7.3, widthM: 3.2, heightM: 2.5 },
     armor: (() => {
@@ -688,21 +729,22 @@ export const MODERN3_SPECS = {
       return a;
     })(),
     visual: {
-      // JGSDF 2-tone hard-edge (same family grammar as type10/type90)
+      // JGSDF 2-tone hard-edge (same family grammar as type10_tk_x/type90)
       scheme: 'stripes', base: '#3a4739', weather: '#455245',
       patches: ['#5f4f3a', '#2d382e'],
       marking: 'number', number: '1071', trackWidthM: 0.45, camoScale: 0.5,
     },
   },
 
-  ariete: {
-    id: 'ariete', name: 'C1 Ariete Preserie', nation: 'Italy', era: 'modern', role: 'mbt',
+  c1_ariete_preserie: {
+    id: 'c1_ariete_preserie', name: 'C1 Ariete Preserie', nation: 'Italy', era: 'modern', role: 'mbt',
     hp: 2150,
     enginePowerHp: 1250, weightTons: 54, topSpeedKmh: 65, reverseSpeedKmh: 25,
     hullTraverseDegS: 40,
     terrainResistance: { hard: 0.7, medium: 0.8, soft: 1.5 },
     pivotStyle: 'neutral',
     turretTraverseDegS: 38, gunPitchDegS: 30, gunElevationDeg: 20, gunDepressionDeg: 9,
+    gunPitchByYawDeg: C1_ARIETE_PRESERIE_GUN_PITCH_BY_YAW_DEG,
     gun: {
       caliberMm: 120, reloadS: 6.2, baseAccuracy: 0.29, aimTimeS: 1.7,
       bloom: BLOOM_MODERN,
@@ -725,21 +767,22 @@ export const MODERN3_SPECS = {
       mantlet: [300, 360, 450], loader: true,
     }),
     visual: {
-      // solid NATO green + low-contrast dark olive mottle (§26.5)
-      scheme: 'stripes', base: '#42503a', weather: '#4c5a44',
-      patches: ['#37432f', '#2c352a'],
-      marking: 'number', number: '118', trackWidthM: 0.60, camoScale: 0.6,
+      // The Preserie shares the C1 family woodland finish.
+      scheme: 'nato', base: '#4b563b', weather: '#5a6348',
+      patches: ['#252b25', '#69513c'],
+      marking: 'number', number: '118', trackWidthM: 0.60, camoScale: 0.4, patchK: 1.15,
     },
   },
 
-  ariete_c1: {
-    id: 'ariete_c1', name: 'C1 Ariete', nation: 'Italy', era: 'modern', role: 'mbt',
+  c1_ariete_proto_serie1: {
+    id: 'c1_ariete_proto_serie1', name: 'C1 Ariete Prototype (Serie 1)', nation: 'Italy', era: 'modern', role: 'mbt',
     hp: 2300,
     enginePowerHp: 1270, weightTons: 56, topSpeedKmh: 63, reverseSpeedKmh: 25,
     hullTraverseDegS: 39,
     terrainResistance: { hard: 0.68, medium: 0.79, soft: 1.46 },
     pivotStyle: 'neutral',
     turretTraverseDegS: 40, gunPitchDegS: 32, gunElevationDeg: 20, gunDepressionDeg: 9,
+    gunPitchByYawDeg: C1_ARIETE_PROTO_GUN_PITCH_BY_YAW_DEG,
     gun: {
       caliberMm: 120, reloadS: 5.9, baseAccuracy: 0.28, aimTimeS: 1.6,
       bloom: BLOOM_MODERN,
@@ -754,33 +797,49 @@ export const MODERN3_SPECS = {
     // records the owner's exact ×1.10 gameplay enlargement; protection mm
     // stays unchanged while every spatial armor/anatomy coordinate scales.
     dims: { hullLengthM: 8.349, overallLengthM: 10.637, widthM: 3.96, heightM: 2.805 },
-    armor: scaleArmorFrame(modernArmor({
+    armor: (() => {
+      const armor = scaleArmorFrame(modernArmor({
       // geometric FRAME params re-seated on the arrafi-print measured build
       // (profiles/italy.ts buildArieteMk); every RHAe VALUE byte-identical.
       hl: 3.8, hw: 1.80, inW: 1.22, floor: 0.50, trkTop: 1.06, roofY: 1.59,
-      turretPivot: [0, 1.40, -0.10], gunPivot: [0, 0.35, 1.05],
+      turretPivot: [0, 1.40 + ARIETE_PROTO_TURRET_LIFT_M, -0.10], gunPivot: [0, 0.35, 1.05],
       barrelLenM: 4.93, barrelRadM: 0.105,
       glacis: [55, 380, 520], lower: [55, 320, 430], side: [45, 110, 150],
       skirt: [45, 120, 320], rear: 40, roof: 40,
       tw: 1.28, tFrontZ: 2.12, tRearZ: -2.40, tH: 0.86,
       cheek: [560, 620, 850], tSide: [320, 380, 560], tRear: 90, tRoof: 45,
       mantlet: [420, 500, 680], loader: true, bustleAmmo: true,
-    }), ARIETE_C1_C2_SCALE),
+      }), ARIETE_C1_C2_SCALE);
+      // Release 264 (fleetPassLow eraGameplayRegistration): the C1 prototype's drawn ERA since 252 (0c4468faa8: the C2's
+      // cheek cassettes, sixteen, and its 26 skirt cassettes, italy.ts c1EraReceipt) binds to gameplay zones, as the C2
+      // prototype's does: one depletable plate per side on the skirts and on the cheeks, fitted to the cassettes by the
+      // combat anatomy.
+      armor.hullPlates.push(
+        reactivePlate('ariete_c1_skirt_era_R', 'right'),
+        reactivePlate('ariete_c1_skirt_era_L', 'left'),
+      );
+      armor.turretPlates.push(
+        reactivePlate('ariete_c1_turret_era_R', 'right'),
+        reactivePlate('ariete_c1_turret_era_L', 'left'),
+      );
+      return armor;
+    })(),
     visual: {
-      scheme: 'stripes', base: '#48533e', weather: '#53604a',
-      patches: ['#384431', '#2c3529'], marking: 'number', number: 'C1 32',
-      trackWidthM: 0.66, camoScale: 0.56,
+      scheme: 'nato', base: '#4b563b', weather: '#5a6348',
+      patches: ['#252b25', '#69513c'], marking: 'number', number: 'C1 32',
+      trackWidthM: 0.66, camoScale: 0.4, patchK: 1.15,
     },
   },
 
-  ariete_c2: {
-    id: 'ariete_c2', name: 'C2 Ariete', nation: 'Italy', era: 'modern', role: 'mbt',
+  c2_ariete_proto: {
+    id: 'c2_ariete_proto', name: 'C2 Ariete Prototype', nation: 'Italy', era: 'modern', role: 'mbt',
     hp: 2600,
     enginePowerHp: 1500, weightTons: 59, topSpeedKmh: 65, reverseSpeedKmh: 30,
     hullTraverseDegS: 42,
     terrainResistance: { hard: 0.65, medium: 0.76, soft: 1.40 },
     pivotStyle: 'neutral',
     turretTraverseDegS: 44, gunPitchDegS: 36, gunElevationDeg: 22, gunDepressionDeg: 10,
+    gunPitchByYawDeg: C2_ARIETE_PROTO_GUN_PITCH_BY_YAW_DEG,
     gun: {
       caliberMm: 120, reloadS: 5.4, baseAccuracy: 0.26, aimTimeS: 1.45,
       bloom: BLOOM_MODERN,
@@ -799,7 +858,7 @@ export const MODERN3_SPECS = {
       // frame re-seated on the shared buildArieteMk base; RHAe VALUES
       // byte-identical (the C2 package keeps its uparmored rows).
       hl: 3.8, hw: 1.80, inW: 1.22, floor: 0.50, trkTop: 1.06, roofY: 1.59,
-      turretPivot: [0, 1.40, -0.10], gunPivot: [0, 0.35, 1.05],
+      turretPivot: [0, 1.40 + ARIETE_PROTO_TURRET_LIFT_M, -0.10], gunPivot: [0, 0.35, 1.05],
       barrelLenM: 4.93, barrelRadM: 0.105,
       glacis: [70, 520, 760], lower: [65, 450, 620], side: [50, 160, 240],
       skirt: [55, 230, 520], rear: 45, roof: 45,
@@ -818,9 +877,9 @@ export const MODERN3_SPECS = {
       return armor;
     })(),
     visual: {
-      scheme: 'stripes', base: '#3f4d3b', weather: '#4b5945',
-      patches: ['#2e3b2d', '#5b5140'], marking: 'number', number: 'C2 01',
-      trackWidthM: 0.66, camoScale: 0.50,
+      scheme: 'nato', base: '#424f39', weather: '#546047',
+      patches: ['#222a24', '#66503b'], marking: 'number', number: 'C2 01',
+      trackWidthM: 0.66, camoScale: 0.46, patchK: 1.2,
     },
   },
 
@@ -850,7 +909,7 @@ export const MODERN3_SPECS = {
     // the registered anchor, but the print's own p95 body envelope reads
     // 2.42 (roof 2.35 + cupola 2.42; nothing between 2.55 and the bare whips
     // at 4.11) — silhouetteHeightM lets the gate compare like with like
-    // (userdrops5 leo2a6 / modern2 ztz99a2 precedent).
+    // (userdrops5 leo2a4 / modern2 ztz99a2 precedent).
     dims: { hullLengthM: 6.98, overallLengthM: 10.60, widthM: 3.43, heightM: 2.95,
       silhouetteHeightM: 2.42 },
     armor: modernArmor({

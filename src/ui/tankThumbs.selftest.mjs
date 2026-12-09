@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { initTopMaskRig, prepareTopDownMasks, getTopDownMasks } from './tankThumbs.ts';
+import { installArticulatedShadowBatch } from '../engine/articulatedShadowBatch.ts';
+import { markShadowOnly } from '../engine/renderLayers.ts';
+import { initTopMaskRig, prepareTopDownMasks, getTopDownMasks, TOP_DOWN_MASK_RETRY } from './tankThumbs.ts';
+import { topMaskCoverageMaterial } from './topMaskCoverage.ts';
 
 function deferred() {
   let resolve;
@@ -66,8 +69,8 @@ function batchFixture(geometry, material) {
     },
     inspectPreparedClone() {
       const record = clones.at(-1);
-      assert.notStrictEqual(record.node.geometry, ownedGeometry, 'batch clones own their packed geometry');
-      assert.strictEqual(record.node.material, material, 'batch material remains borrowed');
+      assert.ok(record.node.geometry !== ownedGeometry, 'batch clones own their packed geometry');
+      assert.ok(record.node.material === material, 'batch material remains borrowed');
       for (const original of originals) {
         const texture = record.node[original.field];
         assert(texture, `the colored batch retains ${original.field}`);
@@ -82,8 +85,8 @@ function batchFixture(geometry, material) {
       }
     },
     assertSourceUntouched() {
-      assert.strictEqual(mesh.geometry, ownedGeometry);
-      assert.strictEqual(mesh.material, material);
+      assert.ok(mesh.geometry === ownedGeometry);
+      assert.ok(mesh.material === material);
       assert.equal(sourceDisposals, 0, 'mask job never disposes the live batch');
       assert.equal(geometryDisposals, 0, 'mask job never disposes live packed geometry');
       for (const original of originals) {
@@ -124,6 +127,7 @@ function sourceVisual(id, withBatch = false) {
   const parent = new THREE.Group();
   const root = new THREE.Group();
   root.name = id;
+  root.visible = id !== 'mask-test-b'; // staged source, included in the ownership snapshot
   root.position.set(11, 3, -7);
   root.rotation.set(0.1, 0.7, -0.2);
   root.scale.set(1.2, 1.1, 0.9);
@@ -158,12 +162,12 @@ function sourceVisual(id, withBatch = false) {
     const cloned = THREE.Object3D.prototype.clone.apply(root, args);
     cloned.traverse((node) => {
       if (!node.isInstancedMesh) return;
-      assert.notStrictEqual(node, instance);
-      assert.notStrictEqual(node.instanceMatrix, instance.instanceMatrix);
-      assert.notStrictEqual(node.instanceColor, instance.instanceColor);
-      assert.notStrictEqual(node.morphTexture, instance.morphTexture);
-      assert.strictEqual(node.geometry, geometry);
-      assert.strictEqual(node.material, material);
+      assert.ok(node !== instance);
+      assert.ok(node.instanceMatrix !== instance.instanceMatrix);
+      assert.ok(node.instanceColor !== instance.instanceColor);
+      assert.ok(node.morphTexture !== instance.morphTexture);
+      assert.ok(node.geometry === geometry);
+      assert.ok(node.material === material);
       const record = { node, disposals: 0, morphDisposals: 0, fixtureOwned: !!cloneFailureAfter };
       node.addEventListener('dispose', () => record.disposals++);
       node.morphTexture.addEventListener('dispose', () => record.morphDisposals++);
@@ -211,8 +215,9 @@ function sourceVisual(id, withBatch = false) {
         'one listener guards each unique borrowed material, including queued work');
     },
     assertUntouched() {
-      assert.strictEqual(root.parent, parent, 'the live visual is never reparented');
+      assert.ok(root.parent === parent, 'the live visual is never reparented');
       assert.deepEqual(snapshot(), before, 'live pose, visibility and matrices remain untouched');
+      // object3d-assert-ok: externalDisposals.geometry and .material are disposal counts
       assert.deepEqual([disposals, geometryDisposals, materialDisposals],
         [0, externalDisposals.geometry, externalDisposals.material],
         'only explicit source-owner disposal may release borrowed resources');
@@ -255,6 +260,7 @@ function fakeRenderer(sources) {
   const compiledPrograms = [];
   const bindings = [];
   const readbackFailures = new Set();
+  const emptyLayers = new Set(); // `${id}:${layer}` renders no coverage (an empty rig group)
   const properties = new WeakMap();
   let targetRestoreFailure = null;
   let targetRestoreLayer = null;
@@ -264,10 +270,11 @@ function fakeRenderer(sources) {
     const root = scene.children[0];
     const source = sources.get(root.name);
     assert(source, 'every test render uses the requested source visual');
-    assert.notStrictEqual(root, source.root, 'render work owns a hierarchy clone');
+    assert.ok(root !== source.root, 'render work owns a hierarchy clone');
     const mesh = root.getObjectByName('test-hull');
-    assert.strictEqual(mesh.geometry, source.geometry);
-    assert.strictEqual(mesh.material, source.material);
+    assert.ok(mesh.geometry === source.geometry);
+    assert.ok(mesh.material === topMaskCoverageMaterial(source.material),
+      'a mask pass draws the coverage stand-in of the borrowed material, never the material itself');
     return { id: root.name, layer: root.getObjectByName('rig_turret').visible ? 'turret' : 'hull' };
   };
   const gl = {
@@ -299,7 +306,7 @@ function fakeRenderer(sources) {
       pack.frame = { ...currentFrame };
       const hull = currentFrame.layer === 'hull';
       const [x0, x1, y0, y1, coverage] = hull ? [80, 119, 20, 59, 120] : [160, 179, 250, 269, 200];
-      for (let row = y0; row <= y1; row++) for (let column = x0; column <= x1; column++) {
+      if (!emptyLayers.has(`${currentFrame.id}:${currentFrame.layer}`)) for (let row = y0; row <= y1; row++) for (let column = x0; column <= x1; column++) {
         pack.data[(row * width + column) * 4 + 3] = coverage;
       }
       pack.data[3] = 8; // Sub-threshold coverage must not enlarge the mask.
@@ -351,7 +358,8 @@ function fakeRenderer(sources) {
       const material = scene.children[0].getObjectByName('test-hull').material;
       const key = `${frame.id}:${frame.layer}`;
       const retained = properties.get(material);
-      if (reusePrograms.has(frame.id) && retained) {
+      // Coverage stand-ins are shared between tanks: only this tank's own earlier pass is a retained cache.
+      if (reusePrograms.has(frame.id) && retained?.id === frame.id) {
         compileHooks.get(key)?.(retained);
         return new Set([material]);
       }
@@ -381,7 +389,7 @@ function fakeRenderer(sources) {
         renderer.info.programs.push(program);
         return program;
       });
-      const cache = { currentProgram: variants.at(-1), programs: new Map(variants.map((program, index) => [index, program])) };
+      const cache = { id: frame.id, currentProgram: variants.at(-1), programs: new Map(variants.map((program, index) => [index, program])) };
       properties.set(material, cache);
       compileHooks.get(key)?.(cache);
       return new Set([material]);
@@ -389,6 +397,7 @@ function fakeRenderer(sources) {
     compileAsync() { assert.fail('mask readiness must use the bounded exact-program owner'); },
     render(scene, camera) {
       currentFrame = describe(scene);
+      assert.equal(scene.children[0].visible, true, 'private mask root renders even when its source is staged/hidden');
       const material = scene.children[0].getObjectByName('test-hull').material;
       assert([...properties.get(material).programs.values()]
         .every((program) => program.uniforms === 1 && program.attributes === 1),
@@ -404,7 +413,7 @@ function fakeRenderer(sources) {
     },
     readRenderTargetPixels() { assert.fail('the mask pipeline must not perform a blocking readback'); },
   });
-  return { renderer, gl, events, buffers, syncs, destinations, compileGates, compileFailures, readbackFailures,
+  return { renderer, emptyLayers, gl, events, buffers, syncs, destinations, compileGates, compileFailures, readbackFailures,
     reflectionFailures, variantCounts, reusePrograms, compileHooks, programHooks, compiledPrograms, bindings,
     state: () => ({ target, face, mip, color: color.getHex(), alpha, pack }),
     initialPack,
@@ -486,6 +495,7 @@ try {
   const pendingB = prepareTopDownMasks(spec('mask-test-b'), b.visual);
   const latestTrace = window.__TOP_MASK_LOAD;
   assert.deepEqual([a.clones, b.clones], [1, 1], 'each requested visual is cloned once before queued work');
+  assert.equal(b.visual.root.visible, false, 'preparation never changes live visibility');
   const originalState = fake.state();
   await advanceUntil(() => fake.events.some((event) => event.kind === 'compile'));
   assert.deepEqual(fake.state(), originalState, 'compile restores target/cube/mip synchronously before waiting');
@@ -494,8 +504,8 @@ try {
   assert.strictEqual(window.__TOP_MASK_LOAD, latestTrace, 'an older transaction cannot replace the latest trace');
   a.assertCloneDisposals(0);
   b.assertCloneDisposals(0);
-  const submittedProgram = fake.renderer.properties.get(a.material).currentProgram;
-  fake.renderer.properties.get(a.material).currentProgram = { program: {}, isReady: () => true };
+  const submittedProgram = fake.renderer.properties.get(topMaskCoverageMaterial(a.material)).currentProgram;
+  fake.renderer.properties.get(topMaskCoverageMaterial(a.material)).currentProgram = { program: {}, isReady: () => true };
   await advanceUntil(() => submittedProgram.checks > 0);
   assert(!fake.events.some((event) => event.kind === 'render'),
     'a ready world variant cannot replace the pending captured mask program');
@@ -604,7 +614,7 @@ try {
   const disposedTrace = window.__TOP_MASK_LOAD;
   const afterDisposedRequest = prepareTopDownMasks(spec(afterDisposedSource.root.name), afterDisposedSource.visual);
   await advanceUntil(() => fake.events.some((event) => event.kind === 'compile' && event.id === disposedSource.root.name));
-  fake.renderer.properties.get(disposedSource.material).currentProgram.program = undefined;
+  fake.renderer.properties.get(topMaskCoverageMaterial(disposedSource.material)).currentProgram.program = undefined;
   const [disposedResult, afterDisposedResult] = await settle(Promise.all([disposedRequest, afterDisposedRequest]));
   assert.equal(disposedResult, null, 'a destroyed captured program fails to the existing mask fallback');
   assert(afterDisposedResult?.ready, 'destroyed program ownership does not stall the next queued tank');
@@ -739,7 +749,7 @@ try {
       .map(({ id, layer }) => [id, layer]),
     [[following.root.name, 'hull'], [following.root.name, 'turret']]);
     assert.equal(fake.destinations.length, copiesBefore + 2, 'no old writer copies after restoration');
-    assert.equal(timers.size, 0, 'both lost-context writers and the successor leave no detached polls');
+  assert.equal(timers.size, 0, 'both lost-context writers and the successor leave no detached polls');
     assert.deepEqual(fake.state(), afterReadbackState);
   }
 
@@ -826,6 +836,32 @@ try {
   cloneRejected.assertUntouched();
   assert(!fake.events.some((event) => event.id === cloneRejected.root.name),
     'clone rejection leaves no borrowed resource listener or queued renderer work');
+
+  {
+    // (the time-to-battle lane, 2026-10-08) a built vehicle's root keeps live objects in userData
+    // (nearVehicleShadowDetail.ts); Object3D.copy's JSON deep copy serialized them through toJSON, every canvas texture
+    // encoded to PNG (0.8 s of the battle entry). The mask clone serializes nothing, carries no userData, and the source
+    // keeps its own, the same objects.
+    const live = addSource('mask-live-userdata');
+    const detail = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial());
+    const record = { detail: [detail], proxies: [] };
+    live.root.userData.nearShadowDetail = record;
+    const part = live.root.children[0];
+    part.userData.live = { detail };
+    const toJSON = THREE.Object3D.prototype.toJSON;
+    let serialized = 0;
+    THREE.Object3D.prototype.toJSON = function (...args) { serialized++; return toJSON.apply(this, args); };
+    let request;
+    try {
+      request = prepareTopDownMasks(spec(live.root.name), live.visual);
+    } finally { THREE.Object3D.prototype.toJSON = toJSON; }
+    assert.equal(live.clones, 1);
+    assert.equal(serialized, 0, 'the mask clone serializes no live object through toJSON');
+    assert.strictEqual(live.root.userData.nearShadowDetail, record, 'the source keeps its own userData');
+    assert.ok(part.userData.live.detail === detail);
+    assert((await settle(request))?.ready, 'the mask still builds from the clone');
+    live.assertUntouched();
+  }
 
   for (const throwsAfterClone of [false, true]) {
     const batched = addSource(`mask-batch-${throwsAfterClone ? 'throw' : 'success'}`, true);
@@ -992,8 +1028,129 @@ try {
   assert.equal(fake.events.filter((event) => event.kind === 'compile' && event.id === 'mask-failed-cache-3').length, 2,
     'failure eviction allows one coalesced retry, not duplicate queued failures');
 
+  // 2026-09-25 (owner report: an M1A3 panel kept the vector stand-in for a
+  // whole battle): subscribers hear failures, the negative cache expires, and
+  // the per-session attempt cap holds.
+  {
+    const retry = addSource('mask-retry-policy');
+    fake.compileFailures.add(retry.root.name);
+    const notices = [];
+    const subscriber = (ready, failure) => notices.push({ ready, failure });
+    const compiles = () => fake.events.filter((event) => event.kind === 'compile' && event.id === retry.root.name).length;
+    const hardFailure = (attempts) => ({ code: 'mask_build_error', message: 'injected compile failure', attempts,
+      retryable: attempts < TOP_DOWN_MASK_RETRY.maxAttempts });
+    assert.deepEqual(TOP_DOWN_MASK_RETRY, { negativeCacheMs: 8000, maxAttempts: 3 });
+    assert.equal(getTopDownMasks(spec(retry.root.name), subscriber, retry.visual), null);
+    await advanceUntil(() => notices.length === 1);
+    assert.deepEqual(notices[0], { ready: false, failure: hardFailure(1) },
+      'a failed build notifies its subscriber with the pipeline failure');
+    assert.equal(compiles(), 1);
+    assert.equal(getTopDownMasks(spec(retry.root.name), subscriber, retry.visual), null);
+    assert.equal(notices.length, 1, 'a hot negative cache answers asynchronously, never re-entrantly');
+    await microtasks();
+    assert.deepEqual(notices[1], { ready: false, failure: hardFailure(1) }, 'a hot negative cache still tells the subscriber why');
+    assert.equal(await prepareTopDownMasks(spec(retry.root.name), retry.visual), null);
+    assert.equal(compiles(), 1, 'a hot negative cache enqueues no rebuild');
+    clock += TOP_DOWN_MASK_RETRY.negativeCacheMs;
+    assert.equal(getTopDownMasks(spec(retry.root.name), subscriber, retry.visual), null);
+    await advanceUntil(() => notices.length === 3);
+    assert.equal(compiles(), 2, 'an aged-out negative cache allows one coalesced rebuild');
+    assert.deepEqual(notices[2].failure, hardFailure(2));
+    clock += TOP_DOWN_MASK_RETRY.negativeCacheMs;
+    assert.equal(await settle(prepareTopDownMasks(spec(retry.root.name), retry.visual)), null);
+    assert.equal(compiles(), 3);
+    clock += TOP_DOWN_MASK_RETRY.negativeCacheMs;
+    assert.equal(getTopDownMasks(spec(retry.root.name), subscriber, retry.visual), null);
+    await microtasks();
+    assert.deepEqual(notices[3].failure, hardFailure(3), 'the third failure reports the cap');
+    assert.equal(notices[3].failure.retryable, false);
+    assert.equal(await prepareTopDownMasks(spec(retry.root.name), retry.visual), null);
+    assert.equal(compiles(), 3, 'the per-session attempt cap holds after the cache has aged out');
+    assert.equal(retry.clones, 3, 'each rebuild clones the live source once');
+    assert.equal(window.__TOP_MASK_LOAD.status, 'failed');
+  }
+  // A borrowed source disposed mid-build (the battle-start race) is reported
+  // as the race it is, never counted or negatively cached: a live source
+  // rebuilds at once.
+  {
+    const raced = addSource('mask-retry-raced');
+    const afterRace = addSource('mask-retry-after-race');
+    const notices = [];
+    fake.holdFences();
+    assert.equal(getTopDownMasks(spec(raced.root.name), (ready, failure) => notices.push({ ready, failure }), raced.visual), null);
+    await advanceUntil(() => fake.events.some((event) => event.kind === 'compile' && event.id === raced.root.name));
+    raced.disposeBorrowed('material');
+    fake.releaseFences();
+    await advanceUntil(() => notices.length === 1);
+    assert.deepEqual(notices[0], { ready: false, failure: {
+      code: 'top_mask_source_disposed', message: 'top_mask_source_disposed', attempts: 0, retryable: true,
+    } }, 'a borrowed source disposed mid-build reports the race without counting an attempt');
+    const rebuilt = await settle(prepareTopDownMasks(spec(raced.root.name), afterRace.visual));
+    assert(rebuilt?.ready, 'the race is not negatively cached: a live source rebuilds at once');
+    assert.strictEqual(getTopDownMasks(spec(raced.root.name), null, null), rebuilt);
+    assert.equal(afterRace.clones, 1);
+  }
+
   for (const source of sources.values()) source.assertUntouched();
   fake.assertReleased();
+  // Real battle shadow helper has a constructor that native Object3D.clone
+  // cannot call without its live owner/sources. It is not presentation geometry.
+  {
+    const source = addSource('mask-shadow-batch');
+    const root = source.visual.root;
+    const material = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+    const depth = new THREE.MeshDepthMaterial();
+    const proxies = ['rig_hull', 'rig_turret'].map(name => {
+      const mesh = markShadowOnly(new THREE.Mesh(new THREE.BoxGeometry(), material));
+      mesh.geometry.clearGroups();
+      mesh.castShadow = true;
+      mesh.customDepthMaterial = depth;
+      mesh.userData.authoredShadowProxy = true;
+      root.getObjectByName(name).add(mesh);
+      return mesh;
+    });
+    const batch = installArticulatedShadowBatch(root, proxies);
+    assert.ok(batch, 'fixture installs the actual live shadow helper');
+    const nativeClone = batch.clone;
+    let cloneCalls = 0;
+    batch.clone = function(...args) { cloneCalls++; return nativeClone.apply(this, args); };
+    try {
+      const entry = await settle(prepareTopDownMasks(spec('mask-shadow-batch'), source.visual));
+      assert.ok(entry?.ready, 'actual shadow batching must not prevent the player diagram');
+      assert.equal(cloneCalls, 0, 'shadow-only helpers never enter the presentation clone');
+      assert.ok(batch.parent === root, 'live shadow helper stays attached');
+      assert.ok(proxies.every(mesh => mesh.parent), 'live shadow sources stay attached');
+    } finally {
+      batch.dispose(); batch.removeFromParent();
+      for (const mesh of proxies) { mesh.removeFromParent(); mesh.geometry.dispose(); }
+      material.dispose(); depth.dispose();
+    }
+  }
+  // (2026-10-13, the MP stream) a turretless casemate (Strv 103, 103A) keeps rig_turret empty by design: its turret pass
+  // renders nothing. The entry used to come back null and the damage panel ran without a mask. Now an empty turret
+  // layer, the radius from the pivot to the hull's (fused gun's) front; a turretless build with turret content (UDES 03,
+  // JPz E-100) keeps its rendered layer; an empty pass on a turreted build still fails.
+  {
+    const turretless = (id) => ({ ...spec(id), armor: { ...spec(id).armor, turretless: true } });
+    const casemate = addSource('mask-test-casemate');
+    fake.emptyLayers.add('mask-test-casemate:turret');
+    const entry = await settle(prepareTopDownMasks(turretless('mask-test-casemate'), casemate.visual));
+    assert.ok(entry?.ready, 'a turretless build with an empty turret group gets its mask');
+    assert.deepEqual([entry.turret.canvas.width, entry.turret.canvas.height], [192, 192], 'its turret layer is a layer-sized canvas');
+    assert.equal(entry.turret.canvas.context.image, null, 'and empty: nothing turns on a casemate');
+    assert.equal(entry.turret.canvas.context.draws.length, 0);
+    assert(Math.abs(entry.turret.radiusM - Math.max(0, entry.hull.cz + entry.hull.lengthM / 2 - 0.25)) < 1e-12,
+      'its radius runs from the pivot to the hull mask\'s front (the fused gun), for the damaged-gun line');
+    // a turretless build with turret content keeps the rendered layer
+    const superstructure = addSource('mask-test-superstructure');
+    const kept = await settle(prepareTopDownMasks(turretless('mask-test-superstructure'), superstructure.visual));
+    assert.equal(kept.turret.canvas.context.draws.length, 1, 'UDES 03 / JPz E-100: the rendered turret layer stays');
+    // an empty turret pass on a turreted build still fails, as before
+    const broken = addSource('mask-test-empty-turret');
+    fake.emptyLayers.add('mask-test-empty-turret:turret');
+    assert.equal(await settle(prepareTopDownMasks(spec('mask-test-empty-turret'), broken.visual)), null,
+      'a turreted build without turret pixels is still no mask');
+  }
   assert.equal(timers.size, 0, 'all scheduled tasks finish without detached polling');
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(unhandled, [], 'restoration/readback failures leave no unhandled promise rejection');
@@ -1019,4 +1176,4 @@ try {
   }
 }
 
-console.log('tankThumbs.selftest: real mask exports preserve queue, cache, pixel layout, renderer and source ownership');
+console.log('tankThumbs.selftest: real mask exports preserve queue, cache, pixel layout, renderer and source ownership; a turretless build with an empty turret group gets an empty turret layer, one with turret content keeps it');

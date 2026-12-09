@@ -37,7 +37,7 @@ function harness(load) {
     assert.equal(h.access.update, undefined, 'fixed match lighting has no frame forwarding port');
     h.access.reset();
     assert.equal(h.loads, 0); assert.equal(h.optionsReads, 0); assert.equal(h.access.current, null);
-    const old = h.access.prepare(3, 'winter');
+    const old = h.access.prepare(5, 'winter');
     const latest = h.access.prepare(1337, 'monsoon');
     gate.resolve(h.module);
     await Promise.all([old, latest]);
@@ -55,19 +55,22 @@ function harness(load) {
     const count = h.applied.length;
     h.access.reset();
     assert.equal(h.applied.length, count, 'duplicate reset cannot reactivate the match preset');
-    await h.access.prepare(3, 'winter');
+    await h.access.prepare(5, 'winter');
     assert.equal(h.loads, 1); assert.equal(h.creates, 1);
     assert.strictEqual(h.access.current, owner, 'later battles reuse the lazy atmosphere owner');
     assert.equal(h.scene.children.length, 0);
     assert.equal(h.access.current.weather.condition, 'clear');
     assert.equal(h.access.current.weather.timeOfDay, 'night');
+    await h.access.prepare(5, 'winter', false);
+    assert.equal(h.access.current.weather.timeOfDay, 'day', 'lazy access forwards the solo preference');
+    assert.deepEqual(h.applied.at(-1), h.authored);
   } finally { h.dispose(); }
 }
 
 {
   const gate = deferred(), h = harness(() => gate.promise);
   try {
-    const pending = h.access.prepare(3, 'winter');
+    const pending = h.access.prepare(5, 'winter');
     h.access.reset(); // return to Garage while the chunk is still in flight
     gate.resolve(h.module);
     await pending;
@@ -84,10 +87,15 @@ function harness(load) {
   const h = harness((module, attempt) => attempt === 1
     ? Promise.reject(new Error('weather chunk unavailable')) : Promise.resolve(module));
   try {
-    await assert.rejects(h.access.prepare(3, 'winter'), /weather chunk unavailable/);
+    await assert.rejects(h.access.prepare(5, 'winter'), /weather chunk unavailable/);
     assert.equal(h.access.current, null); assert.equal(h.applied.length, 0);
     assert.equal(h.optionsReads, 0);
-    await h.access.prepare(3, 'winter');
+    // (round 4 F2 review) a Studio prepare (no entry) never waits on the runtime's re-ask: it applies nothing, and its
+    // landing is true once the runtime lands (the Studio then lights again); a battle's entry waits and applies
+    const studio = await h.access.prepare(5, 'winter');
+    assert.equal(h.applied.length, 0, 'the Studio prepare applies nothing while the re-ask is in flight');
+    assert.equal(await studio.landing, true, 'failed load remains retryable: the re-ask lands');
+    await h.access.prepare(5, 'winter', undefined, { entry: true });
     assert.equal(h.loads, 2); assert.equal(h.creates, 1);
     assert.equal(h.access.current.weather.condition, 'clear', 'failed load remains retryable');
     assert.equal(h.access.current.weather.timeOfDay, 'night');
@@ -104,7 +112,7 @@ function harness(load) {
 {
   const gate = deferred(), h = harness(() => gate.promise);
   try {
-    const pending = h.access.prepare(3, 'winter');
+    const pending = h.access.prepare(5, 'winter');
     const rejected = assert.rejects(pending, /cancelled failed chunk/);
     h.access.reset(); gate.reject(new Error('cancelled failed chunk'));
     await rejected;
@@ -170,7 +178,8 @@ const loadNetworkWorld = mainCallback('loadWorld', {
 });
 const worldProgress = () => {};
 assert.equal(loadNetworkWorld('winter', worldProgress), 'prepared-world');
-assert.deepEqual(worldLoads, [['winter', worldProgress, { precompile: false, atmosphere: 'covered-battle' }]],
+// (2026-11-02 audit F2) the room's variant is passed whole: null for a standard room, never a solo leftover
+assert.deepEqual(worldLoads, [['winter', worldProgress, { precompile: false, atmosphere: 'covered-battle', terrainVariant: null }]],
   'actual network world adapter explicitly defers intermediate IBL until the authority-selected atmosphere');
 {
   const effects = [], activeWorld = {}, scene = new THREE.Scene();
@@ -178,7 +187,7 @@ assert.deepEqual(worldLoads, [['winter', worldProgress, { precompile: false, atm
   let failedBake = false;
   const applySelected = mainCallback('applyPreset', {
     sky: { sunDir: 'moon-direction', applyPreset(preset, target) {
-      assert.equal(target, scene);
+      assert.ok(target === scene);
       effects.push(['bake', preset]);
       if (failedBake) throw new Error('environment bake failed');
     } },
@@ -197,52 +206,105 @@ assert.deepEqual(worldLoads, [['winter', worldProgress, { precompile: false, atm
   assert.deepEqual(effects, [['bake', preset]], 'a failed bake must leave deferred recovery pending');
 }
 const nightLighting = { reset() { calls.push('night-reset'); } };
+// frontline atmosphere 2026-09-12: main resets and prepares the front owner
+// next to the weather owner; its calls are recorded on their own log.
+const frontlinePrepares = [];
+const frontline = { reset() { calls.push('frontline-reset'); }, prepare: (...args) => { frontlinePrepares.push(args); } };
 const garagePhasePresentation = {
   setActive: (active) => calls.push(['active', active]),
   setSunTrim: (active) => calls.push(['trim', active]),
 };
-const setGarageSpots = mainCallback('setGarageSpots', { battleAtmosphere: weather, nightLighting, garagePhasePresentation });
+// campaign slice 5 (2026-09-14): main also dismisses the mission brief when the Garage returns
+const missionBrief = { hide() { calls.push('brief-hide'); } };
+// the map's air resets with the other battle owners; the kill-cam's light pool leaves the count while the Garage's
+// lights are up (transitions-249: killcam.ts setBattleLights)
+const mapAmbience = { reset() { calls.push('ambience-reset'); } };
+const killcamAccess = { current: { setBattleLights: (shown) => calls.push(['battle-lights', shown]) } };
+// (local-fps-266) the Garage takes back the rig's lights a battle's lit set dropped (lighting.setBattleLitSet)
+const lighting = { setBattleLitSet: (battle) => calls.push(['lit-set', battle]) };
+// (garage-env-276) the Garage's per-pack environments stay resident while it shows and go back when it is left
+const garageEnvironmentBakes = { enter: () => calls.push('env-enter'), leave: () => calls.push('env-leave') };
+const setGarageSpots = mainCallback('setGarageSpots', { battleAtmosphere: weather, nightLighting, frontline, mapAmbience,
+  garagePhasePresentation, missionBrief, killcamAccess, lighting, garageEnvironmentBakes, garageLightsUp: true });
 const setGarageSunTrim = mainCallback('setGarageSunTrim', { battleAtmosphere: weather, garagePhasePresentation });
 setGarageSpots(false); setGarageSunTrim(false);
-assert.deepEqual(calls, [['active', false]], 'network activation does not overwrite the prepared night preset');
+assert.deepEqual(calls, ['env-leave', ['active', false], ['battle-lights', true]], 'network activation does not overwrite the prepared night preset');
 calls.length = 0;
 setGarageSpots(true); setGarageSunTrim(true);
-assert.deepEqual(calls, ['reset', 'night-reset', ['active', true], ['trim', true]],
-  'Garage clears battle atmosphere and lamp owners before reinstalling its own active lighting');
+assert.deepEqual(calls, ['reset', 'night-reset', 'frontline-reset', 'ambience-reset', 'brief-hide', ['lit-set', false],
+  'env-enter', ['active', true], ['battle-lights', false], ['trim', true]],
+  'Garage clears battle atmosphere, lamp and frontline owners before reinstalling its own active lighting');
 calls.length = 0;
 setGarageSunTrim(false);
 assert.deepEqual(calls, [['trim', false]], 'authored no-weather entry still untrims Garage lighting');
 
 calls.length = 0;
 let currentMap = 'winter';
+// (round 4 F2 review) the map's air is an entry's too: asked at once whatever the backoff a Studio drag raised
+const ambiencePrepares = [];
+const entryAmbience = { prepare: (...args) => { ambiencePrepares.push(args); } };
 const prepareNetwork = mainCallback('atmosphere', {
-  battleAtmosphere: weather, currentWorld: () => ({ mapId: currentMap }),
+  battleAtmosphere: weather, frontline, currentWorld: () => ({ mapId: currentMap }),
   game: { mapId: 'desert' },
+  mapAmbience: entryAmbience, battleAmbienceTime: () => 'day',
 });
-prepareNetwork({ meta: { weatherSeed: 0 } });
+await prepareNetwork({ meta: { weatherSeed: 0 } });
 currentMap = 'monsoon';
-prepareNetwork({ meta: { weatherSeed: 1337 } });
-prepareNetwork({ meta: {} });
-assert.deepEqual(calls, [[0, 'winter'], [1337, 'monsoon'], [undefined, 'monsoon']],
-  'actual network warm uses current acquired map, preserves seed0, and does not randomize a legacy snapshot');
+await prepareNetwork({ meta: { weatherSeed: 1337 } });
+await prepareNetwork({ meta: {} });
+// (round 4 F2) a battle entry asks the atmosphere's chunks at once whatever the lazy-chunk backoff (`{ entry: true }`)
+const ENTRY = { entry: true };
+assert.deepEqual(calls, [[0, 'winter', undefined, ENTRY], [1337, 'monsoon', undefined, ENTRY], [undefined, 'monsoon', undefined, ENTRY]],
+  'actual network warm uses current acquired map, preserves seed0, and does not randomize a legacy snapshot; it is an entry');
+assert.deepEqual(frontlinePrepares, [[0, 'winter'], [1337, 'monsoon'], [undefined, 'monsoon']],
+  'the frontline owner is prepared with the same seed and acquired map, after the weather owner');
+assert.deepEqual(ambiencePrepares, [[0, 'winter', 'day', undefined, ENTRY], [1337, 'monsoon', 'day', undefined, ENTRY],
+  [undefined, 'monsoon', 'day', undefined, ENTRY]], 'the network warm\'s map air is an entry');
+ambiencePrepares.length = 0;
+
+calls.length = 0;
+frontlinePrepares.length = 0;
+const preferences = { times: ['sunset'] };
+const prepareSolo = mainCallback('prepareAtmosphere', {
+  battleAtmosphere: weather, frontline, battlePreferences: preferences,
+  game: { battleCount: 3, mapId: 'winter' },
+  mapAmbience: entryAmbience, battleAmbienceTime: () => 'day',
+});
+await prepareSolo();
+preferences.times = ['day', 'sunset', 'night'];
+await prepareSolo();
+assert.deepEqual(calls, [[3, 'winter', ['sunset'], ENTRY], [3, 'winter', ['day', 'sunset', 'night'], ENTRY]],
+  'actual solo launch reads the current preference for each battle; network keeps its shared seed; both are entries');
+assert.deepEqual(frontlinePrepares, [[3, 'winter'], [3, 'winter']]);
+assert.deepEqual(ambiencePrepares, [[3, 'winter', 'day', undefined, ENTRY], [3, 'winter', 'day', undefined, ENTRY]],
+  'the solo entry\'s map air is an entry');
 
 // Actual Garage activation precedes its setGarageSpots call on return. A late
 // atmosphere reset must not overwrite the newly selected Garage sky/fog.
 {
   const h = harness();
   try {
-    await h.access.prepare(3, 'winter');
+    await h.access.prepare(5, 'winter');
     const garagePreset = { fogDensity: .0001, sunIntensity: 5, sunElevationDeg: 60 };
     const phase = { setActive() {}, setSunTrim() {} };
     let nightResets = 0;
     const lamps = { reset() { nightResets++; } };
-    const bindings = { battleAtmosphere: h.access, nightLighting: lamps, garagePhasePresentation: phase };
+    let frontlineResets = 0;
+    const frontOwner = { reset() { frontlineResets++; } };
+    const bindings = { battleAtmosphere: h.access, nightLighting: lamps, frontline: frontOwner, garagePhasePresentation: phase,
+      missionBrief: { hide() {} }, mapAmbience: { reset() {} }, killcamAccess: { current: null },
+      lighting: { setBattleLitSet() {} }, garageEnvironmentBakes: { enter() {}, leave() {} }, garageLightsUp: true };
     const spots = mainCallback('setGarageSpots', bindings);
     const trim = mainCallback('setGarageSunTrim', bindings);
     let skyInvalidations = 0;
     const skyOwner = mainCallback('applySkyPreset', {
-      battleAtmosphere: h.access, nightLighting: lamps, selectedGarageVariantId: 'verdant',
+      battleAtmosphere: h.access, nightLighting: lamps, frontline: frontOwner, mapAmbience: { reset() {} },
+      selectedGarageVariantId: 'verdant',
       getGarageVariant: () => ({ mapId: 'verdant' }), getGarageSkyPreset: () => garagePreset,
+      // (2026-10-15) the Garage's fair weather (garageWeather.ts): Verdant's yard is its battlefield's sky
+      withGarageWeather: (_mapId, preset) => preset,
+      // (garage-env-276) main.ts's one Garage sky read
+      garageSkyFor: () => garagePreset,
       worldRuntime: { invalidateSkyPresentation() { skyInvalidations++; } },
       sky: { applyPresentationPreset(preset) {
         h.applied.push(preset); h.scene.fog = new THREE.FogExp2(0xaaaaaa, preset.fogDensity);
@@ -251,7 +313,7 @@ assert.deepEqual(calls, [[0, 'winter'], [1337, 'monsoon'], [undefined, 'monsoon'
     const garage = createGarageEnvironmentPresentationRuntime({
       garagePosition: new THREE.Vector3(), getSelectedVariantId: () => 'verdant',
       setWorldDormant() {}, applySkyPreset: skyOwner.callback, placeGarage() {}, setGarageSunTrim: trim,
-      invalidatePresentation() {}, setCameraPose() {},
+      setLightEnclosure() {}, installEnvironment() {}, loadOpenSkyLight: async () => {}, invalidatePresentation() {}, setCameraPose() {},
     });
     await garage.activate('verdant');
     spots(true); trim(true);
@@ -263,6 +325,7 @@ assert.deepEqual(calls, [[0, 'winter'], [1337, 'monsoon'], [undefined, 'monsoon'
       'Garage presentation invalidates the retained world sky for a same-map rematch');
     assert.equal(nightResets, 2,
       'actual Garage sky activation and late phase-light return both reset the battle lamp owner');
+    assert.equal(frontlineResets, 2, 'the frontline owner is reset on the same two Garage beats');
     assert.equal(h.access.current.weather, null); assert.equal(h.scene.children.length, 0);
   } finally { h.dispose(); }
 }

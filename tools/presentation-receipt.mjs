@@ -35,6 +35,24 @@ function presentationSourceLine(id, fields, values) {
   return `  ${id}: Object.freeze({ ${fields.map(field => `${field}: ${presentationNumberSource(values[field])}`).join(', ')} }),`;
 }
 
+function insertPresentationSourceLine(source, exportName, id, line) {
+  const lines = source.split('\n');
+  const starts = lines.flatMap((value, index) => value.startsWith(`export const ${exportName}:`)
+    && value.endsWith(' = Object.freeze({') ? [index] : []);
+  if (starts.length !== 1) throw new Error(`${id}: require one ${exportName} declaration`);
+  const start = starts[0], end = lines.indexOf('});', start + 1);
+  if (end < 0) throw new Error(`${id}: missing ${exportName} closing boundary`);
+  let insertion = end;
+  for (let index = start + 1; index < end; index++) {
+    const existing = /^  ([a-z0-9_]+): Object\.freeze\(/.exec(lines[index]);
+    if (!existing) throw new Error(`${id}: invalid ${exportName} row`);
+    if (existing[1] === id) throw new Error(`${id}: unexpected existing source row`);
+    if (insertion === end && existing[1] > id) insertion = index;
+  }
+  lines.splice(insertion, 0, line);
+  return lines.join('\n');
+}
+
 /** Regenerate selected native-measured anchors and their paired projections.
  * Unlike saved-image sync, this intentionally invalidates selected images:
  * regenerate them, then run the unchanged native/exported centering checks.
@@ -50,6 +68,22 @@ export function updateSelectedPresentationSource(source, ids, rows, anchors, pro
   for (const id of ids) {
     const row = rows[id];
     if (row?.error) throw new Error(`${id}: native measurement failed`);
+    const hasAnchor = Object.hasOwn(anchors, id), hasProjection = Object.hasOwn(projections, id);
+    if (hasAnchor !== hasProjection) throw new Error(`${id}: incomplete existing presentation receipt`);
+    if (!hasAnchor) {
+      // A new registered tank has a measured fallback anchor but no published
+      // pair yet. Insert both native records atomically; never repair a broken
+      // half-pair or overwrite source rows missing from the imported maps.
+      if (source.split('\n').some(value => value.startsWith(`  ${id}:`))) {
+        throw new Error(`${id}: unexpected existing source row`);
+      }
+      presentationSourceLine(id, ['xM', 'zM'], row?.currentAnchor);
+      result = insertPresentationSourceLine(result, 'TANK_PRESENTATION_ANCHORS', id,
+        presentationSourceLine(id, ['xM', 'zM'], row));
+      result = insertPresentationSourceLine(result, 'TANK_PRESENTATION_PROJECTIONS', id,
+        presentationSourceLine(id, ['centerYM', 'topHalfM', 'sideHalfM'], row?.projection));
+      continue;
+    }
     const currentErrors = presentationReceiptErrors(id, row?.currentAnchor, projections[id], anchors[id], projections[id]);
     if (currentErrors.length) throw new Error(currentErrors.join('\n'));
     for (const [fields, previous, measured] of [
@@ -136,3 +170,37 @@ export function syncAssetProjectionSource(source, ids, manifest, live, anchors, 
   }
   return updated;
 }
+
+/**
+ * Move every anchor and projection row whose id the tank id alias layer renamed (`rename`, tankIdAliases.ts
+ * resolveIncoming) to its new id, keeping the measured values and the generated formatting exactly and the rows in
+ * id order (SSOT 2.19). An id rename moves no vehicle, so it needs no capture.
+ */
+export function rekeyPresentationSource(source, rename) {
+  const lines = source.split('\n');
+  const out = [];
+  let block = null;
+  for (const line of lines) {
+    if (/^export const TANK_PRESENTATION_(ANCHORS|PROJECTIONS): /.test(line)) { out.push(line); block = []; continue; }
+    if (block && line === '});') {
+      block.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      const seen = new Set();
+      for (const row of block) {
+        if (seen.has(row.id)) throw new Error(`${row.id}: two presentation rows after the rename`);
+        seen.add(row.id);
+        out.push(row.text);
+      }
+      out.push(line); block = null; continue;
+    }
+    if (block) {
+      const match = /^  ([a-z0-9_]+): (Object\.freeze\(.*)$/.exec(line);
+      if (!match) throw new Error(`unexpected presentation source line: ${line}`);
+      const id = rename(match[1]);
+      block.push({ id, text: `  ${id}: ${match[2]}` });
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join('\n');
+}
+

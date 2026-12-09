@@ -4,15 +4,15 @@ import { createTank, KIT } from '../tankFactory.ts';
 import { auditTankWheelQuality } from '../wheelQuality.ts';
 import { CHIEFTAIN5_X_DATUMS } from './chieftain5X.ts';
 import { chieftain5SourceSmokeMouths } from './chieftain5XSourceApplique.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // This tests the CURRENT actual-ID supplied-file construction, not the
 // historical photo fixture. Canonical source SHA2a781a79…268e79 retained all
 // eleven material-batch owners. Fixed scalar witnesses came from that source.
 // Warped source axes/cup banks are explicitly regularized construction, and
 // these focused checks do not assert whole-model silhouette qualification.
-const D = CHIEFTAIN5_X_DATUMS.chieftain5_x;
-const near = (a, b, tolerance, label) => assert.ok(Number.isFinite(a)
-  && Math.abs(a - b) <= tolerance, `${label}: ${a}; expected ${b} ±${tolerance}`);
+const D = CHIEFTAIN5_X_DATUMS.chieftain5;
 const cast = (objects, origin, direction, far = 12) => new THREE.Raycaster(
   new THREE.Vector3(...origin), new THREE.Vector3(...direction).normalize(), 0, far)
   .intersectObjects(objects, false)[0];
@@ -27,15 +27,33 @@ function sourceScalars(tank, all) {
     'complete-source centerline dished belly witness');
   near(tank.root.getObjectByName('rig_muzzle').getWorldPosition(new THREE.Vector3()).z,
     6.8120532036, .000002, 'source physical muzzle, not an inner stock');
-  const barrel = all.filter(m => m.name === 'gunDark');
-  near(cast(barrel, [-.008067, 1.859441, 7.1], [0, 0, -1])?.point.z,
-    6.24935, .000003, 'measured recessed source bore floor');
-  for (const [r, x] of [[.19, 1.334176], [.22, 1.334176], [.29, 1.392437], [.31, 1.392437]]) {
-    const positive = cast(all, [1.58, .4481615 + r, -2.230051], [-1, 0, 0]);
-    assert.equal(positive?.object.name, 'gearMk5SourceDishR');
-    near(positive?.point.x, x, .00002, 'held-out source radial dish surface with outward winding');
-    assert.equal(cast(all, [1.58, .4481615 + r, -2.230051], [-1, 0, 0], 1.58 - x - .001),
-      undefined, 'genuine approach air before the recessed dish');
+  // Until 2026-09-22 the gunDark bore wall and stock met this ray at the measured recessed source
+  // bore floor 6.24935 (gunBoreFloorZ; gunBoreRadiusM .0804 in chieftain5.supplied-build-scalars.json);
+  // owner 2026-09-22 ("the point of adding holes instead of carving them into the barrel is that we
+  // save on triangles"): the tube was closed at the source mouth. The measurement stays recorded here.
+  // 2026-10-10 (re-pinned to the owner's physical bores, a28e4d8e6 deployed 206, which carve a 12-sided inward wall and a
+  // recessed backstop into every solid cannon tip): the tube's metal face still stands at the source mouth around the
+  // aperture, and the axis now meets the carved backstop one bore depth behind it, not a closed tube.
+  const barrel = all.filter(m => m.name === 'gun');
+  const frame = tank.root.getObjectByName('muzzleBoreShadowFallback');
+  const seat = frame?.userData.muzzleSeatReceipt;
+  assert.equal(seat?.revision, 'carved-physical-recess-r1', 'the source mouth carries a carved physical bore');
+  const rimR = (seat.physicalInnerRadiusM + seat.supportOuterRadiusM) / 2;
+  for (const angle of [.17, 1.88, 3.35, 4.94]) {
+    near(cast(barrel, [-.008067 + Math.cos(angle) * rimR, 1.859441 + Math.sin(angle) * rimR, 7.1], [0, 0, -1])?.point.z,
+      6.8120532, .000003, `metal tube face at the source mouth around the bore (${angle})`);
+  }
+  near(cast(all, [-.008067 + .0015, 1.859441, 7.1], [0, 0, -1])?.point.z,
+    6.8120532 - seat.physicalBoreDepthM, .0005, 'the axis meets the carved backstop one bore depth inside the mouth');
+  // 2026-09-22 nation wheel standard (owner: UK hulls draw the Challenger 2E hollow paired wheel): the held-out Mk5
+  // source dish surfaces left with that wheel; the first stock an outboard ray meets at the wheel radii is now a
+  // road-wheel part of the nation construction, seated inside the authored tire width with approach air before it.
+  for (const r of [.19, .22, .29, .31]) {
+    const positive = cast(all, [1.58, .4562785 + r, -2.230051], [-1, 0, 0]);
+    assert.ok(positive?.object.name.startsWith('gearRoadWheel'), `nation wheel part first at r ${r}: ${positive?.object.name}`);
+    assert.ok(Math.abs(positive.point.x - (1.2947382 + .0004482)) <= .41679 / 2 + .03, 'wheel stock sits within the authored tire width of the axle');
+    assert.equal(cast(all, [1.58, .4562785 + r, -2.230051], [-1, 0, 0], 1.58 - positive.point.x - .001),
+      undefined, 'genuine approach air before the wheel');
   }
   assert.equal(cast(all, [0, 2.25, 1.8], [0, 0, -1], .38), undefined,
     'complete source has genuine upper gun-root approach air');
@@ -85,11 +103,12 @@ function upperAir(tank, all) {
 }
 
 for (const quality of ['high', 'low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   let gear;
   const original = KIT.buildRunningGear;
   KIT.buildRunningGear = (...args) => { gear = original(...args); return gear; };
   let tank;
-  try { tank = createTank('chieftain5_x', null, { quality, proceduralOnly: true,
+  try { tank = createTank('chieftain5', null, { quality, proceduralOnly: true,
     geometryReceipt: true, batchStatic: false }); } finally { KIT.buildRunningGear = original; }
   try {
     tank.root.updateMatrixWorld(true);
@@ -98,13 +117,13 @@ for (const quality of ['high', 'low']) {
     assert.deepEqual(auditTankWheelQuality(tank.root).issues, [], 'unmodified strict wheel mechanics audit');
     assert.deepEqual(gear.roadWheelLayout.wheelZs, [-2.230051, -1.339106, -.420375, .470570, 1.491482, 2.382427],
       'all six independently measured source road stations are retained');
-    near(gear.roadWheelLayout.wheelY, .4481615, .000001, 'source road-axis height');
+    near(gear.roadWheelLayout.wheelY, .4562785, .000001, 'source road-axis height');
     assert.ok(!all.some(m => m.name.startsWith('sourceMachineGun_')),
       'source projector is not mislabeled as an absent complete weapon');
     const yaw = tank.root.getObjectByName('rig_turret'), gun = tank.root.getObjectByName('rig_gun');
     const recoil = tank.root.getObjectByName('rig_recoil'), hull = tank.root.getObjectByName('hull');
-    assert.equal(tank.root.getObjectByName('gunMount').parent, gun);
-    assert.equal(tank.root.getObjectByName('gun').parent, recoil);
+    assert.ok(tank.root.getObjectByName('gunMount').parent === gun);
+    assert.ok(tank.root.getObjectByName('gun').parent === recoil);
     const fixedHull = hull.matrixWorld.elements.slice();
     for (const angle of [0, -.7, .65]) {
       yaw.rotation.y = angle; gun.rotation.x = -.14;

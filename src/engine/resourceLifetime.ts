@@ -18,7 +18,7 @@ export interface ResourceLimits {
   readonly worldScenes: number;
 }
 
-export interface RetainedObject3DResources {
+interface RetainedObject3DResources {
   geometries?: Iterable<BufferGeometry>;
   materials?: Iterable<Material>;
   textures?: Iterable<Texture>;
@@ -63,10 +63,14 @@ function createResourceBag(): ResourceBag {
 const LIMITS = Object.freeze({
   // Keep enough recent heroes/maps for quick backtracking without allowing a
   // long browsing session to become an unbounded GPU/heap residency policy.
-  // Four preview tanks and two worlds preserve useful reuse while putting a
-  // deterministic ceiling on hidden scene graphs, textures and programs.
-  desktop: Object.freeze({ pedestalVisuals: 4, worldScenes: 2 }),
-  mobile: Object.freeze({ pedestalVisuals: 2, worldScenes: 1 }),
+  // Six preview tanks (four recently shown heroes plus the two adjacent cards
+  // built ahead in the quiet window, FSP-01 R2) and two worlds preserve useful
+  // reuse while putting a deterministic ceiling on hidden scene graphs,
+  // textures and programs. A phone keeps three: the shown hero, the one before
+  // it, and the next card built ahead (click-perf-248: with two, every switch
+  // after the first back-and-forth rebuilt its tank).
+  desktop: Object.freeze({ pedestalVisuals: 6, worldScenes: 2 }),
+  mobile: Object.freeze({ pedestalVisuals: 3, worldScenes: 1 }),
 });
 
 // Some owners retain valid GPU resources outside the active Object3D tree
@@ -88,6 +92,18 @@ export function registerRetainedObject3DResources(
     throw new TypeError('retained Object3D resources require an owner and resource collections');
   }
   RETAINED_RESOURCES.set(owner, resources);
+}
+
+/**
+ * (roster-growth-279) Whether the Garage releases the dormant battlefield on its return (worldActivationRuntime
+ * releaseDormantUnlessNext). Desktop: yes, unless the Garage's next battle is on that map. A desktop page climbed about
+ * 450 MB a battle on new maps because the last battle's world was released only at the next entry and was still alive
+ * through that build's peak (the Garage-return probe: worlds "alive" at the next start, "collected" only by its Garage);
+ * released at the Garage, it is gone before the next build. A phone keeps it: its one world slot and its own plateau
+ * (battle-memory-probe, verdant x6) already hold, and its rematch stays instant.
+ */
+export function releasesDormantWorldAtGarage(tier: string | null | undefined): boolean {
+  return tier !== 'mobile';
 }
 
 /** @returns {{pedestalVisuals:number, worldScenes:number}} */
@@ -274,10 +290,30 @@ export function releaseObject3DGpuResources(
  */
 export function disposeObject3DResources(
   root: Object3D | null | undefined,
-  { preserveRoots = [], onDispose = null }: ResourceDisposalOptions = {},
+  options: ResourceDisposalOptions = {},
 ): ResourceDisposalReceipt {
+  const steps = disposeObject3DResourcesSteps(root, options, Infinity);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/**
+ * (battle-spikes-253) disposeObject3DResources in steps: the root detached and both resource sets collected first, then
+ * `perStep` disposals a step (the dormant battlefield's release disposed a whole world in one task: nav-perf's room leave,
+ * 1.0 s). Drained, the same disposals in the same order. (2026-11-02 audit R1) A paced caller hands `next(roots)` the
+ * roots that began sharing resources since the release started (a world cached between its slices): theirs are kept too.
+ */
+export function* disposeObject3DResourcesSteps(
+  root: Object3D | null | undefined,
+  { preserveRoots = [], onDispose = null }: ResourceDisposalOptions = {},
+  perStep = 48,
+): Generator<void, ResourceDisposalReceipt, readonly Object3D[] | undefined> {
   const keep = createResourceBag();
   for (const preserveRoot of preserveRoots) collectTreeResources(preserveRoot, keep);
+  const keepLate = (late: readonly Object3D[] | undefined): void => {
+    if (late) for (const lateRoot of late) collectTreeResources(lateRoot, keep);
+  };
 
   const owned = createResourceBag();
   // Batched/instanced meshes may own private GPU textures that are not
@@ -285,12 +321,14 @@ export function disposeObject3DResources(
   const objects = collectOwnedTreeResources(root, owned, true);
 
   root?.removeFromParent?.();
+  let done = 0;
   let geometries = 0;
   for (const geometry of owned.geometries) {
     if (keep.geometries.has(geometry)) continue;
     onDispose?.('geometry', geometry);
     geometry.dispose?.();
     geometries += 1;
+    if (++done % perStep === 0) keepLate(yield);
   }
   let materials = 0;
   for (const material of owned.materials) {
@@ -298,6 +336,7 @@ export function disposeObject3DResources(
     onDispose?.('material', material);
     material.dispose?.();
     materials += 1;
+    if (++done % perStep === 0) keepLate(yield);
   }
   let textures = 0;
   for (const texture of owned.textures) {
@@ -305,6 +344,7 @@ export function disposeObject3DResources(
     onDispose?.('texture', texture);
     texture.dispose?.();
     textures += 1;
+    if (++done % perStep === 0) keepLate(yield);
   }
   return { objects, geometries, materials, textures };
 }

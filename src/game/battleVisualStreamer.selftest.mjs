@@ -56,7 +56,7 @@ const streamer = createBattleVisualStreamer({
   },
   forwardProgramWarm: { compile(root) { compiled.push(root); } },
   onVisualReady(entity) {
-    assert.equal(entity.visual.root.parent, scene,
+    assert.ok(entity.visual.root.parent === scene,
       'late emitter registration sees the staged scene-attached visual');
     assert.equal(compiled.includes(entity.visual.root), false,
       'late emitter registration precedes its forward-program warm');
@@ -105,7 +105,7 @@ assert.equal(initializedTextures.length, 3, 'deferral preserves the exact player
 assert.deepEqual(registered, ['alpha', 'bravo', 'early-player']);
 assert.deepEqual(primed, ['alpha', 'bravo', 'early-player']);
 assert.equal(restored, 3, 'armor warm visibility is restored even without a program submission');
-assert.strictEqual(player.visual.root.parent, scene);
+assert.ok(player.visual.root.parent === scene);
 assert.equal(player.visual.root.visible, true);
 assert.equal(player.visual.root.userData.loadStaged, true);
 const repeated = await streamer.stageBattleVisualReveal(player, async () => {});
@@ -285,5 +285,128 @@ for (const mode of ['current', 'pooled', 'malformed']) {
     assert.deepEqual(copied, expected, 'only bounded current-build fields enter the visual timing receipt');
     assert.notEqual(copied, core, 'the timing receipt is detached from mutable visual metadata');
   } else assert.equal(copied, undefined, `${mode} core metadata cannot masquerade as this iterator's construction`);
+}
+// (2026-10-24, perf-245) a staged root draws once (drawWarm) after its programs compile, while it is attached — before a
+// hidden opponent detaches — so its GPU pipelines are made at staging, not on the frame it is first seen; no draw when
+// the caller compiles nothing
+{
+  const scene = new THREE.Scene();
+  const draws = [];
+  const makeEnt = () => ({ specId: 'test', visual: { root: new THREE.Group(), setVisible() {}, prewarmBurn() {} } });
+  const order = [];
+  const streamer = createBattleVisualStreamer({ game: { tanks: [] }, scene,
+    renderer: { initTexture() {} }, anisotropy: 1,
+    async ensureTankBuilders() {}, nextStagedBake() { return null; }, ensureStagedVisualsSteps() { return (function* () { return true; })(); },
+    getSpec() { return {}; }, async prebakeSharedTextures() {},
+    armorAimOverlay: { prime() {}, warm() { return () => {}; } },
+    forwardProgramWarm: { compile(root) { order.push(['compile', root]); } },
+    drawWarm(root) { order.push(['draw', root]); draws.push({ root, attached: root.parent === scene }); },
+  });
+  const hidden = makeEnt();
+  await streamer.stageBattleVisualReveal(hidden, async () => {}, true);
+  assert.equal(draws.length, 1, 'a staged root draws once');
+  assert.ok(draws[0].root === hidden.visual.root && draws[0].attached, 'while attached, before the hidden detach');
+  assert.deepEqual(order.map(([kind]) => kind), ['compile', 'draw'], 'after its programs compile');
+  assert.ok(hidden.visual.root.parent === null, 'the hidden opponent is detached after');
+  const skipped = makeEnt();
+  await streamer.stageBattleVisualReveal(skipped, async () => {}, false, { compilePrograms: false });
+  assert.equal(draws.length, 1, 'no draw when nothing is compiled');
+}
+// (2026-10-24, transitions-249) with awaitProgramLinks, a stream draws its roots after every build and the link wait: each
+// root's links run while the next tank builds; a hidden opponent is detached as soon as it is staged and attached only
+// inside its own draw; one the battle's spotting attached meanwhile draws as it stands
+{
+  const scene = new THREE.Scene();
+  const order = [];
+  const ents = ['a', 'b', 'c'].map((specId) => ({ specId }));
+  const queue = [...ents];
+  let spotted = null;
+  const streamer = createBattleVisualStreamer({ game: { tanks: ents }, scene,
+    renderer: { initTexture() {} }, anisotropy: 1,
+    async ensureTankBuilders() {},
+    nextStagedBake() { const ent = queue.find((e) => !e.visual); return ent ? { ent, quality: 'ai' } : null; },
+    *ensureStagedVisualsSteps() {
+      const ent = queue.find((e) => !e.visual);
+      yield;
+      const root = new THREE.Group();
+      root.name = ent.specId;
+      scene.add(root);
+      ent.visual = { root, setVisible(visible) { root.visible = visible; }, prewarmBurn() {} };
+      order.push(['build', ent.specId]);
+      return true;
+    },
+    getSpec() { return {}; }, async prebakeSharedTextures() {},
+    armorAimOverlay: { prime() {}, warm() { return () => {}; } },
+    forwardProgramWarm: { compile(root) { order.push(['compile', root.name]); } },
+    drawWarm(root) { order.push(['draw', root.name, root.parent === scene && root.visible]); },
+    async awaitProgramLinks(yieldForBudget) {
+      order.push(['links']);
+      await yieldForBudget(true);
+      // the battle's spotting attaches the second opponent before its draw
+      spotted = ents[1].visual.root;
+      scene.add(spotted);
+      ents[1].visual.setVisible(true);
+    },
+  });
+  const outside = [];
+  assert.equal(await streamer.stream(null, async () => {
+    for (const ent of ents) if (ent.visual && ent.visual.root !== spotted && ent.visual.root.parent) outside.push(ent.specId);
+  }, null, true), 3);
+  const kinds = order.map(([kind]) => kind);
+  assert.deepEqual(kinds, ['build', 'compile', 'build', 'compile', 'build', 'compile', 'links', 'draw', 'draw', 'draw'],
+    'every build and compile, then the link wait, then the draws');
+  assert.ok(order.filter(([kind]) => kind === 'draw').every(([, , shown]) => shown), 'each draw sees its root attached');
+  assert.deepEqual(outside, [], 'no hidden opponent stays attached across a yield');
+  assert.ok(ents[0].visual.root.parent === null, 'a hidden opponent is detached again after its draw');
+  assert.ok(ents[1].visual.root.parent === scene, 'a spotted opponent keeps the attachment the battle gave it');
+}
+// (battle-spikes-253) with drawWarmSteps, a stream's deferred draws run a cohort a step with a yield between: a whole
+// tank's first binds in one task made its last upload wait 694 ms (nav-perf's root-v solo entry); a hidden opponent is
+// attached and shown only inside each step, so it stays detached across every yield
+{
+  const scene = new THREE.Scene();
+  const order = [];
+  const ents = ['a', 'b'].map((specId) => ({ specId }));
+  const queue = [...ents];
+  let inStep = false;
+  const streamer = createBattleVisualStreamer({ game: { tanks: ents }, scene,
+    renderer: { initTexture() {} }, anisotropy: 1,
+    async ensureTankBuilders() {},
+    nextStagedBake() { const ent = queue.find((e) => !e.visual); return ent ? { ent, quality: 'ai' } : null; },
+    *ensureStagedVisualsSteps() {
+      const ent = queue.find((e) => !e.visual);
+      yield;
+      const root = new THREE.Group();
+      root.name = ent.specId;
+      scene.add(root);
+      ent.visual = { root, setVisible(visible) { root.visible = visible; }, prewarmBurn() {} };
+      return true;
+    },
+    getSpec() { return {}; }, async prebakeSharedTextures() {},
+    armorAimOverlay: { prime() {}, warm() { return () => {}; } },
+    forwardProgramWarm: { compile() {} },
+    drawWarm() { assert.fail('the stepped draw replaces the whole draw'); },
+    *drawWarmSteps(root) {
+      for (let cohort = 0; cohort < 3; cohort++) {
+        order.push(['step', root.name, cohort, root.parent === scene && root.visible]);
+        yield;
+      }
+    },
+    async awaitProgramLinks(yieldForBudget) { await yieldForBudget(true); },
+  });
+  const attachedAtYield = [];
+  assert.equal(await streamer.stream(null, async () => {
+    order.push(['yield']);
+    for (const ent of ents) if (ent.visual?.root.parent) attachedAtYield.push(ent.specId);
+  }, null, true), 2);
+  const steps = order.filter(([kind]) => kind === 'step');
+  assert.deepEqual(steps.map(([, name, cohort]) => `${name}${cohort}`), ['a0', 'a1', 'a2', 'b0', 'b1', 'b2'], 'every cohort of every root');
+  const at = (name, cohort) => order.findIndex(([kind, n, c]) => kind === 'step' && n === name && c === cohort);
+  for (const [name, cohort] of [['a', 1], ['a', 2], ['b', 1], ['b', 2]]) {
+    assert.ok(order.slice(at(name, cohort - 1), at(name, cohort)).some(([kind]) => kind === 'yield'), `a yield before ${name}${cohort}`);
+  }
+  assert.ok(steps.every(([, , , shown]) => shown), 'each step sees its root attached and shown');
+  assert.deepEqual(attachedAtYield, [], 'no hidden opponent stays attached across a yield between steps');
+  assert.ok(ents.every((ent) => ent.visual.root.parent === null), 'both hidden opponents detached after their draws');
 }
 console.log('battleVisualStreamer.selftest: cooperative construction, exact iterator/non-await/wait receipts, cancellation, default compile, exact uploads, hidden reveal and player deferral passed');

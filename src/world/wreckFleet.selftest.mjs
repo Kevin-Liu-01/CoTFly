@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { ensureTankBuilder } from '../vehicles/fleetFactory.ts';
 import { bakeTankWreckSteps } from './wrecks.ts';
-import { isPublicWreckDonor, WRECK_ROSTER_POOLS } from './wreckRoster.ts';
+import { isPublicWreckDonor, WRECK_DONOR_IDS } from './wreckRoster.ts';
 
 // Admission smoke, not a fidelity/performance or original-painter parity gate.
 // Existing wrecks/wreckPaintDedup tests own independent old-output goldens.
@@ -12,14 +12,17 @@ assert.equal(typeof globalThis.OffscreenCanvas, 'undefined', 'No offscreen paint
 const FLOAT32_SLACK = 8 * 2 ** -23;
 // Direct envelope of the existing char and rust branches; allow Float32 storage
 // and normalization roundoff, but not a brighter replacement paint palette.
-const RGB_MIN = [0.046 * 1.05, 0.046, 0.046 * 0.93];
+// P4 (the map-vehicles lane, 2026-10-06): the burn's other tones stay inside the same maximum (oxide, ash and the
+// surviving paint are capped to the char band's brightest per channel), and go darker than the old floor: soot
+// streaks take a side to 62 % and the oxide and surviving paint pull the blue under the char floor's.
+const RGB_MIN = [0.015, 0.015, 0.012];
 const RGB_MAX = [(0.085 + 0.075) * 1.75, (0.085 + 0.075) * 0.9,
   (0.046 + 0.022 + 0.017 + 0.020) * 0.93];
 const REPEATS = [
-  { specId: 'leo2a7v', seed: 2401, pop: false },
-  { specId: 'm551_sheridan', seed: 2402, pop: true },
-  { specId: 'marder1a3', seed: 2403, pop: false },
-  { specId: 'bmpt_t90', seed: 2404, pop: true },
+  { specId: 'leo2_improved', seed: 2401, state: 'burnt_out' },
+  { specId: 'm551_sheridan', seed: 2402, state: 'turret_blown_off' },
+  { specId: 'marder1a3', seed: 2403, state: 'burnt_out' },
+  { specId: 't90a', seed: 2404, state: 'turret_blown_off' },
 ];
 
 function requireAttribute(attribute, count, label) {
@@ -58,7 +61,7 @@ function validateTopology(geometry, label, visible) {
     if (geometry.index.array.constructor === Uint16Array) assert.ok(count <= 65535, `${label}: no WebGL2 restart index`);
     for (const index of geometry.index.array) assert.ok(index < count, `${label}: in-range index`);
   }
-  if (!visible) assert.equal(geometry.index, null, `${label}: authored proxy remains nonindexed`);
+  if (!visible) assert.ok(geometry.index === null, `${label}: authored proxy remains nonindexed`);
   const bytes = Object.values(geometry.attributes).reduce((sum, attribute) => sum + attribute.array.byteLength, 0)
     + (geometry.index?.array.byteLength ?? 0);
   // This is proportional to this donor's actual ordered triangles, not an
@@ -183,11 +186,11 @@ try {
   assert.equal(validateBake(zeroNormal, 'authored-zero-control').zeroNormals, 1);
 } finally { dispose(zeroNormal); }
 
-const donorIds = [...new Set(Object.values(WRECK_ROSTER_POOLS).flat())];
+const donorIds = [...WRECK_DONOR_IDS];
 assert.ok(donorIds.length > 0);
 for (const fixture of REPEATS) assert.ok(donorIds.includes(fixture.specId), `${fixture.specId}: new-family representative is eligible`);
 const fixtures = donorIds.map((specId, index) => REPEATS.find(fixture => fixture.specId === specId)
-  ?? { specId, seed: 9000 + index * 131, pop: index % 2 === 1 });
+  ?? { specId, seed: 9000 + index * 131, state: index % 2 === 1 ? 'turret_blown_off' : 'burnt_out' });
 const receipts = [], failures = [];
 for (const fixture of fixtures) {
   try {

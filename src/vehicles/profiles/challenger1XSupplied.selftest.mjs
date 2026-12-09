@@ -1,3 +1,6 @@
+import {assertHollowMuzzle} from '../../../tools/physical-muzzle.test-support.mjs';
+// Source-space regression: undo only the owner-directed 1.10 uniform size.
+// Installed metre bounds/unit rigs are checked by vehicleSize.selftest.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
@@ -5,6 +8,8 @@ import {addChallenger1SuppliedHull} from './challenger1XSuppliedHull.ts';
 import {addChallenger1SuppliedTurret} from './challenger1XSuppliedTurret.ts';
 import {addChallenger1SuppliedGun} from './challenger1XSuppliedGun.ts';
 import {auditTankWheelQuality} from '../wheelQuality.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Independent source-registration scalars. Do not derive these assertions
 // from the current builder or a generated candidate calibration.
@@ -14,7 +19,6 @@ const source={yaw:point(-.059055,61.2204705,-26.7519695),gun:point(-.669291,73.4
  muzzle:point(0,0,216.220474)[2],floor:point(0,0,211.141739)[2],
  roadZ:[-128.602360,-88.897641,-55.334647,-15.393701,17.972440,53.405514].map(z=>point(0,0,z)[2]),
  rollerZ:[-108.622044,-35.039370,37.637797].map(z=>point(0,0,z)[2])};
-const near=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,`${label}: ${a} vs ${b} ±${t}`);
 function hit(meshes,p,d,far=10){return new THREE.Raycaster(new THREE.Vector3(...p),new THREE.Vector3(...d),0,far).intersectObjects(meshes,false)[0];}
 function signedVolume(g){
  const p=g.attributes.position,idx=g.index;let volume=0;
@@ -30,7 +34,10 @@ function primitiveChecks(){
  const pieces=[];
  const add=(_slot,g)=>pieces.push(g);
  const port={add,addEquipment:add,addHatch:add,addCupola:add,addExternalArmor:add,
-  addMudguard(_label,slot,g){add(slot,g);},muzzleZ:0};
+  addMudguard(_label,slot,g){add(slot,g);},snapGroup:(_label,build)=>build(),muzzleZ:0,
+  // the TOGS lens and periscope glass go through addModuleVisual; the working L37 is a FITTINGS group on turretG (release 262)
+  addModuleVisual(_module,_role,g){add(_role,g);},turretG:new THREE.Group(),
+  mats:new Proxy({},{get:(o,k)=>o[k]??=new THREE.MeshStandardMaterial()})};
  addChallenger1SuppliedHull(port);addChallenger1SuppliedTurret(port);addChallenger1SuppliedGun(port);
  try{
   assert.ok(pieces.length>300,'independent assembled fittings, not donor/template dispatch');
@@ -45,23 +52,24 @@ function framesAndBore(t,ms){
  const muzzle=t.gunMuzzleWorld(new THREE.Vector3());
  near(muzzle.distanceTo(new THREE.Vector3(source.gun[0],source.gun[1],source.muzzle)),0,2e-6,'true source firing anchor');
  const cannon=t.root.getObjectByName('gun');
- for(const [x,y]of[[0,0],[.03,0],[-.03,0],[0,.03],[0,-.03]]){
-  const o=[source.gun[0]+x,source.gun[1]+y,source.muzzle+.10];
-  near(hit([cannon],o,[0,0,-1],.4)?.point.z,source.floor,2e-5,'actual metal blind floor');
-  const all=hit(ms,o,[0,0,-1],.4);
-  assert.ok(all&&all.point.z>=source.floor&&all.point.z<=source.floor+.003,'all visible muzzle furniture stays at real recessed floor');
- }
- // Pin the physical sixteen-sided entrance and eight-sided deep section.
- // Cardinal and diagonal rays are distinct; no nominal120mm circular filler.
- for(const [rawZ,angle,radius,tolerance]of[[216.20,0,2.383416,.0006],
-  [216.20,Math.PI/4,2.383416,.0006],[211.15,0,2.383416*Math.cos(Math.PI/8),.0006],
-  [211.15,Math.PI/8,2.383416,.0006]]){
-  const z=point(0,0,rawZ)[2],d=[Math.cos(angle),Math.sin(angle),0];
-  const h=hit([cannon],[source.gun[0],source.gun[1],z],d,.15);
-  near(h?.distance,radius*scale,tolerance,'source polygon bore section');
+ assertHollowMuzzle(t.root,source.muzzle);
+ // Pin the physical sixteen-facet outer mouth from outside: vertex rays (0 and
+ // pi/2) meet the polygon radius, the face-centre ray (pi/16) meets its
+ // R*cos(pi/16) chord, so a round lathe substitute fails. Levels sit midway
+ // between the extrusion's floor/shoulder/mouth stations, where the ruled wall
+ // is the mean of the two station radii. Until 2026-09-22 these rays pinned the
+ // sixteen-sided 2.383416 entrance and eight-sided 2.383416*cos(pi/8) deep
+ // section from the axis; that bore is closed now (owner 2026-09-22: holes are
+ // added, not carved, to save triangles) and stays recorded here.
+ for(const [rawZ,angle,radius,tolerance]of[[213.3661425,0,(3.574+3.464567)/2,.0006],
+  [215.90551,0,(3.464567+2.9133855)/2,.0006],[215.90551,Math.PI/2,(3.464567+2.9133855)/2,.0006],
+  [215.90551,Math.PI/16,(3.464567+2.9133855)/2*Math.cos(Math.PI/16),.0006]]){
+  const z=point(0,0,rawZ)[2],d=[-Math.cos(angle),-Math.sin(angle),0];
+  const h=hit([cannon],[source.gun[0]+Math.cos(angle)*.15,source.gun[1]+Math.sin(angle)*.15,z],d,.15);
+  near(.15-h?.distance,radius*scale,tolerance,'source polygon mouth section');
  }
  const yaw=t.root.getObjectByName('rig_turret'),gun=t.root.getObjectByName('rig_gun');
- yaw.rotation.y=.63;gun.rotation.x=-.11;t.root.updateMatrixWorld(true);
+ yaw.rotation.y=.63;gun.rotation.x=-.11;t.root.scale.setScalar(1 / 1.10); t.root.updateMatrixWorld(true);
  const expected=new THREE.Vector3(0,0,source.muzzle-source.gun[2]).applyAxisAngle(new THREE.Vector3(1,0,0),-.11)
   .add(new THREE.Vector3(...source.gun).sub(new THREE.Vector3(...source.yaw)))
   .applyAxisAngle(new THREE.Vector3(0,1,0),.63).add(new THREE.Vector3(...source.yaw));
@@ -78,7 +86,7 @@ function gear(t){
   for(let i=0;i<mesh.count;i++){
    mesh.getMatrixAt(i,matrix);p.setFromMatrixPosition(matrix).applyMatrix4(mesh.matrixWorld);
    near(Math.min(...zs.map(z=>Math.abs(p.z-z))),0,2e-6,'unchanged measured axle longitudinal station');
-   near(p.y,point(0,rawY,0)[1],2e-6,'unchanged measured axle height');
+   near(p.y,mesh===roads?(t.root.getObjectByName('rig_hull')?.userData.runningGearReceipts?.at(-1)?.wheelY??point(0,rawY,0)[1]):point(0,rawY,0)[1],2e-6,mesh===roads?'road axle follows the ground-datum seat (2026-09-17)':'unchanged measured axle height');
    near(Math.abs(p.x),rawX*scale,2e-6,'actual source outboard roller/road axis, not hidden inset');
   }
  }
@@ -96,15 +104,24 @@ function gear(t){
  suspensionJoints(t);
 }
 function suspensionJoints(t){
+ // 2026-09-22 nation wheel standard (owner: "standardize our wheels across NATIONS"): the Mk 1 X draws the UK
+ // Challenger 2E hollow paired wheel, so its source-dimensioned arm — whose receiving spindle ran into the old
+ // dish — gave way to the fleet forged arm, parked wholly inboard of the wheel back (tankFactoryCore
+ // suspensionPlacement 'inboard-behind-road-wheel'). The joints are still authenticated from the actual
+ // instanced geometry: every arm runs from its hull boss to its axle boss, both bosses close over the arm's
+ // web laterally, and the axle boss seats against the tire back without penetrating it.
  const arms=t.root.getObjectByName('gearSuspensionLinks');
  const bosses=t.root.getObjectByName('gearSuspensionJointBosses');
- const discs=t.root.getObjectByName('gearRoadWheelDiscs');
+ const discs=t.root.getObjectByName('gearRoadWheelDiscs'),tires=t.root.getObjectByName('gearRoadWheelTires');
  const matrix=new THREE.Matrix4(),v=new THREE.Vector3();
- const materials=[...new Set([arms,bosses,discs].flatMap(mesh=>Array.isArray(mesh.material)?mesh.material:[mesh.material]))];
+ const materials=[...new Set([arms,bosses].flatMap(mesh=>Array.isArray(mesh.material)?mesh.material:[mesh.material]))];
  const original=materials.map(mat=>mat.side);materials.forEach(mat=>{mat.side=THREE.DoubleSide;});
  const center=(mesh,i)=>{mesh.getMatrixAt(i,matrix);return v.setFromMatrixPosition(matrix).clone();};
- const span=(mesh,index,c)=>{
-  const side=Math.sign(c.x),o=new THREE.Vector3(side*3,c.y+.005,c.z);
+ const armEnds=i=>{arms.getMatrixAt(i,matrix);const pos=new THREE.Vector3(),q=new THREE.Quaternion(),s=new THREE.Vector3();
+  matrix.decompose(pos,q,s);const half=new THREE.Vector3(0,0,.5*s.z).applyQuaternion(q);
+  return {pivot:pos.clone().sub(half),axle:pos.clone().add(half)};};
+ const span=(mesh,index,at)=>{
+  const side=Math.sign(at.x),o=new THREE.Vector3(side*3,at.y,at.z);
   const hits=new THREE.Raycaster(o,new THREE.Vector3(-side,0,0)).intersectObject(mesh,false)
    .filter(h=>h.instanceId===index).map(h=>Math.abs(h.point.x));
   assert.ok(hits.length>=2,'joint ray intersects closed near/far stock');
@@ -112,14 +129,23 @@ function suspensionJoints(t){
  };
  const overlap=(a,b)=>assert.ok(Math.min(a[1],b[1])-Math.max(a[0],b[0])>.002,
   'inferred receiving joint retains more than2mm actual positive overlap');
+ tires.geometry.computeBoundingBox();
+ const tireHalf=Math.max(-tires.geometry.boundingBox.min.x,tires.geometry.boundingBox.max.x);
  try{
   const wheels=Array.from({length:discs.count},(_,i)=>center(discs,i));
   for(let i=0;i<arms.count;i++){
-   const c=center(bosses,i*2+1),axle=span(bosses,i*2+1,c);
-   overlap(axle,span(arms,i,c));
-   const wi=wheels.findIndex(w=>Math.sign(w.x)===Math.sign(c.x)&&Math.abs(w.z-c.z)<1e-6);
-   assert.ok(wi>=0);overlap(axle,span(discs,wi,c));
-   const a=center(bosses,i*2);overlap(span(bosses,i*2,a),span(arms,i,a));
+   const pivot=center(bosses,i*2),axle=center(bosses,i*2+1),ends=armEnds(i);
+   near(ends.pivot.distanceTo(pivot),0,1e-3,'the arm pivot end seats in the hull boss');
+   near(ends.axle.distanceTo(axle),0,1e-3,'the arm wheel end seats in the axle boss');
+   // The boss centres lie exactly on the arm's end planes, which a lateral ray only grazes; read the web a
+   // fifth of the arm in from each end (its lateral placement is constant along the arm).
+   overlap(span(bosses,i*2,pivot),span(arms,i,ends.pivot.clone().lerp(ends.axle,.2)));
+   const axleSpan=span(bosses,i*2+1,axle);
+   overlap(axleSpan,span(arms,i,ends.axle.clone().lerp(ends.pivot,.2)));
+   const wi=wheels.findIndex(w=>Math.sign(w.x)===Math.sign(axle.x)&&Math.abs(w.z-axle.z)<1e-6);
+   assert.ok(wi>=0);
+   const clearance=Math.abs(wheels[wi].x)-tireHalf-axleSpan[1];
+   assert.ok(clearance>.001&&clearance<.03,`the axle boss seats inboard of the tire back without penetrating it: ${clearance}`);
   }
  }finally{materials.forEach((mat,i)=>{mat.side=original[i];});}
 }
@@ -134,8 +160,17 @@ function sideCourses(t,ms){
   for(const[y,z]of[[30,90],[35,-160]])assert.equal(hit([armor],point(side*90,y,z),direction,.6),undefined,
    'source installed-sheet end upsweeps retain genuine end-wheel air');
  }
- near(hit(ms,point(90,20,17.97244),[-1,0,0])?.point.x,1.377846130943416,.003,
-  'lower source applique edge exposes actual road wheel, not a substitute disc');
+ { // the applique-edge ray rides 1.063 source units above the axle; the axle follows the ground-datum seat (2026-09-17)
+  const seatedAxleY=t.root.getObjectByName('rig_hull')?.userData.runningGearReceipts?.at(-1)?.wheelY??point(0,18.9370075,0)[1];
+  const o=point(90,20,17.97244);o[1]=seatedAxleY+(point(0,20,0)[1]-point(0,18.9370075,0)[1]);
+  // 2026-09-22 nation wheel standard: the UK Challenger 2E hollow paired wheel replaced the source dish, so the
+  // edge ray authenticates the real instanced road-wheel train and lands on its outboard dish (at most 3 cm
+  // inside the rim face) instead of pinning the source face X 1.377846.
+  const wheelHit=hit(ms,o,[-1,0,0]);
+  assert.equal(wheelHit?.object.name,'gearRoadWheelDiscs','lower source applique edge exposes actual road wheel, not a substitute disc');
+  const discs=t.root.getObjectByName('gearRoadWheelDiscs');discs.geometry.computeBoundingBox();
+  const rim=point(51.6929135,0,0)[0]+discs.geometry.boundingBox.max.x;
+  assert.ok(wheelHit.point.x<=rim+1e-6&&wheelHit.point.x>rim-.03,`edge ray lands on the outboard dish of the real road wheel: ${wheelHit.point.x} vs rim ${rim}`); }
  const idler=hit(ms,point(90,30,90),[-1,0,0]);
  assert.equal(idler?.object.name,'gearEndWheelBody','front skirt exposes the real native idler, not extra armor');
  // Preserve the existing native end face during this sheet-only correction.
@@ -154,15 +189,18 @@ function surfacesAndAir(t,ms){
  assert.equal(hit([hull],point(45,43,86.8),[0,1,0],.020),undefined,'approved concealed flared-tip relief clears unchanged track material');
  // The visible front roof remains in front of that mechanical relief.
  assert.ok(hit(ms,point(45,43,120),[0,0,-1],.6),'front guard retains the source-visible face');
- let falseMG=0;t.root.traverseVisible(n=>{if(n.userData.fitting==='pintleMG'&&n.userData.fittingRoot)falseMG++;});
- assert.equal(falseMG,0,'an empty source cupola mount never becomes a recognized weapon');
+ // The cupola carries one working L37 (release 262, the owner: "the turrets and ... machine guns all need to be
+ // updated"); the old empty source mount is gone, so it is the only recognized roof weapon.
+ const roofMG=[];t.root.traverseVisible(n=>{if(n.userData.fitting==='pintleMG'&&n.userData.fittingRoot)roofMG.push(n.name);});
+ assert.deepEqual(roofMG,['challenger1SuppliedCommanderL37'],'the cupola carries exactly the one working L37');
 }
 primitiveChecks();
 for(const quality of['high','low']){
- const t=createTank('challenger1_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+ await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+ const t=createTank('challenger1_mk3',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
  try{
-  t.root.updateMatrixWorld(true);const ms=[];t.root.traverseVisible(n=>{if(n.isMesh&&!n.userData.shadowOnly)ms.push(n);});
+  t.root.scale.setScalar(1 / 1.10); t.root.updateMatrixWorld(true);const ms=[];t.root.traverseVisible(n=>{if(n.isMesh&&!n.userData.shadowOnly)ms.push(n);});
   framesAndBore(t,ms);gear(t);surfacesAndAir(t,ms);sideCourses(t,ms);
  }finally{t.dispose();}
 }
-console.log('challenger1XSupplied: independent high/low source joints, polygon throat, actual native axle/roller positions, concealed clearance, open carrier and honest empty weapon mount pass');
+console.log('challenger1XSupplied: independent high/low source joints, polygon throat, actual native axle/roller positions, concealed clearance, open carrier and the one working L37 pass');

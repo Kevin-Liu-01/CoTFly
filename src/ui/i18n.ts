@@ -3,30 +3,48 @@
  *
  * Design goals:
  * - One tiny `t(key, vars?)` function plus a string-key dictionary.
- * - Two-locale baseline: `en-US` (fallback) and `zh-CN`.
+ * - `en-US` (fallback) plus the locales localeRouting.ts LOCALE_RECORDS lists.
  * - Locale persists in `localStorage` under `cot.locale`.
  * - First boot reads `navigator.language`, falls back to `en-US`.
  * - Missing translations silently fall back to English (no throws).
  * - Locale changes broadcast a `cot:locale-changed` CustomEvent on `window`.
  * - `formatNumber` / `formatDate` route through `Intl` with the active locale,
- *   so zh-CN no longer shows English commas in the HUD or end overlay.
+ *   so zh-CN no longer shows English commas in the HUD or end overlay; units go
+ *   through `formatNumber(value, { style: 'unit', unit })`.
+ * - Messages may use the ICU subset (`{n, plural, one {# kill} other {# kills}}`,
+ *   `select`, `{d, date, long}`), formatted through Intl by
+ *   i18nDictionaries.ts; tools/i18n-catalog-shape.mjs keeps the catalogs in that
+ *   shape. Names that SPEC 11.2 fixes come from src/ui/glossary.json
+ *   (tools/glossary-sync.mjs), and tools/i18n-literal-lint.mjs bans English
+ *   literals at player-facing sinks (BUI-F8).
+ * - A dev-server document with `?pseudo=1` reads the pseudo-locale (English
+ *   about 40 % longer and accented, i18nPseudo.ts) for the layout probes;
+ *   production builds compile that branch out.
  *
- * This module is intentionally DOM-free at import time: `getLocale()` only
- * touches `localStorage` and `navigator` when first called, not at module load.
+ * This module never writes the DOM or storage at import time: `getLocale()`
+ * persists and mirrors the locale when first called. Module evaluation only
+ * reads the boot locale (route, storage, navigator) and awaits the document's
+ * dictionaries (top-level await below), so `t()` stays synchronous for every
+ * module that imports this one: English documents never download the zh-CN
+ * catalog, other locales never flash English (FE-P3), and a public page loads
+ * only its own page catalog (i18nDictionaries.ts).
  */
 
-import { CATALOG } from './i18nCatalog.ts';
+import { catalogText, loadLocaleDictionary, localeDictionary, registerLocaleDictionary } from './i18nDictionaries.ts';
+// (274) the locale table and its prefixes only, never the public route table (localePrefix.ts)
 import {
   DEFAULT_LOCALE as FALLBACK_LOCALE,
-  resolveLocalePath,
+  isSupportedLocale,
+  localeForBrowserTag,
+  splitLocalePrefix,
   SUPPORTED_LOCALES,
   type SupportedLocale,
-} from './localeRouting.ts';
+} from './localePrefix.ts';
 
 const STORAGE_KEY = 'cot.locale';
-export type { SupportedLocale } from './localeRouting.ts';
+export type { SupportedLocale } from './localePrefix.ts';
 
-export interface LocaleChangeDetail {
+interface LocaleChangeDetail {
   readonly locale: SupportedLocale;
   readonly previous: SupportedLocale;
 }
@@ -38,9 +56,7 @@ function readStoredLocale(): SupportedLocale | null {
   if (typeof localStorage === 'undefined') return null;
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw && (SUPPORTED_LOCALES as readonly string[]).includes(raw)) {
-      return raw as SupportedLocale;
-    }
+    if (isSupportedLocale(raw)) return raw;
   } catch (_) {
     /* private mode / disabled storage — silently fall through */
   }
@@ -53,16 +69,15 @@ function readNavigatorLocale(): SupportedLocale | null {
     ? navigator.languages
     : [navigator.language || (navigator as { userLanguage?: string }).userLanguage || ''];
   for (const raw of candidates) {
-    const lower = raw.toLowerCase();
-    if (lower.startsWith('zh')) return 'zh-CN';
-    if (lower.startsWith('en')) return 'en-US';
+    const locale = localeForBrowserTag(raw);
+    if (locale) return locale;
   }
   return null;
 }
 
 function detectLocale(): SupportedLocale {
   if (typeof window !== 'undefined') {
-    const routeLocale = resolveLocalePath(window.location?.pathname || '/').locale;
+    const routeLocale = splitLocalePrefix(window.location?.pathname || '/').locale;
     if (routeLocale) return routeLocale;
   }
   return readStoredLocale() ?? readNavigatorLocale() ?? FALLBACK_LOCALE;
@@ -73,8 +88,8 @@ function ensureInitialised(): void {
   initialised = true;
   currentLocale = detectLocale();
   // An explicit locale route is also an explicit user preference. Persist it
-  // so later navigation from a copied `/cn/...` URL stays Chinese.
-  if (typeof window !== 'undefined' && resolveLocalePath(window.location?.pathname || '/').locale) {
+  // so later navigation from a copied `/cn/...` (or `/es/...`) URL stays in that language.
+  if (typeof window !== 'undefined' && splitLocalePrefix(window.location?.pathname || '/').locale) {
     persist(currentLocale);
   }
   // CSS variables must mirror the resolved locale on first boot; subsequent
@@ -107,29 +122,41 @@ export function getLocale(): SupportedLocale {
   return currentLocale;
 }
 
-/** Switch the active locale and broadcast `cot:locale-changed` on `window`. */
-export function setLocale(locale: SupportedLocale): void {
+/** Save `locale` for the next document without switching this one (settings-unify-278: a language picked in battle
+ *  waits for the Garage's reload, so the battle never shows two languages). */
+export function rememberLocale(locale: SupportedLocale): void {
+  ensureInitialised();
+  persist(locale);
+}
+
+/**
+ * Switch the active locale and broadcast `cot:locale-changed` on `window`.
+ * Product switches reload the document right after (screens own translated DOM)
+ * and the next document awaits its catalog. An in-place switch to a catalog that
+ * is not resident yet broadcasts again once it is; the promise settles then.
+ */
+export function setLocale(locale: SupportedLocale): Promise<void> {
   ensureInitialised();
   const previous = currentLocale;
   currentLocale = locale;
   persist(locale);
   syncLocaleCssVariables();
   broadcast(previous, locale);
+  if (localeDictionary(locale)) return Promise.resolve();
+  return loadLocaleDictionary(locale).then(() => {
+    if (currentLocale !== locale) return;
+    syncLocaleCssVariables();
+    broadcast(previous, locale);
+  }, () => { /* offline or removed chunk: English until the next document retries */ });
 }
 
-/**
- * Mirror locale-dependent CSS variables onto `document.documentElement` so
- * CSS `content: var(--cot-garage-variant-label, ...)` pseudo-elements follow
- * the active locale. Kept here so the sync runs once per setLocale() rather
- * than requiring every consumer to subscribe.
- */
+/** Mirror the locale onto the document (`lang`, `dir`); the next setLocale() retries if the DOM is unavailable. Locale
+ *  text in CSS reads an attribute the surface writes (`content: attr(data-heading)`), never a root variable. */
 function syncLocaleCssVariables(): void {
   if (typeof document === 'undefined') return;
-  const root = document.documentElement;
   try {
-    root.lang = currentLocale;
-    root.dir = 'ltr';
-    root.style.setProperty('--cot-garage-variant-label', JSON.stringify(t('garage.tools.stagingAreas')));
+    document.documentElement.lang = currentLocale;
+    document.documentElement.dir = 'ltr';
   } catch (_) {
     /* DOM may be temporarily unavailable; the next setLocale() will retry. */
   }
@@ -150,17 +177,6 @@ export function getSupportedLocales(): readonly SupportedLocale[] {
   return SUPPORTED_LOCALES;
 }
 
-function formatTemplate(template: string, vars?: Record<string, string | number>): string {
-  if (!vars) return template;
-  return template.replace(/\{(\w+)\}/g, (match, key: string) => {
-    if (Object.prototype.hasOwnProperty.call(vars, key)) {
-      const value = vars[key];
-      return value === undefined || value === null ? match : String(value);
-    }
-    return match;
-  });
-}
-
 /**
  * Translate a key. Falls back to the key itself when no English entry exists
  * (this keeps developer-facing strings legible during incremental rollout) and
@@ -171,12 +187,7 @@ function formatTemplate(template: string, vars?: Record<string, string | number>
  */
 export function t(key: string, vars?: Record<string, string | number>): string {
   ensureInitialised();
-  // Lazy require keeps the import graph free of cycles with the catalog.
-  const dict = loadDictionary();
-  const bundle = dict[currentLocale] ?? dict[FALLBACK_LOCALE];
-  const fallback = dict[FALLBACK_LOCALE];
-  const raw = bundle[key] ?? fallback?.[key] ?? key;
-  return formatTemplate(raw, vars);
+  return catalogText(currentLocale, key, vars);
 }
 
 /** Format a number using the active locale (replaces `toLocaleString('en-US')`). */
@@ -185,11 +196,10 @@ export function formatNumber(
   options?: Intl.NumberFormatOptions,
 ): string {
   ensureInitialised();
-  if (typeof Intl === 'undefined') return String(value);
   try {
     return new Intl.NumberFormat(currentLocale, options).format(value);
   } catch (_) {
-    return String(value);
+    return String(value); // no Intl (a ReferenceError) or options this engine rejects
   }
 }
 
@@ -199,36 +209,34 @@ export function formatDate(
   options?: Intl.DateTimeFormatOptions,
 ): string {
   ensureInitialised();
-  if (typeof Intl === 'undefined') {
-    const date = value instanceof Date ? value : new Date(value);
-    return date.toISOString();
-  }
   try {
     return new Intl.DateTimeFormat(currentLocale, options).format(value);
   } catch (_) {
-    const date = value instanceof Date ? value : new Date(value);
-    return date.toISOString();
+    // No Intl (a ReferenceError) or options this engine rejects: ISO keeps the value legible.
+    return (value instanceof Date ? value : new Date(value)).toISOString();
   }
 }
 
-type Dictionary = Readonly<Record<string, string>>;
-type Catalog = Readonly<Record<SupportedLocale, Dictionary>>;
-let catalogOverride: { readonly CATALOG: Catalog } | null = null;
-
-function loadDictionary(): Catalog {
-  return catalogOverride?.CATALOG ?? CATALOG;
+// In a browser document English and the boot locale's dictionary are resident before
+// any module that imports this one evaluates. English is the fallback of every lookup:
+// a document whose English chunk fails stops like one whose static chunk failed (the
+// game's inline watchdog recovers by reloading). Another locale's failed chunk degrades
+// to English, never a stalled boot. Module workers reach this module through shared code
+// (the map catalog) and never wait while evaluating: one that awaited here could miss
+// messages posted during the gap. Outside Vite (`import.meta.env` is undefined: Node
+// servers, tools and receipts) the full English catalog stays resident, as before.
+if (typeof window !== 'undefined') {
+  await Promise.all([
+    loadLocaleDictionary(FALLBACK_LOCALE),
+    loadLocaleDictionary(detectLocale()).catch(() => { /* English fallback (an English boot shares one request) */ }),
+  ]);
+  // The pseudo-locale (BUI-F8): a dev-server document with ?pseudo=1 reads English about 40 % longer and accented
+  // (i18nPseudo.ts), for the layout probes. Production builds drop this branch (import.meta.env.DEV is false there).
+  if (import.meta.env?.DEV && /[?&]pseudo=1\b/.test(window.location?.search || '')) {
+    const { pseudoDictionary } = await import('./i18nPseudo.ts');
+    registerLocaleDictionary(FALLBACK_LOCALE, pseudoDictionary(localeDictionary(FALLBACK_LOCALE) ?? {}));
+  }
+} else if (!import.meta.env) {
+  await loadLocaleDictionary(FALLBACK_LOCALE);
 }
 
-export function __setCatalogForTests(
-  ref: { readonly CATALOG: Catalog } | null,
-): void {
-  catalogOverride = ref;
-  if (ref && !ref.CATALOG[currentLocale]) currentLocale = FALLBACK_LOCALE;
-}
-
-/** Reset module state for test isolation. */
-export function __resetForTests(): void {
-  currentLocale = FALLBACK_LOCALE;
-  initialised = false;
-  catalogOverride = null;
-}

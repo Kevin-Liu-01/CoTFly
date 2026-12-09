@@ -6,7 +6,7 @@ export const VEHICLE_MARKING_SEAT_SCHEMA_VERSION = 1;
 import type { VehicleMarkingSeatRecord } from '../vehicleMarkingSeatRegistry.ts';
 
 export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRecord>> = Object.freeze({
-  "t90_x": {
+  "t90": {
     "schemaVersion": 1,
     "seats": [
       {
@@ -14,9 +14,9 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "turret",
         "size": 0.24,
         "pos": [
-          1.3051125,
-          0.225134,
-          -0.1571486
+          1.2401794,
+          0.270566,
+          -0.2932768
         ],
         "quaternion": [
           0,
@@ -25,11 +25,11 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
           0.5336061
         ],
         "surfaceMesh": "turret",
-        "anchorProfile": "t90_x",
+        "anchorProfile": "t90",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0041467
+        "maximumSurfaceErrorM": 0.0111332
       },
       {
         "kind": "designation",
@@ -47,7 +47,7 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
           0.6703277
         ],
         "surfaceMesh": "turret",
-        "anchorProfile": "t90_x",
+        "anchorProfile": "t90",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,

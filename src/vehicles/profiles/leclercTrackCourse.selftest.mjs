@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const EPSILON = 1e-5;
 const pose = (mesh, index) => {
@@ -13,7 +14,8 @@ const pose = (mesh, index) => {
   return { position, scale };
 };
 
-for (const id of ['leclerc', 'leclerc_xlr', 'amx56']) {
+for (const id of ['leclerc_s2', 'leclerc_sxxi', 'leclerc_s1']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = createTank(id, null, {
     proceduralOnly: true,
     quality: 'high',

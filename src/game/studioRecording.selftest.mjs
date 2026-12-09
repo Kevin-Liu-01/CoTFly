@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {stripTypeScriptTypes} from 'node:module';
+import {t} from '../ui/i18n.ts';
+import ts from 'typescript-compiler-api';
+import {createStudioSession,studioBusy} from './studioSession.ts';
+// (round 2 U36) the session's holders, by namespace: a copy of this file on a tree without them still links
+import * as studioSessionModule from './studioSession.ts';
+const createSessionHolder=studioSessionModule.createSessionHolder??(()=>({held:false,take:()=>()=>{}}));
 
 // Exercise the real recording functions with a controlled browser encoder.
 // Event order and failure injection are independent of production internals.
@@ -11,6 +17,14 @@ const functions=stripTypeScriptTypes(source.slice(begin,end));
 const tickBegin=source.indexOf('  function tick(dt: number'),tickEnd=source.indexOf('  function urlParam(',tickBegin);
 assert.ok(tickBegin>0&&tickEnd>tickBegin);
 const tickFunction=stripTypeScriptTypes(source.slice(tickBegin,tickEnd));
+// (round 2 Q18) the Studio's own busy reading (and its flags where the file has them), never a stand-in: a wrong mapping in
+// it (a dropped flag) must fail the refusal cases below
+const busyFunctions=[];
+(function visit(node){
+  if(ts.isFunctionDeclaration(node)&&node.name&&['busy','busyFlags'].includes(node.name.text))busyFunctions.push(node.getText());
+  ts.forEachChild(node,visit);
+})(ts.createSourceFile('studio.ts',source,ts.ScriptTarget.Latest,true));
+assert.ok(busyFunctions.length>=1,'studio.ts declares busy()');
 function fixture() {
   const encoders=[],tracks=[],timers=new Map();let timerId=0,now=0,throwAt='',downloads=0,submitted=0,chunkAfter=Infinity;
   class Recorder {
@@ -24,19 +38,30 @@ function fixture() {
   }
   const track=()=>{const t={stopped:false,stop(){this.stopped=true;},requestFrame(){if(throwAt==='requestFrame')throw Error('requestFrame');if(++submitted===chunkAfter)encoders.at(-1).chunk();}};tracks.push(t);return t;};
   const make=new Function('ports',`
-    const {MediaRecorder,renderer,performance,setTimeout,clearTimeout,document,post}=ports;
-    let recording=null,timeScale=0,clockMs=0;
+    const {MediaRecorder,renderer,performance,setTimeout,clearTimeout,document,post,t,createStudioSession,studioBusy,createSessionHolder}=ports;
+    let recording=null,timeScale=0,clockMs=0,filming=false;
+    // the Studio's holders, read by its real busy() (studioSession.ts studioBusy): idle and open unless a case holds one
+    let filmExport=null,loading=false,productionLoading=false,mapChange=null,restoringHistory=false,lightChanges=0;
+    const sceneLoad=createSessionHolder(),staging=createSessionHolder(),historyRestore=createSessionHolder(),relighting=createSessionHolder();
+    const session=createStudioSession();session.open(session.beginEntry());
+    ${stripTypeScriptTypes(busyFunctions.join('\n'))}
     const storyboard={durationMs:15000},videoMimeType=()=> 'video/webm';
-    const rail={updateVisibility(){}},lighting={update(){},updateFrustums(){}},panel={tick(){},refreshStoryboard(){},refreshTime(){}};
-    let poolSweepAcc=0,frameDirty=false,lastFov=60;
+    const rail={updateVisibility(){}},lighting={update(){},updateFrustums(){}},panel={tick(){},refreshStoryboard(){},refreshTime(){},drawSelection(){}},grabShotThumbnail=()=>{},reverseRate=0,stepReverseShuttle=()=>{};
+    let poolSweepAcc=0,frameDirty=false,lastFov=60,buildPlateUp=false;
     const camera={fov:60,position:{},getWorldDirection(){}},_fwd={},perf={skippedFrames:0,renderedFrames:0};
-    const updateCamera=()=>false,sweepPool=()=>{},advanceTimeline=ms=>{clockMs+=ms;};
-    const invalidate=()=>{frameDirty=true;},stepFx=()=>{},seekTimeline=t=>{clockMs=t;},getWorld=()=>({mapId:'test',update(){}});
+    const updateCamera=()=>false,sweepPool=()=>{},advanceTimeline=ms=>{clockMs+=ms;},syncCrushPlan=()=>{};
+    const invalidate=()=>{frameDirty=true;},stepFx=()=>{},seekTimeline=t=>{clockMs=t;},getWorld=()=>({mapId:'test',update(){}}),flareToWallClock=()=>{};
     ${functions}
     ${tickFunction}
-    return {recordVideo,stopRecording,frame:(dt=1/60,wall=dt)=>tick(dt,wall),perf,clockValue:()=>clockMs,state:()=>({active:!!recording,timeScale}),clock:t=>{clockMs=t;}};
+    return {recordVideo,stopRecording,frame:(dt=1/60,wall=dt)=>tick(dt,wall),perf,clockValue:()=>clockMs,state:()=>({active:!!recording,timeScale}),clock:t=>{clockMs=t;},hold:h=>{
+      if(h==='film')filming=true;if(h==='export')filmExport={};if(h==='session')session.beginExit();
+      if(h==='scene'){loading=true;sceneLoad.take(session.token());}if(h==='map')mapChange={work:new Promise(()=>{}),owner:session.token()};
+      if(h==='staging'){productionLoading=true;staging.take(session.token());}
+      if(h==='history'){restoringHistory=true;historyRestore.take(session.token());}if(h==='light'){lightChanges=1;relighting.take(session.token());}
+    }};
   `);
-  const api=make({MediaRecorder:Recorder,renderer:{domElement:{captureStream(){const t=track();return {getTracks:()=>[t],getVideoTracks:()=>[t]};}}},
+  // the Studio's messages come from the catalog (studio.error.*): the sandbox reads them through the real translator
+  const api=make({t,createStudioSession,studioBusy,createSessionHolder,MediaRecorder:Recorder,renderer:{domElement:{captureStream(){const t=track();return {getTracks:()=>[t],getVideoTracks:()=>[t]};}}},
     performance:{now:()=>now},setTimeout(fn){timers.set(++timerId,fn);return timerId;},clearTimeout(id){timers.delete(id);},
     document:{createElement(){return {click(){downloads++;}}}},post:{render(){if(throwAt==='render')throw Error('render');}}});
   return {...api,frame:(dt=1/60,wall=dt)=>{now+=wall*1000;api.frame(dt,wall);},encoders,tracks,timers,throwAt:x=>{throwAt=x;},tick:()=>{for(const fn of [...timers.values()])fn();},
@@ -92,4 +117,71 @@ for(const stage of ['constructor','start','render','requestFrame']) {
   recorder.emit('stop');const result=await promise;
   assert.equal(result.durationMs,15000);assert.equal(result.leadInMs,800);
 }
-console.log('studioRecording.selftest: cold startup, recorded wall clock, failure, retry, timeout, late events, ownership and cancellation pass');
+// (2026-11-02 audit F9) A recording asks the Studio's one busy reading: an open film or an export from its request (its
+// module's import was a gap a recording started in, the film then opening under it) refuses it, as does a session that
+// is not open or a scene, battlefield, history or (round 2, through the real busy()) light change in flight. No encoder
+// starts; a live recording is its own answer.
+for(const [holder,message] of [['film','studio.error.finishFilm'],['export','studio.error.finishFilm'],['session','studio.error.busy'],
+  ['scene','studio.error.busy'],['staging','studio.error.busy'],['map','studio.error.busy'],['history','studio.error.busy'],
+  ['light','studio.error.busy']]) {
+  const f=fixture();f.hold(holder);const refused=f.recordVideo({download:false});
+  assert.equal(f.encoders.length,0,`${holder}: no encoder starts`);assert.equal(f.state().active,false);
+  await assert.rejects(refused,{message:t(message)},`${holder} refuses a recording`);
+}
+{
+  const f=fixture(),promise=f.recordVideo({download:false}),recorder=f.encoders[0];
+  assert.strictEqual(f.recordVideo({download:false}),promise,'a second request joins the recording in progress');
+  f.stopRecording();recorder.emit('stop');await promise;
+}
+// Resize invalidates a temporal renderer even when the authored scene is paused.
+// Exercise the actual still-capture transaction, including failure cleanup.
+const captureBegin=source.indexOf('  function renderCaptureFrame(');
+const captureEnd=source.indexOf('  function videoMimeType(',captureBegin);
+assert.ok(captureBegin>0 && captureEnd>captureBegin);
+const captureFunctions=stripTypeScriptTypes(source.slice(captureBegin,captureEnd));
+function captureFixture({fail=false,pixelRatio=2}={}) {
+  let width=1280,height=720,ratio=pixelRatio,target='1280x720',pending=0,clock=2500,draws=0,quality='preview';
+  const cinema={setQuality(q){quality=q;}};
+  const rail={group:{visible:true}},marker={group:{visible:false}};
+  const camera={aspect:width/height,updateProjectionMatrix(){},updateMatrixWorld(){}};
+  const renderer={
+    getSize(v){v.x=width;v.y=height;},getPixelRatio:()=>ratio,
+    setPixelRatio(v){ratio=v;},setSize(w,h){width=w;height=h;},
+    capabilities:{maxTextureSize:4096},
+    domElement:{toDataURL(){
+      assert.equal(pending,0,'capture cannot read partially rebuilt history');
+      assert.equal(quality,'capture','picture passes render at capture quality');
+      assert.equal(rail.group.visible,false);assert.equal(marker.group.visible,false);
+      if(fail)throw Error('readback failed');
+      return 'data:image/png;base64,capture';
+    }},
+  };
+  const post={
+    setSize(w,h){const next=w+'x'+h;if(next!==target){pending=4;target=next;}},
+    render(dt){clock+=dt*1000;draws++;pending=Math.max(0,pending-1);},
+  };
+  const scene={userData:{volumetricClouds:{settleForCapture(){
+    const changed=pending>0;pending=0;return changed;
+  }}}};
+  const capture=new Function('ports',`
+    const {renderer,camera,post,scene,rail,marker,cinema}=ports;
+    const _size={},CAPTURE_MAX_W=4096,CAPTURE_MIN_W=1920;
+    const lighting={updateFrustums(){},update(){}},stepFx=()=>{};
+    ${captureFunctions}
+    return capture;
+  `)({renderer,camera,post,scene,rail,marker,cinema});
+  return {capture,cut(){pending=4;},state:()=>({width,height,ratio,pending,clock,draws,aspect:camera.aspect,rail:rail.group.visible,marker:marker.group.visible,quality})};
+}
+for(const fail of [false,true]) {
+  const f=captureFixture({fail});
+  if(fail)assert.throws(()=>f.capture({width:3840,height:2160}),/readback failed/);
+  else assert.deepEqual(f.capture({width:3840,height:2160}),{dataURL:'data:image/png;base64,capture',width:3840,height:2160});
+  assert.deepEqual(f.state(),{width:1280,height:720,ratio:2,pending:0,clock:2500,draws:4,aspect:1280/720,rail:true,marker:false,quality:'preview'});
+}
+{
+  const f=captureFixture({pixelRatio:1});
+  f.capture({width:1280,height:720});assert.equal(f.state().draws,2,'same-size video frames retain their history');
+  f.cut();f.capture({width:1280,height:720});
+  assert.equal(f.state().pending,0);assert.equal(f.state().clock,2500);
+}
+console.log('studioRecording.selftest: recording lifecycle and settled, clock-preserving capture/resize/failure recovery pass');

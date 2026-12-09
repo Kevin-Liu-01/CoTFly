@@ -3,7 +3,8 @@
 
 import { CREW_LABEL, MODULE_LABEL } from './moduleRegistry.ts';
 import { SPECIAL_ACTION_KINDS, specialActionDescriptor } from '../sim/specialActionPolicy.ts';
-import { tankTier } from '../vehicles/tier.ts';
+import { displayTier } from '../techTree/tiers.ts';
+import { minimumMechanicalGunPitch, type GunPitchByYawCurve } from '../sim/gunPitchLimits.ts';
 import { t } from './i18n.ts';
 
 const MODULE_ICON: Readonly<Record<string, string>> = Object.freeze({ trackL: 'track', trackR: 'track' });
@@ -23,7 +24,7 @@ interface DossierAutoloader {
   readonly intraClipS: number;
 }
 
-export interface GarageDossierSpec {
+interface GarageDossierSpec {
   readonly id?: string;
   readonly era?: string;
   readonly armor?: {
@@ -42,15 +43,16 @@ export interface GarageDossierSpec {
   };
   readonly gunDepressionDeg?: number;
   readonly gunElevationDeg?: number;
+  readonly gunPitchByYawDeg?: GunPitchByYawCurve;
 }
 
-export interface GarageDossierRow {
+interface GarageDossierRow {
   readonly id: string;
   readonly label: string;
   readonly icon: string;
 }
 
-export interface GarageSpecialSystem {
+interface GarageSpecialSystem {
   readonly kind: string;
   readonly label: string;
   readonly shortLabel: string;
@@ -61,7 +63,7 @@ export interface GarageSpecialSystem {
 
 export type GarageTechnicalViewId = 'armor' | 'modules' | 'crew';
 
-export interface GarageTechnicalView {
+interface GarageTechnicalView {
   readonly id: GarageTechnicalViewId;
   readonly label: string;
   readonly caption: string;
@@ -117,6 +119,7 @@ const MODULE_I18N: Readonly<Record<string, string>> = Object.freeze({
   autoloader: 'garage.module.autoloader',
   feedSystem: 'garage.module.feedSystem',
   missileRack: 'garage.module.missileRack',
+  roofGun: 'garage.module.roofGun',
   engine: 'garage.module.engine',
   transmission: 'garage.module.transmission',
   fuelTank: 'garage.module.fuelTank',
@@ -140,20 +143,34 @@ const CREW_I18N: Readonly<Record<string, string>> = Object.freeze({
 
 /** Resolve a module id to its localized label, falling back to the
  *  catalog English label. */
-export function moduleLabel(id: string): string {
+function moduleLabel(id: string): string {
   const key = MODULE_I18N[id];
   return key ? t(key) : (MODULE_LABEL_BY_ID[id] || id);
 }
 
 /** Resolve a crew id to its localized label. */
-export function crewLabel(id: string): string {
+function crewLabel(id: string): string {
   const key = CREW_I18N[id];
   return key ? t(key) : (CREW_LABEL_BY_ID[id] || id);
 }
 
-/** Matchmaking peer key used by every normalized garage stat bar. */
+/** The peer key every normalized garage stat bar compares within: the tier the Garage shows, and the era. */
 export function garageStatGroup(spec: GarageDossierSpec | null | undefined): string {
-  return `${tankTier(spec?.id || '')}/${spec?.era || 'unclassified'}`;
+  return `${displayTier(spec?.id || '')}/${spec?.era || 'unclassified'}`;
+}
+
+/**
+ * A stat's share of its Garage bar: its place between the least and the most of its stat group (garageStatGroup: the shown
+ * tier and the era), from a 0.14 stub to full, inverted where less is better (a reload: the fastest fills). A group with no
+ * spread parks at 0.72, so a column never reads all stubs; an unknown range or value reads 0.6.
+ */
+export function garageStatShare(range: readonly [number, number] | undefined, value: number | null | undefined, invert = false): number {
+  if (!range || value == null || !isFinite(value)) return 0.6;
+  const [lo, hi] = range;
+  const span = hi - lo;
+  if (!(span > Math.max(1e-6, Math.abs(hi) * 0.02))) return 0.72;
+  const f = (value - lo) / span;
+  return 0.14 + Math.max(0, Math.min(1, invert ? 1 - f : f)) * 0.86;
 }
 
 /** Canonically ordered, duplicate-free damageable modules for one vehicle. */
@@ -190,41 +207,6 @@ const SPECIAL_ACTION_LABEL_I18N: Readonly<Record<string, string>> = Object.freez
   'Suspension Aim': 'garage.special.suspensionAim',
   'Reload Magazine': 'garage.special.reloadMagazine',
 });
-
-// Ammunition type tags come from the vehicle spec data as canonical English
-// codes (APFSDS, HEAT, HE, etc.). Translate the codes at the UI layer so the
-// in-garage shell list shows a localized label while the simulation keeps the
-// original enum value.
-const SHELL_TYPE_I18N: Readonly<Record<string, string>> = Object.freeze({
-  APFSDS: 'garage.shellType.APFSDS',
-  'APFSDS-T': 'garage.shellType.APFSDS',
-  APDS: 'garage.shellType.APDS',
-  'APDS-T': 'garage.shellType.APDS',
-  HEAT: 'garage.shellType.HEAT',
-  'HEAT-MP': 'garage.shellType.HEAT',
-  'HEAT-T': 'garage.shellType.HEAT',
-  HESH: 'garage.shellType.HESH',
-  HE: 'garage.shellType.HE',
-  'HE-T': 'garage.shellType.HE',
-  AP: 'garage.shellType.AP',
-  APHE: 'garage.shellType.APHE',
-  'APHE-T': 'garage.shellType.APHE',
-  APCR: 'garage.shellType.APCR',
-  'APCR-T': 'garage.shellType.APCR',
-  GATGM: 'garage.shellType.GATGM',
-  ATGM: 'garage.shellType.ATGM',
-  STAFF: 'garage.shellType.STAFF',
-  AMP: 'garage.shellType.AMP',
-  HEP: 'garage.shellType.HEP',
-});
-
-/** Resolve a shell type code to its localized label, falling back to the
- *  canonical English code when no translation key is registered. */
-export function shellTypeLabel(type: string): string {
-  if (!type) return '';
-  const key = SHELL_TYPE_I18N[type];
-  return key ? t(key) : type;
-}
 
 /** Rich copy for the vehicle's one context-sensitive E-key system. */
 export function garageSpecialSystem(
@@ -269,13 +251,24 @@ export function garageSpecialSystem(
     detail: t('garage.dossier.special.autoreload'),
     meta: t('garage.dossier.magazine.spec', {
       size: autoloader.magazineSize,
-      cycle: autoloader.intraClipS.toFixed(1),
+      cycle: autoloader.intraClipS.toFixed(autoloader.intraClipS < 0.1 ? 2 : 1),
       reload: effectiveReloadS.toFixed(1),
     }),
   };
 }
 
 /** Stable selected-tank handoff into the public gallery. */
+/** The dossier's gun arc: depression and elevation, and, where the gun cannot come down to level over the rear (a
+ * bustle, an engine deck, the rear fuel drums: its measured curve's stop above zero anywhere from 150 deg aft), the
+ * highest of those rear stops. */
+export function garageGunArc(spec: GarageDossierSpec): string {
+  const arc = `\u2212${spec.gunDepressionDeg ?? 0}\u00b0 / +${spec.gunElevationDeg ?? 0}\u00b0`;
+  if (!spec.gunPitchByYawDeg) return arc;
+  let rear = -Infinity;
+  for (let yaw = 150; yaw <= 180; yaw++) rear = Math.max(rear, minimumMechanicalGunPitch(spec, yaw * Math.PI / 180) * 180 / Math.PI);
+  return rear > 0.05 ? `${arc} \u00b7 ${t('garage.dossier.armament.rearStop', { deg: rear.toFixed(1) })}` : arc;
+}
+
 export function garageGalleryHref(specId: string, layer = 'appearance'): string {
   const params = new URLSearchParams();
   if (specId) params.set('id', specId);

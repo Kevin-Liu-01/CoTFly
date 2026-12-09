@@ -2,8 +2,8 @@ import type { RuntimeValue } from '../runtimeTypes.ts';
 import type { Material, Object3D, Scene, Texture } from 'three';
 import type { ArmorOverlayTarget } from './armorAimOverlay.ts';
 
-export type VisualBudgetYield = (covered?: boolean) => Promise<void>;
-export type VisualPredicate<Entity extends BattleVisualEntity = BattleVisualEntity> = (
+type VisualBudgetYield = (covered?: boolean) => Promise<void>;
+type VisualPredicate<Entity extends BattleVisualEntity = BattleVisualEntity> = (
   entity: Entity
 ) => boolean;
 
@@ -53,12 +53,16 @@ interface VisualLoadTiming {
   maxBuildStepIndex?: number;
   maxBuildStepStartedAt?: number;
   maxBuildStepFinishedAt?: number;
+  /** (perf-255) The far LOD's build, under the stream's budget (TankVisual.prepareFarLod). */
+  farLodMs?: number;
   coreBuildTiming?: CoreBuildTiming;
   uploadMs?: number;
   preUploadYieldMs?: number;
   textureUploadMs?: number;
   compileMs?: number;
   postCompileYieldMs?: number;
+  /** The root's draw warm when its stream drew it after every build (awaitProgramLinks). */
+  drawWarmMs?: number;
   totalMs?: number;
 }
 
@@ -68,6 +72,8 @@ interface TextureUploadRenderer {
 
 interface ArmorAimWarmOwner<Entity extends BattleVisualEntity> {
   prime(entity: Entity): RuntimeValue;
+  /** (263) The armour paint's panels, baked under the staging budget before the programs and the far LOD are made. */
+  bakePanels?(entity: Entity, pause: () => Promise<void>): Promise<void>;
   warm(): () => void;
 }
 
@@ -75,7 +81,7 @@ interface ForwardCompileOwner {
   compile(root: Object3D): void;
 }
 
-export interface BattleVisualStageReceipt {
+interface BattleVisualStageReceipt {
   preUploadYieldMs: number;
   textureUploadMs: number;
   compileMs: number;
@@ -83,7 +89,7 @@ export interface BattleVisualStageReceipt {
   totalMs: number;
 }
 
-export interface BattleVisualStageOptions {
+interface BattleVisualStageOptions {
   /** Covered solo entry compiles after final camouflage and night-light setup. */
   readonly compilePrograms?: boolean;
 }
@@ -102,7 +108,7 @@ export interface BattleVisualStreamerOptions<TGame extends { tanks: BattleVisual
     game: TGame,
     count: number,
     predicate?: VisualPredicate<TGame['tanks'][number]> | null,
-  ): Generator<void, boolean, void>;
+  ): Generator<void | PromiseLike<unknown>, boolean, void>;
   getSpec(specId: string): RuntimeValue;
   prebakeSharedTextures(
     spec: RuntimeValue,
@@ -111,7 +117,28 @@ export interface BattleVisualStreamerOptions<TGame extends { tanks: BattleVisual
     tick: () => Promise<void>,
   ): Promise<RuntimeValue>;
   armorAimOverlay: ArmorAimWarmOwner<TGame['tanks'][number]>;
+  /** (265) Whether the armour overlay is on: staging bakes a vehicle's paint panels only then. Off when not given. */
+  armorPanelsWanted?: () => boolean;
   forwardProgramWarm: ForwardCompileOwner;
+  /**
+   * Draw a staged root once offscreen with its production materials, whatever any camera frames (2026-10-24, perf-245;
+   * main.ts: deploymentWarm.ts createIsolatedForwardWarmBatches). Its programs compile at staging; without a draw, the
+   * GPU pipelines of a hidden opponent were made at its first sight — the mode-sheen lane's 7.4 s boss reveal.
+   */
+  drawWarm?: (root: Object3D) => void;
+  /**
+   * (battle-spikes-253) The same draw a cohort a step, for a stream's deferred draws: a step draws one cohort, and the
+   * stream yields between steps. One draw of a whole tank first-bound all of its meshes' buffers in one task, and the
+   * last upload waited 694 ms for the GPU process to drain the rest (nav-perf's root-v solo entry, bufferData under
+   * drawWarm). A hidden opponent is attached and shown only inside each step.
+   */
+  drawWarmSteps?: (root: Object3D) => Iterable<unknown>;
+  /**
+   * Wait, between tasks, until the programs the staged roots submitted have linked (2026-10-24, transitions-249). With
+   * it, a stream draws its roots once all are built: each root's links run while the next tank builds, where a draw
+   * straight after its compile waited on them inside one task (5.4 s, the first ally on a 4x phone).
+   */
+  awaitProgramLinks?: (yieldForBudget: VisualBudgetYield) => Promise<void>;
   onVisualReady?: (entity: TGame['tanks'][number]) => void;
   recordTiming?: (timing: VisualLoadTiming) => void;
   now?: () => number;
@@ -138,11 +165,11 @@ export interface BattleVisualStreamer<Entity extends BattleVisualEntity = Battle
 
 /** Preserve for-of's cached next method, result identity, and IteratorClose. */
 function timedVisualBuildSteps(
-  steps: Generator<void, boolean, void>,
+  steps: Generator<void | PromiseLike<unknown>, boolean, void>,
   timing: VisualLoadTiming,
   now: () => number,
-): Iterable<void> {
-  const iterator: Iterator<void, boolean, void> = steps[Symbol.iterator]();
+): Iterable<void | PromiseLike<unknown>> {
+  const iterator: Iterator<void | PromiseLike<unknown>, boolean, void> = steps[Symbol.iterator]();
   const next = iterator.next;
   let index = 0;
   return {
@@ -169,7 +196,7 @@ function timedVisualBuildSteps(
           if (close === undefined || close === null) return { done: true, value: false };
           // IteratorClose supplies no return value, even though Generator's
           // static return signature requires its declared completion type.
-          return Reflect.apply(close, iterator, []) as IteratorResult<void, boolean>;
+          return Reflect.apply(close, iterator, []) as IteratorResult<void | PromiseLike<unknown>, boolean>;
         },
       };
     },
@@ -210,7 +237,11 @@ export function createBattleVisualStreamer<TGame extends { tanks: BattleVisualEn
   getSpec,
   prebakeSharedTextures,
   armorAimOverlay,
+  armorPanelsWanted = () => false,
   forwardProgramWarm,
+  drawWarm,
+  drawWarmSteps,
+  awaitProgramLinks,
   onVisualReady,
   recordTiming = () => {},
   now = () => performance.now(),
@@ -241,12 +272,50 @@ export function createBattleVisualStreamer<TGame extends { tanks: BattleVisualEn
     return { textures: textures.size, totalMs: Math.round(now() - startedAt) };
   };
 
-  const stageBattleVisualReveal = async (
+  /**
+   * A root's draw warm, run later by its stream (after the links): a hidden opponent is attached and shown only inside
+   * this one task, so no frame can present it; one the battle's spotting has attached meanwhile draws as it stands.
+   */
+  const laterDraw = (
+    warmDraw: (root: Object3D) => void,
+    visual: NonNullable<Entity['visual']>,
+    home: Object3D,
+    initiallyHidden: boolean,
+  ) => async (yieldForBudget: VisualBudgetYield): Promise<number> => {
+    const root = visual.root!;
+    let drawnMs = 0;
+    // one synchronous step with a hidden opponent attached and shown (re-checked each step: spotting may attach it)
+    const borrowAround = (run: () => boolean): boolean => {
+      const drawAt = now();
+      const borrowed = initiallyHidden && !root.parent;
+      if (borrowed) { home.add(root); visual.setVisible?.(true); }
+      try { return run(); } catch { return true; /* first render fallback */ }
+      finally {
+        if (borrowed) { visual.setVisible?.(false); root.removeFromParent(); }
+        drawnMs += now() - drawAt;
+      }
+    };
+    if (!drawWarmSteps) {
+      borrowAround(() => { warmDraw(root); return true; });
+      return Math.round(drawnMs);
+    }
+    let steps: Iterator<unknown> | null = null;
+    while (!borrowAround(() => !!(steps ??= drawWarmSteps(root)[Symbol.iterator]()).next().done)) await yieldForBudget();
+    return Math.round(drawnMs);
+  };
+
+  /**
+   * Stage a built root: textures, programs, and its draw warm. `deferDraw` returns the draw (and, for a hidden opponent,
+   * a moment's re-attachment around it) as `draw` for the caller to run once its links are in; the root is already in
+   * its final state (a hidden opponent detached) when this returns.
+   */
+  const stageRoot = async (
     entity: Entity,
     yieldForBudget: VisualBudgetYield,
-    initiallyHidden = false,
-    options: BattleVisualStageOptions = {},
-  ): Promise<BattleVisualStageReceipt> => {
+    initiallyHidden: boolean,
+    options: BattleVisualStageOptions,
+    deferDraw: boolean,
+  ): Promise<{ receipt: BattleVisualStageReceipt; draw: ((yieldForBudget: VisualBudgetYield) => Promise<number>) | null }> => {
     const visual = entity.visual;
     const root = visual?.root;
     const emptyReceipt: BattleVisualStageReceipt = {
@@ -256,7 +325,7 @@ export function createBattleVisualStreamer<TGame extends { tanks: BattleVisualEn
       postCompileYieldMs: 0,
       totalMs: 0,
     };
-    if (!root || root.userData.loadStaged) return emptyReceipt;
+    if (!root || root.userData.loadStaged) return { receipt: emptyReceipt, draw: null };
     const stageAt = now();
     const parent = root.parent;
     if (parent) parent.remove(root);
@@ -265,18 +334,29 @@ export function createBattleVisualStreamer<TGame extends { tanks: BattleVisualEn
     const preUploadYieldMs = Math.round(now() - mark);
     const textureUpload = await stageRootTextureUploads(root, yieldForBudget);
     root.userData.loadStaged = true;
-    (parent || scene).add(root);
+    const home = parent || scene;
+    home.add(root);
     if (entity.state && visual.syncFromState) visual.syncFromState(entity.state);
     visual.setVisible?.(true);
     onVisualReady?.(entity);
     const compileAt = now();
     visual.prewarmBurn?.();
     armorAimOverlay.prime(entity);
+    // (265) its panels only while the overlay is on: a battle with it off never pays for them (it bakes in the frames'
+    // share once switched on)
+    if (armorAimOverlay.bakePanels && armorPanelsWanted()) await armorAimOverlay.bakePanels(entity, () => yieldForBudget(true));
     const restoreArmorWarmVisibility = armorAimOverlay.warm();
     try {
       if (options.compilePrograms !== false) forwardProgramWarm.compile(root);
     } catch { /* first render fallback */ }
     finally { restoreArmorWarmVisibility(); }
+    // (perf-245) and draws once while it is attached, before a hidden opponent detaches: its pipelines are made here,
+    // within the staging budget, not on the frame it is first seen
+    const warmDraw = options.compilePrograms !== false && drawWarm ? drawWarm : null;
+    const draw = warmDraw && deferDraw ? laterDraw(warmDraw, visual, home, initiallyHidden) : null;
+    if (warmDraw && !deferDraw) {
+      try { warmDraw(root); } catch { /* first render fallback */ }
+    }
     const compileMs = options.compilePrograms === false ? 0 : Math.round(now() - compileAt);
     root.userData.loadCompileMs = compileMs;
     if (initiallyHidden) {
@@ -294,8 +374,15 @@ export function createBattleVisualStreamer<TGame extends { tanks: BattleVisualEn
       totalMs: Math.round(now() - stageAt),
     };
     root.userData.loadStageReceipt = receipt;
-    return receipt;
+    return { receipt, draw };
   };
+
+  const stageBattleVisualReveal = async (
+    entity: Entity,
+    yieldForBudget: VisualBudgetYield,
+    initiallyHidden = false,
+    options: BattleVisualStageOptions = {},
+  ): Promise<BattleVisualStageReceipt> => (await stageRoot(entity, yieldForBudget, initiallyHidden, options, false)).receipt;
 
   const stream = async (
     predicate: VisualPredicate<Entity> | null,
@@ -308,9 +395,20 @@ export function createBattleVisualStreamer<TGame extends { tanks: BattleVisualEn
     const total = pending.length;
     await ensureTankBuilders(pending.map((entity) => entity.specId));
     let built = 0;
+    const deferDraws = !!awaitProgramLinks && !!drawWarm;
+    const draws: Array<{ draw: (yieldForBudget: VisualBudgetYield) => Promise<number>; timing: VisualLoadTiming }> = [];
     for (;;) {
       const next = nextStagedBake(game, predicate);
-      if (!next) return built;
+      if (!next) {
+        if (draws.length && awaitProgramLinks) {
+          await awaitProgramLinks(yieldForBudget);
+          for (const { draw, timing } of draws) {
+            timing.drawWarmMs = await draw(yieldForBudget);
+            await yieldForBudget();
+          }
+        }
+        return built;
+      }
       const timing: VisualLoadTiming = {
         specId: next.ent.specId,
         quality: next.quality,
@@ -336,9 +434,11 @@ export function createBattleVisualStreamer<TGame extends { tanks: BattleVisualEn
       let buildCheckpointCount = 0;
       try {
         const steps = ensureStagedVisualsSteps(game, 1, predicate);
-        for (const _step of timedVisualBuildSteps(steps, timing, now)) {
+        for (const step of timedVisualBuildSteps(steps, timing, now)) {
           const yieldAt = now();
-          await yieldForBudget();
+          // a decoration planned in the decor worker (stage 2b) is awaited, never polled
+          if (step) await step;
+          else await yieldForBudget();
           buildYieldMs += now() - yieldAt;
           buildCheckpointCount++;
         }
@@ -348,16 +448,20 @@ export function createBattleVisualStreamer<TGame extends { tanks: BattleVisualEn
       timing.buildCheckpointCount = buildCheckpointCount;
       recordCurrentCoreBuildTiming(next.ent.visual?.root, timing);
       mark = now();
-      const stageReceipt = await stageBattleVisualReveal(
-        next.ent,
-        yieldForBudget,
-        initiallyHidden,
-      );
+      const { receipt: stageReceipt, draw } = await stageRoot(next.ent, yieldForBudget, initiallyHidden, {}, deferDraws);
+      if (draw) draws.push({ draw, timing });
       timing.uploadMs = Math.round(now() - mark);
       timing.preUploadYieldMs = stageReceipt.preUploadYieldMs;
       timing.textureUploadMs = stageReceipt.textureUploadMs;
       timing.compileMs = stageReceipt.compileMs;
       timing.postCompileYieldMs = stageReceipt.postCompileYieldMs;
+      // (perf-255) its far LOD now, under this budget, rather than in the first battle frame it stands that far
+      const visual = next.ent.visual as { prepareFarLod?(): boolean } | null | undefined;
+      if (visual?.prepareFarLod) {
+        await yieldForBudget();
+        mark = now();
+        if (visual.prepareFarLod()) timing.farLodMs = Math.round(now() - mark);
+      }
       timing.totalMs = Math.round(now() - timing.startedAt);
       built += 1;
       onProgress?.(built / Math.max(1, total));

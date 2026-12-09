@@ -1,15 +1,26 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { stripTypeScriptTypes } from 'node:module';
+import { registerHooks, stripTypeScriptTypes } from 'node:module';
+import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { DoubleSide, Euler, Matrix4, Mesh, MeshBasicMaterial, Quaternion, Raycaster, Vector3 } from 'three';
 import { fitWallSpan, wallIslandEdges } from './wallSpanPlacement.ts';
-import { DESTRUCTIBLE_TYPES, WALL_SEG } from './maps/inhabitKit.ts';
+import { ADOBE_UV_PER_M, DESTRUCTIBLE_TYPES, WALL_SEG, buildAdobePilaster, buildDryStoneWallHead } from './maps/inhabitKit.ts';
+import { adobeCrownFor } from './maps/adobeWallKit.ts';
+import { createWallDressing } from './maps/fieldWallDressing.ts';
+import { sourcedStoneIsBrick } from './sourcedTextures.ts';
 import { DESTRUCTIBLE_BUILDING_TYPES } from './maps/structureKit.ts';
+import { CIVILIAN_VEHICLE_RECEIPTS } from './maps/civilianVehicleKit.ts';
 import { createHeightField } from './terrain.ts';
 import { getMapConfig } from './maps/index.ts';
-import { rayCollisionRecord, setObbShape } from './collision.ts';
+import { rayCollisionRecord, setCrushedRecords, setObbShape } from './collision.ts';
+import { SLAB_SHELL_KINDS } from './props.ts';
+import { PROP_FRACTURE, fractureProp, fractureSeed } from './maps/propFracture.ts';
+import { createPropCrushPresentation } from './propCrushPresentation.ts';
+import { localShellSlabs, placeLocalShellSlabs } from './rockCollision.ts';
+import { sourceSlice } from '../../tools/source-slice.test-support.mjs';
 import { box, jitterUV } from './propGeometry.ts';
+import { roughenChunk } from './maps/regional/ruinGrammar.ts'; // (props census #7 moved the masonry roughening out of props.ts)
 import { prepareWorldStructureNightFixture, setWorldNightFixtureActive } from './worldNightFixtureInstances.ts';
 import { applyStructureCollisionBand, deriveRuntimeStructureCollisionProfile,
   deriveRuntimeStructureCollisionWithSolids, deriveRuntimeStructureContactBand } from './structureCollision.ts';
@@ -72,7 +83,18 @@ function auditWall({ record, mesh }, geometry, field) {
   }
   assert.ok(Math.abs(record.ob.min[1] - minY) < 1e-8);
   assert.ok(Math.abs(record.ob.max[1] - maxY) < 1e-8, 'high end of sloped wall stays ballistic cover');
-  assert.deepEqual(record.col, { ...record.ob }, 'shell and hull collision agree');
+  // (physics DST-03, 2026-10-16) the shell record stands three parts along the module, each from its own lowest vertex to
+  // its own highest: the hull's box from end to end, the shells' following the sheared top down the slope
+  assert.deepEqual([record.col.min[1], record.col.max[1]], [record.ob.min[1], record.ob.max[1]], 'shell and hull records span the same heights');
+  assert.ok([0, 2].every((i) => record.col.min[i] >= record.ob.min[i] - 1e-6 && record.col.max[i] <= record.ob.max[i] + 1e-6), 'the shells within the hull\'s box');
+  const shellParts = record.col.shape2.kind === 'compound' ? record.col.shape2.parts : [record.col.shape2];
+  assert.equal(shellParts.length, 3, 'the shells meet three parts along the module');
+  assert.ok(shellParts.every((part) => part.y0 >= minY - 1e-6 && part.y1 <= maxY + 1e-6), 'each part within the module');
+  assert.ok(Math.abs(Math.max(...shellParts.map((part) => part.y1)) - maxY) < 1e-6, 'the high end stays ballistic cover');
+  const endGround = (sign) => field.getHeightAt(record.x + sign * halfLength * Math.sin(record.yaw), record.z + sign * halfLength * Math.cos(record.yaw));
+  const rise = Math.abs(endGround(1) - endGround(-1));
+  const tops = shellParts.map((part) => part.y1);
+  if (rise > 0.3) assert.ok(Math.max(...tops) - Math.min(...tops) > rise * 0.3, `down a slope the parts' tops follow the module (${rise.toFixed(2)} m along it)`);
   assert.equal(record.y, minY);
   assert.equal(record.h, maxY - minY);
   assert.ok(Math.abs(record.groundSupport.min - minGround) < 1e-8);
@@ -132,6 +154,29 @@ for (const seed of [1, 177, 991]) {
   geometry.dispose();
 }
 assert.ok(legacyMisses > 0, 'regression test reproduces the old reversed-pitch seam holes');
+// the scenery lane (wave 34, "walls on slopes step like battlements — courses must follow slope"): on a uniform grade a
+// fitted module is sheared to the slope: its top stands the same height over the ground at both ends (the terraced fit
+// stood it level at its high end, half a metre over the ground at the low end of a 0.3 grade), and it is not stretched
+{
+  const geometry = DESTRUCTIBLE_TYPES.wallstone.build(seeded(7));
+  geometry.computeBoundingBox();
+  const nominal = geometry.boundingBox.max.y - geometry.boundingBox.min.y;
+  for (const grade of [0.12, -0.3, 0.3]) {
+    const field = { getHeightAt: (x, z) => z * grade + 3 };
+    const span = { x0: 0, z0: 0, x1: 0, z1: WALL_SEG };
+    const { record, mesh } = wall(geometry, field, span, 1);
+    const attr = geometry.attributes.position, top = { lo: -Infinity, hi: -Infinity };
+    for (let i = 0; i < attr.count; i++) {
+      point.fromBufferAttribute(attr, i).applyMatrix4(mesh.matrix);
+      const over = point.y - field.getHeightAt(point.x, point.z);
+      if (point.z < 0.6) top.lo = Math.max(top.lo, over); else if (point.z > WALL_SEG - 0.6) top.hi = Math.max(top.hi, over);
+    }
+    assert.ok(Math.abs(top.hi - top.lo) < 0.12, `grade ${grade}: the module's top follows the slope (${top.lo.toFixed(2)} m over the ground at one end, ${top.hi.toFixed(2)} at the other)`);
+    assert.ok(mesh.matrix.elements[5] < 1.06, `grade ${grade}: the module is sheared, not stretched (y scale ${mesh.matrix.elements[5].toFixed(3)})`);
+    assert.ok(record.h < nominal + Math.abs(grade) * WALL_SEG * 1.06 + 0.02, `grade ${grade}: its cover box spans the sheared module`);
+  }
+  geometry.dispose();
+}
 for (const seed of [1337, 2049, 7719]) {
   const config = getMapConfig('reservoir'), field = createHeightField(seed, config);
   const geometry = DESTRUCTIBLE_TYPES.wallstone.build(seeded(seed));
@@ -149,18 +194,16 @@ for (const seed of [1337, 2049, 7719]) {
 }
 // Exercise the maintained run builder and pool finalizer, including the real
 // RNG stream, gap/road exclusions, support receipts and collision refitting.
-const source = await readFile(new URL('./props.ts', import.meta.url), 'utf8');
-function sourceFunction(start, end) {
-  const a = source.indexOf(start), b = source.indexOf(end, a);
-  assert.ok(a >= 0 && b > a, `maintained ${start.trim()} is exercised`);
-  return stripTypeScriptTypes(source.slice(a, b));
-}
+// (inherited-reds-276) props.ts as a slice (tools/source-slice.test-support.mjs): the run builder closes over the build's
+// locals and the module's imports it reads, so a dependency it gains (brickWalls, 6c9e9cbd7e) needs no hand-kept parameter
+const props = sourceSlice(new URL('./props.ts', import.meta.url));
+const source = props.source;
+const sourceFunction = (start, end) => stripTypeScriptTypes(props.section(start, end));
 const runSource = sourceFunction('  function addWallRun(', '  const wallRuns:');
 assert.ok(runSource.includes('wallIslandEdges(along, exclusions, WALL_SEG)'), 'production fits each retained island');
 const legacyRunSource = runSource.replace('wallIslandEdges(along, exclusions, WALL_SEG)', 'legacyWallEdges(along, exclusions, WALL_SEG)');
 const legacyWallEdges = (length, exclusions, moduleLength) =>
   Float64Array.from({ length: exclusions.length + 1 }, (_, index) => Math.min(index * moduleLength, length));
-const rubbleSource = sourceFunction('  function roughenChunk<', '  function addRubblePile(');
 const prepareSource = sourceFunction('  function* prepareDestructiblePoolGeometry(', '  function* finalizeDestructiblePool(');
 const finalSource = sourceFunction('  function* finalizeDestructiblePool(', '  function* finalizeDestructiblePools(');
 const cleanupSource = sourceFunction('  wallSpans.clear();', '  // spatial hash');
@@ -174,12 +217,14 @@ function collisionFixture(contact) {
   return new Function('deriveRuntimeStructureContactBand', 'applyStructureCollisionBand',
     'DESTRUCTIBLE_BUILDING_TYPES', 'deriveRuntimeStructureCollisionWithSolids', 'createGroundCoverSolidProfile',
     'attachGroundCoverSolidProfile', 'GROUND_COVER_PLACEMENT_BYTES',
+    // the hitbox lane (2026-10-08): a sandbag stack's shell record is its own slabs
+    'SLAB_SHELL_KINDS', 'localShellSlabs', 'placeLocalShellSlabs',
     `const groundCoverDetails = { families:0, solidCount:0, profileBytes:0, placements:0,
       placementBytes:0, unsupportedTransforms:0, buildMs:0 };
       ${refitSource}; return { refit:refitDestructibleColliders, seal:sealGroundCoverPlacements, groundCoverDetails };`)(
     contact, applyStructureCollisionBand, DESTRUCTIBLE_BUILDING_TYPES,
     deriveRuntimeStructureCollisionWithSolids, createGroundCoverSolidProfile, attachGroundCoverSolidProfile,
-    GROUND_COVER_PLACEMENT_BYTES);
+    GROUND_COVER_PLACEMENT_BYTES, SLAB_SHELL_KINDS, localShellSlabs, placeLocalShellSlabs);
 }
 const { refit, seal, groundCoverDetails } = collisionFixture(deriveRuntimeStructureContactBand);
 // Independent pre-change contact computation: the optimized contact-only path
@@ -190,11 +235,22 @@ function poolFinalizer(fixture, field, drng, overrides = {}) {
     refitDestructibleColliders: refit, sealGroundCoverPlacements: seal, fitWallSpan,
     heightField: field, wallSpans: fixture.spans, WALL_SEG,
     tintDestructibleInstances: () => {}, destructibleCastsShadow: () => false,
-    DESTRUCTIBLE_BUILDING_TYPES, prepareWorldStructureNightFixture, group: new THREE.Group(), ...overrides };
+    DESTRUCTIBLE_BUILDING_TYPES, prepareWorldStructureNightFixture, group: new THREE.Group(),
+    // (destruction-350) a light kind's broken state is its intact build broken (maps/propFracture.ts), from the build's seed
+    PROP_FRACTURE, fractureProp, fractureSeed, seed: 2002,
+    // (integ/225 with props #1 huts) the kinds whose broken builder is their own on the map (props.ts ownBroken: its
+    // structure variants and its pillbox); the fixture map has neither
+    ownBroken: new Set(),
+    // (Lane C, #8 r2) the set piece kinds that draw their intact instances in the baked bucket (props.ts setPieceSpans):
+    // the fixture's walls are none
+    setPieceSpans: new Map(),
+    // (perf-248) the build offers finished pools for their programs, and the broken-vehicle pool is the browser's: none here
+    offerPrograms: () => {}, vehiclePool: null, pendingBroken: [], ...overrides };
   const functions = new Function('bindings', `const {
     THREE, mats, drng, refitDestructibleColliders, sealGroundCoverPlacements, fitWallSpan,
     heightField, wallSpans, WALL_SEG, tintDestructibleInstances, destructibleCastsShadow,
-    DESTRUCTIBLE_BUILDING_TYPES, prepareWorldStructureNightFixture, group
+    DESTRUCTIBLE_BUILDING_TYPES, prepareWorldStructureNightFixture, group, PROP_FRACTURE, fractureProp, fractureSeed, seed,
+    ownBroken, setPieceSpans, offerPrograms, vehiclePool, pendingBroken
   } = bindings; ${prepareSource}; ${finalSource};
   return { prepare: prepareDestructiblePoolGeometry, finalize: finalizeDestructiblePool };`)(bindings);
   return { ...functions, group: bindings.group };
@@ -218,7 +274,21 @@ function checkSourceLifecycle(pool) {
   assert.ok(pool.records.every(record => record.cls === 'break' && !record.body),
     'this extracted lifecycle fixture covers static wall break/reset, not loose/topple/toss branches');
   assert.ok(!pool.meta.instanceTintStrength, 'wall lifecycle does not enter building-only tint generation');
-  const lifecycle = new Function('THREE', 'dPools', 'destructibles', 'setWorldNightFixtureActive',
+  // (crush, 2026-10-10) breakRecord asks the hull's crush press first (propCrushPresentation.ts): the real press over this
+  // pool, with the props build's own eligibility (a static wall is not a kind it draws, so it declines every break here)
+  const crushPress = createPropCrushPresentation({
+    group: new THREE.Group(), records: pool.records, poolOf: (kind) => (kind === 'wallstone' ? pool : undefined),
+    near: (minX, minZ, maxX, maxZ, out) => { out.length = 0; return out; },
+    eligible: (kind) => {
+      const meta = kind === 'wallstone' ? pool.meta : null;
+      return !!meta && meta.cls === 'break' && (meta.mat === 'vehicle' || !!DESTRUCTIBLE_BUILDING_TYPES[kind] || kind === 'stall' || kind === 'tent');
+    },
+    cloth: () => false, burns: () => false, onBurn: () => {},
+  });
+  // (2026-11-02 audit M9) a wall's cover opens only by the authority's crush (breakRecord's `authority` flag), through the
+  // one transition both worlds run (collision.ts setCrushedRecords): this lifecycle breaks as the authority
+  const lifecycle = new Function('THREE', 'dPools', 'destructibles', 'setWorldNightFixtureActive', 'crushPress', 'CIVILIAN_VEHICLE_RECEIPTS',
+    'setCrushedRecords',
     `const _quat = new THREE.Quaternion(), _upAxis = new THREE.Vector3(0,1,0),
       _mat4 = new THREE.Matrix4(), _posv = new THREE.Vector3(), _zeroScale = new THREE.Vector3(1e-4,1e-4,1e-4);
       const events = [], fx = [], pendingBlasts = [];
@@ -226,12 +296,15 @@ function checkSourceLifecycle(pool) {
       const emitDestroyed = event => events.push(event), emitBreakFx = (...args) => fx.push(args);
       ${breakAnimationSource}; ${breakRecordSource}; ${restoreSource};
       return { breakRecord, restoreDestructibleRecord, resetBrokenPools, events, fx };`)(
-    THREE, new Map([['wallstone', pool]]), pool.records, setWorldNightFixtureActive);
+    THREE, new Map([['wallstone', pool]]), pool.records, setWorldNightFixtureActive, crushPress, CIVILIAN_VEHICLE_RECEIPTS,
+    setCrushedRecords);
   const intact = pool.imI.instanceMatrix.array.slice(), placements = pool.mats4.map(m => m.elements.slice());
   const record = pool.records[0], ob = record.ob, col = record.col;
   const bounds = [ob.min.slice(), ob.max.slice(), col.min.slice(), col.max.slice()];
-  assert.equal(lifecycle.breakRecord(0,1,0,4,'ram'), true);
-  assert.equal(lifecycle.breakRecord(0,1,0,4,'ram'), false, 'a broken wall cannot duplicate its debris slot');
+  assert.equal(lifecycle.breakRecord(0,1,0,4,'ram'), false, 'a cosmetic break never opens a wall\'s cover');
+  assert.ok(!record.state && !ob.crushed && !col.crushed && !col.dead, 'the refused break leaves the wall standing');
+  assert.equal(lifecycle.breakRecord(0,1,0,4,'ram',false,true), true);
+  assert.equal(lifecycle.breakRecord(0,1,0,4,'ram',false,true), false, 'a broken wall cannot duplicate its debris slot');
   assert.equal(record.state,1); assert.equal(ob.crushed,true); assert.equal(col.dead,true);
   assert.equal(pool.nBroken,1); assert.equal(pool.imB.count,1); assert.equal(pool.imB.visible,true);
   const broken = new Matrix4(); pool.imB.getMatrixAt(0,broken);
@@ -250,7 +323,7 @@ function checkSourceLifecycle(pool) {
 function sourceRunFixture(code, runs, field, seed, style = 'fieldstone') {
   const spans = new Map(), records = [], matrices = [];
   const retainedSlots = [];
-  const buckets = { stone: [], plaster: [] };
+  const buckets = { stone: [], fieldStone: [], fieldMud: [], plaster: [] };
   let draws = 0;
   const next = seeded(seed), rng = () => { draws++; return next(); };
   const add = (kind, x, y, z, yaw, sc, tiltX, tiltZ) => {
@@ -261,9 +334,20 @@ function sourceRunFixture(code, runs, field, seed, style = 'fieldstone') {
       new Quaternion().setFromEuler(new Euler(tiltX, yaw, tiltZ, 'YXZ')), new Vector3(sc, sc, sc)));
     records.push(record); return record;
   };
-  const run = new Function('P', 'heightField', 'WALL_SEG', 'rng', 'buckets', 'box', 'jitterUV', 'addDestructible', 'noVeg', 'wallSpans', 'wallIslandEdges', 'legacyWallEdges',
-    `const _rubbleOff = new Float32Array(24); ${rubbleSource}; ${code}; return addWallRun;`)(
-    { wallStyle: style }, field, WALL_SEG, rng, buckets, box, jitterUV, add, field._noVeg, spans, wallIslandEdges, legacyWallEdges);
+  // (the run's ends are wall heads — the scenery lane's builders — keyed by the map's stone print; a dry-stone run's
+  // posts and breach draw the field walls' print)
+  // (sealed lane 2026-10-11) a breach's rubble stands in the parked vehicles' seat passes (props.ts breachRubbleFootprints):
+  // the fixture runs none
+  const run = props.compile({ P: { wallStyle: style }, heightField: field, WALL_SEG, rng, buckets, box, jitterUV,
+    addDestructible: add, noVeg: field._noVeg, wallSpans: spans, wallIslandEdges, legacyWallEdges,
+    mapId: field._layout?.id ?? 'verdant', sourcedStoneIsBrick, buildDryStoneWallHead, buildAdobePilaster,
+    fieldWallBucket: 'fieldStone', drawnPlanRecord: () => null, breachRubbleFootprints: [],
+    // the walls' feet and weather (fieldWallDressing.ts): their own streams, so the run's draws stay the props stream's
+    wallDressing: createWallDressing({ ground: field, snow: false, mobile: false, adobeBucket: 'fieldMud', mudUv: ADOBE_UV_PER_M }),
+    // (props lane A #6: a mud run's piers carry their region's crown)
+    roughenChunk, adobeCrownFor, regionalArchitecture: null },
+    // the build's local the run reads, as props.ts declares it (buildings-272, 6c9e9cbd7e: a lava wall over a brick print)
+    `const brickWalls = sourcedStoneIsBrick(mapId) && P.wallStyle !== 'lava';\n${code}; return addWallRun;`);
   runs.forEach((args, runIndex) => {
     const [x0, z0, x1, z1] = args, start = records.length;
     const length = Math.hypot(x1 - x0, z1 - z0);
@@ -368,7 +452,7 @@ for (const seed of [1337, 2049, 7719]) {
   let expectedDraws = 0;
   const expectedNext = seeded(seed), expectedRng = () => { expectedDraws++; return expectedNext(); };
   const expectedIntact = DESTRUCTIBLE_TYPES.wallstone.build(expectedRng);
-  const referencePool = { records: reference.records, mats4: reference.matrices };
+  const referencePool = { meta: DESTRUCTIBLE_TYPES.wallstone, records: reference.records, mats4: reference.matrices }; // (its kind's meta: the refit reads its collisionSolid)
   legacyRefit(expectedIntact, referencePool, 'wallstone');
   // Original uninterrupted order: build, refit all contact colliders, fit all
   // complete spans, then construct the broken kit from the same RNG stream.
@@ -379,7 +463,38 @@ for (const seed of [1337, 2049, 7719]) {
   const expectedBroken = DESTRUCTIBLE_TYPES.wallstone.broken(expectedRng);
   const { finalize } = poolFinalizer(fixture, field, kitRng, { group });
   let completedFits = 0;
+  const stages = [];
   for (const checkpoint of finalize('wallstone', pool)) {
+    stages.push(checkpoint.stage);
+    // (battle-spikes-253) the pool's build and its refit a slice each: nothing published, no fit begun
+    if (checkpoint.stage === 'pool-refit-wallstone') {
+      assert.deepEqual(checkpoint, { fine: true, progress: false, stage: 'pool-refit-wallstone' });
+      assert.equal(group.children.length, 0, 'no mesh is published at the refit checkpoint');
+      assert.equal(pool.imI, undefined);
+      continue;
+    }
+    // (260) the placement after the refit its own slice: no fit begun, nothing published
+    if (checkpoint.stage === 'pool-place-wallstone') {
+      assert.deepEqual(checkpoint, { fine: true, progress: false, stage: 'pool-place-wallstone' });
+      assert.equal(group.children.length, 0, 'no mesh is published at the placement checkpoint');
+      assert.equal(pool.imI, undefined);
+      assert.ok(records.every(record => record.groundSupport === null), 'the placement checkpoint begins no wall fit');
+      continue;
+    }
+    // (260) the pool's shadow stand-in in its own slice: its mesh made, nothing published yet
+    if (checkpoint.stage === 'pool-caster-wallstone') {
+      assert.deepEqual(checkpoint, { fine: true, progress: false, stage: 'pool-caster-wallstone' });
+      assert.equal(group.children.length, 0, 'no mesh is published at the caster checkpoint');
+      assert.equal(pool.imI, undefined);
+      continue;
+    }
+    // (battle-spikes-253) and the broken form in its own slice: the intact pool published, the broken not yet
+    if (checkpoint.stage === 'pool-broken-wallstone') {
+      assert.deepEqual(checkpoint, { fine: true, progress: false, stage: 'pool-broken-wallstone' });
+      assert.ok(pool.imI, 'the intact pool is published before the broken form is built');
+      assert.equal(pool.imB, undefined);
+      continue;
+    }
     completedFits += 8; poolCheckpoints++;
     assert.deepEqual(checkpoint, { fine: true, progress: false, stage: 'wall-fit-wallstone' });
     assert.equal(group.children.length, 0, 'no partial intact or broken mesh is published at a fit checkpoint');
@@ -393,12 +508,15 @@ for (const seed of [1337, 2049, 7719]) {
       'the checkpoint does not begin a later wall fit');
   }
   assert.equal(completedFits / 8, Math.floor((records.length - 1) / 8), 'one checkpoint per eight completed fits');
+  assert.equal(stages[0], 'pool-refit-wallstone', 'the refit slice comes first');
+  assert.equal(stages[1], 'pool-place-wallstone', 'the placement slice follows the refit');
+  assert.equal(stages.at(-1), 'pool-broken-wallstone', 'the broken form\'s slice comes last');
   assert.equal(records.length, authoredSlots);
   assert.equal(pool.imI.count, authoredSlots);
   assert.equal(group.children.length, 2, 'one intact and one existing broken pool, no added draw families');
   assert.equal(pool.imB.count, 0);
-  assert.equal(pool.imI.material, material);
-  assert.equal(pool.imB.material, material, 'no extra material or shader variant');
+  assert.ok(pool.imI.material === material);
+  assert.ok(pool.imB.material === material, 'no extra material or shader variant');
   assert.equal(fixture.draws, drawCount, 'fitting consumes no placement RNG');
   assertGeometryEqual(pool.imI.geometry, expectedIntact, 'unchanged intact geometry');
   assertGeometryEqual(pool.imB.geometry, expectedBroken, 'unchanged broken geometry');
@@ -479,9 +597,19 @@ for (const method of ['prepare', 'finalize']) {
   assert.deepEqual(unopened.next(), { done: true, value: undefined });
   assert.equal(unstarted.geometries.length, 0, 'closing before first next never enters either builder');
   assertUnpublished(unstarted); disposeFixture(unstarted.fixture);
-  for (const boundary of [1, 2]) {
+  for (const boundary of [0, 1, 2]) {
     const test = trackedFinalization();
     const iterator = test.owner[method]('wallstone', test.pool);
+    // (battle-spikes-253) the build and the refit a slice each: suspended between them, nothing refit or fitted yet
+    assert.deepEqual(iterator.next(), { done: false, value: { fine: true, progress: false, stage: 'pool-refit-wallstone' } });
+    assertUnpublished(test);
+    assert.equal(test.geometries[0].disposals, 0, 'geometry remains owned while suspended before its refit');
+    assert.equal(test.fixture.records.filter(record => record.groundSupport !== null).length, 0, 'no fit begins before the refit');
+    // (260) and the placement after the refit its own slice: refit, no fit begun
+    assert.deepEqual(iterator.next(), { done: false, value: { fine: true, progress: false, stage: 'pool-place-wallstone' } });
+    assertUnpublished(test);
+    assert.equal(test.geometries[0].disposals, 0, 'geometry remains owned while suspended after its refit');
+    assert.equal(test.fixture.records.filter(record => record.groundSupport !== null).length, 0, 'no fit begins at the placement slice');
     for (let index = 0; index < boundary; index++) {
       assert.deepEqual(iterator.next(), { done: false,
         value: { fine: true, progress: false, stage: 'wall-fit-wallstone' } });
@@ -507,7 +635,11 @@ for (const method of ['prepare', 'finalize']) for (const phase of ['refit', 'fit
     },
   });
   const iterator = test.owner[method]('wallstone', test.pool);
+  assert.equal(iterator.next().value?.stage, 'pool-refit-wallstone', 'the build is suspended before its refit');
+  assertUnpublished(test);
   if (phase === 'fit') {
+    assert.equal(iterator.next().value?.stage, 'pool-place-wallstone', 'the refit is suspended before its placement');
+    assertUnpublished(test);
     assert.equal(iterator.next().done, false, 'fit failure occurs after a real suspended batch');
     assertUnpublished(test);
   }
@@ -520,18 +652,27 @@ for (const method of ['prepare', 'finalize']) for (const phase of ['refit', 'fit
 for (const method of ['prepare', 'finalize']) {
   const test = trackedFinalization(), iterator = test.owner[method]('wallstone', test.pool);
   let step = iterator.next();
-  while (!step.done) { assertUnpublished(test); step = iterator.next(); }
+  while (!step.done) {
+    // (battle-spikes-253) at the broken form's slice the intact pool stands published (as an earlier pool does at a later
+    // pool's slices) and the broken one is not built yet; every other checkpoint publishes nothing
+    if (step.value?.stage === 'pool-broken-wallstone') {
+      assert.ok(test.pool.imI);
+      assert.equal(test.pool.imB, undefined);
+      assert.equal(test.geometries.length, 1, 'the broken builder has not run');
+    } else assertUnpublished(test);
+    step = iterator.next();
+  }
   iterator.return(); iterator.return();
   assert.equal(test.geometries.length, method === 'prepare' ? 1 : 2, 'builders execute exactly once on success');
   assert.ok(test.geometries.every(item => item.disposals === 0), 'successful transfer does not dispose live geometry');
   if (method === 'prepare') {
     assertUnpublished(test);
-    assert.equal(step.value.geoI, test.geometries[0].geometry);
+    assert.ok(step.value.geoI === test.geometries[0].geometry);
     assert.equal(step.value.groundCoverDetail, null, 'walls do not allocate building-only solid profiles');
   } else {
     assert.equal(test.owner.group.children.length, 2);
-    assert.equal(test.pool.imI.geometry, test.geometries[0].geometry);
-    assert.equal(test.pool.imB.geometry, test.geometries[1].geometry);
+    assert.ok(test.pool.imI.geometry === test.geometries[0].geometry);
+    assert.ok(test.pool.imB.geometry === test.geometries[1].geometry);
   }
   for (const item of test.geometries) item.geometry.dispose();
   iterator.return();
@@ -540,6 +681,56 @@ for (const method of ['prepare', 'finalize']) {
 }
 assert.deepEqual(groundCoverDetails, { families:0, solidCount:0, profileBytes:0, placements:0,
   placementBytes:0, unsupportedTransforms:0, buildMs:0 }, 'walls retain the cheap collider path, without building-only solid profiles');
+
+// The column sampling (2026-10-08, the perf lane, time-to-battle): the ground under a module is sampled once per distinct
+// (x, z) of its vertices instead of once per vertex. The control is the module with the original per-vertex loop put
+// back (its source pinned by hash); both fit the same real kits over real height fields, and every matrix element, the
+// record's height, ground support and both colliders must come out bit for bit the same, with fewer ground samples.
+const originalSupportLoop = `  for (let index = 0; index < vertices.count; index++) {
+    point.fromBufferAttribute(vertices, index).applyMatrix4(matrix);
+    support(point.x, point.z);
+  }
+`;
+assert.equal(createHash('sha256').update(originalSupportLoop).digest('hex'),
+  '4fded179610b9f58045033dd2750e4a865901027f05b77d8756260b67b40264a', 'the original per-vertex support loop (wallSpanPlacement.ts before 2026-10-08), not a rewritten oracle');
+{
+  const moduleUrl = new URL('./wallSpanPlacement.ts', import.meta.url);
+  const text = await readFile(moduleUrl, 'utf8');
+  const start = text.indexOf('  // (2026-10-08, the perf lane, time-to-battle: the matrix turns about y alone');
+  const end = text.indexOf('    support(point.x, point.z);\n  }\n', start) + '    support(point.x, point.z);\n  }\n'.length;
+  assert.ok(start > 0 && end > start, 'the column loop is where the control puts the per-vertex loop back');
+  const hooks = registerHooks({ load(url, context, nextLoad) {
+    if (url !== `${moduleUrl.href}?per-vertex`) return nextLoad(url, context);
+    return { format: 'module-typescript', source: text.slice(0, start) + originalSupportLoop + text.slice(end), shortCircuit: true };
+  } });
+  let control;
+  try { control = await import(`${moduleUrl.href}?per-vertex`); } finally { hooks.deregister(); }
+  const bits = (value) => JSON.stringify(value, (_, v) => (typeof v === 'number' ? (Object.is(v, -0) ? '-0' : String(v)) : v));
+  let fits = 0, samples = { columns: 0, perVertex: 0 };
+  for (const [mapId, seed] of [['reservoir', 1337], ['verdant', 1337], ['alpine', 4242]]) {
+    const field = createHeightField(seed, getMapConfig(mapId));
+    const counted = (key) => ({ getHeightAt: (x, z) => { samples[key]++; return field.getHeightAt(x, z); } });
+    const random = seeded(seed ^ 0x5eed);
+    for (const kind of ['wallstone', 'walladobe']) {
+      const geometry = DESTRUCTIBLE_TYPES[kind].build(seeded(seed + kind.length));
+      for (let k = 0; k < 24; k++) {
+        const x0 = (random() - 0.5) * 700, z0 = (random() - 0.5) * 700, yaw = random() * Math.PI * 2, length = 1 + random() * 3.2;
+        const span = { x0, z0, x1: x0 + Math.sin(yaw) * length, z1: z0 + Math.cos(yaw) * length };
+        const sc = 0.85 + random() * 0.3;
+        const a = makeRecord(span, sc), b = makeRecord(span, sc);
+        const ma = new Matrix4(), mb = new Matrix4();
+        fitWallSpan(ma, geometry, counted('columns'), span, a, WALL_SEG);
+        control.fitWallSpan(mb, geometry, counted('perVertex'), span, b, WALL_SEG);
+        assert.equal(bits(ma.elements), bits(mb.elements), `${mapId} ${kind} ${k}: the same matrix, bit for bit`);
+        assert.equal(bits(a), bits(b), `${mapId} ${kind} ${k}: the same height, ground support and colliders`);
+        fits++;
+      }
+      geometry.dispose();
+    }
+  }
+  assert.ok(samples.columns < samples.perVertex / 2, 'the module columns take a fraction of the per-vertex ground samples');
+  console.log(JSON.stringify({ columnSampling: { fits, groundSamples: samples } }));
+}
 material.dispose();
 console.log(JSON.stringify({ seams, vertices, legacyMisses, sourceSlots, endpointRays, legacyEndpointMisses, lifecycleCycles,
   poolCheckpoints, cancelledPools,

@@ -1,24 +1,31 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
-import { createElement, ensureStyle } from './dom.ts';
+import { createElement } from './dom.ts';
+import { ensureStyle } from './styleLayers.ts';
 import { isAnyModalOpen } from './modal.ts';
 import { uiIconSVG } from './uiIcons.ts';
 import { t } from './i18n.ts';
+import { loadFailed, markLoadFailed, pressFailed } from './components/loadFailure.ts';
+import { createLazyChunk } from '../lazy/lazyChunk.ts';
+import { battleInputOwnerFor, createBattleInputOwner } from './battleInputOwner.ts';
 import type {
   SettingsOptions as SettingsPanelOptions,
   SettingsRuntime,
 } from './settings.ts';
 
-export type SettingsOptions = Omit<SettingsPanelOptions, 'gear' | 'registerMenuAction'>;
+export type SettingsOptions = Omit<SettingsPanelOptions, 'gear' | 'registerMenuAction' | 'inputOwner'>;
 
 type SettingsModule = typeof import('./settings.ts');
 
 interface SettingsAccessEnvironment {
   createGear(): HTMLButtonElement;
   modalOpen(): boolean;
-  now(): number;
+  /** A receipt's clock for the input owner's done grace (the owner's own performance.now otherwise). */
+  now?(): number;
+  /** The battle entry's opaque loading cover is up (.cot-bl.on). */
+  loadCovered?(): boolean;
 }
 
-export interface SettingsAccess {
+interface SettingsAccess {
   readonly root: HTMLElement | null;
   readonly gear: HTMLButtonElement;
   open(): void;
@@ -31,20 +38,19 @@ export interface SettingsAccess {
 }
 
 const TRIGGER_CSS = `
-.cot-gear{position:fixed;top:60px;right:26px;z-index:62;width:42px;height:42px;display:none;
+.cot-gear{position:fixed;top:60px;right:26px;z-index:calc(var(--z-screen) + 2);width:42px;height:42px;display:none;
   align-items:center;justify-content:center;cursor:pointer;background:rgba(11,15,20,.8);
-  border:1px solid rgba(146,164,180,.3);transition:border-color .12s;pointer-events:auto;}
-.cot-gear:hover{border-color:rgba(240,176,74,.6);}
-.cot-gear:hover svg path{fill:#f0b04a;}
+  border:1px solid rgba(146,164,180,.3);transition:border-color var(--dur-fast),color var(--dur-fast);pointer-events:auto;color:var(--ink-3);}
+.cot-gear:hover{border-color:rgba(240,176,74,.6);color:#f0b04a;}
 `;
 
 function createDefaultGear(): HTMLButtonElement {
-  ensureStyle('cot-settings-trigger-style', TRIGGER_CSS);
+  ensureStyle('cot-settings-trigger-style', TRIGGER_CSS, 'surfaces');
   const gear = createElement('button', 'cot-gear') as HTMLButtonElement;
   gear.type = 'button';
   gear.setAttribute('aria-label', t('settings.gearAria'));
-  gear.innerHTML = uiIconSVG('settings', 22, '#9fb0bf');
-  gear.title = t('settings.gearAria');
+  gear.innerHTML = uiIconSVG('settings', 22);
+  gear.dataset.tip = t('settings.gearAria');
   document.body.appendChild(gear);
   return gear;
 }
@@ -52,7 +58,7 @@ function createDefaultGear(): HTMLButtonElement {
 const DEFAULT_ENVIRONMENT: SettingsAccessEnvironment = {
   createGear: createDefaultGear,
   modalOpen: isAnyModalOpen,
-  now: () => performance.now(),
+  loadCovered: () => !!document.querySelector('.cot-bl.on'),
 };
 
 const loadDefaultSettings = async (): Promise<SettingsModule> =>
@@ -61,7 +67,15 @@ const loadDefaultSettings = async (): Promise<SettingsModule> =>
 /**
  * Keep the exact settings trigger in the first garage frame while deferring
  * the large panel, bindings editor, graphics controls, and pause listeners
- * until direct settings or battle intent. Failed transfers remain retryable.
+ * until direct settings or battle intent. The panel's load (its chunk, then the panel built from it) is one
+ * lazy/lazyChunk.ts chunk under the default policy, which the idle preload, every battle entry's preload and the gear
+ * share. A failure is asked again by the next caller at once, then only past the backoff (2, 4, 8 ... s), never offline,
+ * and a removed chunk shows the reload action. (Round 2 U35: a memo here cleared every failure, asked again at once by
+ * each caller.) It is not an opener's chunk: the battle entry awaits it (soloBattleLoadingRuntime.ts preloadSettings), so
+ * a failure kept for the document would fail every later battle (the F2 class, app/battleEntryLoadFailure.selftest.mjs).
+ * The gear keeps the kit's opener rule for itself: a press never asks a failed chunk again, a press that fails or finds
+ * the chunk failed marks the gear (the kit's error state, which needs no chunk), and its next press reloads the page once
+ * online (components/loadFailure.ts), unless a later load built the panel, which it then opens.
  */
 export function createSettingsAccess(
   options: SettingsOptions,
@@ -70,41 +84,46 @@ export function createSettingsAccess(
 ): SettingsAccess {
   const gear = environment.createGear();
   let current: SettingsRuntime | null = null;
-  let pending: Promise<SettingsRuntime> | null = null;
-  let killcamActive = false;
-  let killcamDoneAt = -Infinity;
+  // (2026-11-02 audit F4) the one battle input owner: a kill-cam replay AND a battle-ending camera beat own the screen
+  // (the beat's skip listener does not stop the key, so the Esc that skips it reached this menu action), and the panel
+  // reads the same owner for its own openings, veil and pointer-unlock path
+  // (round 2) a clock only when the environment names one: the bus's owner refuses a second clock rather than ignore it
+  const clock = environment.now ? { now: environment.now } : {};
+  const inputOwner = options.bus
+    ? battleInputOwnerFor(options.bus, clock)
+    : createBattleInputOwner(clock);
 
   const updateTrigger = () => {
     if (current) return;
     gear.style.display = options.gearVisible?.() ? 'flex' : 'none';
   };
-  const replayOwnsScreen = () => killcamActive || environment.now() - killcamDoneAt < 250;
-  const canOpen = () => !replayOwnsScreen() && !environment.modalOpen();
+  // (2026-10-20, black-screen-228 round 2, D5) never under the battle entry's opaque loading cover: a pause panel there is
+  // invisible, it pauses the battle behind the loader, and the entry held on PREPARING with the countdown frozen
+  const canOpen = () => !inputOwner.presentationOwns() && !environment.modalOpen() && !environment.loadCovered?.();
 
-  const preload = (): Promise<SettingsRuntime> => {
-    if (current) return Promise.resolve(current);
-    if (pending) return pending;
-    const request = load().then((module) => {
-      current = module.createSettings({
-        ...options,
-        gear,
-        registerMenuAction: false,
-      });
-      return current;
-    }).catch((error: RuntimeValue) => {
-      if (pending === request) pending = null;
-      throw error;
+  const chunk = createLazyChunk(() => load().then((module) => {
+    current = module.createSettings({
+      ...options,
+      gear,
+      registerMenuAction: false,
+      inputOwner,
     });
-    pending = request;
-    return request;
-  };
+    // a gear that a failed press marked is the built panel's now: its error state goes with the failure
+    if (loadFailed(gear)) { delete gear.dataset.loadState; gear.removeAttribute('aria-description'); }
+    return current;
+  }), { now: environment.now });
+  const preload = (): Promise<SettingsRuntime> => chunk.load();
 
   const open = () => {
-    if (!canOpen()) return;
-    void preload().then((runtime) => {
+    // a panel a later load built (a battle entry's preload, after a press that failed) opens: only a gear whose panel is
+    // still not here reloads the page
+    if ((!current && pressFailed(gear)) || !canOpen()) return;
+    // and a press never asks again for a chunk another caller saw fail (the kit's opener rule): the gear says so now
+    void (chunk.state === 'failed' ? Promise.reject<SettingsRuntime>(chunk.error) : preload()).then((runtime) => {
       if (canOpen() && !runtime.isOpen()) runtime.open();
     }).catch((error: RuntimeValue) => {
       console.error('[settings] failed to load', error);
+      markLoadFailed([gear]);
     });
   };
 
@@ -124,17 +143,13 @@ export function createSettingsAccess(
   };
 
   gear.addEventListener('click', open);
-  options.input.onAction('settingsMenu', () => {
+  // the battle HUD's corner gear (hud.ts): the same opening as the settings key
+  options.bus?.on('ui:openSettings', open);
+  options.input.onAction('settingsMenu', (code) => {
+    if (code === 'Escape' && options.isSpectating?.()) { options.input.releaseLock('spectator'); return; }
     if (!access.isOpen()) open();
   });
   options.bus?.on('phase:change', updateTrigger);
-  options.bus?.on('killcam:begin', () => {
-    killcamActive = true;
-  });
-  options.bus?.on('killcam:done', () => {
-    killcamActive = false;
-    killcamDoneAt = environment.now();
-  });
   updateTrigger();
   return access;
 }

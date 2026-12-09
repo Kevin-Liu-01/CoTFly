@@ -1,43 +1,36 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
-import { getMapConfig, MAP_IDS } from './maps/index.ts';
-import { sampleHorizonGeometry } from './maps/horizon.ts';
+import { getMapConfig } from './maps/index.ts';
+import { HORIZON_SEGMENTS, sampleHorizonGeometry } from './maps/horizon.ts';
 
-// Pinned dba1c5ce3 decomposition: every other map is unchanged, and the
-// explicit historical Titan input reproduces its actual original buffers.
+// Titan Gorge's finite table caps (round 47 mesa stack, round 72 relief). The checks below are live: the cap shape
+// gates, and a same-run comparison with the explicit `finiteTableCaps: false` authoring opt-out proving the caps move
+// only the approach and cap-front rows. 2026-10-01 (frozen pins retired): the sha256 pins of the other 29 maps, the
+// historical pre-cap fixture and the current Titan bytes were change detectors, not invariants; every registered ring
+// still passes horizonResources' all-map gates (finite rows, closed rim, no folds, layered ranges).
 const seeds = [1337, 2049, 7719];
-// Pre-restoration 28d5fd378 executable, excluding restored Verdant.
-// horizonVerdant.selftest owns the separately revised Verdant geometry oracle.
-const originalOther28 = [
-  'f54d545335afbeb1e69ffda3885531257d36679e0207b5e226b49f25f6e4a889',
-  '572d59aca8b3212be236a5ecf1978f1039058054d3c035248c2a1dc6da0c931c',
-  'a679499bf0cd8a02f147bc4c28228971a2e9ad92df5132a9cd794acd03b5cb2d',
-];
-const originalTitan = [
-  '71fed723702ef66dfb6444b47fdb856382c50c2ec24a15fea6073ed89e87dd51',
-  '7840d0fb6b457b0016b2be5dc15a5697c91fa527e18205b3acc715bd3d5883f0',
-  'd1249c399ed83d0159cc780cfdd4d6af0439da8da434cc2b4a1a3b9a87a6869b',
-];
-const currentTitan = [
-  'b05656ac36d85486fedf0c350ddf8a12db83638434086f83e419bdb8f0d8da4f',
-  'b3c46c8043c1166238a3c36203164222fb24fc69343704177dcc9932da113b4f',
-  'ee015587ca0359f0760609af20f3534d3db516dc6378b91a2fb3dd4fd0a61a90',
-];
-const n = 287;
+// Vista pass (2026-09-19, owner: 'consider this a triple AAA pass'): the ring ladder is 431 columns and 18 / 36 rows with
+// ridged relief, the first ridge stands 700-720 m out and the skirt seats on the terrain; every geometry receipt below is
+// re-established at this commit (the 1049e4e byte identity it guarded is superseded by that owner direction).
+const n = HORIZON_SEGMENTS;
 const config = getMapConfig('titan_gorge');
-const historicalConfig = { ...config, horizon: { ...config.horizon, finiteTableCaps: false } };
-
-function appendReceipt(hash, id, ring) {
-  return hash.update(id).update(new Uint8Array(ring.positions.buffer))
-    .update(new Uint8Array(ring.heights.buffer)).update(JSON.stringify(ring.rows))
-    .update(String(ring.maxHeight));
-}
+// 2026-10-02 (the mountains lane): every tableland ring now cuts side canyons and lays its bed stair after the caps
+// (horizonMassif.ts cutMassifCanyonsSteps, horizonEscarpment.ts) — passes that read their neighbours (the stair's meander
+// follows the local slope, the talus aprons a 70 m mean, the cliff bound its neighbours), so a cap row's change reaches
+// the rows beside it. The cap pass's own laws below (its isolation against the opt-out, its round-47 shape gates) are
+// proven with both passes off (`escarpment: false`); the shipped ring answers to the escarpment's laws further down.
+// (2026-10-06, the map-revival lane's Titan round 4: the outer ranges' summit caps (horizonTablelands.ts) come after
+// both passes, so the cap pass's fixtures leave them off too; the shipped ring below carries them — HOR-06, 2026-10-15)
+const capOnlyConfig = { ...config, horizon: { ...config.horizon, escarpment: false, summitCap: undefined } };
+const historicalConfig = { ...config, horizon: { ...config.horizon, finiteTableCaps: false, escarpment: false, summitCap: undefined } };
 
 function capSurfaces(ring) {
   const p = ring.positions, y = (row, c) => p[(row * n + c) * 3 + 1];
   const radius = (row, c) => Math.hypot(p[(row * n + c) * 3], p[(row * n + c) * 3 + 2]);
   const receipts = [];
-  for (const [top, minimumDepth] of [[5, 80], [9, 90]]) {
+  // Restored 1049e4e rows sit closer together (row 4 -> 5 spans about 58 m
+  // instead of 360 m), so the near table's cap depth and plan area scale down
+  // while the outer table keeps its former depth.
+  for (const [top, minimumDepth] of [[9, 40], [17, 90]]) {
     const capLevel = (ring.rows[top].base + ring.rows[top].amp * 0.60) * config.horizon.amp;
     let area = 0, quads = 0, run = 0, longestRun = 0;
     for (let c = 0; c < n * 2; c++) {
@@ -58,10 +51,13 @@ function capSurfaces(ring) {
       }
       area += Math.abs(doubleArea) / 2; quads++;
     }
-    assert.ok(quads >= 35 && longestRun >= 8 && area > 150000,
-      `Titan range${top}: broad upper cap surfaces, not narrow flat apexes or low valley floors`);
+    // vista pass: 431 columns make each cap quad narrower; measured near 45k-129k m2 / outer 147k-614k m2 over three seeds
+    assert.ok(quads >= 35 && longestRun >= 8 && area > (top === 9 ? 40000 : 120000),
+      `Titan range${top}: broad upper cap surfaces, not narrow flat apexes or low valley floors (${quads} quads, ${Math.round(area)} m2)`);
     const crest = Array.from({ length: n }, (_, c) => y(top, c));
-    assert.ok(crest.filter(value => value < capLevel - 100).length >= 30,
+    // Restored 1049e4e tables: passes drop at least 60 m below the cap level
+    // across two dozen columns or more (measured 30-112 across three seeds).
+    assert.ok(crest.filter(value => value < capLevel - 60).length >= 24,
       'Low passes still separate the mesas rather than forming a continuous elevated lid');
     receipts.push({ top, area, quads, longestRun });
   }
@@ -69,62 +65,49 @@ function capSurfaces(ring) {
     for (let row = 1; row < ring.rows.length; row++) {
       const span = radius(row, c) - radius(row - 1, c);
       assert.ok(span > 1, 'No folded annular faces');
-      assert.ok((y(row, c) - y(row - 1, c)) / span < 1.4,
+      // The restored 1049e4e mesa terraces step up to about 4:1 between rows;
+      // the rejected unbounded sheets were steeper still and single-column.
+      // Row 1 is the buried anchor's rise to the low skirt bank, which the
+      // rim terrain hides; it is bounded by the fold check above.
+      if (row >= 2) assert.ok((y(row, c) - y(row - 1, c)) / span < 4.5,
         'No return to steep unbounded canyon sheets');
     }
-    for (const [a, b] of [[2, 3], [3, 4], [4, 5], [7, 8], [8, 9]]) {
-      assert.ok((y(b, c) - y(a, c)) / (radius(b, c) - radius(a, c)) <= 1.251,
-        'Reused approach/buttress rows bound the rise into the broad cap');
+    // round 47: the near table keeps its 1.25:1 approach; the far escarpment's cliff-and-talus front is bounded at 1.8:1
+    for (const [a, b, limit] of [[5, 6, 1.251], [6, 7, 1.251], [7, 8, 1.251], [8, 9, 1.251],
+      [13, 14, 1.801], [14, 15, 1.801], [15, 16, 1.801], [16, 17, 1.801]]) {
+      assert.ok((y(b, c) - y(a, c)) / (radius(b, c) - radius(a, c)) <= limit,
+        `Reused approach/buttress rows bound the rise into the broad cap (rows ${a}-${b} within ${limit})`);
     }
   }
   return receipts;
 }
 
 const receipts = [];
-for (const [index, seed] of seeds.entries()) {
-  const other28 = createHash('sha256'), unrelatedMutation = createHash('sha256');
-  for (const id of MAP_IDS) {
-    if (id === 'titan_gorge' || id === 'verdant') continue;
-    const actual = getMapConfig(id);
-    // Preserve this historical aggregate; the current canyon is independently
-    // exercised by redrockCanyonHorizon.selftest, including the exact opt-out.
-    const cfg = id === 'badlands' ? { ...actual, horizon: { ...actual.horizon, redrockCanyon: false } } : actual;
-    const ring = sampleHorizonGeometry(cfg, seed);
-    appendReceipt(other28, id, ring);
-    const mutated = id === 'desert' ? { ...ring, positions: ring.positions.slice() } : ring;
-    if (id === 'desert') mutated.positions[0] += 0.125;
-    appendReceipt(unrelatedMutation, id, mutated);
-  }
-  assert.equal(other28.digest('hex'), originalOther28[index], 'All28 other unrestored maps stay byte-identical');
-  assert.throws(() => assert.equal(unrelatedMutation.digest('hex'), originalOther28[index]),
-    { code: 'ERR_ASSERTION' }, 'The other29 oracle catches unrelated geometry drift');
-
-  const ring = sampleHorizonGeometry(config, seed), historical = sampleHorizonGeometry(historicalConfig, seed);
-  assert.equal(appendReceipt(createHash('sha256'), 'titan_gorge', historical).digest('hex'), originalTitan[index],
-    'Historical opt-out preserves the exact pre-cap Titan fixture, not a reconstructed approximation');
+for (const seed of seeds) {
+  const ring = sampleHorizonGeometry(capOnlyConfig, seed), historical = sampleHorizonGeometry(historicalConfig, seed);
   assert.equal(ring.positions.constructor, Float32Array);
   assert.equal(ring.heights.constructor, Float32Array);
-  assert.equal(ring.positions.length, 8610); assert.equal(ring.heights.length, 2870);
-  assert.deepEqual(ring.rows, historical.rows, 'Same10 source rows and metadata');
+  assert.equal(ring.positions.length, n * 30 * 3); assert.equal(ring.heights.length, n * 30); // round 47: nine-row stack
+  assert.deepEqual(ring.rows, historical.rows, 'Same 30 source rows and metadata');
   assert.equal(ring.maxHeight, historical.maxHeight, 'Same color/texture height normalization');
-  const alteredHeightRows = new Set([3, 4, 5, 6, 8, 9]);
+  // approach rows, crest, back rows of the near table; approach rows, crest and (round 47) back rows of the escarpment
+  const alteredHeightRows = new Set([6, 7, 8, 9, 10, 11, 12, 14, 15, 16, 17, 18, 19, 20]);
+  const movedRows = new Set([6, 7, 8, 14, 15, 16]);
   for (let vertex = 0; vertex < ring.heights.length; vertex++) {
     const row = Math.floor(vertex / n);
     assert.equal(ring.heights[vertex], ring.positions[vertex * 3 + 1]);
     if (!alteredHeightRows.has(row)) assert.equal(ring.heights[vertex], historical.heights[vertex],
       'The buried seam, foothills and intervening basin remain exact');
-    if (row !== 4 && row !== 8) for (const axis of [0, 2]) {
+    if (!movedRows.has(row)) for (const axis of [0, 2]) {
       assert.equal(ring.positions[vertex * 3 + axis], historical.positions[vertex * 3 + axis],
-        'Only the two existing cap-front rows may move horizontally');
+        'Only the approach and cap-front rows may move horizontally');
     }
   }
   const caps = capSurfaces(ring);
   assert.throws(() => capSurfaces(historical), { code: 'ERR_ASSERTION' },
     'The cap gate rejects the original broad smooth mounds');
-  assert.equal(appendReceipt(createHash('sha256'), 'titan_gorge', ring).digest('hex'), currentTitan[index],
-    'Current cap/buttress geometry stays exact after intentional shape verification');
   const narrowed = { ...ring, positions: ring.positions.slice(), heights: ring.heights.slice() };
-  for (const row of [4, 8]) for (let c = 0; c < n; c++) {
+  for (const row of [8, 16]) for (let c = 0; c < n; c++) {
     narrowed.positions[(row * n + c) * 3 + 1] -= 8;
     narrowed.heights[row * n + c] -= 8;
   }
@@ -132,7 +115,72 @@ for (const [index, seed] of seeds.entries()) {
     'A cap-front regression cannot pass using flat crest endpoints alone');
   receipts.push({ seed, caps });
 }
+// --- the shipped ring: the escarpment's laws (2026-10-02, owner: "layered escarpments, talus aprons, buttresses") -----
+// broad caps survive the side canyons (30+ nearly level quads in runs of 8+ on both ranges, 40k m2 near / 60k m2 far),
+// low passes still separate the mesas, no row step past the stair's 3.6:1 cliff bound, no one-column needle beyond the
+// first ridge, and the rise to each cap carries tiers — a talus bench (a step under 0.6:1) and a cliff (over 1.4:1) —
+// at one tall column in ten or more; the cap-only ring (one ramp per rise) is the negative control.
+function escarpmentLaws(ring) {
+  const p = ring.positions, y = (row, c) => p[(row * n + c) * 3 + 1];
+  const radius = (row, c) => Math.hypot(p[(row * n + c) * 3], p[(row * n + c) * 3 + 2]);
+  for (const [top, minimumDepth, minimumArea] of [[9, 40, 40000], [17, 90, 60000]]) {
+    const capLevel = (ring.rows[top].base + ring.rows[top].amp * 0.60) * config.horizon.amp;
+    let area = 0, quads = 0, run = 0, longestRun = 0;
+    for (let c = 0; c < n * 2; c++) {
+      const column = c % n, next = (column + 1) % n;
+      const levels = [y(top - 1, column), y(top, column), y(top, next), y(top - 1, next)];
+      const depth = Math.min(radius(top, column) - radius(top - 1, column), radius(top, next) - radius(top - 1, next));
+      if (!(Math.max(...levels) - Math.min(...levels) < 2 && depth >= minimumDepth - 0.001)) { run = 0; continue; }
+      longestRun = Math.max(longestRun, ++run);
+      if (c >= n) continue;
+      const ids = [(top - 1) * n + column, top * n + column, top * n + next, (top - 1) * n + next];
+      let doubleArea = 0;
+      for (let edge = 0; edge < 4; edge++) {
+        const a = ids[edge] * 3, b = ids[(edge + 1) % 4] * 3;
+        doubleArea += p[a] * p[b + 2] - p[b] * p[a + 2];
+      }
+      area += Math.abs(doubleArea) / 2; quads++;
+    }
+    assert.ok(quads >= 30 && longestRun >= 8 && area > minimumArea,
+      `Titan range${top}: broad caps survive the side canyons (${quads} quads, run ${longestRun}, ${Math.round(area)} m2)`);
+    const crest = Array.from({ length: n }, (_, c) => y(top, c));
+    assert.ok(crest.filter(value => value < capLevel - 60).length >= 24, 'Low passes still separate the mesas');
+  }
+  for (let c = 0; c < n; c++) for (let row = 2; row < ring.rows.length; row++) {
+    const slope = (y(row, c) - y(row - 1, c)) / (radius(row, c) - radius(row - 1, c));
+    assert.ok(Math.abs(slope) <= 3.601, `Titan: no row step past the stair's 3.6:1 cliff bound (row ${row}: ${slope.toFixed(2)})`);
+  }
+  for (let row = 6; row < ring.rows.length; row++) for (let c = 0; c < n; c++) {
+    const a = row * n + (c + n - 1) % n, b = row * n + (c + 1) % n, i = row * n + c;
+    const arc = Math.hypot(p[b * 3] - p[a * 3], p[b * 3 + 2] - p[a * 3 + 2]) * 0.5;
+    assert.ok(Math.min(p[i * 3 + 1] - p[a * 3 + 1], p[i * 3 + 1] - p[b * 3 + 1]) <= arc + 0.001, `Titan: no one-column needle (row ${row}, column ${c})`);
+  }
+  const tiers = [];
+  for (const [low, front] of [[5, 9], [13, 17]]) {
+    let tall = 0, tiered = 0;
+    for (let c = 0; c < n; c++) {
+      if (y(front, c) - y(low, c) < 40) continue;
+      tall++;
+      let bench = false, cliff = false;
+      for (let row = low + 1; row <= front; row++) {
+        const slope = (y(row, c) - y(row - 1, c)) / (radius(row, c) - radius(row - 1, c));
+        if (slope < 0.6) bench = true;
+        if (slope > 1.4) cliff = true;
+      }
+      if (bench && cliff) tiered++;
+    }
+    assert.ok(tiered >= tall * 0.1, `Titan rows ${low}-${front}: the rise carries tiers, not one ramp (${tiered} of ${tall} tall columns)`);
+    tiers.push(tiered);
+  }
+  return tiers;
+}
+const escarpment = [];
+for (const seed of seeds) {
+  escarpment.push({ seed, tiers: escarpmentLaws(sampleHorizonGeometry(config, seed)) });
+  assert.throws(() => escarpmentLaws(sampleHorizonGeometry(capOnlyConfig, seed)), { code: 'ERR_ASSERTION' },
+    'the escarpment gate rejects the cap-only ring (one smooth ramp per rise)');
+}
 const desert = getMapConfig('desert');
 assert.deepEqual(sampleHorizonGeometry({ ...desert, horizon: { ...desert.horizon, finiteTableCaps: true } }, 1337),
   sampleHorizonGeometry(desert, 1337), 'Authoring option never enables new caps on an unrelated mesa map');
-console.log('titanGorgeHorizon: real upper2D caps, attached bounded sidewalls, historical/current receipts, other29 exact and mutation controls PASS', JSON.stringify(receipts));
+console.log('titanGorgeHorizon: real upper2D caps, attached bounded sidewalls, cap rows isolated against the opt-out, the escarpment\'s tiers and bounds, negative controls PASS', JSON.stringify({ receipts, escarpment }));

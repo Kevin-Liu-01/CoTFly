@@ -1,7 +1,19 @@
 import { tankDisplayName, tankLabelRecord } from '../vehicles/tankLabels.ts';
-import { tankTier, tierNumeral } from '../vehicles/tier.ts';
+import { displayTier, tierNumeral } from '../techTree/tiers.ts';
 import { vehicleEraLabelI18n } from '../vehicles/taxonomy.ts';
-import { getLocale, t } from '../ui/i18n.ts';
+import {
+  VEHICLE_BATTLE_ROLE_META,
+  VEHICLE_CLASS_META,
+  VEHICLE_DESIGN_STATUS_META,
+  matchesVehicleClassFilter,
+  matchesVehicleRoleFilter,
+  vehicleFacetLabel,
+  vehicleFacetSearchWords,
+  vehicleFacetsForId,
+} from '../vehicles/vehicleFacets.ts';
+import { matchesVehicleFacetQuery, parseVehicleFacetQuery } from '../vehicles/vehicleFacetSearch.ts';
+import { formatNumber, getLocale, t } from '../ui/i18n.ts';
+import { intraClipCycleS } from '../sim/fireCycleFloor.ts';
 
 interface GalleryShellSpec {
   name?: string;
@@ -24,6 +36,7 @@ interface GalleryAutoloaderSpec {
   magazineSize?: number;
   intraClipS?: number;
   fullReloadS?: number;
+  rotary?: boolean;
 }
 
 export interface GalleryVehicleSpec {
@@ -75,6 +88,10 @@ interface GalleryFilters {
   query?: string;
   nation?: string;
   era?: string;
+  /** A vehicle class, 'concept-prototype' or 'all' (vehicleFacets.ts). */
+  vehicleClass?: string;
+  /** A battle role or 'all'. */
+  battleRole?: string;
 }
 
 function clamp(value: number, min = 0, max = 100): number {
@@ -83,6 +100,11 @@ function clamp(value: number, min = 0, max = 100): number {
 
 function rounded(value: number, digits = 1): number {
   return Number.isFinite(value) ? Number(value.toFixed(digits)) : 0;
+}
+
+/** A magazine's cycle: a rotary gun's or a floor-cycle gun's hundredths would round to 0 or 0.1 at one digit. */
+function roundedCycle(seconds: number): number {
+  return rounded(seconds, seconds < 0.1 ? 2 : 1);
 }
 
 function normalized(value: number, low: number, high: number): number {
@@ -178,7 +200,7 @@ function summarizeGalleryGun(spec: GalleryVehicleSpec): GalleryGunSummary {
     ? Math.max(1, Math.floor(Number(autoloader.magazineSize) || 1))
     : 1;
   const intraClipS = autoloader
-    ? Math.max(0.05, Number(autoloader.intraClipS) || Number(spec.gun?.reloadS) || 0.1)
+    ? intraClipCycleS(autoloader, Number(spec.gun?.reloadS) || 0.1)
     : 0;
   const fullReloadS = Math.max(
     0.1,
@@ -243,8 +265,7 @@ function galleryRatings(
 
 function galleryArmamentSentence(spec: GalleryVehicleSpec, gun: GalleryGunSummary): string {
   const familyCount = gun.shellTypes.length || 1;
-  const familyKey = gun.shellTypes.length === 1 ? 'gallery.brief.family.one' : 'gallery.brief.family.other';
-  const familyLabel = t(familyKey);
+  const familyLabel = t('gallery.brief.family', { count: familyCount });
   if (!gun.autoloader) {
     return t('gallery.brief.armedFamily', {
       caliber: Number(spec.gun?.caliberMm || 0),
@@ -255,7 +276,7 @@ function galleryArmamentSentence(spec: GalleryVehicleSpec, gun: GalleryGunSummar
   return t('gallery.brief.armedAuto', {
     caliber: Number(spec.gun?.caliberMm || 0),
     size: gun.magazineSize,
-    cycle: rounded(gun.intraClipS),
+    cycle: roundedCycle(gun.intraClipS),
     reload: rounded(gun.fullReloadS),
     count: familyCount,
     family: familyLabel,
@@ -271,6 +292,7 @@ function galleryBrief(
   powerToWeight: number,
   gun: GalleryGunSummary,
   protection: GalleryProtectionSummary,
+  noteKey: string | null = null,
 ): string[] {
   const armamentSentence = galleryArmamentSentence(spec, gun);
   const firstParagraph = t('gallery.brief.firstParagraph', {
@@ -291,7 +313,10 @@ function galleryBrief(
     modules: protection.modules.length,
     crew: protection.crew.length,
   });
-  return [firstParagraph, secondParagraph + featureSentence];
+  // A vehicle's own note (tankLabels.ts noteKey), e.g. the Warrior TES(H)'s MILAN firing post, closes the second
+  // paragraph: the brief stays two paragraphs.
+  const note = noteKey ? t(noteKey) : '';
+  return [firstParagraph, secondParagraph + featureSentence + (note && note !== noteKey ? ` ${note}` : '')];
 }
 
 function galleryHighlights(
@@ -303,8 +328,8 @@ function galleryHighlights(
   return [
     ...(gun.autoloader ? [t('gallery.highlight.magazine', {
       size: gun.magazineSize,
-      damage: gun.burstDamage.toLocaleString('en-US'),
-      cycle: rounded(gun.intraClipS),
+      damage: formatNumber(gun.burstDamage),
+      cycle: roundedCycle(gun.intraClipS),
     })] : []),
     gun.best
       ? t('gallery.highlight.shell', {
@@ -381,9 +406,23 @@ export function createGalleryRecord(spec: GalleryVehicleSpec) {
   const powerToWeight = Number(spec.weightTons) > 0
     ? Number(spec.enginePowerHp || 0) / Number(spec.weightTons)
     : 0;
-  const tier = tankTier(spec.id);
+  const tier = displayTier(spec.id);
   const nation = String(spec.nation || t('gallery.nation.unknown'));
   const era = vehicleEraLabelI18n(spec.era, t);
+  const facets = vehicleFacetsForId(spec.id);
+  const vehicleClass = facets ? Object.freeze({
+    id: facets.vehicleClass,
+    label: vehicleFacetLabel(VEHICLE_CLASS_META[facets.vehicleClass], t),
+    shortLabel: vehicleFacetLabel(VEHICLE_CLASS_META[facets.vehicleClass], t, { short: true }),
+  }) : null;
+  const battleRole = facets ? Object.freeze({
+    id: facets.battleRole,
+    label: vehicleFacetLabel(VEHICLE_BATTLE_ROLE_META[facets.battleRole], t),
+  }) : null;
+  const designStatus = facets ? Object.freeze({
+    id: facets.designStatus,
+    label: vehicleFacetLabel(VEHICLE_DESIGN_STATUS_META[facets.designStatus], t),
+  }) : null;
 
   return Object.freeze({
     id: spec.id,
@@ -394,6 +433,10 @@ export function createGalleryRecord(spec: GalleryVehicleSpec) {
     nation,
     era,
     eraKey: spec.era,
+    facets,
+    vehicleClass,
+    battleRole,
+    designStatus,
     developmentOnly: Boolean(spec.roster?.developmentOnly),
     rosterTag: spec.roster?.tag || '',
     rosterReason: spec.roster?.reason || t('gallery.roster.production'),
@@ -402,13 +445,14 @@ export function createGalleryRecord(spec: GalleryVehicleSpec) {
     image: `/icons/${spec.id}_angle.webp`,
     searchText: [
       label.searchAliases.join(' '), nation, era, tier,
+      vehicleFacetSearchWords(facets, t),
       gun.autoloader ? t('gallery.shell.family') : '',
       spec.roster?.developmentOnly ? t('gallery.roster.dev', { reason: spec.roster.reason || '' }) : t('gallery.roster.production'),
     ].join(' ').toLocaleLowerCase('en-US'),
     ratings: Object.freeze(galleryRatings(spec, powerToWeight, gun, protection)),
     metrics: galleryMetrics(spec, powerToWeight, gun, protection),
     dimensions: galleryDimensions(spec),
-    brief: Object.freeze(galleryBrief(spec, label.displayName, tier, nation, era, powerToWeight, gun, protection)),
+    brief: Object.freeze(galleryBrief(spec, label.displayName, tier, nation, era, powerToWeight, gun, protection, label.noteKey)),
     highlights: Object.freeze(galleryHighlights(spec, powerToWeight, gun, protection)),
     shells: galleryShellRecords(spec),
   });
@@ -425,12 +469,21 @@ export function filterGalleryRecords(
   records: readonly GalleryRecord[],
   filters: GalleryFilters = {},
 ): GalleryRecord[] {
-  const query = String(filters.query || '').trim().toLocaleLowerCase('en-US');
+  // Words AND together; `class:td`, `role:scout`, `era:modern`, `status:concept`, `nation:…` and `tier:8-10`
+  // constrain a facet (vehicleFacetSearch.ts).
+  const query = parseVehicleFacetQuery(String(filters.query || ''));
   return records.filter((record) => {
     if (filters.nation && filters.nation !== 'all' && record.nation !== filters.nation) return false;
     if (filters.era && filters.era !== 'all' && record.eraKey !== filters.era) return false;
-    if (query && !record.searchText.includes(query)) return false;
-    return true;
+    if (!matchesVehicleClassFilter(record.facets, filters.vehicleClass)) return false;
+    if (!matchesVehicleRoleFilter(record.facets, filters.battleRole)) return false;
+    return matchesVehicleFacetQuery({
+      searchText: record.searchText,
+      facets: record.facets,
+      era: record.eraKey,
+      nationTerms: [record.nation.toLocaleLowerCase('en-US')],
+      tier: record.tier,
+    }, query);
   });
 }
 
@@ -443,6 +496,9 @@ export function serializeGallerySpec(spec: GalleryVehicleSpec) {
     authorship: record.authorship,
     nation: record.nation,
     era: { id: record.eraKey, label: record.era },
+    vehicleClass: record.vehicleClass && { id: record.vehicleClass.id, label: record.vehicleClass.label },
+    battleRole: record.battleRole,
+    designStatus: record.designStatus,
     tier: record.tier,
     dimensionsM: record.dimensions,
     mobility: {

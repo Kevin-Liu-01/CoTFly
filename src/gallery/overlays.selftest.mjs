@@ -245,14 +245,18 @@ for (const id of ALL_TANK_IDS) {
     .filter((volume) => volume.module !== 'trackL' && volume.module !== 'trackR')
     .reduce((sum, volume) => sum + (volume.parts?.length || 1), 0);
   const moduleOverlay = createInspectionOverlay(tankSpec, visualRoot(), 'modules');
-  assert.equal(moduleOverlay.count, expectedModules,
-    `${id}: module overlay cardinality follows kill-cam parts, not fitted shapes`);
+  const weaponPickers = moduleOverlay.pickables.filter(picker => picker.userData.inspection.kind === 'external');
+  const internalPickers = moduleOverlay.pickables.filter(picker => picker.userData.inspection.kind !== 'external');
+  assert.equal(internalPickers.length, expectedModules,
+    `${id}: internal module cardinality follows kill-cam parts, not fitted shapes`);
+  assert.equal(weaponPickers.length, tankSpec.armor.externalWeapons?.length || 0,
+    `${id}: every damageable exterior weapon part is inspectable`);
   const ringVolumes = moduleVolumes.filter((volume) => volume.module === 'turretRing');
-  const renderedRings = moduleOverlay.pickables.filter((picker) =>
+  const renderedRings = internalPickers.filter((picker) =>
     picker.userData.inspectionVisual.userData.internalAnatomy.key === 'turretRing');
   assert.equal(renderedRings.length, ringVolumes.length,
     `${id}: each turret-ring module renders exactly once`);
-  for (const picker of moduleOverlay.pickables) {
+  for (const picker of internalPickers) {
     const model = picker.userData.inspectionVisual;
     assertModuleAboveFloor(model, `${id}:${model.userData.internalAnatomy.key}`);
   }
@@ -285,6 +289,37 @@ for (const id of ALL_TANK_IDS) {
   }
   auditedCrew += crewOverlay.count;
   crewOverlay.clear();
+}
+
+// Pitching battery diagnostics use the same physical frame as its damage volumes.
+{
+  const spec = getSpec('tos1a_tagil');
+  const visual = visualRoot();
+  const turret = visual.root.getObjectByName('rig_turret');
+  turret.position.set(...spec.armor.turretPivot);
+  const gun = new THREE.Group(); gun.name = 'rig_gun';
+  gun.position.set(...spec.armor.gunPivot); turret.add(gun);
+  const pivot = new THREE.Vector3(...spec.armor.gunPivot);
+  const overlays = ['modules', 'armor'].map(mode => createInspectionOverlay(spec, visual, mode));
+  const rack = overlays[0].pickables.find(picker => picker.name.includes('missileRack')).userData.inspectionVisual;
+  const plate = overlays[1].pickables.find(picker => picker.userData.inspection.title === 'launcher skin 0');
+  assert(rack && plate, 'launcher rack and actual skin remain inspectable');
+  for (const pitch of [-5, 0, 45]) {
+    turret.rotation.y = .73;
+    gun.rotation.x = -THREE.MathUtils.degToRad(pitch);
+    visual.root.updateMatrixWorld(true);
+    const expected = rack.position.clone().sub(pivot).applyAxisAngle(new THREE.Vector3(1, 0, 0), gun.rotation.x)
+      .add(pivot).applyMatrix4(turret.matrixWorld);
+    assert(rack.getWorldPosition(new THREE.Vector3()).distanceTo(expected) < 1e-9,
+      `raised rack inspection follows ${pitch}deg pitch`);
+    const point = new THREE.Vector3().fromBufferAttribute(plate.geometry.attributes.position, 0);
+    const expectedPlate = point.clone().sub(pivot).applyAxisAngle(new THREE.Vector3(1, 0, 0), gun.rotation.x)
+      .add(pivot).applyMatrix4(turret.matrixWorld);
+    assert(point.applyMatrix4(plate.matrixWorld).distanceTo(expectedPlate) < 1e-9,
+      `launcher armor overlay follows ${pitch}deg pitch`);
+  }
+  overlays.forEach(overlay => overlay.clear());
+  assert.equal(gun.children.length, 0, 'clearing inspection disposes every gun-mounted overlay container');
 }
 
 console.log(`overlays.selftest: kill-cam anatomy parity passed (${ALL_TANK_IDS.length} tanks, ${auditedModules} module models, ${auditedCrew} crew models)`);

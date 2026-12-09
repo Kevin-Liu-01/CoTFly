@@ -4,6 +4,7 @@ import { createTank } from './tankFactory.ts';
 import { createTankState } from '../sim/movement.ts';
 import { getSpec } from './specs.ts';
 import { SHADOW_ONLY_LAYER } from '../engine/renderLayers.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 const options = { proceduralOnly: true, geometryReceipt: true, camoSeed: 4242,
   quality: 'high', batchStatic: true, battleDetailLod: true };
@@ -15,7 +16,8 @@ lightCamera.lookAt(0, 0, 0);
 lightCamera.updateMatrixWorld(true);
 const inverse = new THREE.Matrix4(), actual = new THREE.Matrix4(), expected = new THREE.Matrix4();
 
-for (const id of ['m1a2', 'jpz_e100_x']) {
+for (const id of ['m1a1_abrams_hc', 'jpz_e100']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const visual = createTank(id, null, options);
   try {
     const root = visual.root;
@@ -24,7 +26,7 @@ for (const id of ['m1a2', 'jpz_e100_x']) {
     assert(sources.length >= 2, `${id}: fixture owns articulated source proxies`);
     assert(batch?.isBatchedMesh, `${id}: actual battle factory installs the batch`);
     assert.equal(batch.instanceCount, sources.length);
-    assert.equal(batch.parent, root);
+    assert.ok(batch.parent === root);
     const parents = sources.map(source => source.parent);
     const positions = sources.map(source => Array.from(source.geometry.attributes.position.array));
     const sourceDisposals = sources.map(() => 0);
@@ -37,7 +39,7 @@ for (const id of ['m1a2', 'jpz_e100_x']) {
       batch.onBeforeShadow({}, root, camera, lightCamera, batch.geometry, batch.customDepthMaterial, null);
       inverse.copy(batch.matrixWorld).invert();
       sources.forEach((source, i) => {
-        assert.equal(source.parent, parents[i], `${label}: retained articulation owner`);
+        assert.ok(source.parent === parents[i], `${label}: retained articulation owner`);
         assert.equal(source.castShadow, false, `${label}: no duplicate caster`);
         assert.deepEqual(Array.from(source.geometry.attributes.position.array), positions[i], `${label}: authored geometry unchanged`);
         expected.multiplyMatrices(inverse, source.matrixWorld);
@@ -72,9 +74,9 @@ for (const id of ['m1a2', 'jpz_e100_x']) {
   }
 }
 
-const authoring = createTank('m1a2', null, { ...options, batchStatic: false, battleDetailLod: false });
+const authoring = createTank('m1a1_abrams_hc', null, { ...options, batchStatic: false, battleDetailLod: false });
 try {
-  assert.equal(authoring.root.getObjectByName('articulatedShadowBatch'), undefined,
+  assert.ok(authoring.root.getObjectByName('articulatedShadowBatch') === undefined,
     'unbatched authoring/Gallery construction remains unchanged');
   for (const name of ['hull', 'turret', 'gun']) {
     assert.equal(authoring.root.getObjectByName(`procShadow_${name}`).castShadow, true);

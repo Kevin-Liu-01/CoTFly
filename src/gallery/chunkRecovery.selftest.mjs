@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
 
-const html = await readFile(new URL('../../gallery.html', import.meta.url), 'utf8');
+const html = await readFile(new URL('../../site/gallery.html', import.meta.url), 'utf8');
 const match = html.match(/<script>\s*(\/\/ GALLERY CHUNK RECOVERY[\s\S]*?)<\/script>/);
 assert.ok(match, 'Gallery chunk recovery must remain inline ahead of its module entries');
 assert.ok(html.indexOf('// GALLERY CHUNK RECOVERY') < html.indexOf('<script type="module"'),
@@ -11,6 +11,7 @@ assert.ok(html.indexOf('// GALLERY CHUNK RECOVERY') < html.indexOf('<script type
 function createHarness({
   href = 'https://game.test/gallery',
   storageBlocked = false,
+  onLine = true,
 } = {}) {
   const listeners = new Map();
   const timers = [];
@@ -47,6 +48,7 @@ function createHarness({
     },
     URL,
     Date,
+    navigator: { onLine },
   };
   runInNewContext(match[1], context);
   return {
@@ -105,5 +107,23 @@ for (const route of ['/gallery', '/gallery.html']) {
     'private, no-store, max-age=0',
     `${route} HTML must not outlive its hashed module graph`);
 }
+// Asset caching (2026-09-25, docs/ENTRY-RESILIENCE.md): deploy 89's `/assets/(.*)` immutable rule applied
+// to 404s too and Vercel's edge cached them for a year, so one transient miss during a promotion became a
+// permanent "A game file failed to download" for every player on that edge. No vercel.json rule may name
+// /assets or declare anything immutable; hashed files take Vercel's must-revalidate default (a 304 per file
+// on a warm cache) until the per-file immutable routes land in the build output (only files that exist).
+assert.equal(vercel.headers?.find(({ source }) => /assets/.test(String(source))), undefined,
+  'no vercel.json header rule may name /assets — a header rule applies to 404s and the edge caches them');
+assert.equal(vercel.headers.filter(({ headers }) => headers?.some(({ value }) => /immutable|max-age=[1-9]\d{3,}/.test(String(value)))).length, 0,
+  'no path may be declared immutable or long-lived by vercel.json');
 
-console.log('gallery chunkRecovery.selftest: stale deployment hashes self-heal without clearing cookies');
+// offline, a reload would trade the page for the browser's error page: the quiet retry stands, and the reload waits for
+// the network (the loading census 262)
+const offline = createHarness({ onLine: false });
+offline.listeners.get('vite:preloadError')?.({});
+assert.equal(offline.timers.length, 0, 'an offline module failure must not reload the page');
+assert.equal(offline.appended[0]?.id, 'gallery-runtime-retry', 'an offline module failure shows the manual retry at once');
+assert.equal(typeof offline.listeners.get('online'), 'function', 'an offline module failure waits for the network');
+
+console.log('gallery chunkRecovery.selftest: stale deployment hashes self-heal without clearing cookies; no cacheable-404 header rule');
+

@@ -6,6 +6,7 @@
 // --executable-path and --expected-browser-version=Chrome/152.0.7977.83. Four A/B/B/A
 // browser lifetimes are fully closed serially; OS/default-device cache is NOT reset.
 // No game boot, build, autoplay bypass, fake audio, device enumeration or mic.
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -14,7 +15,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import puppeteer from 'puppeteer';
 import { createServer } from 'vite';
-import { createCaptureLock } from './capture-lock.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 import { withIsolatedCaptureBrowser } from './isolated-capture-browser.mjs';
 import { nativeBrowserLaunchOptions, verifyNativeBrowserLaunch } from './native-browser-launch.mjs';
 import { audioSinkOrder, deadline, summarizeAudioSinkExperiment } from './audio-default-sink.fixture.mjs';
@@ -136,7 +137,7 @@ async function runSample(browser, url, scenario, report) {
   }
 }
 
-export async function runAudioSinkProbe(options) {
+async function runAudioSinkProbe(options) {
   const { out, blocks, executablePath, expectedBrowserVersion, freshBrowserPerArm } = audioProbeOptions([
     '--allow-native-audio', `--out=${options.out}`,
     ...(options.blocks === undefined ? [] : [`--blocks=${options.blocks}`]),
@@ -155,8 +156,8 @@ export async function runAudioSinkProbe(options) {
       ? 'Fresh browser process/audio service per arm, previous browser fully closed; OS/default-device cache unspecified.'
       : 'Fresh browser context and AudioContext per sample; shared browser/audio service cannot demonstrate cold B startup.',
     browserRuns: [], samples: [], errors: [], cleanupErrors: [], browserClosed: false, serverClosed: false, lockReleased: false };
-  const lock = createCaptureLock();
-  let refresh, held = false, browser, interrupted = null;
+  let hold;
+  let held = false, browser, interrupted = null;
   const active = () => { if (interrupted) throw new Error(`Interrupted by ${interrupted}`); };
   const interrupt = signal => { interrupted ||= signal; if (browser) void browser.close().catch(() => {}); };
   const sigint = () => interrupt('SIGINT'), sigterm = () => interrupt('SIGTERM');
@@ -164,8 +165,7 @@ export async function runAudioSinkProbe(options) {
   try {
     // Queue waiting does not consume the per-attempt deadline. On interruption
     // the existing non-abortable FIFO producer drains before this owner exits.
-    await lock.acquire(45 * 60_000); held = true; active();
-    refresh = setInterval(() => lock.refresh(), 30000); refresh.unref();
+    hold = await openCaptureHold({ label: 'audio-default-sink-probe', timeoutMs: 45 * 60_000, signals: [] /* its own SIGINT/SIGTERM handler stops the run and writes the report */ }); held = true; active();
     await runAudioBrowserGroups({ blocks, freshBrowserPerArm }, async (scenarios, browserRunIndex) => {
       active();
       let closing;
@@ -196,7 +196,7 @@ export async function runAudioSinkProbe(options) {
           return server;
         },
         launchBrowser: async value => {
-          const launched = await puppeteer.launch(value);
+          const launched = await launchGuardedBrowser(puppeteer, value);
           browser = launched;
           const close = launched.close.bind(launched), child = launched.process();
           browserRun.pid = child?.pid ?? null;
@@ -237,8 +237,7 @@ export async function runAudioSinkProbe(options) {
     assert.equal(acquisitionHash(), report.acquisitionHash, 'Acquisition source changed during measurement');
   } catch (error) { report.errors.push(String(error)); }
   finally {
-    clearInterval(refresh);
-    if (held) { lock.release(); report.lockReleased = true; }
+    if (held) { await hold?.release(); report.lockReleased = true; }
     process.removeListener('SIGINT', sigint); process.removeListener('SIGTERM', sigterm);
   }
   report.browserClosed = report.browserRuns.length > 0 && report.browserRuns.every(run => run.browserClosed && run.processExited);

@@ -4,11 +4,13 @@ import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import ts from 'typescript-compiler-api';
 import { MAP_IDS, getMapConfig } from './maps/index.ts';
-import { beforeRoadCompletionConstructor } from '../../tools/road-constructor-history-fixture.mjs';
+import { terrainSourceText } from './terrainSourceText.mjs'; // (terrain.ts with roadSurfaceShader.ts's road chunks in place)
 
-// Exact private declarations from origin/main at 5b322420483210485dc802bf3f40af0f250ca59e.
-// Only the construction lookup algorithm is replaced; every map, elevation,
-// query and retained grid stays on current main. CI requires no Git history.
+// Brute-force reference lookup (the private declarations from 5b3224204, kept as an oracle algorithm, not a pinned
+// output): the optimized segment-stamping lookup must reproduce its nearest-segment grids byte for byte on every map,
+// elevation, query and retained grid of current main. 2026-10-01 (frozen pins retired): the sha256 pins of these two
+// literals and of a reconstructed 3c2abead2 height-field constructor (which forced every later terrain change to be
+// declared as a historical delta here) are gone.
 const legacyLookup = `function buildRoadLookupGrid(): void {
     for (let gz = 0; gz < GN; gz++) {
       const z = gz * CELL - HALF;
@@ -47,9 +49,7 @@ const legacyDistance = `function segDist(
   return { d: Math.sqrt(ex * ex + ez * ez), t };
 }`;
 const sha = value => createHash('sha256').update(value).digest('hex');
-assert.equal(sha(legacyLookup), 'fcfd54a5b81ff74cf7fc31c445a13f2984b05119dd3366a8db970adc227e85a2');
-assert.equal(sha(legacyDistance), '74a5e3afbeb8fb5b0dda372e4cb9bce2ec3b377ccf5b4ceb87223d141fa2b9f8');
-const source = readFileSync(new URL('./terrain.ts', import.meta.url), 'utf8');
+const source = terrainSourceText();
 function declaration(text, name) {
   const ast = ts.createSourceFile('terrain.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const matches = [];
@@ -64,58 +64,6 @@ function declaration(text, name) {
 const lookup = declaration(source, 'buildRoadLookupGrid').getText();
 const segment = declaration(source, 'stampRoadLookupSegment').getText();
 const support = ['clamp', 'smoothstep', 'segDist'].map(name => declaration(source, name).getText()).join('\n');
-// Reconstruct the complete unsliced constructor at 3c2abead2. The later
-// d948cb573 relief phase and d23529c05 Redrock contribution are explicitly
-// projected out of this HISTORICAL source hash only. The actual current
-// optimized/legacy lookup comparisons below retain both terrain additions.
-// Their own playableRelief/badlandsRelief checks certify the changed terrain.
-// No old golden or arbitrary source region is replaced.
-function historicalHeightFieldSource(text) {
-  text = beforeRoadCompletionConstructor(text);
-  for (const [current, historical] of [
-    ["  const redrockCanyon = cfg?.id === 'badlands' && T.redrockCanyon === true;\n", ''],
-    ["  let landformPhase: 'legacy-support' | 'authored-relief' = 'legacy-support';\n", ''],
-    [`    // Unlike the held decorative relief pilot, these are the actual support
-    // heights from the first construction sample onward. Roads and pads below
-    // therefore conform to the canyon instead of retaining obsolete mesa levels.
-    if (redrockCanyon) h += sampleRedrockCanyon(x, z);
-`, ''],
-    ['sampleLandformHeight(form, x, z, landformPhase)', 'sampleLandformHeight(form, x, z)'],
-    [`  // Explicit second phase: all legacy support targets above are frozen.
-  // Exact mesh/physics and the existing one-metre live cache share this surface.
-  landformPhase = 'authored-relief';
-`, ''],
-  ]) {
-    assert.equal(text.split(current).length, 2, 'each declared historical delta occurs exactly once');
-    text = text.replace(current, historical);
-  }
-  return text;
-}
-const originalHeightField = historicalHeightFieldSource(declaration(source, 'heightFieldBuildSteps').getText())
-  .replace('function* heightFieldBuildSteps(', 'export function createHeightField(')
-  .replace('): Generator<number, HeightField, void> {', '): HeightField {')
-  .replace(/  \/\/ Count completed segments, corridor rows, support setup and range rows;\n  \/\/ this is construction progress, not elapsed-time or work-cost prediction\.\n  const totalHeightSlices = roads\.reduce\(\(sum, nodes\) => sum \+ Math\.max\(0, nodes\.length - 1\), 0\)\n    \+ GN \+ 1 \+ 129;\n  let completedHeightSlices = 0;\n/, '')
-  .replace('function* buildRoadLookupGrid(): Generator<number, void, void>', 'function buildRoadLookupGrid(): void')
-  .replace(/^ *yield \+\+completedHeightSlices \/ totalHeightSlices;\n/gm, '')
-  .replace('yield* buildRoadLookupGrid();', 'buildRoadLookupGrid();')
-  .replace('function* measureHeightRange(): Generator<number, [number, number], void>', 'function measureHeightRange(): [number, number]')
-  .replace(`    for (let gz = 0; gz <= 128; gz++) {
-      for (let gx = 0; gx <= 128; gx++) {
-        const h = getHeightAt(gx * 8 - HALF, gz * 8 - HALF);
-        if (h < minY) minY = h;
-        if (h > maxY) maxY = h;
-      }
-    }`, `    for (let gz = 0; gz <= 128; gz++) for (let gx = 0; gx <= 128; gx++) {
-      const h = getHeightAt(gx * 8 - HALF, gz * 8 - HALF);
-      if (h < minY) minY = h;
-      if (h > maxY) maxY = h;
-    }`)
-  .replace('const [minY, maxY] = yield* measureHeightRange();', 'const [minY, maxY] = measureHeightRange();');
-assert.equal(sha(originalHeightField + '\n'),
-  '0767b9f0a0ceeb827665c61a57ec6313a939ad875fea7e7ff2d8fb104fc8bc36');
-assert.throws(() => historicalHeightFieldSource(declaration(source, 'heightFieldBuildSteps').getText()
-  .replace('sampleRedrockCanyon(x, z)', 'sampleRedrockCanyon(x, z) * 2')),
-'an undeclared terrain contribution cannot disappear in historical projection');
 for (const name of ['stampRoadLookupSegment', 'buildRoadLookupGrid']) {
   function inspect(node) {
     assert.ok(!ts.isNewExpression(node) && !ts.isArrayLiteralExpression(node)
@@ -338,6 +286,14 @@ function mapFixture(fine, fail = false) {
   const events = [], fractions = [], failure = new Error('cancel map surveying');
   const dependencies = {
     getMapConfig: () => urban, preloadPropModels: () => Promise.resolve(), prepareSourcedTerrain: () => ({}),
+    // (2026-10-08, the time-to-battle lane) the world build's config (worldBuildConfig.ts) and the horizon ring's prefetch,
+    // supplied to the terrain build through the ring's hook (horizonRingPrefetch.ts, horizonRingHook.ts): none here
+    worldBuildConfig: () => urban, getDeviceTier: () => 'desktop',
+    startHorizonRingBuild: () => ({ stats: {}, dispose() {} }), supplyHorizonRing: () => {}, withdrawHorizonRing: () => {}, finishHorizonRingAsync: async () => {},
+    // (the horizons stream, 2026-10-13, HL-3) a migrated map builds the Hinterland instead of the ring; this map keeps the ring
+    selectHinterland: () => false, startHinterlandBuild: () => null, supplyHinterland: () => {}, withdrawHinterland: () => {},
+    // (the 228 entry diet) the land mask of a sky that draws the Earth loads with its world (earthLandAccess.ts): urban's draws none
+    skyDrawsEarth: (sky) => (sky?.earth ?? 0) > 0.5, loadEarthLand: () => { throw new Error('urban draws no Earth'); },
     createHeightField() { assert.equal(fine, false); events.push('sync-field'); return field; },
     async createHeightFieldAsync(_seed, _config, tick) {
       assert.equal(fine, true); events.push('field-start');
@@ -348,7 +304,12 @@ function mapFixture(fine, fail = false) {
     async buildTerrainMeshesAsync(actual) { assert.equal(actual, field); events.push('terrain'); return { userData: {} }; },
     async createVegetationAsync(actual) { assert.equal(actual, field); events.push('vegetation'); return {}; },
     async createPropsAsync(actual) { assert.equal(actual, field); events.push('props'); return {}; },
-    assembleWorld(_engine, _config, actual) { assert.equal(actual, field); events.push('assembled'); return {}; },
+    async assembleWorldPaced(_engine, _config, actual) { assert.equal(actual, field); events.push('assembled'); return {}; },
+    // (2026-10-07, the time-to-battle lane) the planned wreck bakes and fixed-input prints the wrapper starts beside the
+    // terrain (wreckBakePrefetch.ts, surfacePaintPrefetch.ts): none here
+    startPlannedWreckBakes: () => null, startSurfacePaints: () => null, plannedSurfacePaints: () => [],
+    // (perf-242's lazy kit registries: a map's own kits load beside its terrain, worldKits.ts) none to load here
+    loadMapKits: () => Promise.resolve(),
   };
   const run = new Function(...Object.keys(dependencies), stripTypeScriptTypes(mapAsync).replace('export ', '')
     + '\nreturn createMapAsync;')(...Object.values(dependencies));

@@ -1,0 +1,6296 @@
+{
+  "id": "t90a_vladimir",
+  "name": "T-90A Vladimir",
+  "label": {
+    "id": "t90a_vladimir",
+    "displayName": "T-90A Vladimir",
+    "shortName": "T-90A Vladimir",
+    "searchAliases": ["T-90A Vladimir","t90a_vladimir","t90a vladimir"],
+    "noteKey": null
+  },
+  "markings": {
+    "schemaVersion": 1,
+    "countryCode": "ru",
+    "countryLabel": "Russia",
+    "filterLabel": "RU",
+    "insignia": "ru-star",
+    "tacticalNumber": "112",
+    "designation": "RU-112",
+    "markingCode": "RU:ru-star:112"
+  },
+  "nation": "Russia",
+  "countryCode": "ru",
+  "era": "modern",
+  "tier": 9,
+  "tierNumeral": "IX",
+  "dimensionsM": {
+    "hullLength": 6.86,
+    "overallLength": 10.7863,
+    "width": 3.78,
+    "height": 2.2595
+  },
+  "gun": {
+    "caliberMm": 125,
+    "shells": [
+      {
+        "name": "3BM42M Lekalo",
+        "type": "APFSDS",
+        "pen100Mm": 720,
+        "pen1000Mm": 656,
+        "pen2000Mm": 590
+      },
+      {
+        "name": "3BK29M HEAT",
+        "type": "HEAT",
+        "pen100Mm": 650,
+        "pen1000Mm": 650,
+        "pen2000Mm": null
+      },
+      {
+        "name": "3OF26 HE-Frag",
+        "type": "HE",
+        "pen100Mm": 50,
+        "pen1000Mm": 50,
+        "pen2000Mm": null
+      }
+    ]
+  },
+  "armor": {
+    "schemaVersion": 3,
+    "turretPivot": [0,1.416,0.298],
+    "plates": [
+      {
+        "hitboxId": "H01",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2198,1.4253,1.9641],
+          [-0.2304,1.4353,1.9674],
+          [-0.223,1.439,1.9796],
+          [-0.223,1.439,1.9796]
+        ]
+      },
+      {
+        "hitboxId": "H02",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2198,1.4253,1.9641],
+          [-0.223,1.439,1.9796],
+          [-0.2125,1.429,1.9764],
+          [-0.2125,1.429,1.9764]
+        ]
+      },
+      {
+        "hitboxId": "H03",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2304,1.4353,1.9674],
+          [-0.9297,1.4353,1.9674],
+          [-0.937,1.439,1.9796],
+          [-0.937,1.439,1.9796]
+        ]
+      },
+      {
+        "hitboxId": "H04",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2304,1.4353,1.9674],
+          [-0.937,1.439,1.9796],
+          [-0.223,1.439,1.9796],
+          [-0.223,1.439,1.9796]
+        ]
+      },
+      {
+        "hitboxId": "H05",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.9297,1.4353,1.9674],
+          [-0.9402,1.4253,1.9641],
+          [-0.9475,1.429,1.9764],
+          [-0.9475,1.429,1.9764]
+        ]
+      },
+      {
+        "hitboxId": "H06",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.9297,1.4353,1.9674],
+          [-0.9475,1.429,1.9764],
+          [-0.937,1.439,1.9796],
+          [-0.937,1.439,1.9796]
+        ]
+      },
+      {
+        "hitboxId": "H07",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2125,1.429,1.9764],
+          [-0.223,1.439,1.9796],
+          [-0.223,1.3905,2.1277],
+          [-0.223,1.3905,2.1277]
+        ]
+      },
+      {
+        "hitboxId": "H08",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2125,1.429,1.9764],
+          [-0.223,1.3905,2.1277],
+          [-0.2125,1.3805,2.1244],
+          [-0.2125,1.3805,2.1244]
+        ]
+      },
+      {
+        "hitboxId": "H09",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.223,1.439,1.9796],
+          [-0.937,1.439,1.9796],
+          [-0.937,1.3905,2.1277],
+          [-0.937,1.3905,2.1277]
+        ]
+      },
+      {
+        "hitboxId": "H10",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.223,1.439,1.9796],
+          [-0.937,1.3905,2.1277],
+          [-0.223,1.3905,2.1277],
+          [-0.223,1.3905,2.1277]
+        ]
+      },
+      {
+        "hitboxId": "H11",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.937,1.439,1.9796],
+          [-0.9475,1.429,1.9764],
+          [-0.9475,1.3805,2.1244],
+          [-0.9475,1.3805,2.1244]
+        ]
+      },
+      {
+        "hitboxId": "H12",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.937,1.439,1.9796],
+          [-0.9475,1.3805,2.1244],
+          [-0.937,1.3905,2.1277],
+          [-0.937,1.3905,2.1277]
+        ]
+      },
+      {
+        "hitboxId": "H13",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2125,1.3805,2.1244],
+          [-0.223,1.3905,2.1277],
+          [-0.2304,1.3803,2.1354],
+          [-0.2304,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H14",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2125,1.3805,2.1244],
+          [-0.2304,1.3803,2.1354],
+          [-0.2198,1.3703,2.1321],
+          [-0.2198,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H15",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.223,1.3905,2.1277],
+          [-0.937,1.3905,2.1277],
+          [-0.9297,1.3803,2.1354],
+          [-0.9297,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H16",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.223,1.3905,2.1277],
+          [-0.9297,1.3803,2.1354],
+          [-0.2304,1.3803,2.1354],
+          [-0.2304,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H17",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.937,1.3905,2.1277],
+          [-0.9475,1.3805,2.1244],
+          [-0.9402,1.3703,2.1321],
+          [-0.9402,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H18",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.937,1.3905,2.1277],
+          [-0.9402,1.3703,2.1321],
+          [-0.9297,1.3803,2.1354],
+          [-0.9297,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H19",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2125,1.362,2.1184],
+          [-0.2125,1.3805,2.1244],
+          [-0.2198,1.3703,2.1321],
+          [-0.2198,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H20",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2125,1.362,2.1184],
+          [-0.2198,1.3703,2.1321],
+          [-0.2198,1.3587,2.1283],
+          [-0.2198,1.3587,2.1283]
+        ]
+      },
+      {
+        "hitboxId": "H21",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.9475,1.3805,2.1244],
+          [-0.9475,1.362,2.1184],
+          [-0.9402,1.3587,2.1283],
+          [-0.9402,1.3587,2.1283]
+        ]
+      },
+      {
+        "hitboxId": "H22",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.9475,1.3805,2.1244],
+          [-0.9402,1.3587,2.1283],
+          [-0.9402,1.3703,2.1321],
+          [-0.9402,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H23",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.9297,1.3803,2.1354],
+          [-0.9402,1.3703,2.1321],
+          [-0.9402,1.3587,2.1283],
+          [-0.9402,1.3587,2.1283]
+        ]
+      },
+      {
+        "hitboxId": "H24",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.9402,1.3587,2.1283],
+          [-0.2198,1.3587,2.1283],
+          [-0.2198,1.3703,2.1321],
+          [-0.2198,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H25",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2198,1.3703,2.1321],
+          [-0.2304,1.3803,2.1354],
+          [-0.9297,1.3803,2.1354],
+          [-0.9297,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H26",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.9297,1.3803,2.1354],
+          [-0.9402,1.3587,2.1283],
+          [-0.2198,1.3703,2.1321],
+          [-0.2198,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H27",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.036,1.1993,2.6351],
+          [-0.0465,1.2093,2.6384],
+          [-0.0392,1.2129,2.6507],
+          [-0.0392,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H28",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.036,1.1993,2.6351],
+          [-0.0392,1.2129,2.6507],
+          [-0.0287,1.203,2.6474],
+          [-0.0287,1.203,2.6474]
+        ]
+      },
+      {
+        "hitboxId": "H29",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0465,1.2093,2.6384],
+          [-0.3475,1.2093,2.6384],
+          [-0.3548,1.2129,2.6507],
+          [-0.3548,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H30",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0465,1.2093,2.6384],
+          [-0.3548,1.2129,2.6507],
+          [-0.0392,1.2129,2.6507],
+          [-0.0392,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H31",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3475,1.2093,2.6384],
+          [-0.358,1.1993,2.6351],
+          [-0.3653,1.203,2.6474],
+          [-0.3653,1.203,2.6474]
+        ]
+      },
+      {
+        "hitboxId": "H32",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3475,1.2093,2.6384],
+          [-0.3653,1.203,2.6474],
+          [-0.3548,1.2129,2.6507],
+          [-0.3548,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H33",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0287,1.203,2.6474],
+          [-0.0392,1.2129,2.6507],
+          [-0.0392,1.1445,2.8568],
+          [-0.0392,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H34",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0287,1.203,2.6474],
+          [-0.0392,1.1445,2.8568],
+          [-0.0287,1.1346,2.8535],
+          [-0.0287,1.1346,2.8535]
+        ]
+      },
+      {
+        "hitboxId": "H35",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0392,1.2129,2.6507],
+          [-0.3548,1.2129,2.6507],
+          [-0.3548,1.1445,2.8568],
+          [-0.3548,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H36",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0392,1.2129,2.6507],
+          [-0.3548,1.1445,2.8568],
+          [-0.0392,1.1445,2.8568],
+          [-0.0392,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H37",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3548,1.2129,2.6507],
+          [-0.3653,1.203,2.6474],
+          [-0.3653,1.1346,2.8535],
+          [-0.3653,1.1346,2.8535]
+        ]
+      },
+      {
+        "hitboxId": "H38",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3548,1.2129,2.6507],
+          [-0.3653,1.1346,2.8535],
+          [-0.3548,1.1445,2.8568],
+          [-0.3548,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H39",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0287,1.1346,2.8535],
+          [-0.0392,1.1445,2.8568],
+          [-0.0465,1.1343,2.8644],
+          [-0.0465,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H40",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0287,1.1346,2.8535],
+          [-0.0465,1.1343,2.8644],
+          [-0.036,1.1243,2.8611],
+          [-0.036,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H41",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0392,1.1445,2.8568],
+          [-0.3548,1.1445,2.8568],
+          [-0.3475,1.1343,2.8644],
+          [-0.3475,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H42",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0392,1.1445,2.8568],
+          [-0.3475,1.1343,2.8644],
+          [-0.0465,1.1343,2.8644],
+          [-0.0465,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H43",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3548,1.1445,2.8568],
+          [-0.3653,1.1346,2.8535],
+          [-0.358,1.1243,2.8611],
+          [-0.358,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H44",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3548,1.1445,2.8568],
+          [-0.358,1.1243,2.8611],
+          [-0.3475,1.1343,2.8644],
+          [-0.3475,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H45",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0287,1.1161,2.8473],
+          [-0.0287,1.1346,2.8535],
+          [-0.036,1.1243,2.8611],
+          [-0.036,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H46",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.0287,1.1161,2.8473],
+          [-0.036,1.1243,2.8611],
+          [-0.036,1.1128,2.8573],
+          [-0.036,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H47",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3653,1.1346,2.8535],
+          [-0.3653,1.1161,2.8473],
+          [-0.358,1.1128,2.8573],
+          [-0.358,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H48",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3653,1.1346,2.8535],
+          [-0.358,1.1128,2.8573],
+          [-0.358,1.1243,2.8611],
+          [-0.358,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H49",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3475,1.1343,2.8644],
+          [-0.358,1.1243,2.8611],
+          [-0.358,1.1128,2.8573],
+          [-0.358,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H50",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.358,1.1128,2.8573],
+          [-0.036,1.1128,2.8573],
+          [-0.036,1.1243,2.8611],
+          [-0.036,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H51",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.036,1.1243,2.8611],
+          [-0.0465,1.1343,2.8644],
+          [-0.3475,1.1343,2.8644],
+          [-0.3475,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H52",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.3475,1.1343,2.8644],
+          [-0.358,1.1128,2.8573],
+          [-0.036,1.1243,2.8611],
+          [-0.036,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H53",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5461,1.1993,2.6351],
+          [-0.5565,1.2093,2.6384],
+          [-0.5492,1.2129,2.6507],
+          [-0.5492,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H54",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5461,1.1993,2.6351],
+          [-0.5492,1.2129,2.6507],
+          [-0.5387,1.203,2.6474],
+          [-0.5387,1.203,2.6474]
+        ]
+      },
+      {
+        "hitboxId": "H55",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5565,1.2093,2.6384],
+          [-0.8575,1.2093,2.6384],
+          [-0.8648,1.2129,2.6507],
+          [-0.8648,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H56",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5565,1.2093,2.6384],
+          [-0.8648,1.2129,2.6507],
+          [-0.5492,1.2129,2.6507],
+          [-0.5492,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H57",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8575,1.2093,2.6384],
+          [-0.868,1.1993,2.6351],
+          [-0.8753,1.203,2.6474],
+          [-0.8753,1.203,2.6474]
+        ]
+      },
+      {
+        "hitboxId": "H58",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8575,1.2093,2.6384],
+          [-0.8753,1.203,2.6474],
+          [-0.8648,1.2129,2.6507],
+          [-0.8648,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H59",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5387,1.203,2.6474],
+          [-0.5492,1.2129,2.6507],
+          [-0.5492,1.1445,2.8568],
+          [-0.5492,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H60",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5387,1.203,2.6474],
+          [-0.5492,1.1445,2.8568],
+          [-0.5387,1.1346,2.8535],
+          [-0.5387,1.1346,2.8535]
+        ]
+      },
+      {
+        "hitboxId": "H61",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5492,1.2129,2.6507],
+          [-0.8648,1.2129,2.6507],
+          [-0.8648,1.1445,2.8568],
+          [-0.8648,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H62",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5492,1.2129,2.6507],
+          [-0.8648,1.1445,2.8568],
+          [-0.5492,1.1445,2.8568],
+          [-0.5492,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H63",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8648,1.2129,2.6507],
+          [-0.8753,1.203,2.6474],
+          [-0.8753,1.1346,2.8535],
+          [-0.8753,1.1346,2.8535]
+        ]
+      },
+      {
+        "hitboxId": "H64",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8648,1.2129,2.6507],
+          [-0.8753,1.1346,2.8535],
+          [-0.8648,1.1445,2.8568],
+          [-0.8648,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H65",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5387,1.1346,2.8535],
+          [-0.5492,1.1445,2.8568],
+          [-0.5565,1.1343,2.8644],
+          [-0.5565,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H66",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5387,1.1346,2.8535],
+          [-0.5565,1.1343,2.8644],
+          [-0.5461,1.1243,2.8611],
+          [-0.5461,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H67",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5492,1.1445,2.8568],
+          [-0.8648,1.1445,2.8568],
+          [-0.8575,1.1343,2.8644],
+          [-0.8575,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H68",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5492,1.1445,2.8568],
+          [-0.8575,1.1343,2.8644],
+          [-0.5565,1.1343,2.8644],
+          [-0.5565,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H69",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8648,1.1445,2.8568],
+          [-0.8753,1.1346,2.8535],
+          [-0.868,1.1243,2.8611],
+          [-0.868,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H70",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8648,1.1445,2.8568],
+          [-0.868,1.1243,2.8611],
+          [-0.8575,1.1343,2.8644],
+          [-0.8575,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H71",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5387,1.1161,2.8473],
+          [-0.5387,1.1346,2.8535],
+          [-0.5461,1.1243,2.8611],
+          [-0.5461,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H72",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5387,1.1161,2.8473],
+          [-0.5461,1.1243,2.8611],
+          [-0.5461,1.1128,2.8573],
+          [-0.5461,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H73",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8753,1.1346,2.8535],
+          [-0.8753,1.1161,2.8473],
+          [-0.868,1.1128,2.8573],
+          [-0.868,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H74",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8753,1.1346,2.8535],
+          [-0.868,1.1128,2.8573],
+          [-0.868,1.1243,2.8611],
+          [-0.868,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H75",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8575,1.1343,2.8644],
+          [-0.868,1.1243,2.8611],
+          [-0.868,1.1128,2.8573],
+          [-0.868,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H76",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.868,1.1128,2.8573],
+          [-0.5461,1.1128,2.8573],
+          [-0.5461,1.1243,2.8611],
+          [-0.5461,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H77",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5461,1.1243,2.8611],
+          [-0.5565,1.1343,2.8644],
+          [-0.8575,1.1343,2.8644],
+          [-0.8575,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H78",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.8575,1.1343,2.8644],
+          [-0.868,1.1128,2.8573],
+          [-0.5461,1.1243,2.8611],
+          [-0.5461,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H79",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.204,1.0993,2.9421],
+          [-0.2145,1.1093,2.9454],
+          [-0.2072,1.113,2.9576],
+          [-0.2072,1.113,2.9576]
+        ]
+      },
+      {
+        "hitboxId": "H80",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.204,1.0993,2.9421],
+          [-0.2072,1.113,2.9576],
+          [-0.1967,1.103,2.9544],
+          [-0.1967,1.103,2.9544]
+        ]
+      },
+      {
+        "hitboxId": "H81",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2145,1.1093,2.9454],
+          [-0.5155,1.1093,2.9454],
+          [-0.5228,1.113,2.9576],
+          [-0.5228,1.113,2.9576]
+        ]
+      },
+      {
+        "hitboxId": "H82",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2145,1.1093,2.9454],
+          [-0.5228,1.113,2.9576],
+          [-0.2072,1.113,2.9576],
+          [-0.2072,1.113,2.9576]
+        ]
+      },
+      {
+        "hitboxId": "H83",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5155,1.1093,2.9454],
+          [-0.526,1.0993,2.9421],
+          [-0.5333,1.103,2.9544],
+          [-0.5333,1.103,2.9544]
+        ]
+      },
+      {
+        "hitboxId": "H84",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5155,1.1093,2.9454],
+          [-0.5333,1.103,2.9544],
+          [-0.5228,1.113,2.9576],
+          [-0.5228,1.113,2.9576]
+        ]
+      },
+      {
+        "hitboxId": "H85",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.1967,1.103,2.9544],
+          [-0.2072,1.113,2.9576],
+          [-0.2072,1.0455,3.1637],
+          [-0.2072,1.0455,3.1637]
+        ]
+      },
+      {
+        "hitboxId": "H86",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.1967,1.103,2.9544],
+          [-0.2072,1.0455,3.1637],
+          [-0.1967,1.0355,3.1604],
+          [-0.1967,1.0355,3.1604]
+        ]
+      },
+      {
+        "hitboxId": "H87",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2072,1.113,2.9576],
+          [-0.5228,1.113,2.9576],
+          [-0.5228,1.0455,3.1637],
+          [-0.5228,1.0455,3.1637]
+        ]
+      },
+      {
+        "hitboxId": "H88",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2072,1.113,2.9576],
+          [-0.5228,1.0455,3.1637],
+          [-0.2072,1.0455,3.1637],
+          [-0.2072,1.0455,3.1637]
+        ]
+      },
+      {
+        "hitboxId": "H89",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5228,1.113,2.9576],
+          [-0.5333,1.103,2.9544],
+          [-0.5333,1.0355,3.1604],
+          [-0.5333,1.0355,3.1604]
+        ]
+      },
+      {
+        "hitboxId": "H90",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5228,1.113,2.9576],
+          [-0.5333,1.0355,3.1604],
+          [-0.5228,1.0455,3.1637],
+          [-0.5228,1.0455,3.1637]
+        ]
+      },
+      {
+        "hitboxId": "H91",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.1967,1.0355,3.1604],
+          [-0.2072,1.0455,3.1637],
+          [-0.2145,1.0353,3.1714],
+          [-0.2145,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H92",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.1967,1.0355,3.1604],
+          [-0.2145,1.0353,3.1714],
+          [-0.204,1.0253,3.1681],
+          [-0.204,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H93",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2072,1.0455,3.1637],
+          [-0.5228,1.0455,3.1637],
+          [-0.5155,1.0353,3.1714],
+          [-0.5155,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H94",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.2072,1.0455,3.1637],
+          [-0.5155,1.0353,3.1714],
+          [-0.2145,1.0353,3.1714],
+          [-0.2145,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H95",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5228,1.0455,3.1637],
+          [-0.5333,1.0355,3.1604],
+          [-0.526,1.0253,3.1681],
+          [-0.526,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H96",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5228,1.0455,3.1637],
+          [-0.526,1.0253,3.1681],
+          [-0.5155,1.0353,3.1714],
+          [-0.5155,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H97",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.1967,1.017,3.1544],
+          [-0.1967,1.0355,3.1604],
+          [-0.204,1.0253,3.1681],
+          [-0.204,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H98",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.1967,1.017,3.1544],
+          [-0.204,1.0253,3.1681],
+          [-0.204,1.0137,3.1643],
+          [-0.204,1.0137,3.1643]
+        ]
+      },
+      {
+        "hitboxId": "H99",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5333,1.0355,3.1604],
+          [-0.5333,1.017,3.1544],
+          [-0.526,1.0137,3.1643],
+          [-0.526,1.0137,3.1643]
+        ]
+      },
+      {
+        "hitboxId": "H100",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5333,1.0355,3.1604],
+          [-0.526,1.0137,3.1643],
+          [-0.526,1.0253,3.1681],
+          [-0.526,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H101",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5155,1.0353,3.1714],
+          [-0.526,1.0253,3.1681],
+          [-0.526,1.0137,3.1643],
+          [-0.526,1.0137,3.1643]
+        ]
+      },
+      {
+        "hitboxId": "H102",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.526,1.0137,3.1643],
+          [-0.204,1.0137,3.1643],
+          [-0.204,1.0253,3.1681],
+          [-0.204,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H103",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.204,1.0253,3.1681],
+          [-0.2145,1.0353,3.1714],
+          [-0.5155,1.0353,3.1714],
+          [-0.5155,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H104",
+        "name": "glacis_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-0.5155,1.0353,3.1714],
+          [-0.526,1.0137,3.1643],
+          [-0.204,1.0253,3.1681],
+          [-0.204,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H105",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9402,1.4253,1.9641],
+          [0.9297,1.4353,1.9674],
+          [0.937,1.439,1.9796],
+          [0.937,1.439,1.9796]
+        ]
+      },
+      {
+        "hitboxId": "H106",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9402,1.4253,1.9641],
+          [0.937,1.439,1.9796],
+          [0.9475,1.429,1.9764],
+          [0.9475,1.429,1.9764]
+        ]
+      },
+      {
+        "hitboxId": "H107",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9297,1.4353,1.9674],
+          [0.2304,1.4353,1.9674],
+          [0.223,1.439,1.9796],
+          [0.223,1.439,1.9796]
+        ]
+      },
+      {
+        "hitboxId": "H108",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9297,1.4353,1.9674],
+          [0.223,1.439,1.9796],
+          [0.937,1.439,1.9796],
+          [0.937,1.439,1.9796]
+        ]
+      },
+      {
+        "hitboxId": "H109",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2304,1.4353,1.9674],
+          [0.2198,1.4253,1.9641],
+          [0.2125,1.429,1.9764],
+          [0.2125,1.429,1.9764]
+        ]
+      },
+      {
+        "hitboxId": "H110",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2304,1.4353,1.9674],
+          [0.2125,1.429,1.9764],
+          [0.223,1.439,1.9796],
+          [0.223,1.439,1.9796]
+        ]
+      },
+      {
+        "hitboxId": "H111",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9475,1.429,1.9764],
+          [0.937,1.439,1.9796],
+          [0.937,1.3905,2.1277],
+          [0.937,1.3905,2.1277]
+        ]
+      },
+      {
+        "hitboxId": "H112",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9475,1.429,1.9764],
+          [0.937,1.3905,2.1277],
+          [0.9475,1.3805,2.1244],
+          [0.9475,1.3805,2.1244]
+        ]
+      },
+      {
+        "hitboxId": "H113",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.937,1.439,1.9796],
+          [0.223,1.439,1.9796],
+          [0.223,1.3905,2.1277],
+          [0.223,1.3905,2.1277]
+        ]
+      },
+      {
+        "hitboxId": "H114",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.937,1.439,1.9796],
+          [0.223,1.3905,2.1277],
+          [0.937,1.3905,2.1277],
+          [0.937,1.3905,2.1277]
+        ]
+      },
+      {
+        "hitboxId": "H115",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.223,1.439,1.9796],
+          [0.2125,1.429,1.9764],
+          [0.2125,1.3805,2.1244],
+          [0.2125,1.3805,2.1244]
+        ]
+      },
+      {
+        "hitboxId": "H116",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.223,1.439,1.9796],
+          [0.2125,1.3805,2.1244],
+          [0.223,1.3905,2.1277],
+          [0.223,1.3905,2.1277]
+        ]
+      },
+      {
+        "hitboxId": "H117",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9475,1.3805,2.1244],
+          [0.937,1.3905,2.1277],
+          [0.9297,1.3803,2.1354],
+          [0.9297,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H118",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9475,1.3805,2.1244],
+          [0.9297,1.3803,2.1354],
+          [0.9402,1.3703,2.1321],
+          [0.9402,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H119",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.937,1.3905,2.1277],
+          [0.223,1.3905,2.1277],
+          [0.2304,1.3803,2.1354],
+          [0.2304,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H120",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.937,1.3905,2.1277],
+          [0.2304,1.3803,2.1354],
+          [0.9297,1.3803,2.1354],
+          [0.9297,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H121",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.223,1.3905,2.1277],
+          [0.2125,1.3805,2.1244],
+          [0.2198,1.3703,2.1321],
+          [0.2198,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H122",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.223,1.3905,2.1277],
+          [0.2198,1.3703,2.1321],
+          [0.2304,1.3803,2.1354],
+          [0.2304,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H123",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9475,1.362,2.1184],
+          [0.9475,1.3805,2.1244],
+          [0.9402,1.3703,2.1321],
+          [0.9402,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H124",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9475,1.362,2.1184],
+          [0.9402,1.3703,2.1321],
+          [0.9402,1.3587,2.1283],
+          [0.9402,1.3587,2.1283]
+        ]
+      },
+      {
+        "hitboxId": "H125",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2125,1.3805,2.1244],
+          [0.2125,1.362,2.1184],
+          [0.2198,1.3587,2.1283],
+          [0.2198,1.3587,2.1283]
+        ]
+      },
+      {
+        "hitboxId": "H126",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2125,1.3805,2.1244],
+          [0.2198,1.3587,2.1283],
+          [0.2198,1.3703,2.1321],
+          [0.2198,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H127",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2304,1.3803,2.1354],
+          [0.2198,1.3703,2.1321],
+          [0.2198,1.3587,2.1283],
+          [0.2198,1.3587,2.1283]
+        ]
+      },
+      {
+        "hitboxId": "H128",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2198,1.3587,2.1283],
+          [0.9402,1.3587,2.1283],
+          [0.9402,1.3703,2.1321],
+          [0.9402,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H129",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.9402,1.3703,2.1321],
+          [0.9297,1.3803,2.1354],
+          [0.2304,1.3803,2.1354],
+          [0.2304,1.3803,2.1354]
+        ]
+      },
+      {
+        "hitboxId": "H130",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2304,1.3803,2.1354],
+          [0.2198,1.3587,2.1283],
+          [0.9402,1.3703,2.1321],
+          [0.9402,1.3703,2.1321]
+        ]
+      },
+      {
+        "hitboxId": "H131",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.358,1.1993,2.6351],
+          [0.3475,1.2093,2.6384],
+          [0.3548,1.2129,2.6507],
+          [0.3548,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H132",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.358,1.1993,2.6351],
+          [0.3548,1.2129,2.6507],
+          [0.3653,1.203,2.6474],
+          [0.3653,1.203,2.6474]
+        ]
+      },
+      {
+        "hitboxId": "H133",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3475,1.2093,2.6384],
+          [0.0465,1.2093,2.6384],
+          [0.0392,1.2129,2.6507],
+          [0.0392,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H134",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3475,1.2093,2.6384],
+          [0.0392,1.2129,2.6507],
+          [0.3548,1.2129,2.6507],
+          [0.3548,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H135",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0465,1.2093,2.6384],
+          [0.036,1.1993,2.6351],
+          [0.0287,1.203,2.6474],
+          [0.0287,1.203,2.6474]
+        ]
+      },
+      {
+        "hitboxId": "H136",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0465,1.2093,2.6384],
+          [0.0287,1.203,2.6474],
+          [0.0392,1.2129,2.6507],
+          [0.0392,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H137",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3653,1.203,2.6474],
+          [0.3548,1.2129,2.6507],
+          [0.3548,1.1445,2.8568],
+          [0.3548,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H138",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3653,1.203,2.6474],
+          [0.3548,1.1445,2.8568],
+          [0.3653,1.1346,2.8535],
+          [0.3653,1.1346,2.8535]
+        ]
+      },
+      {
+        "hitboxId": "H139",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3548,1.2129,2.6507],
+          [0.0392,1.2129,2.6507],
+          [0.0392,1.1445,2.8568],
+          [0.0392,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H140",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3548,1.2129,2.6507],
+          [0.0392,1.1445,2.8568],
+          [0.3548,1.1445,2.8568],
+          [0.3548,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H141",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0392,1.2129,2.6507],
+          [0.0287,1.203,2.6474],
+          [0.0287,1.1346,2.8535],
+          [0.0287,1.1346,2.8535]
+        ]
+      },
+      {
+        "hitboxId": "H142",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0392,1.2129,2.6507],
+          [0.0287,1.1346,2.8535],
+          [0.0392,1.1445,2.8568],
+          [0.0392,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H143",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3653,1.1346,2.8535],
+          [0.3548,1.1445,2.8568],
+          [0.3475,1.1343,2.8644],
+          [0.3475,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H144",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3653,1.1346,2.8535],
+          [0.3475,1.1343,2.8644],
+          [0.358,1.1243,2.8611],
+          [0.358,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H145",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3548,1.1445,2.8568],
+          [0.0392,1.1445,2.8568],
+          [0.0465,1.1343,2.8644],
+          [0.0465,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H146",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3548,1.1445,2.8568],
+          [0.0465,1.1343,2.8644],
+          [0.3475,1.1343,2.8644],
+          [0.3475,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H147",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0392,1.1445,2.8568],
+          [0.0287,1.1346,2.8535],
+          [0.036,1.1243,2.8611],
+          [0.036,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H148",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0392,1.1445,2.8568],
+          [0.036,1.1243,2.8611],
+          [0.0465,1.1343,2.8644],
+          [0.0465,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H149",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3653,1.1161,2.8473],
+          [0.3653,1.1346,2.8535],
+          [0.358,1.1243,2.8611],
+          [0.358,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H150",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.3653,1.1161,2.8473],
+          [0.358,1.1243,2.8611],
+          [0.358,1.1128,2.8573],
+          [0.358,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H151",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0287,1.1346,2.8535],
+          [0.0287,1.1161,2.8473],
+          [0.036,1.1128,2.8573],
+          [0.036,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H152",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0287,1.1346,2.8535],
+          [0.036,1.1128,2.8573],
+          [0.036,1.1243,2.8611],
+          [0.036,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H153",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0465,1.1343,2.8644],
+          [0.036,1.1243,2.8611],
+          [0.036,1.1128,2.8573],
+          [0.036,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H154",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.036,1.1128,2.8573],
+          [0.358,1.1128,2.8573],
+          [0.358,1.1243,2.8611],
+          [0.358,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H155",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.358,1.1243,2.8611],
+          [0.3475,1.1343,2.8644],
+          [0.0465,1.1343,2.8644],
+          [0.0465,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H156",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.0465,1.1343,2.8644],
+          [0.036,1.1128,2.8573],
+          [0.358,1.1243,2.8611],
+          [0.358,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H157",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.868,1.1993,2.6351],
+          [0.8575,1.2093,2.6384],
+          [0.8648,1.2129,2.6507],
+          [0.8648,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H158",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.868,1.1993,2.6351],
+          [0.8648,1.2129,2.6507],
+          [0.8753,1.203,2.6474],
+          [0.8753,1.203,2.6474]
+        ]
+      },
+      {
+        "hitboxId": "H159",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8575,1.2093,2.6384],
+          [0.5565,1.2093,2.6384],
+          [0.5492,1.2129,2.6507],
+          [0.5492,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H160",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8575,1.2093,2.6384],
+          [0.5492,1.2129,2.6507],
+          [0.8648,1.2129,2.6507],
+          [0.8648,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H161",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5565,1.2093,2.6384],
+          [0.5461,1.1993,2.6351],
+          [0.5387,1.203,2.6474],
+          [0.5387,1.203,2.6474]
+        ]
+      },
+      {
+        "hitboxId": "H162",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5565,1.2093,2.6384],
+          [0.5387,1.203,2.6474],
+          [0.5492,1.2129,2.6507],
+          [0.5492,1.2129,2.6507]
+        ]
+      },
+      {
+        "hitboxId": "H163",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8753,1.203,2.6474],
+          [0.8648,1.2129,2.6507],
+          [0.8648,1.1445,2.8568],
+          [0.8648,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H164",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8753,1.203,2.6474],
+          [0.8648,1.1445,2.8568],
+          [0.8753,1.1346,2.8535],
+          [0.8753,1.1346,2.8535]
+        ]
+      },
+      {
+        "hitboxId": "H165",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8648,1.2129,2.6507],
+          [0.5492,1.2129,2.6507],
+          [0.5492,1.1445,2.8568],
+          [0.5492,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H166",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8648,1.2129,2.6507],
+          [0.5492,1.1445,2.8568],
+          [0.8648,1.1445,2.8568],
+          [0.8648,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H167",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5492,1.2129,2.6507],
+          [0.5387,1.203,2.6474],
+          [0.5387,1.1346,2.8535],
+          [0.5387,1.1346,2.8535]
+        ]
+      },
+      {
+        "hitboxId": "H168",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5492,1.2129,2.6507],
+          [0.5387,1.1346,2.8535],
+          [0.5492,1.1445,2.8568],
+          [0.5492,1.1445,2.8568]
+        ]
+      },
+      {
+        "hitboxId": "H169",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8753,1.1346,2.8535],
+          [0.8648,1.1445,2.8568],
+          [0.8575,1.1343,2.8644],
+          [0.8575,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H170",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8753,1.1346,2.8535],
+          [0.8575,1.1343,2.8644],
+          [0.868,1.1243,2.8611],
+          [0.868,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H171",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8648,1.1445,2.8568],
+          [0.5492,1.1445,2.8568],
+          [0.5565,1.1343,2.8644],
+          [0.5565,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H172",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8648,1.1445,2.8568],
+          [0.5565,1.1343,2.8644],
+          [0.8575,1.1343,2.8644],
+          [0.8575,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H173",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5492,1.1445,2.8568],
+          [0.5387,1.1346,2.8535],
+          [0.5461,1.1243,2.8611],
+          [0.5461,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H174",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5492,1.1445,2.8568],
+          [0.5461,1.1243,2.8611],
+          [0.5565,1.1343,2.8644],
+          [0.5565,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H175",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8753,1.1161,2.8473],
+          [0.8753,1.1346,2.8535],
+          [0.868,1.1243,2.8611],
+          [0.868,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H176",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.8753,1.1161,2.8473],
+          [0.868,1.1243,2.8611],
+          [0.868,1.1128,2.8573],
+          [0.868,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H177",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5387,1.1346,2.8535],
+          [0.5387,1.1161,2.8473],
+          [0.5461,1.1128,2.8573],
+          [0.5461,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H178",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5387,1.1346,2.8535],
+          [0.5461,1.1128,2.8573],
+          [0.5461,1.1243,2.8611],
+          [0.5461,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H179",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5565,1.1343,2.8644],
+          [0.5461,1.1243,2.8611],
+          [0.5461,1.1128,2.8573],
+          [0.5461,1.1128,2.8573]
+        ]
+      },
+      {
+        "hitboxId": "H180",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5461,1.1128,2.8573],
+          [0.868,1.1128,2.8573],
+          [0.868,1.1243,2.8611],
+          [0.868,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H181",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.868,1.1243,2.8611],
+          [0.8575,1.1343,2.8644],
+          [0.5565,1.1343,2.8644],
+          [0.5565,1.1343,2.8644]
+        ]
+      },
+      {
+        "hitboxId": "H182",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5565,1.1343,2.8644],
+          [0.5461,1.1128,2.8573],
+          [0.868,1.1243,2.8611],
+          [0.868,1.1243,2.8611]
+        ]
+      },
+      {
+        "hitboxId": "H183",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.526,1.0993,2.9421],
+          [0.5155,1.1093,2.9454],
+          [0.5228,1.113,2.9576],
+          [0.5228,1.113,2.9576]
+        ]
+      },
+      {
+        "hitboxId": "H184",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.526,1.0993,2.9421],
+          [0.5228,1.113,2.9576],
+          [0.5333,1.103,2.9544],
+          [0.5333,1.103,2.9544]
+        ]
+      },
+      {
+        "hitboxId": "H185",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5155,1.1093,2.9454],
+          [0.2145,1.1093,2.9454],
+          [0.2072,1.113,2.9576],
+          [0.2072,1.113,2.9576]
+        ]
+      },
+      {
+        "hitboxId": "H186",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5155,1.1093,2.9454],
+          [0.2072,1.113,2.9576],
+          [0.5228,1.113,2.9576],
+          [0.5228,1.113,2.9576]
+        ]
+      },
+      {
+        "hitboxId": "H187",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2145,1.1093,2.9454],
+          [0.204,1.0993,2.9421],
+          [0.1967,1.103,2.9544],
+          [0.1967,1.103,2.9544]
+        ]
+      },
+      {
+        "hitboxId": "H188",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2145,1.1093,2.9454],
+          [0.1967,1.103,2.9544],
+          [0.2072,1.113,2.9576],
+          [0.2072,1.113,2.9576]
+        ]
+      },
+      {
+        "hitboxId": "H189",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5333,1.103,2.9544],
+          [0.5228,1.113,2.9576],
+          [0.5228,1.0455,3.1637],
+          [0.5228,1.0455,3.1637]
+        ]
+      },
+      {
+        "hitboxId": "H190",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5333,1.103,2.9544],
+          [0.5228,1.0455,3.1637],
+          [0.5333,1.0355,3.1604],
+          [0.5333,1.0355,3.1604]
+        ]
+      },
+      {
+        "hitboxId": "H191",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5228,1.113,2.9576],
+          [0.2072,1.113,2.9576],
+          [0.2072,1.0455,3.1637],
+          [0.2072,1.0455,3.1637]
+        ]
+      },
+      {
+        "hitboxId": "H192",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5228,1.113,2.9576],
+          [0.2072,1.0455,3.1637],
+          [0.5228,1.0455,3.1637],
+          [0.5228,1.0455,3.1637]
+        ]
+      },
+      {
+        "hitboxId": "H193",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2072,1.113,2.9576],
+          [0.1967,1.103,2.9544],
+          [0.1967,1.0355,3.1604],
+          [0.1967,1.0355,3.1604]
+        ]
+      },
+      {
+        "hitboxId": "H194",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2072,1.113,2.9576],
+          [0.1967,1.0355,3.1604],
+          [0.2072,1.0455,3.1637],
+          [0.2072,1.0455,3.1637]
+        ]
+      },
+      {
+        "hitboxId": "H195",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5333,1.0355,3.1604],
+          [0.5228,1.0455,3.1637],
+          [0.5155,1.0353,3.1714],
+          [0.5155,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H196",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5333,1.0355,3.1604],
+          [0.5155,1.0353,3.1714],
+          [0.526,1.0253,3.1681],
+          [0.526,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H197",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5228,1.0455,3.1637],
+          [0.2072,1.0455,3.1637],
+          [0.2145,1.0353,3.1714],
+          [0.2145,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H198",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5228,1.0455,3.1637],
+          [0.2145,1.0353,3.1714],
+          [0.5155,1.0353,3.1714],
+          [0.5155,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H199",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2072,1.0455,3.1637],
+          [0.1967,1.0355,3.1604],
+          [0.204,1.0253,3.1681],
+          [0.204,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H200",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2072,1.0455,3.1637],
+          [0.204,1.0253,3.1681],
+          [0.2145,1.0353,3.1714],
+          [0.2145,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H201",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5333,1.017,3.1544],
+          [0.5333,1.0355,3.1604],
+          [0.526,1.0253,3.1681],
+          [0.526,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H202",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.5333,1.017,3.1544],
+          [0.526,1.0253,3.1681],
+          [0.526,1.0137,3.1643],
+          [0.526,1.0137,3.1643]
+        ]
+      },
+      {
+        "hitboxId": "H203",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.1967,1.0355,3.1604],
+          [0.1967,1.017,3.1544],
+          [0.204,1.0137,3.1643],
+          [0.204,1.0137,3.1643]
+        ]
+      },
+      {
+        "hitboxId": "H204",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.1967,1.0355,3.1604],
+          [0.204,1.0137,3.1643],
+          [0.204,1.0253,3.1681],
+          [0.204,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H205",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2145,1.0353,3.1714],
+          [0.204,1.0253,3.1681],
+          [0.204,1.0137,3.1643],
+          [0.204,1.0137,3.1643]
+        ]
+      },
+      {
+        "hitboxId": "H206",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.204,1.0137,3.1643],
+          [0.526,1.0137,3.1643],
+          [0.526,1.0253,3.1681],
+          [0.526,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H207",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.526,1.0253,3.1681],
+          [0.5155,1.0353,3.1714],
+          [0.2145,1.0353,3.1714],
+          [0.2145,1.0353,3.1714]
+        ]
+      },
+      {
+        "hitboxId": "H208",
+        "name": "glacis_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [0.2145,1.0353,3.1714],
+          [0.204,1.0137,3.1643],
+          [0.526,1.0253,3.1681],
+          [0.526,1.0253,3.1681]
+        ]
+      },
+      {
+        "hitboxId": "H209",
+        "name": "upper_glacis",
+        "physicalMm": 500,
+        "keMm": 448,
+        "ceMm": 608,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.4992,0.9026,3.921],
+          [1.4992,0.9026,3.921],
+          [1.4992,1.514,2.2564],
+          [-1.4992,1.514,2.2564]
+        ]
+      },
+      {
+        "hitboxId": "H210",
+        "name": "lower_front",
+        "physicalMm": 80,
+        "keMm": 104,
+        "ceMm": 128,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.4992,0.4357,3.5881],
+          [1.4992,0.4357,3.5881],
+          [1.4992,0.9026,3.921],
+          [-1.4992,0.9026,3.921]
+        ]
+      },
+      {
+        "hitboxId": "H211",
+        "name": "hull_side_upper_R",
+        "physicalMm": 70,
+        "keMm": 72,
+        "ceMm": 88,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.828,1.0693,2.3119],
+          [1.828,1.0693,-3.5697],
+          [1.828,1.514,-3.5697],
+          [1.828,1.514,2.3119]
+        ]
+      },
+      {
+        "hitboxId": "H212",
+        "name": "hull_side_upper_L",
+        "physicalMm": 70,
+        "keMm": 72,
+        "ceMm": 88,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.828,1.0693,-3.5697],
+          [-1.828,1.0693,2.3119],
+          [-1.828,1.514,2.3119],
+          [-1.828,1.514,-3.5697]
+        ]
+      },
+      {
+        "hitboxId": "H213",
+        "name": "hull_side_lower_R",
+        "physicalMm": 70,
+        "keMm": 72,
+        "ceMm": 88,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.267,0.4357,3.5326],
+          [1.267,0.4357,-3.4587],
+          [1.267,1.0693,-3.4587],
+          [1.267,1.0693,3.5326]
+        ]
+      },
+      {
+        "hitboxId": "H214",
+        "name": "hull_side_lower_L",
+        "physicalMm": 70,
+        "keMm": 72,
+        "ceMm": 88,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.267,0.4357,-3.4587],
+          [-1.267,0.4357,3.5326],
+          [-1.267,1.0693,3.5326],
+          [-1.267,1.0693,-3.4587]
+        ]
+      },
+      {
+        "hitboxId": "H215",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8596,0.9724,0.6365],
+          [1.8716,0.9844,0.6365],
+          [1.88,0.976,0.6485],
+          [1.88,0.976,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H216",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8596,0.9724,0.6365],
+          [1.88,0.976,0.6485],
+          [1.868,0.964,0.6485],
+          [1.868,0.964,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H217",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,0.9844,0.6365],
+          [1.8716,1.4336,0.6365],
+          [1.88,1.442,0.6485],
+          [1.88,1.442,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H218",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,0.9844,0.6365],
+          [1.88,1.442,0.6485],
+          [1.88,0.976,0.6485],
+          [1.88,0.976,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H219",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,1.4336,0.6365],
+          [1.8596,1.4456,0.6365],
+          [1.868,1.454,0.6485],
+          [1.868,1.454,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H220",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,1.4336,0.6365],
+          [1.868,1.454,0.6485],
+          [1.88,1.442,0.6485],
+          [1.88,1.442,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H221",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.964,0.6485],
+          [1.88,0.976,0.6485],
+          [1.88,0.976,1.3115],
+          [1.88,0.976,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H222",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.964,0.6485],
+          [1.88,0.976,1.3115],
+          [1.868,0.964,1.3115],
+          [1.868,0.964,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H223",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.976,0.6485],
+          [1.88,1.442,0.6485],
+          [1.88,1.442,1.3115],
+          [1.88,1.442,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H224",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.976,0.6485],
+          [1.88,1.442,1.3115],
+          [1.88,0.976,1.3115],
+          [1.88,0.976,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H225",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.442,0.6485],
+          [1.868,1.454,0.6485],
+          [1.868,1.454,1.3115],
+          [1.868,1.454,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H226",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.442,0.6485],
+          [1.868,1.454,1.3115],
+          [1.88,1.442,1.3115],
+          [1.88,1.442,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H227",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.964,1.3115],
+          [1.88,0.976,1.3115],
+          [1.8716,0.9844,1.3235],
+          [1.8716,0.9844,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H228",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.964,1.3115],
+          [1.8716,0.9844,1.3235],
+          [1.8596,0.9724,1.3235],
+          [1.8596,0.9724,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H229",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.976,1.3115],
+          [1.88,1.442,1.3115],
+          [1.8716,1.4336,1.3235],
+          [1.8716,1.4336,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H230",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.976,1.3115],
+          [1.8716,1.4336,1.3235],
+          [1.8716,0.9844,1.3235],
+          [1.8716,0.9844,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H231",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.442,1.3115],
+          [1.868,1.454,1.3115],
+          [1.8596,1.4456,1.3235],
+          [1.8596,1.4456,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H232",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.442,1.3115],
+          [1.8596,1.4456,1.3235],
+          [1.8716,1.4336,1.3235],
+          [1.8716,1.4336,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H233",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8596,0.9346,1.3715],
+          [1.8716,0.9466,1.3715],
+          [1.88,0.9382,1.3835],
+          [1.88,0.9382,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H234",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8596,0.9346,1.3715],
+          [1.88,0.9382,1.3835],
+          [1.868,0.9262,1.3835],
+          [1.868,0.9262,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H235",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,0.9466,1.3715],
+          [1.8716,1.3958,1.3715],
+          [1.88,1.4042,1.3835],
+          [1.88,1.4042,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H236",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,0.9466,1.3715],
+          [1.88,1.4042,1.3835],
+          [1.88,0.9382,1.3835],
+          [1.88,0.9382,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H237",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,1.3958,1.3715],
+          [1.8596,1.4078,1.3715],
+          [1.868,1.4162,1.3835],
+          [1.868,1.4162,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H238",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,1.3958,1.3715],
+          [1.868,1.4162,1.3835],
+          [1.88,1.4042,1.3835],
+          [1.88,1.4042,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H239",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.9262,1.3835],
+          [1.88,0.9382,1.3835],
+          [1.88,0.9382,2.0465],
+          [1.88,0.9382,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H240",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.9262,1.3835],
+          [1.88,0.9382,2.0465],
+          [1.868,0.9262,2.0465],
+          [1.868,0.9262,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H241",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.9382,1.3835],
+          [1.88,1.4042,1.3835],
+          [1.88,1.4042,2.0465],
+          [1.88,1.4042,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H242",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.9382,1.3835],
+          [1.88,1.4042,2.0465],
+          [1.88,0.9382,2.0465],
+          [1.88,0.9382,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H243",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.4042,1.3835],
+          [1.868,1.4162,1.3835],
+          [1.868,1.4162,2.0465],
+          [1.868,1.4162,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H244",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.4042,1.3835],
+          [1.868,1.4162,2.0465],
+          [1.88,1.4042,2.0465],
+          [1.88,1.4042,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H245",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.9262,2.0465],
+          [1.88,0.9382,2.0465],
+          [1.8716,0.9466,2.0585],
+          [1.8716,0.9466,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H246",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.9262,2.0465],
+          [1.8716,0.9466,2.0585],
+          [1.8596,0.9346,2.0585],
+          [1.8596,0.9346,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H247",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.9382,2.0465],
+          [1.88,1.4042,2.0465],
+          [1.8716,1.3958,2.0585],
+          [1.8716,1.3958,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H248",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.9382,2.0465],
+          [1.8716,1.3958,2.0585],
+          [1.8716,0.9466,2.0585],
+          [1.8716,0.9466,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H249",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.4042,2.0465],
+          [1.868,1.4162,2.0465],
+          [1.8596,1.4078,2.0585],
+          [1.8596,1.4078,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H250",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.4042,2.0465],
+          [1.8596,1.4078,2.0585],
+          [1.8716,1.3958,2.0585],
+          [1.8716,1.3958,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H251",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8596,0.8464,2.1065],
+          [1.8716,0.8584,2.1065],
+          [1.88,0.85,2.1185],
+          [1.88,0.85,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H252",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8596,0.8464,2.1065],
+          [1.88,0.85,2.1185],
+          [1.868,0.838,2.1185],
+          [1.868,0.838,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H253",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,0.8584,2.1065],
+          [1.8716,1.3076,2.1065],
+          [1.88,1.316,2.1185],
+          [1.88,1.316,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H254",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,0.8584,2.1065],
+          [1.88,1.316,2.1185],
+          [1.88,0.85,2.1185],
+          [1.88,0.85,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H255",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,1.3076,2.1065],
+          [1.8596,1.3196,2.1065],
+          [1.868,1.328,2.1185],
+          [1.868,1.328,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H256",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.8716,1.3076,2.1065],
+          [1.868,1.328,2.1185],
+          [1.88,1.316,2.1185],
+          [1.88,1.316,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H257",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.838,2.1185],
+          [1.88,0.85,2.1185],
+          [1.88,0.85,2.7815],
+          [1.88,0.85,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H258",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.838,2.1185],
+          [1.88,0.85,2.7815],
+          [1.868,0.838,2.7815],
+          [1.868,0.838,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H259",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.85,2.1185],
+          [1.88,1.316,2.1185],
+          [1.88,1.316,2.7815],
+          [1.88,1.316,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H260",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.85,2.1185],
+          [1.88,1.316,2.7815],
+          [1.88,0.85,2.7815],
+          [1.88,0.85,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H261",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.316,2.1185],
+          [1.868,1.328,2.1185],
+          [1.868,1.328,2.7815],
+          [1.868,1.328,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H262",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.316,2.1185],
+          [1.868,1.328,2.7815],
+          [1.88,1.316,2.7815],
+          [1.88,1.316,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H263",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.838,2.7815],
+          [1.88,0.85,2.7815],
+          [1.8716,0.8584,2.7935],
+          [1.8716,0.8584,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H264",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.868,0.838,2.7815],
+          [1.8716,0.8584,2.7935],
+          [1.8596,0.8464,2.7935],
+          [1.8596,0.8464,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H265",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.85,2.7815],
+          [1.88,1.316,2.7815],
+          [1.8716,1.3076,2.7935],
+          [1.8716,1.3076,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H266",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,0.85,2.7815],
+          [1.8716,1.3076,2.7935],
+          [1.8716,0.8584,2.7935],
+          [1.8716,0.8584,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H267",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.316,2.7815],
+          [1.868,1.328,2.7815],
+          [1.8596,1.3196,2.7935],
+          [1.8596,1.3196,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H268",
+        "name": "skirt_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.88,1.316,2.7815],
+          [1.8596,1.3196,2.7935],
+          [1.8716,1.3076,2.7935],
+          [1.8716,1.3076,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H269",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8596,1.4456,0.6365],
+          [-1.8716,1.4336,0.6365],
+          [-1.88,1.442,0.6485],
+          [-1.88,1.442,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H270",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8596,1.4456,0.6365],
+          [-1.88,1.442,0.6485],
+          [-1.868,1.454,0.6485],
+          [-1.868,1.454,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H271",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,1.4336,0.6365],
+          [-1.8716,0.9844,0.6365],
+          [-1.88,0.976,0.6485],
+          [-1.88,0.976,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H272",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,1.4336,0.6365],
+          [-1.88,0.976,0.6485],
+          [-1.88,1.442,0.6485],
+          [-1.88,1.442,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H273",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,0.9844,0.6365],
+          [-1.8596,0.9724,0.6365],
+          [-1.868,0.964,0.6485],
+          [-1.868,0.964,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H274",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,0.9844,0.6365],
+          [-1.868,0.964,0.6485],
+          [-1.88,0.976,0.6485],
+          [-1.88,0.976,0.6485]
+        ]
+      },
+      {
+        "hitboxId": "H275",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.454,0.6485],
+          [-1.88,1.442,0.6485],
+          [-1.88,1.442,1.3115],
+          [-1.88,1.442,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H276",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.454,0.6485],
+          [-1.88,1.442,1.3115],
+          [-1.868,1.454,1.3115],
+          [-1.868,1.454,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H277",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.442,0.6485],
+          [-1.88,0.976,0.6485],
+          [-1.88,0.976,1.3115],
+          [-1.88,0.976,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H278",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.442,0.6485],
+          [-1.88,0.976,1.3115],
+          [-1.88,1.442,1.3115],
+          [-1.88,1.442,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H279",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.976,0.6485],
+          [-1.868,0.964,0.6485],
+          [-1.868,0.964,1.3115],
+          [-1.868,0.964,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H280",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.976,0.6485],
+          [-1.868,0.964,1.3115],
+          [-1.88,0.976,1.3115],
+          [-1.88,0.976,1.3115]
+        ]
+      },
+      {
+        "hitboxId": "H281",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.454,1.3115],
+          [-1.88,1.442,1.3115],
+          [-1.8716,1.4336,1.3235],
+          [-1.8716,1.4336,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H282",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.454,1.3115],
+          [-1.8716,1.4336,1.3235],
+          [-1.8596,1.4456,1.3235],
+          [-1.8596,1.4456,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H283",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.442,1.3115],
+          [-1.88,0.976,1.3115],
+          [-1.8716,0.9844,1.3235],
+          [-1.8716,0.9844,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H284",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.442,1.3115],
+          [-1.8716,0.9844,1.3235],
+          [-1.8716,1.4336,1.3235],
+          [-1.8716,1.4336,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H285",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.976,1.3115],
+          [-1.868,0.964,1.3115],
+          [-1.8596,0.9724,1.3235],
+          [-1.8596,0.9724,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H286",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.976,1.3115],
+          [-1.8596,0.9724,1.3235],
+          [-1.8716,0.9844,1.3235],
+          [-1.8716,0.9844,1.3235]
+        ]
+      },
+      {
+        "hitboxId": "H287",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8596,1.4078,1.3715],
+          [-1.8716,1.3958,1.3715],
+          [-1.88,1.4042,1.3835],
+          [-1.88,1.4042,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H288",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8596,1.4078,1.3715],
+          [-1.88,1.4042,1.3835],
+          [-1.868,1.4162,1.3835],
+          [-1.868,1.4162,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H289",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,1.3958,1.3715],
+          [-1.8716,0.9466,1.3715],
+          [-1.88,0.9382,1.3835],
+          [-1.88,0.9382,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H290",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,1.3958,1.3715],
+          [-1.88,0.9382,1.3835],
+          [-1.88,1.4042,1.3835],
+          [-1.88,1.4042,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H291",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,0.9466,1.3715],
+          [-1.8596,0.9346,1.3715],
+          [-1.868,0.9262,1.3835],
+          [-1.868,0.9262,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H292",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,0.9466,1.3715],
+          [-1.868,0.9262,1.3835],
+          [-1.88,0.9382,1.3835],
+          [-1.88,0.9382,1.3835]
+        ]
+      },
+      {
+        "hitboxId": "H293",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.4162,1.3835],
+          [-1.88,1.4042,1.3835],
+          [-1.88,1.4042,2.0465],
+          [-1.88,1.4042,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H294",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.4162,1.3835],
+          [-1.88,1.4042,2.0465],
+          [-1.868,1.4162,2.0465],
+          [-1.868,1.4162,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H295",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.4042,1.3835],
+          [-1.88,0.9382,1.3835],
+          [-1.88,0.9382,2.0465],
+          [-1.88,0.9382,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H296",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.4042,1.3835],
+          [-1.88,0.9382,2.0465],
+          [-1.88,1.4042,2.0465],
+          [-1.88,1.4042,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H297",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.9382,1.3835],
+          [-1.868,0.9262,1.3835],
+          [-1.868,0.9262,2.0465],
+          [-1.868,0.9262,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H298",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.9382,1.3835],
+          [-1.868,0.9262,2.0465],
+          [-1.88,0.9382,2.0465],
+          [-1.88,0.9382,2.0465]
+        ]
+      },
+      {
+        "hitboxId": "H299",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.4162,2.0465],
+          [-1.88,1.4042,2.0465],
+          [-1.8716,1.3958,2.0585],
+          [-1.8716,1.3958,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H300",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.4162,2.0465],
+          [-1.8716,1.3958,2.0585],
+          [-1.8596,1.4078,2.0585],
+          [-1.8596,1.4078,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H301",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.4042,2.0465],
+          [-1.88,0.9382,2.0465],
+          [-1.8716,0.9466,2.0585],
+          [-1.8716,0.9466,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H302",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.4042,2.0465],
+          [-1.8716,0.9466,2.0585],
+          [-1.8716,1.3958,2.0585],
+          [-1.8716,1.3958,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H303",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.9382,2.0465],
+          [-1.868,0.9262,2.0465],
+          [-1.8596,0.9346,2.0585],
+          [-1.8596,0.9346,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H304",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.9382,2.0465],
+          [-1.8596,0.9346,2.0585],
+          [-1.8716,0.9466,2.0585],
+          [-1.8716,0.9466,2.0585]
+        ]
+      },
+      {
+        "hitboxId": "H305",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8596,1.3196,2.1065],
+          [-1.8716,1.3076,2.1065],
+          [-1.88,1.316,2.1185],
+          [-1.88,1.316,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H306",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8596,1.3196,2.1065],
+          [-1.88,1.316,2.1185],
+          [-1.868,1.328,2.1185],
+          [-1.868,1.328,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H307",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,1.3076,2.1065],
+          [-1.8716,0.8584,2.1065],
+          [-1.88,0.85,2.1185],
+          [-1.88,0.85,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H308",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,1.3076,2.1065],
+          [-1.88,0.85,2.1185],
+          [-1.88,1.316,2.1185],
+          [-1.88,1.316,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H309",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,0.8584,2.1065],
+          [-1.8596,0.8464,2.1065],
+          [-1.868,0.838,2.1185],
+          [-1.868,0.838,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H310",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.8716,0.8584,2.1065],
+          [-1.868,0.838,2.1185],
+          [-1.88,0.85,2.1185],
+          [-1.88,0.85,2.1185]
+        ]
+      },
+      {
+        "hitboxId": "H311",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.328,2.1185],
+          [-1.88,1.316,2.1185],
+          [-1.88,1.316,2.7815],
+          [-1.88,1.316,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H312",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.328,2.1185],
+          [-1.88,1.316,2.7815],
+          [-1.868,1.328,2.7815],
+          [-1.868,1.328,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H313",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.316,2.1185],
+          [-1.88,0.85,2.1185],
+          [-1.88,0.85,2.7815],
+          [-1.88,0.85,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H314",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.316,2.1185],
+          [-1.88,0.85,2.7815],
+          [-1.88,1.316,2.7815],
+          [-1.88,1.316,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H315",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.85,2.1185],
+          [-1.868,0.838,2.1185],
+          [-1.868,0.838,2.7815],
+          [-1.868,0.838,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H316",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.85,2.1185],
+          [-1.868,0.838,2.7815],
+          [-1.88,0.85,2.7815],
+          [-1.88,0.85,2.7815]
+        ]
+      },
+      {
+        "hitboxId": "H317",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.328,2.7815],
+          [-1.88,1.316,2.7815],
+          [-1.8716,1.3076,2.7935],
+          [-1.8716,1.3076,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H318",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.868,1.328,2.7815],
+          [-1.8716,1.3076,2.7935],
+          [-1.8596,1.3196,2.7935],
+          [-1.8596,1.3196,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H319",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.316,2.7815],
+          [-1.88,0.85,2.7815],
+          [-1.8716,0.8584,2.7935],
+          [-1.8716,0.8584,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H320",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,1.316,2.7815],
+          [-1.8716,0.8584,2.7935],
+          [-1.8716,1.3076,2.7935],
+          [-1.8716,1.3076,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H321",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.85,2.7815],
+          [-1.868,0.838,2.7815],
+          [-1.8596,0.8464,2.7935],
+          [-1.8596,0.8464,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H322",
+        "name": "skirt_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.88,0.85,2.7815],
+          [-1.8596,0.8464,2.7935],
+          [-1.8716,0.8584,2.7935],
+          [-1.8716,0.8584,2.7935]
+        ]
+      },
+      {
+        "hitboxId": "H323",
+        "name": "skirt_rubber_R",
+        "physicalMm": 8,
+        "keMm": 6,
+        "ceMm": 6,
+        "kind": "spaced",
+        "turretLocal": false,
+        "verts": [
+          [1.9,0.456,0.2],
+          [1.9,0.456,-3.3],
+          [1.9,1.0639,-3.3],
+          [1.9,1.0639,0.2]
+        ]
+      },
+      {
+        "hitboxId": "H324",
+        "name": "skirt_rubber_L",
+        "physicalMm": 8,
+        "keMm": 6,
+        "ceMm": 6,
+        "kind": "spaced",
+        "turretLocal": false,
+        "verts": [
+          [-1.9,0.456,-3.3],
+          [-1.9,0.456,0.2],
+          [-1.9,1.0639,0.2],
+          [-1.9,1.0639,-3.3]
+        ]
+      },
+      {
+        "hitboxId": "H325",
+        "name": "track_R",
+        "physicalMm": 20,
+        "keMm": 20,
+        "ceMm": 20,
+        "kind": "external",
+        "turretLocal": false,
+        "verts": [
+          [1.6,0.1216,3.43],
+          [1.6,0.1216,-3.43],
+          [1.6,1.0132,-3.43],
+          [1.6,1.0132,3.43]
+        ]
+      },
+      {
+        "hitboxId": "H326",
+        "name": "track_L",
+        "physicalMm": 20,
+        "keMm": 20,
+        "ceMm": 20,
+        "kind": "external",
+        "turretLocal": false,
+        "verts": [
+          [-1.6,0.1216,-3.43],
+          [-1.6,0.1216,3.43],
+          [-1.6,1.0132,3.43],
+          [-1.6,1.0132,-3.43]
+        ]
+      },
+      {
+        "hitboxId": "H327",
+        "name": "hull_rear",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.4992,0.4357,-3.603],
+          [-1.4992,0.4357,-3.603],
+          [-1.4992,1.514,-3.603],
+          [1.4992,1.514,-3.603]
+        ]
+      },
+      {
+        "hitboxId": "H328",
+        "name": "hull_roof",
+        "physicalMm": 40,
+        "keMm": 32,
+        "ceMm": 32,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.4992,1.514,2.2564],
+          [1.4992,1.514,2.2564],
+          [1.4992,1.514,-3.5697],
+          [-1.4992,1.514,-3.5697]
+        ]
+      },
+      {
+        "hitboxId": "H329",
+        "name": "hull_hatch_01_front",
+        "physicalMm": 40,
+        "keMm": 32,
+        "ceMm": 32,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-0.32,1.4375,2.055],
+          [0.32,1.4375,2.055],
+          [0.32,1.4825,2.055],
+          [-0.32,1.4825,2.055]
+        ]
+      },
+      {
+        "hitboxId": "H330",
+        "name": "hull_hatch_01_rear",
+        "physicalMm": 40,
+        "keMm": 32,
+        "ceMm": 32,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [0.32,1.4375,1.565],
+          [-0.32,1.4375,1.565],
+          [-0.32,1.4825,1.565],
+          [0.32,1.4825,1.565]
+        ]
+      },
+      {
+        "hitboxId": "H331",
+        "name": "hull_hatch_01_right",
+        "physicalMm": 40,
+        "keMm": 32,
+        "ceMm": 32,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [0.32,1.4375,2.055],
+          [0.32,1.4375,1.565],
+          [0.32,1.4825,1.565],
+          [0.32,1.4825,2.055]
+        ]
+      },
+      {
+        "hitboxId": "H332",
+        "name": "hull_hatch_01_left",
+        "physicalMm": 40,
+        "keMm": 32,
+        "ceMm": 32,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-0.32,1.4375,1.565],
+          [-0.32,1.4375,2.055],
+          [-0.32,1.4825,2.055],
+          [-0.32,1.4825,1.565]
+        ]
+      },
+      {
+        "hitboxId": "H333",
+        "name": "hull_hatch_01_top",
+        "physicalMm": 40,
+        "keMm": 32,
+        "ceMm": 32,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-0.32,1.4825,2.055],
+          [0.32,1.4825,2.055],
+          [0.32,1.4825,1.565],
+          [-0.32,1.4825,1.565]
+        ]
+      },
+      {
+        "hitboxId": "T01",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.0351,0.661,0.647],
+          [0.8302,0.661,0.8304],
+          [1.1869,0.44,1.229],
+          [1.1869,0.44,1.229]
+        ]
+      },
+      {
+        "hitboxId": "T02",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.0351,0.661,0.647],
+          [1.1869,0.44,1.229],
+          [1.3918,0.44,1.0456],
+          [1.3918,0.44,1.0456]
+        ]
+      },
+      {
+        "hitboxId": "T03",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.3918,0.44,1.0456],
+          [1.1869,0.44,1.229],
+          [1.1869,0.39,1.229],
+          [1.1869,0.39,1.229]
+        ]
+      },
+      {
+        "hitboxId": "T04",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.1869,0.39,1.229],
+          [1.3918,0.39,1.0456],
+          [1.3918,0.44,1.0456],
+          [1.3918,0.44,1.0456]
+        ]
+      },
+      {
+        "hitboxId": "T05",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.0891,0.441,0.7324],
+          [0.9028,0.441,0.8991],
+          [1.2129,0.441,1.2456],
+          [1.2129,0.441,1.2456]
+        ]
+      },
+      {
+        "hitboxId": "T06",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.0891,0.441,0.7324],
+          [1.2129,0.441,1.2456],
+          [1.3992,0.441,1.0789],
+          [1.3992,0.441,1.0789]
+        ]
+      },
+      {
+        "hitboxId": "T07",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.3992,0.441,1.0789],
+          [1.2129,0.441,1.2456],
+          [1.2129,0.274,1.2456],
+          [1.2129,0.274,1.2456]
+        ]
+      },
+      {
+        "hitboxId": "T08",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.2129,0.274,1.2456],
+          [1.3992,0.274,1.0789],
+          [1.3992,0.441,1.0789],
+          [1.3992,0.441,1.0789]
+        ]
+      },
+      {
+        "hitboxId": "T09",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.2141,0.627,0.4],
+          [1.0092,0.627,0.5834],
+          [1.3659,0.44,0.982],
+          [1.3659,0.44,0.982]
+        ]
+      },
+      {
+        "hitboxId": "T10",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.2141,0.627,0.4],
+          [1.3659,0.44,0.982],
+          [1.5708,0.44,0.7986],
+          [1.5708,0.44,0.7986]
+        ]
+      },
+      {
+        "hitboxId": "T11",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.5708,0.44,0.7986],
+          [1.3659,0.44,0.982],
+          [1.3659,0.39,0.982],
+          [1.3659,0.39,0.982]
+        ]
+      },
+      {
+        "hitboxId": "T12",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.3659,0.39,0.982],
+          [1.5708,0.39,0.7986],
+          [1.5708,0.44,0.7986],
+          [1.5708,0.44,0.7986]
+        ]
+      },
+      {
+        "hitboxId": "T13",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.2681,0.441,0.4854],
+          [1.0818,0.441,0.6521],
+          [1.3919,0.441,0.9986],
+          [1.3919,0.441,0.9986]
+        ]
+      },
+      {
+        "hitboxId": "T14",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.2681,0.441,0.4854],
+          [1.3919,0.441,0.9986],
+          [1.5782,0.441,0.8319],
+          [1.5782,0.441,0.8319]
+        ]
+      },
+      {
+        "hitboxId": "T15",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.5782,0.441,0.8319],
+          [1.3919,0.441,0.9986],
+          [1.3919,0.274,0.9986],
+          [1.3919,0.274,0.9986]
+        ]
+      },
+      {
+        "hitboxId": "T16",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.3919,0.274,0.9986],
+          [1.5782,0.274,0.8319],
+          [1.5782,0.441,0.8319],
+          [1.5782,0.441,0.8319]
+        ]
+      },
+      {
+        "hitboxId": "T17",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.3931,0.627,0.153],
+          [1.1882,0.627,0.3364],
+          [1.5449,0.44,0.735],
+          [1.5449,0.44,0.735]
+        ]
+      },
+      {
+        "hitboxId": "T18",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.3931,0.627,0.153],
+          [1.5449,0.44,0.735],
+          [1.7498,0.44,0.5516],
+          [1.7498,0.44,0.5516]
+        ]
+      },
+      {
+        "hitboxId": "T19",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.7498,0.44,0.5516],
+          [1.5449,0.44,0.735],
+          [1.5449,0.39,0.735],
+          [1.5449,0.39,0.735]
+        ]
+      },
+      {
+        "hitboxId": "T20",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.5449,0.39,0.735],
+          [1.7498,0.39,0.5516],
+          [1.7498,0.44,0.5516],
+          [1.7498,0.44,0.5516]
+        ]
+      },
+      {
+        "hitboxId": "T21",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.4471,0.441,0.2384],
+          [1.2608,0.441,0.4051],
+          [1.5709,0.441,0.7516],
+          [1.5709,0.441,0.7516]
+        ]
+      },
+      {
+        "hitboxId": "T22",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.4471,0.441,0.2384],
+          [1.5709,0.441,0.7516],
+          [1.7572,0.441,0.5849],
+          [1.7572,0.441,0.5849]
+        ]
+      },
+      {
+        "hitboxId": "T23",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.7572,0.441,0.5849],
+          [1.5709,0.441,0.7516],
+          [1.5709,0.274,0.7516],
+          [1.5709,0.274,0.7516]
+        ]
+      },
+      {
+        "hitboxId": "T24",
+        "name": "turret_era_R",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.5709,0.274,0.7516],
+          [1.7572,0.274,0.5849],
+          [1.7572,0.441,0.5849],
+          [1.7572,0.441,0.5849]
+        ]
+      },
+      {
+        "hitboxId": "T25",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-0.8302,0.661,0.8304],
+          [-1.0351,0.661,0.647],
+          [-1.3918,0.44,1.0456],
+          [-1.3918,0.44,1.0456]
+        ]
+      },
+      {
+        "hitboxId": "T26",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-0.8302,0.661,0.8304],
+          [-1.3918,0.44,1.0456],
+          [-1.1869,0.44,1.229],
+          [-1.1869,0.44,1.229]
+        ]
+      },
+      {
+        "hitboxId": "T27",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.1869,0.44,1.229],
+          [-1.3918,0.44,1.0456],
+          [-1.3918,0.39,1.0456],
+          [-1.3918,0.39,1.0456]
+        ]
+      },
+      {
+        "hitboxId": "T28",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.3918,0.39,1.0456],
+          [-1.1869,0.39,1.229],
+          [-1.1869,0.44,1.229],
+          [-1.1869,0.44,1.229]
+        ]
+      },
+      {
+        "hitboxId": "T29",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-0.9028,0.441,0.8991],
+          [-1.0891,0.441,0.7324],
+          [-1.3992,0.441,1.0789],
+          [-1.3992,0.441,1.0789]
+        ]
+      },
+      {
+        "hitboxId": "T30",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-0.9028,0.441,0.8991],
+          [-1.3992,0.441,1.0789],
+          [-1.2129,0.441,1.2456],
+          [-1.2129,0.441,1.2456]
+        ]
+      },
+      {
+        "hitboxId": "T31",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.2129,0.441,1.2456],
+          [-1.3992,0.441,1.0789],
+          [-1.3992,0.274,1.0789],
+          [-1.3992,0.274,1.0789]
+        ]
+      },
+      {
+        "hitboxId": "T32",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.3992,0.274,1.0789],
+          [-1.2129,0.274,1.2456],
+          [-1.2129,0.441,1.2456],
+          [-1.2129,0.441,1.2456]
+        ]
+      },
+      {
+        "hitboxId": "T33",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.0092,0.627,0.5834],
+          [-1.2141,0.627,0.4],
+          [-1.5708,0.44,0.7986],
+          [-1.5708,0.44,0.7986]
+        ]
+      },
+      {
+        "hitboxId": "T34",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.0092,0.627,0.5834],
+          [-1.5708,0.44,0.7986],
+          [-1.3659,0.44,0.982],
+          [-1.3659,0.44,0.982]
+        ]
+      },
+      {
+        "hitboxId": "T35",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.3659,0.44,0.982],
+          [-1.5708,0.44,0.7986],
+          [-1.5708,0.39,0.7986],
+          [-1.5708,0.39,0.7986]
+        ]
+      },
+      {
+        "hitboxId": "T36",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.5708,0.39,0.7986],
+          [-1.3659,0.39,0.982],
+          [-1.3659,0.44,0.982],
+          [-1.3659,0.44,0.982]
+        ]
+      },
+      {
+        "hitboxId": "T37",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.0818,0.441,0.6521],
+          [-1.2681,0.441,0.4854],
+          [-1.5782,0.441,0.8319],
+          [-1.5782,0.441,0.8319]
+        ]
+      },
+      {
+        "hitboxId": "T38",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.0818,0.441,0.6521],
+          [-1.5782,0.441,0.8319],
+          [-1.3919,0.441,0.9986],
+          [-1.3919,0.441,0.9986]
+        ]
+      },
+      {
+        "hitboxId": "T39",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.3919,0.441,0.9986],
+          [-1.5782,0.441,0.8319],
+          [-1.5782,0.274,0.8319],
+          [-1.5782,0.274,0.8319]
+        ]
+      },
+      {
+        "hitboxId": "T40",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.5782,0.274,0.8319],
+          [-1.3919,0.274,0.9986],
+          [-1.3919,0.441,0.9986],
+          [-1.3919,0.441,0.9986]
+        ]
+      },
+      {
+        "hitboxId": "T41",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.1882,0.627,0.3364],
+          [-1.3931,0.627,0.153],
+          [-1.7498,0.44,0.5516],
+          [-1.7498,0.44,0.5516]
+        ]
+      },
+      {
+        "hitboxId": "T42",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.1882,0.627,0.3364],
+          [-1.7498,0.44,0.5516],
+          [-1.5449,0.44,0.735],
+          [-1.5449,0.44,0.735]
+        ]
+      },
+      {
+        "hitboxId": "T43",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.5449,0.44,0.735],
+          [-1.7498,0.44,0.5516],
+          [-1.7498,0.39,0.5516],
+          [-1.7498,0.39,0.5516]
+        ]
+      },
+      {
+        "hitboxId": "T44",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.7498,0.39,0.5516],
+          [-1.5449,0.39,0.735],
+          [-1.5449,0.44,0.735],
+          [-1.5449,0.44,0.735]
+        ]
+      },
+      {
+        "hitboxId": "T45",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.2608,0.441,0.4051],
+          [-1.4471,0.441,0.2384],
+          [-1.7572,0.441,0.5849],
+          [-1.7572,0.441,0.5849]
+        ]
+      },
+      {
+        "hitboxId": "T46",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.2608,0.441,0.4051],
+          [-1.7572,0.441,0.5849],
+          [-1.5709,0.441,0.7516],
+          [-1.5709,0.441,0.7516]
+        ]
+      },
+      {
+        "hitboxId": "T47",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.5709,0.441,0.7516],
+          [-1.7572,0.441,0.5849],
+          [-1.7572,0.274,0.5849],
+          [-1.7572,0.274,0.5849]
+        ]
+      },
+      {
+        "hitboxId": "T48",
+        "name": "turret_era_L",
+        "physicalMm": 15,
+        "keMm": 15,
+        "ceMm": 15,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.7572,0.274,0.5849],
+          [-1.5709,0.274,0.7516],
+          [-1.5709,0.441,0.7516],
+          [-1.5709,0.441,0.7516]
+        ]
+      },
+      {
+        "hitboxId": "T49",
+        "name": "turret_cheek_R",
+        "physicalMm": 650,
+        "keMm": 560,
+        "ceMm": 720,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.29,0.1156,1.0829],
+          [1.3973,0.1156,0.4472],
+          [1.3973,0.8042,0.3724],
+          [0.29,0.8042,1.0081]
+        ]
+      },
+      {
+        "hitboxId": "T50",
+        "name": "turret_cheek_L",
+        "physicalMm": 650,
+        "keMm": 560,
+        "ceMm": 720,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-1.3973,0.1156,0.4472],
+          [-0.29,0.1156,1.0829],
+          [-0.29,0.8042,1.0081],
+          [-1.3973,0.8042,0.3724]
+        ]
+      },
+      {
+        "hitboxId": "T51",
+        "name": "mantlet",
+        "physicalMm": 300,
+        "keMm": 320,
+        "ceMm": 400,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-0.29,0.1943,1.139],
+          [0.29,0.1943,1.139],
+          [0.29,0.5878,1.111],
+          [-0.29,0.5878,1.111]
+        ]
+      },
+      {
+        "hitboxId": "T52",
+        "name": "turret_side_R",
+        "physicalMm": 300,
+        "keMm": 280,
+        "ceMm": 400,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [1.45,0.1156,0.4659],
+          [1.45,0.1156,-0.6092],
+          [1.45,0.8042,-0.6092],
+          [1.45,0.8042,0.4659]
+        ]
+      },
+      {
+        "hitboxId": "T53",
+        "name": "turret_side_L",
+        "physicalMm": 300,
+        "keMm": 280,
+        "ceMm": 400,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-1.45,0.1156,-0.6092],
+          [-1.45,0.1156,0.4659],
+          [-1.45,0.8042,0.4659],
+          [-1.45,0.8042,-0.6092]
+        ]
+      },
+      {
+        "hitboxId": "T54",
+        "name": "turret_bustle",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [1.2523,0.1156,-1.516],
+          [-1.2523,0.1156,-1.516],
+          [-1.2523,0.6861,-1.516],
+          [1.2523,0.6861,-1.516]
+        ]
+      },
+      {
+        "hitboxId": "T55",
+        "name": "turret_roof",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-1.3841,0.8435,0.7931],
+          [1.3841,0.8435,0.7931],
+          [1.3841,0.8435,-0.6092],
+          [-1.3841,0.8435,-0.6092]
+        ]
+      },
+      {
+        "hitboxId": "T56",
+        "name": "turret_cupola_01_front",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-0.92,0.756,-0.308],
+          [-0.2,0.756,-0.308],
+          [-0.2,0.901,-0.308],
+          [-0.92,0.901,-0.308]
+        ]
+      },
+      {
+        "hitboxId": "T57",
+        "name": "turret_cupola_01_rear",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-0.2,0.756,-1.028],
+          [-0.92,0.756,-1.028],
+          [-0.92,0.901,-1.028],
+          [-0.2,0.901,-1.028]
+        ]
+      },
+      {
+        "hitboxId": "T58",
+        "name": "turret_cupola_01_right",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-0.2,0.756,-0.308],
+          [-0.2,0.756,-1.028],
+          [-0.2,0.901,-1.028],
+          [-0.2,0.901,-0.308]
+        ]
+      },
+      {
+        "hitboxId": "T59",
+        "name": "turret_cupola_01_left",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-0.92,0.756,-1.028],
+          [-0.92,0.756,-0.308],
+          [-0.92,0.901,-0.308],
+          [-0.92,0.901,-1.028]
+        ]
+      },
+      {
+        "hitboxId": "T60",
+        "name": "turret_cupola_01_top",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-0.92,0.901,-0.308],
+          [-0.2,0.901,-0.308],
+          [-0.2,0.901,-1.028],
+          [-0.92,0.901,-1.028]
+        ]
+      },
+      {
+        "hitboxId": "T61",
+        "name": "turret_cupola_02_front",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.2,0.761,-0.308],
+          [0.92,0.761,-0.308],
+          [0.92,0.836,-0.308],
+          [0.2,0.836,-0.308]
+        ]
+      },
+      {
+        "hitboxId": "T62",
+        "name": "turret_cupola_02_rear",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.92,0.761,-1.028],
+          [0.2,0.761,-1.028],
+          [0.2,0.836,-1.028],
+          [0.92,0.836,-1.028]
+        ]
+      },
+      {
+        "hitboxId": "T63",
+        "name": "turret_cupola_02_right",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.92,0.761,-0.308],
+          [0.92,0.761,-1.028],
+          [0.92,0.836,-1.028],
+          [0.92,0.836,-0.308]
+        ]
+      },
+      {
+        "hitboxId": "T64",
+        "name": "turret_cupola_02_left",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.2,0.761,-1.028],
+          [0.2,0.761,-0.308],
+          [0.2,0.836,-0.308],
+          [0.2,0.836,-1.028]
+        ]
+      },
+      {
+        "hitboxId": "T65",
+        "name": "turret_cupola_02_top",
+        "physicalMm": 45,
+        "keMm": 36,
+        "ceMm": 36,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.2,0.836,-0.308],
+          [0.92,0.836,-0.308],
+          [0.92,0.836,-1.028],
+          [0.2,0.836,-1.028]
+        ]
+      }
+    ],
+    "modules": [
+      {
+        "volumeId": "M01",
+        "name": "gun",
+        "min": [-0.2373,0.1648,-0.1418],
+        "max": [0.2373,0.6074,0.8398],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M02",
+        "name": "turretRing",
+        "min": [-0.8221,1.3604,-0.6453],
+        "max": [0.8221,1.5828,1.2413],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M03",
+        "name": "autoloader",
+        "min": [-0.4875,0.6224,-0.165],
+        "max": [0.4875,0.8892,0.7938],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M04",
+        "name": "engine",
+        "min": [-0.8482,0.5459,-2.7189],
+        "max": [0.9672,1.4553,-1.6832],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M05",
+        "name": "transmission",
+        "min": [-0.8318,0.6828,-3.3167],
+        "max": [0.8318,1.3261,-2.713],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M06",
+        "name": "fuelTank",
+        "min": [-1.209,0.6319,-1.6277],
+        "max": [-0.5803,1.1249,-0.1295],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M07",
+        "name": "ammoRack",
+        "min": [-0.677,0.5749,-0.3515],
+        "max": [0.677,1.0138,0.9802],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M08",
+        "name": "radio",
+        "min": [0.1318,0.1648,-0.8429],
+        "max": [0.7909,0.6074,-0.4222],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M09",
+        "name": "optics",
+        "min": [-0.09,0.774,0.778],
+        "max": [0.09,0.844,0.79],
+        "parts": [
+          {
+            "min": [-0.09,0.774,0.778],
+            "max": [0.09,0.844,0.79]
+          }
+        ],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M10",
+        "name": "trackL",
+        "min": [-1.7505,0.045,-3.0512],
+        "max": [-1.1475,1.1529,3.5746],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M11",
+        "name": "trackR",
+        "min": [1.1475,0.045,-3.0512],
+        "max": [1.7505,1.1529,3.5746],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M12",
+        "name": "roofGun",
+        "min": [-0.11,-0.0175,-0.4181],
+        "max": [0.11,0.1367,1.5399],
+        "parts": [
+          {
+            "min": [-0.11,-0.0175,-0.4181],
+            "max": [0.11,0.1367,1.5399]
+          }
+        ],
+        "turretLocal": false
+      }
+    ],
+    "crew": [
+      {
+        "volumeId": "C01",
+        "name": "driver",
+        "min": [-0.2297,0.6747,1.2705],
+        "max": [0.2297,1.291,3.063],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "C02",
+        "name": "gunner",
+        "min": [0.3119,-0.4005,-0.3437],
+        "max": [0.7404,0.6588,0.382],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "C03",
+        "name": "commander",
+        "min": [-0.7602,-0.3973,-0.2091],
+        "max": [-0.3317,0.5743,0.3027],
+        "turretLocal": true
+      }
+    ]
+  },
+  "geometryHash": "e93e9c8f",
+  "metadataHash": "43648233",
+  "presentationAnchor": {
+    "xM": 0,
+    "zM": -0.0887
+  },
+  "presentationHash": "28d7a621",
+  "presentationProjection": {
+    "centerYM": 1.9034,
+    "topHalfM": 7.1531,
+    "sideHalfM": 3.5765
+  },
+  "appearance": {
+    "version": 1,
+    "issues": [],
+    "roles": {
+      "wheelTire": 2,
+      "wheelDish": 6,
+      "wheelInset": 1,
+      "suspensionLink": 1,
+      "suspensionJoint": 1,
+      "trackHardware": 4,
+      "trackBand": 2,
+      "trackPad": 1,
+      "trackPadSimplified": 1,
+      "armorPaint": 24,
+      "hullRubber": 1,
+      "gunmetal": 9,
+      "opticGlass": 2,
+      "unclassified": 20,
+      "gearShadow": 1,
+      "canvas": 1
+    }
+  },
+  "muzzleBore": {
+    "tagged": 1,
+    "rims": 0,
+    "physicalRims": 1,
+    "physicalFloors": 1,
+    "discs": 0,
+    "authored": 0,
+    "fallback": 1
+  },
+  "vehicleMarkings": {
+    "total": 2,
+    "insignia": 1,
+    "designation": 1,
+    "verifiedInsignia": 1,
+    "verifiedDesignation": 1,
+    "minimumVisibilityRatio": 1,
+    "codes": ["RU:ru-star:112"]
+  },
+  "assets": {
+    "armorSide": {
+      "file": "t90a_vladimir_armor_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 17864,
+      "sha256": "f4129a57a34fd1f05e21ebcc8f52d6328e61296f3d4d547bf1a9459d122aaf91"
+    },
+    "modulesSide": {
+      "file": "t90a_vladimir_modules_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 16984,
+      "sha256": "c252e557725cfa030bd09a6c6a143b94bc7e4e507d1e86adaecda1e930d7ba36"
+    },
+    "crewSide": {
+      "file": "t90a_vladimir_crew_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 14922,
+      "sha256": "4ba5623456ea65323a14e9ddb4822c543b2cb7754db24214cdf04dfe753dd6d2"
+    },
+    "angle": {
+      "file": "t90a_vladimir_angle.webp",
+      "width": 512,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 26376,
+      "sha256": "01a5f524700d047a5df5eaa164ab76e8cb1611f40840c2ecd029c107977290c6",
+      "thumbnail": {
+        "file": "thumbs/t90a_vladimir_angle.webp",
+        "width": 256,
+        "height": 256,
+        "mime": "image/webp",
+        "bytes": 10674,
+        "sha256": "7965c3d2dcabb964c75966389dae97e2b9b14937dd1ae6f4ba4a6c1195e3a5ef",
+        "frame": [22,120,225,249]
+      }
+    },
+    "top": {
+      "file": "t90a_vladimir_top.webp",
+      "width": 512,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 12312,
+      "sha256": "e132bd09b711a36c11274d68c34130686b7916dfa2736f893f82c99819af100b"
+    },
+    "side": {
+      "file": "t90a_vladimir_side.webp",
+      "width": 512,
+      "height": 256,
+      "mime": "image/webp",
+      "bytes": 10140,
+      "sha256": "77ad035ef97061bd0d54e3dc93b805e2fabe5fe04b72cbbbc8bc1bb03476349b"
+    },
+    "topSilhouette": {
+      "file": "t90a_vladimir_top_silhouette.png",
+      "width": 128,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 1305,
+      "sha256": "a3646850c72c5648ca03e1553ef31ab6ec784ddda833971e39bae6b8cfdc80b6"
+    },
+    "sideSilhouette": {
+      "file": "t90a_vladimir_side_silhouette.png",
+      "width": 256,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 4035,
+      "sha256": "638ba00693dee9338926e92b90d7773ea9186efb1452069511042eb832c2290d"
+    },
+    "markings": {
+      "file": "t90a_vladimir_markings.png",
+      "width": 256,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 32679,
+      "sha256": "23f781492163efb67f56329166feed9e34111c8becda94c9031167668eee7ea4"
+    },
+    "technicalLabels": {
+      "file": "t90a_vladimir_technical.json",
+      "mime": "application/json",
+      "bytes": 4321,
+      "sha256": "12a42a35f81ccf27a7660a419bcb47d446c544d609936a372552e268a0c349ca"
+    }
+  }
+}

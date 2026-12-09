@@ -10,6 +10,5 @@ shots
 .env.*
 !.env.example
 !.env.*.example
-
-# Independently deployed Worker; never upload its local tooling to Vercel.
-cloudflare/signaling
+# changed-only regen fingerprints (tools/changed-ids.mjs): a release tool input, never served
+release/

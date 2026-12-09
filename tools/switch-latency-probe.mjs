@@ -11,14 +11,16 @@
 // printed too, as a cross-check.
 //
 // Sequence: 10 switches — representative cold and warm modern/WW2 swaps,
-// including m1a1, leclerc, kv2 and leo2a6, plus warm revisits that exercise
+// including m1a1, leclerc_s2, kv2 and leo2a4, plus warm revisits that exercise
 // the pedestal LRU. Reports per-switch ms + median/p95.
 //
 // Usage: node tools/switch-latency-probe.mjs [--root <dir>] [--dwell 500]
 //        [--cpu 4] [--cores 4] [--memory 4] [--tier desktop|mobile]
 
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 const args = process.argv.slice(2);
 function opt(name, fallback) {
@@ -38,10 +40,10 @@ const screenshotPath = opt('screenshot', '');
 const verifyDecorationProbe = args.includes('--decor-probe');
 
 const DEFAULT_SEQUENCE = [
-  'm1a1', 'leclerc', 'tiger1',           // cold representatives
-  'm1a1', 'leclerc',                     // warm revisits (LRU hits)
-  't90m', 'kv2', 'tiger1',               // cold proc, cold community GLB, warm proc
-  'm1a2', 'leo2a6',                      // warm boot hero, cold GLB
+  'm1a1', 'leclerc_s2', 'jpz_e100',       // cold representatives (tiger1 retired 2026-09-23)
+  'm1a1', 'leclerc_s2',                     // warm revisits (LRU hits)
+  't90am', 'kv2', 'jpz_e100',           // cold proc, cold period proc, warm proc
+  'm1a1_abrams_hc', 'leo2a4',                      // warm boot hero, cold GLB
 ];
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -55,7 +57,7 @@ await server.listen();
 const url = `http://localhost:${server.config.server.port}/`;
 console.log(`[switch-probe] vite up at ${url} (root ${root})`);
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -84,7 +86,7 @@ page.on('console', (m) => {
 await page.goto(`${url}?nosplash=1&tier=${deviceTier}&gfxreset=1${verifyDecorationProbe ? '&decorprobe=1' : ''}`, {
   waitUntil: 'domcontentloaded', timeout: 120000,
 });
-await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+await waitForBootLoaded(page, { timeout: 120000 });
 
 // Boot hero settle: follow the catalog's actual default instead of pinning a
 // stale historical model id. This fleet is first-party/procedural now, so GLB

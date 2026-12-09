@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
-const near=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,`${label}: ${a} vs source ${b} ±${t}`);
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 function sensor(mesh){
   for(const[y,back,front]of [[2.3,-.8407623615,-.7804975663],[2.5,-.8486330350,-.7721269290],
     [2.56,-.8545299684,-.7659928487],[2.62,-.9039299488,-.7173299789],[2.7,-.8653299809,-.7554299831],
@@ -41,9 +42,9 @@ function sideArmor(t){
   }
   t.resetEra();
 }
-// The owner requested the canonical Shtora emitter instead of the source's
+// The owner requested the canonical Shtora emitter instead of a
 // painted rectangular face. Its actual aperture/rig are covered by shtora's
-// dedicated test; unrelated source cases/carriers retain their exact oracle.
+// dedicated test; unrelated cases/carriers retain their exact checks.
 function cases(mesh){
   for(const[x,z,y]of [[1,-.8,2.0658302232],[1.2,-.8,2.0863284269],[1.4,-.6,2.0877798410],
     [1.5,-.55,2.0882597220],[-.9,-.85,2.0634799004],[-1.1,-.75,2.0856647460],[-1.25,-.65,2.0866237938],[-1.35,-.55,2.0584301512]]){
@@ -56,7 +57,8 @@ function cases(mesh){
   }
 }
 for(const quality of ['high','low']){
-  const t=createTank('t90_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const t=createTank('t90',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
   try{t.root.updateMatrixWorld(true);const mesh=t.root.getObjectByName('turretDetail');sensor(mesh);sideArmor(t);cases(mesh);}
   finally{t.dispose();}
 }

@@ -20,13 +20,13 @@ import { applyNativeFamilyOrder } from './fleetOrder.ts';
 import { ABRAMS_SOURCE_X_FRAME, ABRAMS_SOURCE_X_MEASUREMENTS } from './abramsSourceXDatums.ts';
 
 const expected = [
-  ['m1a1_x', 'm1a1', 'M1A1 Abrams X', 'USA', 9],
-  ['m1a1ha_x', 'm1a1ha', 'M1A1 Abrams HA X', 'USA', 9],
-  ['m1a2_x', 'm1a2', 'M1A2 Abrams X', 'USA', 10],
-  ['m1a2_tusk_x', 'm1a2_tusk', 'M1A2 Abrams TUSK X', 'USA', 10],
-  ['m1a2_sepv2_x', 'm1a2_sepv2', 'M1A2 Abrams SEPv2 X', 'USA', 10],
-  ['m1a2_sepv3_x', 'm1a2_sepv3', 'M1A2 Abrams SEPv3 X', 'USA', 10],
-  ['ua_m1a1_x', 'ua_m1a1', 'M1A1 Abrams UA X', 'Ukraine', 9],
+  // 2026-09-15 owner roster pass: X studies carry the canonical names; M1A1 X / HA X retired
+  // 258: matchmaking reads the shown tier (owner 2026-10-26: the M1A2 family at IX, the SEPv3 at X)
+  ['m1a2_abrams', 'm1a1_abrams_hc', 'M1A2 Abrams', 'USA', 9],
+  ['m1a2_abrams_tusk', 'm1a1_abrams_sa', 'M1A2 Abrams TUSK', 'USA', 9],
+  ['m1a2_abrams_sepv2', 'm1a1_abrams_aim', 'M1A2 Abrams SEPv2', 'USA', 9],
+  ['m1a2_abrams_sepv3', 'm1a1_abrams_fep', 'M1A2 Abrams SEPv3', 'USA', 10],
+  ['ua_m1a2_abrams', 'ua_m1a1', 'M1A2 Abrams UA', 'Ukraine', 9],
 ];
 assert.deepEqual(ABRAMS_SOURCE_X_ENTRIES, expected.map((row) => row.slice(0, 3)));
 assert.deepEqual(ABRAMS_SOURCE_X_IDS, expected.map(([id]) => id));
@@ -39,7 +39,8 @@ for (const [id, donorId, name, nation, tier] of expected) {
   assert.equal(tankLabelRecord(spec).displayName, name);
   assert.equal(spec.nation, nation);
   assert.equal(tankTier(id), tier);
-  assert.equal(tankTier(id), tankTier(donorId));
+  // the M1A2 studies stand at or above the M1A1 donors they took their combat from (the M1A1 upgrades sit at VIII)
+  assert.ok(tankTier(id) >= tankTier(donorId), `${id} matches at or above its donor ${donorId}`);
   assert.equal(vehicleEraForId(id), vehicleEraForId(donorId));
   assert.equal(spec.balancePeerOf, donorId);
   assert.equal(ABRAMS_SOURCE_X_DONORS[id], donorId);
@@ -64,7 +65,7 @@ for (const [id, donorId, name, nation, tier] of expected) {
   assert.equal(spec.dims.overallLengthM, ABRAMS_SOURCE_X_MEASUREMENTS.overallLengthM);
   assert.equal(spec.dims.heightM, donor.dims.heightM, 'published height is not fit to the candidate');
   assert.ok(Object.keys(spec.dims).every((key) => !key.startsWith('silhouette')),
-    `${id}: no inherited source silhouette result`);
+    `${id}: no inherited silhouette result`);
 }
 
 // Exercise isolated construction and repeated realistic pre-finalization sync.
@@ -78,7 +79,7 @@ for (const [, donorId] of expected) {
   donor.armor.crew[0].shapes = [{ donorOnly: true }];
   donor.dims.silhouetteHeightM = 123;
   donor.community = { path: '/models/not-a-runtime-source.glb' };
-  donor.publicVisualFallback = 'm1a2';
+  donor.publicVisualFallback = 'm1a1_abrams_hc';
 }
 const before = structuredClone(donors);
 const candidates = createAbramsSourceXSpecs(donors);

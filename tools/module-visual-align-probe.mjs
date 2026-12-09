@@ -24,47 +24,66 @@
 // drifts, so tank:release:check can make the anatomy pass mandatory.
 
 import { writeFileSync } from 'node:fs';
+import puppeteer from 'puppeteer';
+import { eachBrowserChunk } from './browser-id-chunks.mjs';
 import { withIsolatedCaptureBrowser } from './isolated-capture-browser.mjs';
+import { uniqueIds } from './id-list.mjs';
+import { boundOrigin, loadReadyPage, pageLoadBudget, toolServerOptions } from './tool-page-load.mjs';
+import { BOOT_LOADED_EXPRESSION } from './game-readiness.mjs';
 
 const args = process.argv.slice(2);
 const eq = args.find((a) => a.startsWith('--ids='));
-const requested = eq ? eq.slice(6).split(',').map((s) => s.trim()).filter(Boolean) : null;
+const requested = eq ? uniqueIds(eq.slice(6).split(',').map((s) => s.trim()).filter(Boolean), 'module-visual-align-probe --ids') : null;
 const jsonIdx = args.indexOf('--json');
 const jsonOut = jsonIdx >= 0 ? args[jsonIdx + 1] : '';
 const gate = args.includes('--gate');
 const TOL = 0.15;
+// Accepted volume overflows past TOL, by id: the measured worst (m) and why it is no volume in air. A row holds while its
+// overflow stays at or under maxM; anything larger flags as before.
+const VOLUME_OUT_ACCEPT = Object.freeze({
+  cv90105_tml: { maxM: 0.169, reason: "gunner head inside turret_cupola structure cell (cv90105 lane probe, MAIN accept 2026-11-23)" },
+});
 const FACE_TOL = 0.035;
 const MIN_VOLUME_DEPTH_M = 0.05;
 
 const pageErrors = [];
 const rows = [];
-await withIsolatedCaptureBrowser({
-  root: process.cwd(), logLevel: 'error',
-  server: { port: 7300 + Math.floor(Math.random() * 200), strictPort: false, hmr: false, watch: null },
-}, {
-  headless: 'new',
-  args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
-}, async ({ server, browser }) => {
-  const page = await browser.newPage();
-  await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
-  page.setDefaultTimeout(45000);
-  page.on('pageerror', (e) => pageErrors.push(String(e)));
+/** `run(page)` on a ready game page of one isolated server and browser (`launchBrowser` defaults to the guarded one). */
+async function withGamePage(run, launchBrowser) {
+  return await withIsolatedCaptureBrowser({
+    root: process.cwd(), logLevel: 'error',
+    // R4c (2026-10-16): 127.0.0.1 and the address really bound, never `localhost` (an IPv6 bind can leave 127.0.0.1 to another server)
+    server: toolServerOptions(7300),
+  }, {
+    headless: 'new',
+    args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
+  }, async ({ server, browser }) => {
+    const page = await browser.newPage();
+    await page.setViewport({ width: 1280, height: 800, deviceScaleFactor: 1 });
+    page.setDefaultTimeout(45000);
+    page.on('pageerror', (e) => pageErrors.push(String(e)));
 
-  await page.goto(`http://localhost:${server.config.server.port}/?nosplash`, {
-    waitUntil: 'domcontentloaded', timeout: 120000,
-  });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+    // 180 s for the first navigation, 120 s for the game, one retry of a load that timed out (R4c)
+    await loadReadyPage(page, `${boundOrigin(server)}/?nosplash`, {
+      label: 'mod-align', ready: BOOT_LOADED_EXPRESSION, budget: pageLoadBudget({ readyTimeoutMs: 120000 }),
+    });
+    return run(page);
+  }, { launchBrowser });
+}
 
-  const manifest = await page.evaluate(async () => {
-    const { ALL_TANK_IDS, TANK_SPECS, MODEL_SOURCE } = await import('/src/vehicles/specs.ts');
-    return ALL_TANK_IDS
-      .filter((id) => TANK_SPECS[id] && TANK_SPECS[id].armor)
-      .map((id) => ({ id, source: (MODEL_SOURCE[id] && MODEL_SOURCE[id].source) || 'procedural' }));
-  });
-  const list = requested ? manifest.filter((r) => requested.includes(r.id)) : manifest;
-  console.log(`[mod-align] scanning ${list.length} vehicles (visual vs armor model)`);
+// The manifest from a short-lived game page (the page's module order is ALL_TANK_IDS's order; Node's differs), then a
+// fresh server and browser per chunk of it (tools/browser-id-chunks.mjs).
+const manifest = await withGamePage((page) => page.evaluate(async () => {
+  const { ALL_TANK_IDS, TANK_SPECS, MODEL_SOURCE } = await import('/src/vehicles/specs.ts');
+  return ALL_TANK_IDS
+    .filter((id) => TANK_SPECS[id] && TANK_SPECS[id].armor)
+    .map((id) => ({ id, source: (MODEL_SOURCE[id] && MODEL_SOURCE[id].source) || 'procedural' }));
+}));
+const list = requested ? manifest.filter((r) => requested.includes(r.id)) : manifest;
+console.log(`[mod-align] scanning ${list.length} vehicles (visual vs armor model)`);
 
-  for (const row of list) {
+await eachBrowserChunk('tools/module-visual-align-probe.mjs', list, (chunk, { launch }) => withGamePage(async (page) => {
+  for (const row of chunk) {
     try {
       await page.evaluate(async (id) => {
         if (window.__DEBUG.stagePedestalTank) {
@@ -257,20 +276,9 @@ await withIsolatedCaptureBrowser({
         };
         const { roofPlateY, deckRayModules, sidePlateX } = measureArmorReferences();
 
-        const boundsOf = (plates) => {
-          const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-          for (const plate of plates || []) {
-            if ((plate.kind || 'main') !== 'main') continue;
-            if (/^(?:hull|turret)_(?:hatch|cupola)_\d+_/.test(plate.name || '')) continue;
-            for (const point of plate.verts || []) {
-              for (let axis = 0; axis < 3; axis++) {
-                min[axis] = Math.min(min[axis], point[axis]);
-                max[axis] = Math.max(max[axis], point[axis]);
-              }
-            }
-          }
-          return Number.isFinite(min[0]) ? { min, max } : null;
-        };
+        // 266: the armour envelopes and the interior volumes fill (turret-local ones: the turret, or the basket under the
+        // deck) have one definition, shared with src/vehicles/internalPlacement.selftest.mjs
+        const { armorEnvelope, armorVolumeOverflows } = await import('/src/vehicles/armorInterior.ts');
         const faceGap = (actual, target, skipFloor = false) => {
           if (!actual || !target) return 0;
           let gap = 0;
@@ -280,14 +288,14 @@ await withIsolatedCaptureBrowser({
           }
           return gap;
         };
-        const hullArmor = boundsOf(armor.hullPlates);
-        const turretArmor = boundsOf(armor.turretPlates);
+        const hullArmor = armorEnvelope(armor.hullPlates);
+        const turretArmor = armorEnvelope(armor.turretPlates);
         const structureGap = (frame, receipts, plates) => {
           let gap = 0;
           for (let index = 0; index < (receipts || []).length; index++) {
             const kind = receipts[index].kind || 'roof_structure';
             const prefix = `${frame}_${kind}_${String(index + 1).padStart(2, '0')}_`;
-            const actual = boundsOf((plates || []).filter((plate) =>
+            const actual = armorEnvelope((plates || []).filter((plate) =>
               String(plate.name || '').startsWith(prefix)));
             gap = Math.max(gap, faceGap(actual, receipts[index]));
           }
@@ -299,7 +307,8 @@ await withIsolatedCaptureBrowser({
           let gap = 0;
           for (const shape of calibration?.moduleShapes || []) {
             const actual = (armor.modules || []).find((entry) =>
-              entry.module === shape.module && !!entry.turretLocal === !!shape.turretLocal);
+              entry.module === shape.module && !!entry.turretLocal === !!shape.turretLocal
+              && !!entry.gunFollow === !!shape.gunFollow);
             if (!actual || !Array.isArray(actual.parts) || actual.parts.length !== shape.parts.length) {
               return Infinity;
             }
@@ -319,33 +328,17 @@ await withIsolatedCaptureBrowser({
         };
         const measureInteriorVolumes = () => {
           let volumeOverflow = 0;
+          for (const part of armorVolumeOverflows(armor, calibration?.turretRing)) {
+            volumeOverflow = Math.max(volumeOverflow, part.overflow);
+          }
           let minVolumeDepth = Infinity;
-          const measureShape = (shape, envelope, externalVolume) => {
-            let shapeOverflow = 0;
-            let shapeMinDepth = Infinity;
-            for (let axis = 0; axis < 3; axis++) {
-              if (!externalVolume) {
-                shapeMinDepth = Math.min(shapeMinDepth, shape.max[axis] - shape.min[axis]);
-              }
-              if (!envelope || externalVolume) continue;
-              shapeOverflow = Math.max(
-                shapeOverflow,
-                envelope.min[axis] - shape.min[axis],
-                shape.max[axis] - envelope.max[axis],
-              );
-            }
-            return { shapeOverflow, shapeMinDepth };
-          };
           for (const entry of [...(armor.modules || []), ...(armor.crew || [])]) {
             if (entry.module === 'trackL' || entry.module === 'trackR') continue;
-            const externalVolume = entry.external === true || entry.module === 'optics'
-              || entry.module === 'turretRing' || entry.module === 'gunMount';
-            const envelope = entry.turretLocal ? turretArmor : hullArmor;
+            if (entry.external === true || entry.module === 'optics'
+              || entry.module === 'turretRing' || entry.module === 'gunMount') continue;
             const shapes = Array.isArray(entry.parts) && entry.parts.length ? entry.parts : [entry];
             for (const shape of shapes) {
-              const measured = measureShape(shape, envelope, externalVolume);
-              volumeOverflow = Math.max(volumeOverflow, measured.shapeOverflow);
-              minVolumeDepth = Math.min(minVolumeDepth, measured.shapeMinDepth);
+              for (let axis = 0; axis < 3; axis++) minVolumeDepth = Math.min(minVolumeDepth, shape.max[axis] - shape.min[axis]);
             }
           }
           return { volumeOverflow, minVolumeDepth };
@@ -401,7 +394,7 @@ await withIsolatedCaptureBrowser({
       if (receipt.trackFaceGap > FACE_TOL) flags.push(`track-face+${receipt.trackFaceGap.toFixed(3)}`);
       if (receipt.structureFaceGap > FACE_TOL) flags.push(`structure-face+${receipt.structureFaceGap.toFixed(3)}`);
       if (receipt.moduleShapeGap > FACE_TOL) flags.push(`module-shape+${receipt.moduleShapeGap.toFixed(3)}`);
-      if (receipt.volumeOverflow > TOL) flags.push(`volume-out+${receipt.volumeOverflow.toFixed(2)}`);
+      if (receipt.volumeOverflow > Math.max(TOL, VOLUME_OUT_ACCEPT[row.id]?.maxM ?? 0)) flags.push(`volume-out+${receipt.volumeOverflow.toFixed(2)}`);
       if (receipt.minVolumeDepth < MIN_VOLUME_DEPTH_M) flags.push(`shallow-${receipt.minVolumeDepth.toFixed(3)}`);
       rows.push({
         id: row.id, source: row.source, receipt, diagnostics: gaps,
@@ -423,7 +416,7 @@ await withIsolatedCaptureBrowser({
       console.error(`  ${row.id.padEnd(20)} ERROR ${String((e && e.message) || e).slice(0, 110)}`);
     }
   }
-});
+}, (options) => launch(puppeteer, options)));
 
 const drift = rows.filter((r) => r.flags && r.flags.length);
 console.log(`\n[mod-align] ${rows.length} scanned, ${drift.length} failing calibrated anatomy receipts`);

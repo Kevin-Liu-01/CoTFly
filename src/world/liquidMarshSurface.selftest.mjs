@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { alignLiquidLakeLevels, buildLiquidLakeBanks, buildLiquidMarshSurfaces, LIQUID_MARSH_STRIDE, MAX_LIQUID_RIVER_SLOPE } from './liquidMarshSurface.ts';
 import { shorelineDistance, shorelineRadiusAt, sampleShorelineMask } from './shoreline.ts';
+import { WATER_BANK_LIP_M } from './waterBank.ts';
 import { createHeightField, createLayout } from './terrain.ts';
 import { getMapConfig, MAP_IDS } from './maps/index.ts';
 import { buildLiquidMarshIndex, liquidMarshIndexBucket, sampleIndexedMarshWetness, LIQUID_INDEX_CELLS } from './liquidMarshIndex.ts';
@@ -72,7 +73,8 @@ for (const id of MAP_IDS) {
     authoredLevelChecks++;
   }
 }
-assert.ok(authoredLevelChecks > 40, 'all registered authored liquid reaches enter the component audit');
+// round 47 follow-up: Saltmere's three authored discs became one crescent, so the registry carries two fewer reaches
+assert.ok(authoredLevelChecks > 38, 'all registered authored liquid reaches enter the component audit');
 const lakeBanks = buildLiquidLakeBanks(smallLakes, () => 9);
 assert.equal(lakeBanks.byteLength, smallLakes.length * 8, 'liquid lakes retain one bank-width scalar only');
 assert.ok(lakeBanks.every(band => band > 1.32), 'small deep cells widen their grade instead of making quarry walls');
@@ -123,9 +125,12 @@ for (const seed of [1337, 2049]) {
 }
 
 const mangroveRoadWater = createHeightField(1337, getMapConfig('mangrove'));
+// (2026-10-21, waterBank.ts) the lakes' floor is their level: Mangrove's went under its tidal waterline (-2.3 - 0.43)
+const mangroveFloor = getMapConfig('mangrove').terrain.lakes[0].level;
+assert.ok(Math.abs(mangroveFloor + 2.73) < 1e-12, 'Mangrove\'s floor under its tidal waterline');
 for (const [x, z] of [[83.66666666666667, -181], [73.5, -178]]) {
   assert.equal(mangroveRoadWater.getWaterMaskAt(x, z), 1, 'road-apron regression points are fully liquid');
-  assert.ok(Math.abs(mangroveRoadWater.getHeightAt(x, z) + 2.3) < 1e-10,
+  assert.ok(Math.abs(mangroveRoadWater.getHeightAt(x, z) - mangroveFloor) < 1e-10,
     'the late road ditch cannot depress a fully flat lake by either 0.096mm or 5mm');
 }
 const roadLakeConfig = {
@@ -144,8 +149,16 @@ for (const x of [110, 128, 146]) for (const offset of [0, 4, 7, 11.5, 14, 16, 18
     'frozen/non-liquid road and apron arithmetic stays bit-identical');
   if (offset <= 14) {
     assert.equal(roadLake.getWaterMaskAt(x, z), 0, 'protected road shoulders are still dry');
-    assert.equal(roadLake.getHeightAt(x, z), dryRoadLake.getHeightAt(x, z),
-      'dry road shoulders retain their original berm/ditch heights');
+    // (2026-10-21, waterBank.ts: a body's water dried by a road stands a lip over the water's top) the causeway's crown
+    // keeps its dry height; its shoulders are never lowered and rise at most to the lip over the water's top (they had
+    // lain on the floor, under the water beside them)
+    const wet = roadLake.getHeightAt(x, z), dryHeight = dryRoadLake.getHeightAt(x, z);
+    const held = roadLake.getWaterBodySurfaceAt(x, z) + WATER_BANK_LIP_M;
+    if (offset === 0) assert.equal(wet, dryHeight, 'the causeway\'s crown keeps its dry height');
+    // (the road's shoulder blends its crown into the ground beside it, held now: the shoulder rises in that blend's share,
+    // never by more than the hold lifts the floor)
+    assert.ok(wet >= dryHeight - 1e-9 && wet - dryHeight <= held - (-2.3) + 1e-9,
+      `dry road shoulders keep their berm/ditch heights over the water's top (${x}, ${z}: ${wet} from ${dryHeight}, held ${held})`);
   } else if (roadLake.getWaterMaskAt(x, z) === 1) {
     assert.ok(Math.abs(roadLake.getHeightAt(x, z) + 2.3) < 1e-10,
       'lake-road transitions reach the exact waterline as soon as the canonical mask reaches one');
@@ -163,6 +176,8 @@ for (const x of [124, 128, 132]) for (const z of [-168, -164, -160]) {
 
 // Skybridge used to fit these intersecting automatic sheets independently.
 // Check both open cores and their shared middle, beyond protected roads/pads.
+// (the map-revival lane, 2026-10-06, Skybridge round 4: the arm's water is a chain of round discs, so a join is ground
+// inside two discs' cores at once)
 for (const seed of [1337, 2049]) {
   const config = getMapConfig('skybridge');
   const field = createHeightField(seed, config);
@@ -172,7 +187,7 @@ for (const seed of [1337, 2049]) {
     if (field.getWaterMaskAt(x, z) < 1 || field._roadDist(x, z) < 18) continue;
     const y = field.getHeightAt(x, z);
     low = Math.min(low, y); high = Math.max(high, y); coreSamples++;
-    if (field._layout.lakes.every(lake => shorelineDistance(lake, x, z) < 0.85)) joinSamples++;
+    if (field._layout.lakes.filter(lake => shorelineDistance(lake, x, z) < 0.85).length >= 2) joinSamples++;
   }
   assert.ok(coreSamples > 80 && joinSamples > 0, 'Skybridge exercises both wet cores and their actual overlapping join');
   assert.ok(high - low < 1e-8, `Skybridge auto sheets are one horizontal surface, not a ${high - low}m step`);
@@ -187,14 +202,18 @@ for (const seed of [1337, 2049]) {
   }
 }
 
-let checkedWater = 0, worstBankGrade = 0, worstBankSite = '';
+let checkedWater = 0, worstBankGrade = 0, worstBankSite = '', worstRiseGrade = 0, worstRiseSite = '', rises = 0;
 const receipts = [];
 for (const name of ['delta', 'monsoon', 'autumn', 'polders', 'mangrove']) {
   const config = (await import(`./maps/${name}.ts`)).default;
   for (const seed of [1337, 2049]) {
   const field = createHeightField(seed, config);
   const pads = [field._layout.spawns.player, ...field._layout.spawns.enemies];
-  for (const [kind, discs] of [['marshes', field._layout.marshes], ['lakes', field._layout.lakes]]) {
+  // (2026-10-07, the map-revival lane: a bridge's crossing marker — a station authored crossing: 'bridge' with no dip, set
+  // inside a lake on its road (Polders' lift bridge over the oxbow) — paints no marsh surface of its own; every sample of
+  // it stands on the road, so it exercises neither a core nor a bank)
+  const marshDiscs = field._layout.marshes.filter((marsh) => !(marsh.crossing === 'bridge' && !marsh.dip));
+  for (const [kind, discs] of [['marshes', marshDiscs], ['lakes', field._layout.lakes]]) {
   let coreCount = 0, bankCount = 0, maxBank = 0;
   for (const marsh of discs) {
     for (let at = 0; at < 12; at++) {
@@ -210,16 +229,45 @@ for (const name of ['delta', 'monsoon', 'autumn', 'polders', 'mangrove']) {
         const sz = (field.getHeightAt(x, z + 0.25) - field.getHeightAt(x, z - 0.25)) * 2;
         const slope = Math.hypot(sx, sz);
         if (field.getWaterMaskAt(x, z) > 0.98) {
-          assert.ok(slope <= 0.01001, `${name}: water slopes ${slope} exceed the 1% hydraulic grade`);
+          // (2026-10-21, waterBank.ts) the water's top is its own surface now (getWaterBodySurfaceAt), the bed shelving
+          // under it toward the waterline: the grade is the top's, and the bed is flat where the water is whole all round
+          const top = (px, pz) => field.getWaterBodySurfaceAt(px, pz);
+          const full = [[0.25, 0], [-0.25, 0], [0, 0.25], [0, -0.25]].every(([dx, dz]) => field.getWaterMaskAt(x + dx, z + dz) === 1);
+          const grade = Math.hypot((top(x + 0.25, z) - top(x - 0.25, z)) * 2, (top(x, z + 0.25) - top(x, z - 0.25)) * 2);
+          assert.ok(grade <= 0.01001 && (!full || slope <= 0.01001), `${name}: water slopes ${grade} (its bed ${slope}) exceed the 1% hydraulic grade`);
           checkedWater++;
           coreCount++;
           assert.equal(field._noVeg(x, z), true, `${name}: open water excludes foliage`);
-        } else if (band >= 0.94) {
+        } else if (band >= 0.94 && field.getWaterMaskAt(x, z) === 0) {
+          // the dry bank: graded, never steeper than 75 % (a sample under the water's edge is the waterline's rise below)
           bankCount++; maxBank = Math.max(maxBank, slope);
           if (slope > worstBankGrade) {
             worstBankGrade = slope; worstBankSite = `${name}/${seed}/${kind} ${x},${z} band=${band}`;
           }
         }
+      }
+      // (251) the waterline's own rise. Since the water banks (230, 2807b6d767, waterBank.ts) the bed under the water's
+      // edge climbs from the floor to the lip across the mask's ramp, the depth and the lip on a smoothstep's S. A point
+      // on it reads the S's local peak, two to three times the rise's grade: Mangrove's 36 m channels read 0.88 where a
+      // band sample fell on one. Every crossing of this line, marched at 0.1 m, holds the 75 % on its mean grade, and
+      // the dry bank keeps the local law above.
+      const c = Math.cos(angle), s = Math.sin(angle);
+      let run = null;
+      for (let r = radius * 0.85; r <= radius * 1.3; r += 0.1) {
+        const x = marsh.x + c * r, z = marsh.z + s * r;
+        const m = field._roadDist(x, z) < 20 || pads.some(p => Math.hypot(x - p.x, z - p.z) < 28) ? -1 : field.getWaterMaskAt(x, z);
+        if (m > 0 && m < 0.98) {
+          const h = field.getHeightAt(x, z);
+          if (!run) run = { r0: r, h0: h };
+          run.r1 = r; run.h1 = h;
+          continue;
+        }
+        if (run && m >= 0 && run.r1 > run.r0) {
+          const grade = Math.abs(run.h1 - run.h0) / (run.r1 - run.r0);
+          rises++;
+          if (grade > worstRiseGrade) { worstRiseGrade = grade; worstRiseSite = `${name}/${seed}/${kind} ${x.toFixed(2)},${z.toFixed(2)}`; }
+        }
+        run = null;
       }
     }
   }
@@ -235,8 +283,9 @@ for (const name of ['delta', 'monsoon', 'autumn', 'polders', 'mangrove']) {
 }
 assert.ok(checkedWater > 300, 'real river/pond cores are exercised, not just synthetic geometry');
 assert.ok(worstBankGrade < 0.75, `graded near shores exceed 75% slope (${worstBankGrade}; ${worstBankSite})`);
+assert.ok(rises > 1000 && worstRiseGrade < 0.75, `the waterlines' rises exceed 75% grade (${worstRiseGrade}; ${worstRiseSite}; ${rises} rises)`);
 const source = await readFile(new URL('./terrain.ts', import.meta.url), 'utf8');
-assert.match(source, /makeMaskTexture\(maskNoi, layout, rockMask, waterWetnessAt,/,
+assert.match(source, /makeMaskTextureSteps\(maskNoi, layout, rockMask, waterWetnessAt,/,
   'the existing texture bake and live water query share the protected wetness callback');
 console.log(`liquidMarshSurface.selftest: ${checkedWater} real water samples; worst near-bank grade ${worstBankGrade.toFixed(3)}`);
 console.log(JSON.stringify(receipts));

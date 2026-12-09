@@ -5,6 +5,7 @@ import { normalizeSchematicPixels, finishSchematicPixels, bakeSchematicSteps, va
 import { legacySchematic } from './shotSchematicReference.test.ts';
 import { createSchematicClient, prepareSchematicFallback } from './shotSchematicClient.ts';
 import { createSchematicWorkerHandler } from './shotSchematicWorker.ts';
+import { MissileBlastLedger } from './shotReadoutPolicy.ts';
 import { createCanvas, loadImage, Image as RasterImage } from '@napi-rs/canvas';
 
 let checks = 0;
@@ -26,14 +27,23 @@ const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve()
   const warm = section('    warmSchematics(specIds:', '    root,');
   const reset = section('    reset() {', '  };\n  return api;');
   const frames = new Map(), requests = [], cancelled = [];
-  let nextFrame = 1, resets = 0;
+  let nextFrame = 1, resets = 0, toastClears = 0, cardTimerClears = 0; // main 54372f83d: reset() also clears the grouped incoming toasts
   const surface = { classList: { remove() {} } };
   const bindings = {
     requestAnimationFrame(callback) { const id = nextFrame++; frames.set(id, callback); return id; },
     cancelAnimationFrame(id) { cancelled.push(id); frames.delete(id); },
     schematicUrl(...request) { requests.push(request); return Promise.resolve(null); },
     CARD_TOP_S: 96, CARD_SIDE_W: 184, CARD_SIDE_H: 92,
-    clearReportBuffer() { resets++; }, cardHost: { firstChild: null }, toastHost: { firstChild: null },
+    // (2026-11-02 audit F4: the buffered report is the report gate's, battleReportGate.ts)
+    reportGate: { clear() { resets++; } }, clearToasts() { toastClears++; }, cardHost: { firstChild: null }, toastHost: { firstChild: null },
+    // main 8c1ed73c9: reset() also clears the fired-round accuracy ledger and the battle kill ledger
+    firedRounds: { clear() {} }, killLedger: { clear() {} },
+    // main 395305d45: the state holds the missile splash ledger and reset() also clears the primary card's timers
+    MissileBlastLedger, clearCardTimers() { cardTimerClears++; },
+    // brand-ui 242: reset() also clears the end screen's battle timeline (battleBeats.ts)
+    beatLog: { clear() {} },
+    // endscreen-modes-275: reset() also restarts the player's mode facts and the objective tally by entity
+    facts: null, newFacts: () => ({}), objectivesBy: new Map(),
     shotLog: [], allShots: [], receivedLog: [], combatants: new Map(), tg: new Map(),
     endRoster: null, endInfo: null, spotWindow: new Map(), spottedSet: new Set(), spotAttributed: false,
     stats: {}, newStats: () => ({}), logOpen: false, logPanel: surface,
@@ -55,6 +65,7 @@ const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve()
   equal(requests, expected(['first']), 'only first tank starts before the next frame');
   api.reset();
   check(resets === 1, 'actual presentation reset executes');
+  check(cardTimerClears === 1, 'reset clears the primary card timers with its other battle state');
   drainFrames();
   equal(requests, expected(['first', 'second', 'third']), 'activation reset preserves every queued roster schematic');
 
@@ -262,7 +273,22 @@ for (const invalid of ['wrong-id', 'wrong-url', 'empty-png']) {
 }
 // Exercise REAL fallback lifetime, pausing its actual scheduler and encoder.
 // Raster pixels use napi; only scheduling and the pending native callback are controlled.
-{
+// (round 2, 2026-11-04) A wait on a stubbed scheduler or a native callback fails by name. Under load the bake's slice ran
+// past the opaque yielder's 16 ms paint interval (frameScheduler.ts createOpaqueLoadingYielder), so the real fallback asked
+// waitForPaintOpportunity for a paint, which listens on the document: the old stub had no addEventListener, the fallback
+// rejected inside the client (a null result), toBlob was never reached, and `await encodedAgain` was left with nothing to
+// wake it (node rc 13, "unsettled top-level await"). The stub is now a hidden document (the paint wait takes its 34 ms
+// timer), every such wait is bounded, and the section runs twice: on the real clock, and on a clock that makes every
+// yield checkpoint paint-due, the loaded machine's path.
+const settles = (promise, label, ms = 20000) => {
+  let timer;
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new assert.AssertionError({ message: `${label}: did not settle within ${ms} ms` })), ms);
+  });
+  return Promise.race([promise, deadline]).finally(() => clearTimeout(timer));
+};
+const hiddenDocument = createElement => ({ hidden: true, addEventListener() {}, removeEventListener() {}, createElement });
+async function realFallbackLifetime(clock) {
   const saved = { document: globalThis.document, Image: globalThis.Image, scheduler: globalThis.scheduler };
   const source = createCanvas(19, 13), sourceContext = source.getContext('2d');
   sourceContext.fillStyle = '#91ae37'; sourceContext.fillRect(1, 1, 17, 11);
@@ -271,36 +297,47 @@ for (const invalid of ['wrong-id', 'wrong-url', 'empty-png']) {
   let releaseYield, noteYield, encodeCallback, noteEncode;
   const yielded = new Promise(resolve => { noteYield = resolve; });
   globalThis.Image = RasterImage;
-  globalThis.document = { createElement: () => { const canvas = trackedCanvas(1, 1); owned.push(canvas); return canvas; } };
+  globalThis.document = hiddenDocument(() => { const canvas = trackedCanvas(1, 1); owned.push(canvas); return canvas; });
   globalThis.scheduler = { yield: () => { noteYield(); return new Promise(resolve => { releaseYield = resolve; }); } };
   try {
     const owner = new AbortController(), pending = prepareSchematicFallback(req, owner.signal);
-    await yielded; owner.abort(); releaseYield();
-    await assert.rejects(pending, /cancelled/); checks++;
-    check(owned.every(releasedCanvas), 'real fallback cancellation at first yield owns no live canvas');
+    await settles(yielded, `${clock}: the real fallback reaches its first task yield`); owner.abort(); releaseYield();
+    await assert.rejects(settles(pending, `${clock}: the cancelled fallback`), /cancelled/); checks++;
+    check(owned.every(releasedCanvas), `${clock}: real fallback cancellation at first yield owns no live canvas`);
     globalThis.scheduler = { yield: () => Promise.resolve() };
     const encoded = new Promise(resolve => { noteEncode = resolve; });
-    globalThis.document = { createElement: () => {
+    globalThis.document = hiddenDocument(() => {
       const canvas = trackedCanvas(1, 1); owned.push(canvas);
       canvas.toBlob = callback => { encodeCallback = callback; noteEncode(); }; return canvas;
-    } };
+    });
     const f = fixture({ worker: () => null, fallback: prepareSchematicFallback });
     const first = f.client.get('real-encode', req);
-    await encoded;
+    await settles(encoded, `${clock}: the first real fallback reaches its encoder`);
     f.timers.findLast(t => t.delay === 100 && !t.cancelled).callback();
-    equal(await first, null, 'real pending toBlob deadline settles client'); await flush();
-    check(owned.every(releasedCanvas), 'real timed-out fallback explicitly releases source and target');
+    equal(await settles(first, `${clock}: the timed-out client`), null, `${clock}: real pending toBlob deadline settles client`);
+    await flush();
+    check(owned.every(releasedCanvas), `${clock}: real timed-out fallback explicitly releases source and target`);
     encodeCallback(png); await flush();
     const encodedAgain = new Promise(resolve => { noteEncode = resolve; });
     const second = f.client.get('real-dispose', req);
-    await encodedAgain; f.client.dispose(); equal(await second, null, 'real pending encoder disposal settles client'); await flush();
-    check(owned.every(releasedCanvas), 'real encoder cancellation explicitly releases all private canvases');
+    await settles(encodedAgain, `${clock}: the second real fallback reaches its encoder`); f.client.dispose();
+    equal(await settles(second, `${clock}: the disposed client`), null, `${clock}: real pending encoder disposal settles client`);
+    await flush();
+    check(owned.every(releasedCanvas), `${clock}: real encoder cancellation explicitly releases all private canvases`);
     encodeCallback(png); await flush();
   } finally {
     for (const [key, value] of Object.entries(saved)) {
       if (value === undefined) delete globalThis[key]; else globalThis[key] = value;
     }
   }
+}
+await realFallbackLifetime('real clock');
+{
+  // every performance.now() read is 20 ms after the last: each yield checkpoint is past the 16 ms paint interval
+  let stepped = performance.now();
+  Object.defineProperty(performance, 'now', { configurable: true, writable: true, value: () => (stepped += 20) });
+  try { await realFallbackLifetime('paint-due clock'); } finally { delete performance.now; }
+  check(!Object.hasOwn(performance, 'now'), 'the stepped clock is restored');
 }
 {
   const replies = [];

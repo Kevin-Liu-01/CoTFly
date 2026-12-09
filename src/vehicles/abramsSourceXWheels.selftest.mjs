@@ -6,6 +6,7 @@ import { createTankState } from '../sim/movement.ts';
 import { auditTankWheelQuality } from './wheelQuality.ts';
 import { buildAbramsSourceXRoadWheelGeometry } from './profiles/abramsSourceXWheels.ts';
 import { ABRAMS_SOURCE_X_ROAD_Z } from './profiles/abramsSourceXHull.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 const material = new THREE.MeshBasicMaterial({ side: THREE.FrontSide });
 function axialHit(meshes, radius, side) {
@@ -19,6 +20,7 @@ function guideAir(meshes, radius) {
   return ray.intersectObjects(meshes).length;
 }
 for (const quality of ['high', 'low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const solids = buildAbramsSourceXRoadWheelGeometry(quality === 'high');
   const meshes = [solids.tire, solids.disc].map(geometry => new THREE.Mesh(geometry, material));
   for (const mesh of meshes) mesh.updateMatrixWorld(true);
@@ -51,7 +53,7 @@ for (const quality of ['high', 'low']) {
   assert.ok(Math.abs(solids.tire.boundingBox.max.y - .3166805) < 1e-6);
   for (const geometry of [solids.tire, solids.disc]) geometry.dispose();
 
-  const tank = createTank('m1a2_sepv2_x', null,
+  const tank = createTank('m1a2_abrams_sepv2', null,
     { proceduralOnly: true, geometryReceipt: true, quality, batchStatic: false });
   try {
     const tires = tank.root.getObjectByName('gearRoadWheelTires');
@@ -76,9 +78,11 @@ for (const quality of ['high', 'low']) {
       actual.forEach((z, i) => assert.ok(Math.abs(z - ABRAMS_SOURCE_X_ROAD_Z[i]) < 1e-6,
         'source axle cadence is untouched'));
     }
-    for (const point of centers) assert.ok(Math.abs(point.y - .373782) < 1e-6);
+    // source axle .373782 before the ground-datum seat (2026-09-17): wheels now rest on the fleet band
+    const seatedAxleY = tank.root.getObjectByName('rig_hull')?.userData.runningGearReceipts?.at(-1)?.wheelY;
+    for (const point of centers) assert.ok(Math.abs(point.y - seatedAxleY) < 1e-6, `wheel centre ${point.y} sits on the seated axle ${seatedAxleY}`);
     const before = Array.from(tires.instanceMatrix.array);
-    const state = createTankState(getSpec('m1a2_sepv2_x'), new THREE.Vector3(), 0);
+    const state = createTankState(getSpec('m1a2_abrams_sepv2'), new THREE.Vector3(), 0);
     tank.setGroundSampler((x, z) => Math.abs(z) < .3 ? -.05 : 0);
     state.trackScroll.l = .37; state.trackScroll.r = -.21;
     for (let k = 0; k < 8; k++) tank.syncFromState(state, 1 / 30, 20);

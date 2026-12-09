@@ -1,3 +1,5 @@
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
+import { antennaPart } from './antennaPart.ts';
 // Independent Burlak first-party scalar construction. Its welded bustle,
 // asymmetric front curtain and separate supports are not a donor T-90 mesh.
 import * as THREE from 'three';
@@ -6,12 +8,15 @@ import {KIT} from './kit.ts';
 import {sectionSolid} from './sectionSolid.ts';
 import {boxSections,castSections,roofSheet,beamBetween,blindTube} from './measuredPrimitives.ts';
 import {markEraHitFaces,markEraFurniture} from './eraHitFaces.ts';
-import {sourceMachineGun} from './sourceMachineGun.ts';
+import { libraryRoofMg } from './libraryRoofMg.ts';
 import {T90_BURLAK_X_SOURCE_DATUMS} from '../t90BurlakXArmor.ts';
 import {addT90BurlakSkirtCassettes} from './t90BurlakXSkirts.ts';
 import {addT90BurlakRearFurniture} from './t90BurlakXRear.ts';
+import {addT90BowGuard,toothedRubberStrip,type BowGuardStation} from './t90AwXFenders.ts';
+import {glacisEraContainers,type GlacisEraBand} from './t90AwXDetails.ts';
 import type {TankBuilderPort} from '../tankFactoryCore.ts';
-export const T90_BURLAK_X_DATUMS=T90_BURLAK_X_SOURCE_DATUMS;
+import { addVehicleGhillieSuit } from '../ghillieSuit.ts';
+const T90_BURLAK_X_DATUMS=T90_BURLAK_X_SOURCE_DATUMS;
 const YAW=T90_BURLAK_X_DATUMS.turretPivot,GUN=T90_BURLAK_X_DATUMS.trunnion;
 const {box,cylX,cylZ,torus}=KIT;
 const cylY=(r:number,h:number,n=28)=>KIT.cylY(r,r,h,n);
@@ -31,12 +36,46 @@ function hull(P:TankBuilderPort):void{
   P.add('hull',cylY(1.24025,.099,48),-.00095,1.4964,.11567);
   for(const side of [-1,1])fenders(P,side);
 }
+// The crowned fender's source stations (z, top, bottom). The Burlak's hull is the T-90 AW print's (its hull, tread and
+// suspension nodes are the t90 print's, docs/references/tanks/t90a_burlak.md), so its fender, bow guard, glacis K-5 and
+// skirt hem follow the T-90 AW's (t90AwXFenders.ts, t90AwXDetails.ts); 2.94 is the shoulder's front.
+const CROWN:readonly(readonly[z:number,top:number,bottom:number])[]=[[-3.367,1.22,1.204],[-3.30,1.2744,1.2518],
+  [-3.10,1.305,1.289],[-2.9,1.483,1.2883],[-2,1.495,1.2873],[0,1.491,1.2865],[1,1.452,1.2873],[2,1.3916,1.2863],
+  [2.8,1.340,1.2678],[2.94,1.324,1.26],[3.1,1.3033,1.237],[3.3,1.268,1.208],[3.5,1.1688,1.123],[3.65,1.016,.969],
+  [3.755,.91,.87]];
+// The hull's upper glacis edge under the fender (hull(): its half-width and top at each station).
+const GLACIS_EDGE:readonly(readonly[z:number,half:number,top:number])[]=[[1.9,1.052,1.4314],[2.5,1.043,1.1708],
+  [2.7,1.032,1.084],[2.9,1.022,.9972],[3.1,1.0115,.9104]];
+function lerpRows(rows:readonly(readonly number[])[],k:number,z:number):number{
+  for(let i=1;i<rows.length;i++)if(z<=rows[i][0]||i===rows.length-1){
+    const a=rows[i-1],b=rows[i];return a[k]+(b[k]-a[k])*(z-a[0])/(b[0]-a[0]);
+  }
+  return rows[rows.length-1][k];
+}
+// 267 (S1, the 266 blind critics: "the bow mudguards read as oversized wedges jutting forward over the tracks"): ahead of
+// the shoulder the guard is the T-90 AW's pressed sheet (addT90BowGuard): a 12 mm shelf to 3.304 that falls across its
+// width to an 8 mm turned lip, three hinge knuckles over a 12 mm gap, and a 10 mm toe flap on the source's top line that
+// narrows to the source's nose (x 1.09-1.72 at 3.65, 1.27-1.42 at 3.75); no further forward and no wider than the loft.
+const BOW_SHELF:readonly(readonly[z:number,innerFall:number,outerFall:number])[]=[[2.94,0,.004],[3.02,0,.008],
+  [3.10,0,.012],[3.20,.002,.02],[3.304,.004,.03]];
+const BOW_TOE:readonly(readonly[z:number,inner:number,outer:number,innerFall:number,outerFall:number,lip:number])[]=[
+  [3.316,.944,1.795,.002,.030,.040],[3.45,.952,1.795,.008,.05,.035],[3.58,1.000,1.778,.02,.075,.030],
+  [3.67,1.060,1.725,.025,.08,.025],[3.725,1.135,1.640,.02,.06,.020],[3.755,1.225,1.495,.01,.03,.015]];
 function fenders(P:TankBuilderPort,side:number):void{
   const l=Math.min(side*.944,side*1.795),r=Math.max(side*.944,side*1.795);
-  const rows:readonly(readonly[number,number,number])[]=[[-3.367,1.22,1.204],[-3.30,1.2744,1.2518],[-3.10,1.305,1.289],
-    [-2.9,1.483,1.2883],[-2,1.495,1.2873],[0,1.491,1.2865],[1,1.452,1.2873],[2,1.3916,1.2863],
-    [2.8,1.340,1.2678],[3.1,1.3033,1.237],[3.3,1.268,1.208],[3.5,1.1688,1.123],[3.65,1.016,.969],[3.755,.91,.87]];
-  P.addMudguard('burlak-x-source-crown','hull',sectionSolid(rows.map(([z,t,b])=>({z,ring:[[l,b],[r,b],[r,t-.007],[l,t]]}))));
+  const mirror=(ring:Array<readonly[number,number]>)=>side<0?ring.map(([x,y])=>[-x,y] as const).reverse():ring;
+  P.addMudguard('burlak-x-source-crown','hull',sectionSolid(CROWN.filter(([z])=>z<=2.94)
+    .map(([z,t,b])=>({z,ring:[[l,b],[r,b],[r,t-.007],[l,t]]}))));
+  // 267 (roof-pocket census, hull 576 + 532 cm2): the hull side's top edge closes the wedge of air between the falling
+  // glacis edge and the fender's inner edge over it, from that edge out to the hull side, 10 mm into the glacis and 6 mm
+  // into the fender (the source sections turn the guard's inner edge down to the hull there).
+  P.addEquipment('hullDetail',sectionSolid([2.30,2.5,2.7,2.94].map(z=>{
+    const out=lerpRows(GLACIS_EDGE,1,z)-.003,low=lerpRows(GLACIS_EDGE,2,z)-.010,high=lerpRows(CROWN,2,z)+.006;
+    return {z,ring:mirror([[.944,low],[out,low],[out,high],[.944,high]])};
+  })));
+  const shelf:BowGuardStation[]=BOW_SHELF.map(([z,innerFall,outerFall])=>[z,.944,1.795,lerpRows(CROWN,1,z),innerFall,outerFall,.045]);
+  const toe:BowGuardStation[]=BOW_TOE.map(([z,inner,outer,innerFall,outerFall,lip])=>[z,inner,outer,lerpRows(CROWN,1,z),innerFall,outerFall,lip]);
+  addT90BowGuard(P,side,'burlak-x-bow-guard',shelf,toe,[[1.00,1.24],[1.30,1.52],[1.58,1.76]]);
   for(const[z,d]of [[-2.06345,1.959],[-.45925,1.2476],[.8833,1.4287],[2.29245,1.3838]]){
     // Full-height fixed sheets carry vehicle paint. Mudguard registration
     // describes their seating, not a rubber finish; keep the original stock,
@@ -44,26 +83,41 @@ function fenders(P:TankBuilderPort,side:number):void{
     P.addMudguard('burlak-x-fixed-skirt',side<0?'hullTrackGuardL':'hullTrackGuardR',box(.011,.5801,d-.01),side*1.732,1.016,z);
     P.addEquipment('hullDetail',box(.038,.028,d-.005),side*1.735,1.320,z);
   }
+  // 267 (S3, "the side skirts read as plain slabs with flat hems"): the T-90 AW's toothed rubber strip runs under the
+  // sheets' common .726 hem from end to end, its tips 100 mm under it, at x 1.7195-1.7315: its top 40 mm bolted 5 mm into
+  // the back of the sheets (inner face 1.7265), outboard of the track (1.690) and its wheels.
+  P.addMudguard('burlak-x-toothed-hem','hullRubber',toothedRubberStrip(-3.043,2.98435,.72595,.10).translate(side*1.7255,0,0));
 }
 function runningGear(P:TankBuilderPort):void{
-  P.gear=KIT.buildRunningGear(P,{style:'rubber',wheelPattern:'deep-dish-eight',wheelR:.39405,wheelY:.44845,wheelW:.4106,
-    wheelZs:[-1.742,-.9013,-.0495,.8015,1.6534,2.4996],xc:1.4426,trackW:.4942,trackTh:.014,
+  // owner 2026-09-22 ("standardize our wheels across NATIONS"): the road-wheel face is the Russia nation construction
+  // (T-90 donor, nationWheelSets.ts), fitted by the running-gear builder into this hull's own wheel envelope.
+  P.gear=KIT.buildRunningGear(P,{style:'rubber',wheelR:.39405,wheelY:.44845,wheelW:.4106,
+    wheelZs:[-1.742,-.9013,-.0495,.8015,1.6534,2.4996],xc:1.4426,trackW:.4942,trackTh:.030, // Russian X track standard 2026-09-12: band .030, pad .036, web .018
     idler:{z:3.1508,y:.8773,r:.2617,trackR:.251},sprocket:{z:-2.49665,y:.8285,r:.385,trackR:.347},
+    // FSP-03 2026-09-25 (owner: rollers wherever the real vehicle has them): the T-72/T-90 family carries three
+    // return rollers per side (FAS T-72 entry; the source `support wheels` node, docs/references/tanks/t90a_x.md);
+    // the 2026-09-23 rollerless reading is reversed and the source-measured stations return byte-for-byte.
     rollers:[{z:-1.5033,y:1.07865,r:.12335},{z:.1714,y:1.07865,r:.12335},{z:1.8367,y:1.07865,r:.12335}],rollerR:.12335,
     returnRollerWidthM:.0982,returnRollerInsetM:.1086,topY:1.221,botY:.045,arms:true,coveredTop:true,paintedEnds:true,
-    wheelFaceDepthScale:.86,sprocketDepthScale:.82,idlerDepthScale:.82,linkPitchM:.138,
-    // A closed rubber ring exposes the deep dish instead of masking its outer face.
-    wheelTireInnerRadiusM:.33888,
-    trackShoeDimensions:{padHeight:.029,grouserHeight:.010,webHeight:.014,hornHeight:.040,pinRadius:.009,pinCentreY:0},
+    sprocketDepthScale:.82,idlerDepthScale:.82,linkPitchM:.138,
+    trackShoeDimensions:{padHeight:.036,grouserHeight:.010,webHeight:.018,hornHeight:.040,pinRadius:.009,pinCentreY:0},
   });
 }
+// 267 (S3, "the glacis armour reads flat"): the glacis Kontakt-5 as the T-90 AW's welded containers (glacisEraContainers),
+// two bands a side over the source's two cover stations (the 266 slabs: 2.180-2.643 to |x| 0.89 and 2.646-3.219 to
+// 0.779, 21 and 25 mm thick), each container on the plate that slab lay on; three columns, two and three rows.
+const GLACIS_ERA:readonly GlacisEraBand[]=[
+  {z0:2.180,z1:2.643,x0:.012,x1:.89,plate:[[2.180,1.308],[2.643,1.109]],rows:2,cols:3,h0:.030,h1:.046},
+  {z0:2.646,z1:3.219,x0:.0105,x1:.77875,plate:[[2.646,1.104],[3.219,.858]],rows:3,cols:3,h0:.028,h1:.044},
+];
 function hullEra(P:TankBuilderPort):void{
   for(const side of [-1,1]){
-    const l=side<0?-.89:.012,r=side<0?-.012:.89;
     P.destructibleCluster(`glacis_era_${side<0?'L':'R'}`,()=>{
-      P.addExternalArmor('hull',markEraHitFaces(roofSheet([[2.18,l,r,1.329,1.329],[2.643,l,r,1.130,1.130]],.021),[0,1,0]));
-      P.addExternalArmor('hull',markEraHitFaces(roofSheet([[2.646,l*.875,r*.875,1.129,1.129],[3.219,l*.875,r*.875,.883,.883]],.025),[0,1,0]));
-      for(const z of [2.26,2.43,2.70,2.88,3.09])for(const x of [side*.22,side*.62])P.addExternalArmor('hull',markEraFurniture(box(.24,.01,.024)),x,1.343-(z-2.18)*.429,z,.40);
+      for(const band of GLACIS_ERA){
+        const {cover,bolts}=glacisEraContainers(side,band,P.q);
+        P.addExternalArmor('hull',markEraHitFaces(cover,[0,1,0]));
+        if(P.q)P.addExternalArmor('hull',markEraFurniture(bolts));
+      }
     });
   }
   addT90BurlakSkirtCassettes(P);
@@ -179,7 +233,7 @@ function roofEquipment(P:TankBuilderPort):void{
 function antenna(P:TankBuilderPort):void{
   const rows=[[0,0],[.0129,0],[.0185,.0694],[.0115,.1385],[.012,.5989],[.0094,.6042],[.0093,.7922],
     [.0064,.7986],[.0086,.8041],[.0082,1.0165],[.0078,1.2289],[.0074,1.4414],[.007,1.6538],[.0066,1.8662],[.0062,2.0786],[.0058,2.291],[0,2.291]];
-  top(P,'turretDetail',new THREE.LatheGeometry(rows.map(([r,h])=>new THREE.Vector2(r,h)),6).rotateY(Math.PI/6),-.1912,2.33669,-.8695);
+  top(P,'turretDetail',antennaPart(new THREE.LatheGeometry(rows.map(([r,h])=>new THREE.Vector2(r,h)),6).rotateY(Math.PI/6)),-.1912,2.33669,-.8695);
 }
 function machineGun(P:TankBuilderPort):void{
   // Original Object17 is a complete forward-firing MG. Object16 is the remote
@@ -187,28 +241,25 @@ function machineGun(P:TankBuilderPort):void{
   top(P,'turretDetail',box(.166,.10,.35),-1.22,2.17,-.755);
   top(P,'turretDetail',beamBetween([-1.10,2.03,-.78],[-1.36,2.20,-.57],.021),0,0,0);
   top(P,'turretDetail',box(.0459,.0501,.2704),-1.41305,2.16652,-.47227);
-  const mg=sourceMachineGun(P,YAW);
-  mg.add('turretDark',box(.0947,.1225,.4346),-1.35585,2.27072,-.71587);
-  mg.add('turretDetail',box(.1518,.0823,.5714),-1.3581,2.25042,-.55247);
-  mg.add('turretDark',cylZ(.0253,.2977,24),-1.3613,2.28392,-.18972);
-  mg.add('turretDark',cylZ(.01945,.395,24),-1.36935,2.28332,.21863);
-  mg.add('turretDark',blindTube(.020,.0064,.1543,.055,24),-1.3739,2.28332,.49128);
-  mg.add('turretDetail',box(.0442,.099,.0195),-1.37,2.30967,.22858);mg.finish();
+  // Owner 2026-10-28 ("... show actual machine guns that need to be actual machine guns of current dimensions"): the
+  // NSVT is the fleet's true-scale NSVT in a working station (libraryRoofMg.ts), its pintle on the mount block's top
+  // (2.22), in place of the traced receiver, cover and segmented rods.
+  libraryRoofMg(P,{station:'t90BurlakCommanderNsvtStation',cls:'nsvt',seat:[-1.22-YAW[0],2.22-YAW[1],-.755-YAW[2]]});
 }
 function smoke(P:TankBuilderPort):void{
   // Eleven actual source stocks, with measured principal axes; the supplied
   // bank is asymmetric (five left, six right), not an invented mirrored six.
   const rows:readonly(readonly[number,number,number,number,number,number])[]=[
-    [-1.588745,1.945825,.983984,-.445211,.620033,.646023],[-1.745049,1.937054,.022267,-.928788,.370611,-.001032],
-    [-1.741461,1.927549,.580755,-.928763,.370672,-.000897],[-1.372114,1.936835,1.183703,-.445558,.619833,.645976],
-    [-1.164516,1.957622,1.355568,-.445302,.620027,.645967],[1.040403,2.085859,-.928802,.887923,.263429,-.377092],
+    [-1.588745,1.945825,.983984,-.445211,.620033,.646023],[-1.745049,1.937054,.022267,-.928788,.370611,.10],
+    [-1.741461,1.927549,.580755,-.928763,.370672,.10],[-1.372114,1.936835,1.183703,-.445558,.619833,.645976],
+    [-1.164516,1.957622,1.355568,-.445302,.620027,.645967],[1.040403,2.085859,-.928802,.887923,.263429,.377092],
     [1.313383,2.070785,-.295717,.884929,.442219,.146092],[1.148953,1.909136,1.309635,.490513,.619536,.612840],
     [1.348729,1.910424,1.130039,.490729,.619441,.612762],[1.578230,1.916546,.928224,.490626,.619385,.612901],
     [1.387407,2.164495,-.102897,.884876,.442261,.146283],
   ];
   for(const[x,y,z,dx,dy,dz]of rows){
     const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(dx,dy,dz).normalize());
-    top(P,'turretDark',blindTube(.0608,.037,.36,.115,24).applyQuaternion(q),x,y,z);
+    top(P,'turretDark',markSmokeTube(blindTube(.0608,.037,.36,.115,24),[0,0,1],true).applyQuaternion(q),x,y,z);
     top(P,'turretDetail',beamBetween([x*.89,y-.14,z-.13],[x-dx*.13,y-dy*.13,z-dz*.13],.015),0,0,0);
   }
 }
@@ -218,15 +269,22 @@ function mainGun(P:TankBuilderPort):void{
   P.add('gunMount',cylX(.217,.52,32));
   P.add('gunMount',castSections([[1.15925,.23,.23,1.980,1.5792,1.78445],[1.283482,.27,.27,2.0106,1.5792,1.78445],
     [1.42015,.1514,.1514,1.93585,1.63305,1.78445],[1.60778,.128,.128,1.91245,1.65645,1.78445]],GUN));
+  // Owner 2026-09-22 ("the point of adding holes instead of carving them into the barrel is that we
+  // save on triangles"): the tube is closed at the source tip. Until then it turned into the measured
+  // 125 mm bore (radius .0625) down to the source opaque floor 5.853999853134153, a 0.4063 m recess
+  // that sat entirely behind the factory's dark mouth disc; the depth stays recorded here, in
+  // awSecondWaveGeometry.selftest.mjs (SOURCES.t90a_burlak.floor) and docs/references/tanks/t90a_burlak_x.source-measurements.json.
   const rows=[[0,1.6078],[.1267,1.6078],[.10921,2.1699],[.10034,3.8774],[.11787,3.8774],[.120615,4.813],
-    [.09160,4.813],[.093205,6.0181],[.086625,6.0181],[.086745,6.1470],[.093375,6.1626],[.093505,tip],[.0625,tip],[.0625,floor],[0,floor]];
+    [.09160,4.813],[.093205,6.0181],[.086625,6.0181],[.086745,6.1470],[.093375,6.1626],[.093505,tip],[0,tip]];
   P.add('gun',new THREE.LatheGeometry(rows.map(([r,z])=>new THREE.Vector2(r,z)),32).rotateX(Math.PI/2),0,0,-GUN[2]);
   for(const z of [2.39,3.44,5.29])P.add('gun',box(.006,.014,.46),0,.111,z-GUN[2]);
   P.muzzleZ=tip-GUN[2];
 }
 export function buildT90BurlakX(P:TankBuilderPort):void{
+  // 2026-10-10 (owner): the field net and garnish (ghillieFleetSuits.ts Group C), laid on the assembled build
+  addVehicleGhillieSuit(P);
   P.hullG.position.set(0,0,0);P.turretG.position.set(...YAW);P.gunG.position.set(GUN[0]-YAW[0],GUN[1]-YAW[1],GUN[2]-YAW[2]);
   P.topY=T90_BURLAK_X_DATUMS.highestFittingM-YAW[1];
   hull(P);runningGear(P);hullEra(P);deck(P);rear(P);turret(P);frontCurtain(P);bustleAndCases(P);roofEquipment(P);machineGun(P);smoke(P);mainGun(P);
 }
-export const T90_BURLAK_X_PROFILES={t90a_burlak_x:{build:buildT90BurlakX}} as const;
+export const T90_BURLAK_X_PROFILES={t90a_burlak:{build:buildT90BurlakX}} as const;

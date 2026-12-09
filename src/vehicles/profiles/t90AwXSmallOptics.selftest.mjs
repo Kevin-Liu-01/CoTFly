@@ -6,11 +6,11 @@ import { registerProfiledBuilders } from '../tankFactoryCore.ts';
 import { buildT90AWX } from './t90AwX.ts';
 import { addT90AWSmallOptics } from './t90AwXSmallOptics.ts';
 import { T90_AW_X_SOURCE_DATUMS } from '../t90AwXArmor.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const ray = (meshes, p, d, far = 8) => new THREE.Raycaster(new THREE.Vector3(...p),
   new THREE.Vector3(...d), 0, far).intersectObjects(meshes, false)[0];
-const near = (actual, expected, tolerance, label) => assert.ok(Number.isFinite(actual)
-  && Math.abs(actual - expected) <= tolerance, `${label}: ${actual} versus source ${expected}`);
 const physical = root => { const list = []; root.traverse(m => {
   if (m.isMesh && !m.userData.vehicleMarking && !m.userData.shadowOnly && !m.name.startsWith('procShadow_')) list.push(m);
 }); return list; };
@@ -26,7 +26,7 @@ function buffers(hash, g) {
 function build(quality, omit) {
   let count = 0;
   const hash = createHash('sha256');
-  registerProfiledBuilders({ t90_x: p => buildT90AWX(new Proxy(p, { get(target, key) {
+  registerProfiledBuilders({ t90: p => buildT90AWX(new Proxy(p, { get(target, key) {
     if (['add', 'addEquipment', 'addExternalArmor', 'addCupola'].includes(key)) return (bucket, g, ...args) => {
       if (g.userData.t90AwSmallOptic) {
         assert.equal(key, 'addEquipment', 'entire optic is permanently owned equipment, never an expendable ERA cover');
@@ -38,9 +38,9 @@ function build(quality, omit) {
     return Reflect.get(target, key);
   } })) });
   try {
-    const tank = createTank('t90_x', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
+    const tank = createTank('t90', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
     tank.root.updateMatrixWorld(true); return { tank, count, hash: hash.digest('hex') };
-  } finally { registerProfiledBuilders({ t90_x: buildT90AWX }); }
+  } finally { registerProfiledBuilders({ t90: buildT90AWX }); }
 }
 
 function fixture() {
@@ -96,6 +96,7 @@ function unchangedMeshes(root) {
 const own = fixture();
 try {
   for (const quality of ['high', 'low']) {
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
     const before = build(quality, true), after = build(quality, false);
     try {
       assert.equal(after.count, 18, 'helper is wired exactly once into the actual vehicle');
@@ -127,5 +128,5 @@ try {
       after.tank.dispose(); after.tank = null; assert.equal(disposed, 2, 'both merged optic material buffers dispose');
     } finally { before.tank.dispose(); after.tank?.dispose(); }
   }
-} finally { own.dispose(); registerProfiledBuilders({ t90_x: buildT90AWX }); }
+} finally { own.dispose(); registerProfiledBuilders({ t90: buildT90AWX }); }
 console.log('t90AwXSmallOptics: high/low source crown/glass/jamb/under-hood air, actual base contact, exact non-target preservation, yaw/pitch and disposal pass');

@@ -1,9 +1,11 @@
-import { drainTankBuild, type TankProfileBuild } from '../tankBuildCooperation.ts';
+import { markVehicleNightLens } from '../vehicleNightLighting.ts';
+import { type TankProfileBuild } from '../tankBuildCooperation.ts';
 // Independent SEP v2 source-study hull. Sparse scalar dimensions below are in
 // the approved metre frame [-rawX, rawY + .203945, .357965 - rawZ].
 // This first construction checkpoint is not a source-qualified receipt.
 import * as THREE from 'three';
 import { KIT } from './kit.ts';
+import { buildSepv3HeavySkirts } from './abramsSepv3HeavySkirts.ts';
 import { closedSectionLoft, planeBoundedArmor, roundMember, type CrossSection, type XY } from './abramsSourceXGeometry.ts';
 import { markEraHitFaces, markEraFurniture } from './eraHitFaces.ts';
 import { buildAbramsSourceXRoadWheelGeometry, buildAbramsSourceXIdlerGeometry } from './abramsSourceXWheels.ts';
@@ -21,7 +23,7 @@ import { abramsRearTrackCeiling, abramsFrontTrackHalfWidth, addAbramsRearTrackFe
 import type { TankBuilderPort, TrackGuideProfile, TrackShoeBuildParameters } from '../tankFactoryCore.ts';
 
 const { box, cylX, cylZ } = KIT;
-export interface AbramsSourceXHullOptions {
+interface AbramsSourceXHullOptions {
   urbanArmor: boolean;
   curvedArat: boolean;
   sepv3: boolean;
@@ -58,7 +60,11 @@ const HULL_STATIONS: readonly HullStation[] = [
   [-3.472775, 1.067035, 1.759, .648044, 1.697365],
   [-3.156965, 1.067035, 1.759, .439834, 1.697365],
   [-3.079295, 1.067035, 1.759, .388613, 1.697365],
-  [-2.274, 1.067035, 1.759, .388613, 1.697365],
+  // release 240: the side shelves keep the centre engine-bay sheet's breaks (mainStock), 3.2 mm over it
+  [-2.36, 1.067035, 1.759, .388613, 1.697365],
+  [-2.274, 1.067035, 1.759, .388613, 1.6812],
+  [-2.03, 1.067035, 1.759, .388613, 1.6352],
+  [-1.75, 1.067035, 1.759, .388613, 1.5732],
   [-1.112, 1.067035, 1.759, .388613, 1.482805],
   [1.37, 1.067035, 1.759, .388613, 1.482805],
   [2.043025, 1.067035, 1.759, .439764, 1.38874],
@@ -101,8 +107,11 @@ function sheet(x0: number, x1: number, z0: number, z1: number,
 }
 
 function bearing(): THREE.BufferGeometry {
-  const profile = [[1.18, 1.482], [1.325172, 1.482], [1.325172, 1.492645],
-    [1.313084, 1.513295], [1.18, 1.513295], [1.18, 1.482]];
+  // Release 231 (the gun-hull fleet lane): the gun's cradle hangs in the turret's open central bay over this race at
+  // every bearing. Inside r 1.30, under the turret's ring disc, the race steps down to 1.4855, and its lip in the slit
+  // stands 12.5 mm over the deck (was 30 mm, to 1.513), so the cradle keeps the gun's 26 mm to full depression.
+  const profile = [[1.18, 1.482], [1.325172, 1.482], [1.325172, 1.489],
+    [1.319, 1.4955], [1.30, 1.4955], [1.30, 1.4855], [1.18, 1.4855], [1.18, 1.482]];
   return new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 64)
     .translate(-.000209, 0, .392931);
 }
@@ -118,6 +127,52 @@ function bearingDeck(): THREE.BufferGeometry {
     { depth: .037, bevelEnabled: false, curveSegments: 32 });
   geometry.rotateX(Math.PI / 2).translate(0, 1.482805, 0);
   return geometry;
+}
+
+/** Turret race cover: solid stock filling the bearing deck's 1.308 m aperture and
+ * rising through the slit into the turret's ring disc. Owner review 2026-09-13
+ * ("pour water into the turret and it must not spill out"): the open well below
+ * the aperture was reachable from outside through the ring slit, so the whole
+ * hull read see-through from under the bustle. The cover reads as the race ring
+ * in the slit; everything above it is inside the turret. */
+function turretRaceCover(): THREE.BufferGeometry {
+  // Release 231 (the gun-hull fleet lane): it stops 3.5 mm into the turret's ring disc (r 1.308, 1.482-1.540), which
+  // closes over it, so the ring stays sealed and the race still shows in the slit. It stood to 1.75, 18 cm over the
+  // turret's 1.574 floor, where the gun's cradle (1.572 at the race radius, in the turret's open central bay) swept
+  // through it at every bearing and pitch; at 1.4855 the cradle keeps the gun's 26 mm to -9.
+  return new THREE.CylinderGeometry(1.312, 1.312, .0355, 64)
+    .translate(-.000209, 1.46775, .392931);
+}
+
+/** Engine-bay rear bulkhead: the source stock keeps the engine mouth open (no
+ * floor or cap above Y1.0094), so the whole U-well was reachable from behind
+ * the rear grilles — a see-through hull from the stern (owner review
+ * 2026-09-13). A solid wall just inside the grille screens closes the well; it
+ * reads as the dark radiator wall behind the slats, exactly as the real
+ * vehicle does, and changes no silhouette. */
+function engineBayBulkhead(): THREE.BufferGeometry {
+  return new THREE.BoxGeometry(2 * 1.067035, 1.694155 - .648044, .045)
+    .translate(0, (1.694155 + .648044) / 2, -3.47);
+}
+
+/** Sponson fills: the U-section's hollow sponson tubes (inner wall 1.032,
+ * outer skin 1.759, shoulder to roof) pinch to a sliver where the bow narrows,
+ * and that sliver let the exterior flood into the whole well from the front
+ * (watertight probe 2026-09-13: 3 cm slits at x ±1.1, y 1.41). Solid stock in
+ * the constant-section run makes the tubes closed bodies; nothing shows. */
+function sponsonFills(): THREE.BufferGeometry[] {
+  return [-1, 1].map((side) => new THREE.BoxGeometry(.66, .13, 3.05)
+    .translate(side * 1.38, 1.41, .475));
+}
+
+/** Well fill: solid stock under the bearing deck, inside the inner walls, from
+ * the well floor to just below the deck. The open well is a modelling
+ * convenience that nothing can see once the deck, race cover and bulkhead are
+ * in place; making it solid means a pinhole anywhere no longer floods the
+ * whole hull, which is what "watertight" has to mean for a closed vehicle. */
+function wellFill(): THREE.BufferGeometry {
+  return new THREE.BoxGeometry(2.0, 1.44 - .47, 1.90 + 3.40)
+    .translate(0, (1.44 + .47) / 2, (1.90 - 3.40) / 2);
 }
 
 function bellyAddon(P: TankBuilderPort): void {
@@ -157,11 +212,22 @@ function mainStock(P: TankBuilderPort): void {
   P.add('hull', withAbramsSourceXStern(closedSectionLoft(HULL_STATIONS.slice(1).map(hullSection))));
   // Source panels close the engine bay above the hollow lower tub. Distinct
   // side shelves leave the measured circular ring mouth open in the middle.
-  P.add('hull', sheet(-1.10, 1.10, -3.81, -2.274, 1.694155, 1.694155, .047));
-  P.add('hull', sheet(-1.10, 1.10, -2.274, -1.11, 1.694155, 1.481555, .042));
+  P.add('hull', sheet(-1.10, 1.10, -3.81, -2.36, 1.694155, 1.694155, .047));
+  // Release 240 (the owner: "make sure all tank turrets are clear of hulls"): the engine-bay slope breaks three times
+  // under the turret's sweep (its front underside 1.58 out to 2.14 m from the ring's axis at z .393, its sides 1.62-1.64
+  // to 2.22-2.42 m and their lower rear edge 1.685 at 2.67 m) and meets the flat engine deck 9 cm further aft, up to
+  // 3 cm under the straight source plane, which the turret's front ran 1.6 cm through at the rear bearings.
+  for (const [z0, z1, y0, y1] of [[-2.36, -2.274, 1.694155, 1.678], [-2.274, -2.03, 1.678, 1.632],
+    [-2.03, -1.75, 1.632, 1.570], [-1.75, -1.11, 1.570, 1.481555]]) {
+    P.add('hull', sheet(-1.10, 1.10, z0, z1, y0, y1, .042));
+  }
   P.add('hull', bearingDeck());
   P.add('hull', frontDeck());
   P.add('hull', bearing());
+  P.add('hull', turretRaceCover());
+  P.add('hull', engineBayBulkhead());
+  for (const fill of sponsonFills()) P.add('hull', fill);
+  P.add('hull', wellFill());
 }
 
 function* runningGearCooperativeSteps(P: TankBuilderPort, cooperative = false): TankProfileBuild {
@@ -183,7 +249,7 @@ function* runningGearCooperativeSteps(P: TankBuilderPort, cooperative = false): 
     sprocketStockGeometry,
     wheelZs: [...ABRAMS_SOURCE_X_ROAD_Z], wheelY: .373782,
     xc: 1.425808, xcLeft: 1.425205, xcRight: 1.426410, roadWheelOutsetM: -.00388,
-    trackW: .563165, trackTh: .018, trackPattern: 'nato-double-pin',
+    trackW: .563165, trackTh: .024, trackPattern: 'nato-double-pin', // fleet track standard 2026-09-12: band >= 24 mm
     // The supplied tooth rings physically cross its upper band. Preserve
     // the actual hub and radial tooth envelope, but route this native rear
     // wrap 30 mm outside the crown (21 mm nominal band-inner clearance).
@@ -202,7 +268,7 @@ function* runningGearCooperativeSteps(P: TankBuilderPort, cooperative = false): 
     // The former .89 draft depth compressed the thin source outboard tooth
     // ring inboard by about34 mm. Keep its complete native axial casting.
     linkPitchM: .155,
-    trackShoeDimensions: { padHeight: .026, grouserHeight: .009,
+    trackShoeDimensions: { padHeight: .030, grouserHeight: .009,
       webHeight: .012, hornHeight: .050, pinRadius: .010, pinCentreY: -.002 },
     trackGuideProfile: ABRAMS_SOURCE_X_GUIDE_PROFILE,
     // All seven configurations retain independent closed-stock/continuous
@@ -210,7 +276,9 @@ function* runningGearCooperativeSteps(P: TankBuilderPort, cooperative = false): 
     trackOutsoleDimensions:{padHeight:.060,grouserHeight:.020},
     trackShoeBuilder: (parameters: TrackShoeBuildParameters) => buildAbramsSourceXTrackShoe(parameters,
       parameters.guideProfile, parameters.outsole),
-    rigidLinkChords:true,continuousShoeFloorYM:-.042004,
+    // 2026-09-17 ground datum: the complete rigid shoe course now rests its soles on hull-local y = 0 (the
+    // -.042004 certificate described the pre-datum outsole offset and floated all four Abrams X by 42 mm).
+    rigidLinkChords:true,continuousShoeFloorYM:0,
   });
   if (cooperative) yield 'core-running-gear';
 }
@@ -243,7 +311,7 @@ function skirtStock(P: TankBuilderPort, side: number): void {
     addAbramsPaintedHullPanel(P, side, stock,
       side * centerX, (top + bottom) / 2, (z0 + z1) / 2);
     for (const z of [z0 + .04, z1 - .04]) {
-      P.addEquipment('hullDetail', cylX(.014, .009, 6), side * 1.847, top - .036, z);
+      P.addEquipment('hullDetail', cylX(.014, .009, 6), side * 1.832, top - .036, z);   // heads on the skirt face (13 mm off it at 1.847; owner 2026-10-19 sweep)
     }
   }
   const aft: CrossSection[] = [
@@ -310,41 +378,44 @@ function reactiveSkirts(P: TankBuilderPort, curved: boolean): void {
 }
 
 function driverHatch(P: TankBuilderPort): void {
-  P.addEquipment('hullDetail', sheet(-.470, .463, 1.848, 2.537, 1.502, 1.415, .033));
+  // 2026-10-19 (owner float sweep): the hatch sheet ran parallel to the glacis 56 mm over it (29 mm over the 1.44 ring
+  // block at its rear edge) and its handle 9 mm over the sheet; the group drops 55 mm onto the glacis.
+  P.addEquipment('hullDetail', sheet(-.470, .463, 1.848, 2.537, 1.447, 1.360, .033));
   for (const x of [-.20, 0, .20]) {
-    P.addEquipment('hullDetail', box(.169, .064, .100), x, 1.457, 2.461);
-    P.addEquipment('hullGlass', box(.136, .037, .005), x, 1.459, 2.514);
+    P.addEquipment('hullDetail', box(.169, .064, .100), x, 1.400, 2.461);
+    P.addEquipment('hullGlass', box(.136, .037, .005), x, 1.402, 2.514);
   }
-  P.addEquipment('hullDetail', roundMember([-.17, 1.511, 1.95], [.14, 1.511, 1.95], .013));
+  P.addEquipment('hullDetail', roundMember([-.17, 1.445, 1.95], [.14, 1.445, 1.95], .013));
 }
 
-function rearEquipment(P: TankBuilderPort, sepv3: boolean): void {
+function rearEquipment(P: TankBuilderPort): void {
   addAbramsSourceXRearGrilles(P);
   for (const side of [-1, 1]) {
     P.addEquipment('hullDetail', cylZ(.124, .194, 20), side * 1.59, 1.5634, -3.83);
     P.addEquipment('hullDark', cylZ(.092, .007, 20), side * 1.59, 1.5634, -3.931);
   }
-  P.addEquipment('hullDetail', box(.744, .031, .50), .70184, 1.704, -2.4721);
-  P.addEquipment('hullDetail', box(.41, .031, 1.02), -.8331, 1.704, -2.20);
-  if (sepv3) P.addEquipment('hullDetail', box(.48, .19, .66), 1.34, 1.805, -3.00);
+  // release 231 (the gun-hull fleet lane): the access plates lie 8 mm proud of the deck (were 25 mm); the turret's belly,
+  // which runs below the deck line, cut them as it traversed
+  // (release 240: both plates on the flat deck behind the slope's last break, -2.36, out of the turret's sweep; the left,
+  // 1.02 m long, ran 0.67 m forward over the slope, its front 11 cm proud)
+  P.addEquipment('hullDetail', box(.744, .008, .36), .70184, 1.698, -2.5421);
+  P.addEquipment('hullDetail', box(.41, .008, .34), -.8331, 1.698, -2.54);
+  // the SEPv3's sponson boxes and auxiliary power unit live in abramsSourceXSepv3Kit.ts (2026-09-15)
 }
 
 function bowEquipment(P: TankBuilderPort): void {
   for (const side of [-1, 1]) {
     const x = side * .947;
     P.addEquipment('hullDetail', box(.242, .103, .093), x, 1.220, 3.790);
-    P.addEquipment('hullGlass', box(.185, .067, .006), x, 1.221, 3.840);
+    P.addEquipment('hullGlass', markVehicleNightLens(box(.185, .067, .006), 'headlight'), x, 1.221, 3.840);
     P.addEquipment('hullDetail', roundMember([x - .139, 1.17, 3.798], [x - .139, 1.313, 3.798], .011));
     P.addEquipment('hullDetail', roundMember([x + .139, 1.17, 3.798], [x + .139, 1.313, 3.798], .011));
     P.addEquipment('hullDetail', roundMember([x - .139, 1.313, 3.798], [x + .139, 1.313, 3.798], .011));
+    // each step block is seated on the glacis under it (1-4 cm over it; owner 2026-10-19 sweep)
     for (let k = 0; k < 5; k++) {
-      P.addEquipment('hullDetail', box(.075, .042, .173), side * .92, 1.302 + k * .027, 3.10 - k * .21);
+      P.snapGroup('abrams-glacis-step', () => P.addEquipment('hullDetail', box(.075, .042, .173), side * .92, 1.302 + k * .027, 3.10 - k * .21), { reachM: .06 });
     }
   }
-}
-
-export function buildAbramsSourceXHull(P: TankBuilderPort, options: AbramsSourceXHullOptions): void {
-  drainTankBuild(buildAbramsSourceXHullCooperativeSteps(P, options, false));
 }
 
 export function* buildAbramsSourceXHullCooperativeSteps(P: TankBuilderPort, options: AbramsSourceXHullOptions, cooperative = true): TankProfileBuild {
@@ -361,14 +432,16 @@ export function* buildAbramsSourceXHullCooperativeSteps(P: TankBuilderPort, opti
   if (cooperative) yield "buildAbramsSourceXHull:for (const side of [-1, 1]) skirtStock(P, side);";
   addAbramsSourceXShoulderClosure(P);
   if (cooperative) yield "buildAbramsSourceXHull:addAbramsSourceXShoulderClosure(P);";
-  if (options.urbanArmor) reactiveSkirts(P, options.curvedArat);
+  // the heavy skirts are the SEPv3's ARAT banks: a SEPv3 without ARAT keeps the stock skirts (release 269)
+  if (options.sepv3 && options.urbanArmor) buildSepv3HeavySkirts(P);
+  else if (options.urbanArmor) reactiveSkirts(P, options.curvedArat);
   if (cooperative) yield "buildAbramsSourceXHull:if (options.urbanArmor) reactiveSkirts(P, options.curvedArat);";
   if (options.curvedArat) addAbramsSourceXSkirtReturns(P);
   if (cooperative) yield "buildAbramsSourceXHull:if (options.curvedArat) addAbramsSourceXSkirtReturns(P);";
   driverHatch(P);
   if (cooperative) yield "buildAbramsSourceXHull:driverHatch(P);";
-  rearEquipment(P, options.sepv3);
-  if (cooperative) yield "buildAbramsSourceXHull:rearEquipment(P, options.sepv3);";
+  rearEquipment(P);
+  if (cooperative) yield "buildAbramsSourceXHull:rearEquipment(P);";
   bowEquipment(P);
   if (cooperative) yield "buildAbramsSourceXHull:bowEquipment(P);";
   addAbramsSourceXHullFittings(P);

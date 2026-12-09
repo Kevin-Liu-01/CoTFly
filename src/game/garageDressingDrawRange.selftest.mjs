@@ -35,7 +35,18 @@ const instantiate = new Function('ports', stripTypeScriptTypes(`
   const dynGovern = () => {}, adaptiveFrameSeconds = dt => dt;
   const updateAerialZoom = () => {}, updateScopeGrade = () => {};
   const updateAerialFogColors = () => {}, updateAerialCameraBasis = () => {};
+  const updatePostLightFx = () => {}; // round 69: the light effects' per-frame state (stubbed like the aerial helpers)
+  const updateOutputGrade = () => {}; // 2026-10-01: the light model's exposure and grade (lightModel.ts), stubbed like the rest
   const CLOUD_SHADE_DEFAULT = 0, lateTarget = null;
+  // couch-panes-272: the split screen's state around the frame boundary (one view here: no plan, the canvas's size)
+  let viewPlan = null, viewOutput = null, viewEndsFrame = true;
+  const fullCssW = 0, fullCssH = 0, applySize = () => {}, _viewNative = { x: 1, y: 1 };
+  // temporal AA (2026-09-12): the frame boundary jitters the projection when the pass is on; this
+  // WebGL-I/O receipt keeps it off and stubs the camera/target ports it would touch
+  const taa = { enabled: false }; let taaFrame = 0;
+  const taaJitterOffset = () => [0, 0], applyProjectionJitter = () => {};
+  const sceneTarget = { width: 1, height: 1 };
+  const camera = ports.camera ?? { updateProjectionMatrix() {}, userData: {} }; // the frame reads the aerial flags
   ${postSource.slice(frameStart, frameEnd)}
 `) + '\nreturn frameAccounting;');
 
@@ -114,7 +125,7 @@ function fixture(castShadow = false, fragmented = false) {
   gtao.enabled = false; lateFx.softState = { isActive: () => false };
   for (const pass of [sceneAA, aerial, gtao, lateFx, final]) composer.addPass(pass);
   const post = instantiate({ renderer, composer, sceneAA, aerial, gtao, lateFx, scene,
-    grade: { uniforms: { uExposure: { value: 1 } } }, createPostFrameAccounting,
+    grade: { uniforms: { uExposure: { value: 1 }, uThermal: { value: 0 }, uThermalPixel: { value: new THREE.Vector2() } } }, createPostFrameAccounting,
     beginStaticDrawRangeFrame, endStaticDrawRangeFrame });
   return {
     scene, root, owner, mesh, camera, renderer, composer, draws,
@@ -123,8 +134,8 @@ function fixture(castShadow = false, fragmented = false) {
     assertRestored() {
       assert.deepEqual(geometry.drawRange, { start: 0, count: Infinity });
       assert.equal(bytes(), original, 'every position/normal/UV/index/group byte remains unchanged');
-      assert.strictEqual(mesh.geometry, originalGeometry);
-      assert.strictEqual(mesh.material, originalMaterial);
+      assert.ok(mesh.geometry === originalGeometry);
+      assert.ok(mesh.material === originalMaterial);
       assert.equal(owner.children.length, 1, 'no additional mesh/draw owners');
     },
     dispose() { geometry.dispose(); material.dispose(); for (const pass of composer.passes) pass.dispose(); composer.dispose(); },
@@ -293,7 +304,7 @@ for (const [caster, fragmented] of [[true, false], [false, true]]) {
     canClone:m=>m!==material,setup:()=>assert.fail('mutable material cannot be cloned'),release:()=>{},
   }});
   const batch=owner.getObjectByName('workshop_display_merge_1');
-  assert.ok(batch&&!batch.isBatchedMesh);assert.strictEqual(batch.material,material);
+  assert.ok(batch&&!batch.isBatchedMesh);assert.ok(batch.material === material);
   material.color.setHex(0xff9900);assert.equal(batch.material.color.getHex(),0xff9900);
   for(const resource of root.userData.optimizationDisposables)resource.dispose();material.dispose();
 }

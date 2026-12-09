@@ -1,4 +1,38 @@
-# C1 Ariete X — independent supplied-file reconstruction
+# C1 Ariete — definitive supplied-file reconstruction
+
+## Current Tier X revision — 2026-09-21
+
+The latest owner request adds another 10% to the definitive C1 and promotes it
+to Tier X. The complete source frame is now 1.232 times its original registered
+size; the physical bore remains 120 mm. The replayable registration is
+[`ariete_c1_x-tier10-20260921.json`](../../history/research/second-wave-registrations/ariete_c1_x-tier10-20260921.json),
+with canonical SHA-256 `1f33b3966189c876c8e507a57c59def5e6f3a70334d42315e0366911aedb6177`.
+All original source meshes remain present. This changes the design size, not
+the historical manufacturer's dimensions. Current validation and publication
+status belongs to the [upgrade packet](../../history/research/missile-roles-ariete-upgrade-20260921.md).
+The following 1.12-scale qualification is historical.
+
+## Earlier family revision — 2026-09-21
+
+The owner selected this Tier IX C1 as the definitive Ariete and requested a
+larger model. The installed geometry now uses a prescribed uniform 1.12 scale;
+the [family work packet](../../history/research/ariete-family-revamp-20260921.md)
+owns current status. This revision retains the existing functional loader
+machine gun and corrects the enlarged cannon's bore to exactly 120 mm.
+
+The original source was located under `Downloads/Claude of Tanks Models/`,
+with its original SHA-256 unchanged. The replayable new recipe is
+[`ariete_c1_x-enlarged-20260921.json`](../../history/research/second-wave-registrations/ariete_c1_x-enlarged-20260921.json).
+It multiplies the original uniform scale and translation by 1.12, preserves
+every complete source mesh and yields canonical SHA-256
+`1112ea55fab10920e78063a4aec4a6b5e5695751f176bfabc3b72a605bbf0c68`.
+No source geometry is repaired or fitted to the candidate. The original recipe
+and the measurements and receipts below remain historical evidence. Fresh
+geometry, physical, independent visual and complete release checks pass for
+the new size. The current family packet records the 97.1 minimum source score,
+measured articulation limits, final budgets and inherited limitations.
+
+## Historical supplied-file reconstruction
 
 **Changed target:** the owner subsequently instructed this X model to match
 the supplied GLB, including its proportion differences. Source-only registration
@@ -10,7 +44,7 @@ not real-vehicle dimensional accuracy. Production Ariete models are unchanged.
 ## Current supplied-file measurement contract — 2026-09-06
 
 The source-only canonical recipe is
-`docs/research/second-wave-registrations/ariete_c1_x.json`. It retains every
+`docs/history/research/second-wave-registrations/ariete_c1_x.json`. It retains every
 original object, applies the same positive uniform scale
 `0.021363932716129873` to all axes, and places the actual track ground at Y0
 and the actual hull longitudinal midpoint at Z0. The source already faces +Z.
@@ -220,8 +254,10 @@ changes need fresh independent shaded review and the complete release gates.
 ## Recessed road-wheel correction — 2026-09-06 authoring checkpoint
 
 The 2016 Army side photograph shows a broad recessed steel bowl, a localized
-central hub and a rolled outer rim. `primaryPhotoWheelSolids.ts` now supplies
-an original closed turned core instead of the generic proud disc/spoke stack.
+central hub and a rolled outer rim. The photo-draft wheel core that once drew it
+(`primaryPhotoWheelSolids.ts`) was deleted on 2026-09-22 with the nation wheel
+standard; the supplied-file study's recessed dish (`arieteXSuppliedGear.ts`) is
+now the Italy wheel construction (`nationWheelSets.ts`) that every Italian hull draws.
 The 108–125 mm axial bowl planes, 204 mm rim and 229 mm hub offset from each
 axle are explicit construction estimates, not photographic metrology. Small
 hub/rim fasteners and stamped relief remain simplified.
@@ -233,7 +269,7 @@ center was a filled cylinder; it is now annular, retaining the existing
 suspension still follows its actual inboard wheel surface rather than the old
 oversized generic hub. No separate stationary wheel row is added.
 
-The dedicated `primaryPhotoWheelSolids.selftest.mjs` passes in high/low quality:
+The former dedicated `primaryPhotoWheelSolids.selftest.mjs` (deleted 2026-09-22 with its module) passed in high/low quality:
 eight radial sectors at four independent bowl depths per wheel, true approach
 air, supported central hub, steel/rubber overlap, identical tire/face spin
 matrices, disposal and exact preservation of non-wheel surfaces and moving

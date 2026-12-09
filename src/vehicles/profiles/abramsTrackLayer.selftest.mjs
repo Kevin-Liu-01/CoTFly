@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict';
 import { createTank } from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const M1_VARIANTS = [
   'm1a1',
   'm1a1ha',
   'ua_m1a1',
-  'm1a2',
-  'm1a2_tusk',
-  'm1a2_sepv2',
-  'm1a2_sepv3',
+  'm1a1_abrams_hc',
+  'm1a1_abrams_sa',
+  'm1a1_abrams_aim',
+  'm1a1_abrams_fep',
 ];
 const REMOVED_DUPLICATE_NAMES = new Set([
   'gear_frontRampPadBelt',
@@ -17,6 +18,7 @@ const REMOVED_DUPLICATE_NAMES = new Set([
 ]);
 
 for (const id of M1_VARIANTS) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = createTank(id, null, {
     proceduralOnly: true,
     quality: 'high',

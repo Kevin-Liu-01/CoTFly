@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createFrameLoopScheduler } from '../engine/frameLoopScheduler.ts';
-import { createNetworkBrowserSessionRuntime } from '../net/networkBrowserSessionRuntime.ts';
-import { createBattleEntryLifecycle } from './battleEntryLifecycle.ts';
+import { createBattleEntryLifecycle, revealTimeoutForField } from './battleEntryLifecycle.ts';
 
 function createIdleEntryFixture() {
   let now = 0, nextHandle = 0, focused = true, hidden = false, wakeCount = 0;
@@ -15,11 +14,19 @@ function createIdleEntryFixture() {
     meta: { phase: 'loading' }, immediateAuthority: null,
   };
   const client = { closed: false, connected: true };
-  const session = createNetworkBrowserSessionRuntime({
-    getPlayer: () => null, isBattleActive: () => false,
-    shouldPresentDisconnect: () => false,
-    nextFrame: async () => { throw new Error('authority should already be sampled'); },
-  });
+  // A scripted session owner (the composition's pump contract): a published match is sampled by the covered frame
+  // pump and by the background pump, never after it closed; READY is never sent by a pump.
+  let published = null, latestSnapshot = null;
+  const session = {
+    get match() { return published; },
+    get latestSnapshot() { return latestSnapshot; },
+    bridge: null,
+    publishMatch(next) { published = next; },
+    pump() { if (published && !published.client.closed) latestSnapshot = published.update(); },
+    pumpBackground() { session.pump(); },
+    waitForInitialSnapshot: async () => latestSnapshot,
+    close(reason) { published?.close(reason); published = null; },
+  };
   const match = {
     role: 'client', client,
     update() { samples++; return snapshot; },
@@ -241,21 +248,73 @@ assert.deepEqual(receipt, {
   primed: true,
   frameSerial: 1,
   waitMs: 16,
+  budgetMs: 1500,
   phase: 'battle',
   loaderVisible: true,
 });
 assert.deepEqual(receipts, [receipt]);
 
+// sides (2026-09-18): the reveal budget grows with the field — 7 v 7 keeps 1.5 s, 14 v 14 waits 3.18 s — and a
+// budget port is read at every reveal so the same lifecycle serves every field size
+assert.equal(revealTimeoutForField(14), 1500); assert.equal(revealTimeoutForField(7), 1500);
+assert.equal(revealTimeoutForField(28), 3180); assert.equal(revealTimeoutForField(42), 4860);
+assert.equal(revealTimeoutForField(Number.NaN), 1500, 'an unknown field takes the default budget');
+{
+  let fieldNow = 0, vehicles = 28, framesUntilPresent = 3;
+  const budgets = [];
+  const slowReveals = [];
+  let sized = null;
+  sized = createBattleEntryLifecycle({
+    now: () => fieldNow,
+    revealTimeoutMs: () => revealTimeoutForField(vehicles),
+    // every frame costs a second; the battle frame presents after `framesUntilPresent` of them
+    nextFrame: async () => { fieldNow += 1000; if (--framesUntilPresent <= 0) sized.noteBattleFrame(); },
+    onReveal: (row) => budgets.push(row.budgetMs),
+    onSlowReveal: (row) => slowReveals.push(row),
+  });
+  // 28 vehicles: the first frame lands after 3 s, inside the 3.18 s budget (the fixed 1.5 s would have bounced it)
+  const wide = await sized.primeReveal();
+  assert.equal(wide.budgetMs, 3180, 'the budget port is read at the reveal');
+  assert.equal(wide.waitMs, 3000);
+  assert.equal(wide.slow, undefined, 'a reveal inside its budget carries no slow mark');
+  vehicles = 14; framesUntilPresent = 1;
+  const slim = await sized.primeReveal();
+  assert.equal(slim.budgetMs, 1500, 'a later 7 v 7 reveal reads the smaller budget');
+  assert.deepEqual(budgets, [3180, 1500]);
+  assert.deepEqual(slowReveals, [], 'reveals inside their budget report nothing');
+  // Entry resilience (2026-09-25): the 7 v 7 budget used to bounce a 3 s first frame with a thrown error
+  // (a failed join on the network path). It now reports the miss once, extends by one budget, and
+  // continues with the frame that arrives.
+  vehicles = 14; framesUntilPresent = 3;
+  const late = await sized.primeReveal();
+  assert.equal(late.waitMs, 3000, 'the reveal completes with the frame that arrives after the budget');
+  assert.equal(late.slow, 'extended', 'the receipt marks the reveal as having used its extension');
+  assert.deepEqual(slowReveals, [{ budgetMs: 1500, waitedMs: 2000, phase: 'extended' }],
+    'one extension report, at the first frame checkpoint past the budget');
+  const bad = createBattleEntryLifecycle({ nextFrame: async () => {}, revealTimeoutMs: () => 0 });
+  await assert.rejects(bad.primeReveal(), /positive and finite/, 'a budget port returning nothing valid is refused at the reveal');
+}
+
+// 2026-09-25: a frame that outruns even the extension reports a stall and the reveal still waits for it
+// rather than throwing; covered rendering is released at the reveal start as before.
 let stalledNow = 0;
-const stalled = createBattleEntryLifecycle({
+let stalledFrames = 0;
+const stalledReports = [];
+let stalled = null;
+stalled = createBattleEntryLifecycle({
   now: () => stalledNow,
   revealTimeoutMs: 20,
-  nextFrame: async () => { stalledNow += 11; },
+  nextFrame: async () => { stalledNow += 11; if (++stalledFrames === 6) stalled.noteBattleFrame(); },
+  onSlowReveal: (row) => stalledReports.push(row),
 });
 stalled.coverRendering();
-await assert.rejects(stalled.primeReveal(), /did not present/);
+const stalledReceipt = await stalled.primeReveal();
 assert.equal(stalled.renderingCovered, false,
-  'a reveal timeout still releases covered rendering for recovery');
+  'a slow reveal still releases covered rendering at its start');
+assert.equal(stalledReceipt.slow, 'stalled');
+assert.equal(stalledReceipt.waitMs, 66);
+assert.deepEqual(stalledReports.map(({ phase, waitedMs }) => [phase, waitedMs]), [['extended', 22], ['stalled', 44]],
+  'the extension and the stall are each reported once');
 
 assert.throws(
   () => createBattleEntryLifecycle({ nextFrame: async () => {}, revealTimeoutMs: 0 }),
@@ -264,6 +323,10 @@ assert.throws(
 assert.throws(
   () => createBattleEntryLifecycle({ nextFrame: async () => {}, wakeFrameLoop: true }),
   /requires frame/,
+);
+assert.throws(
+  () => createBattleEntryLifecycle({ nextFrame: async () => {}, onSlowReveal: 'nope' }),
+  /requires frame/, 'a non-callable slow-reveal observer is refused at construction',
 );
 
 console.log('battleEntryLifecycle.selftest: idle wake, exclusivity and covered reveal passed');

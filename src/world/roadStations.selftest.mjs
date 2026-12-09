@@ -5,8 +5,9 @@ import { stripTypeScriptTypes } from 'node:module';
 import ts from 'typescript-compiler-api';
 import { createLayout } from './terrain.ts';
 import { MAP_IDS, getMapConfig } from './maps/index.ts';
-import { ROAD_ENDPOINT_INTENTS, completeRoadEndpoints } from './maps/roadEndpoints.ts';
-import { buildRoadStationOrigins, authoredRoadStationCount, authoredRoadStationIndex } from './maps/roadStations.ts';
+import { ROAD_ENDPOINT_INTENTS, completeRoadsWithIntents } from './maps/roadEndpoints.ts';
+import { buildRoadStationOrigins, buildPhysicalRoadStationOrigins,
+  authoredRoadStationCount, authoredRoadStationIndex } from './maps/roadStations.ts';
 import { planUtilityPoleStation } from './propPlacement.ts';
 import { FENCE_SEG } from './maps/inhabitKit.ts';
 import { originalExitConfig } from '../../tools/road-authored-exit-fixture.mjs';
@@ -21,7 +22,13 @@ function visit(node) {
 visit(ast);
 const names = ['placeFenceRun', 'scatterDestructibles', 'fenceRun', 'placeRoadFenceLines',
   'placeRoadCarts', 'placeSandbagEmplacements', 'placeUtilityPoles', 'placeTownLampposts', 'placeStreetLamps',
-  'isRoadsideSpotClear', 'findRoadsideSpot', 'tryPlaceRoadWreck', 'placeRoadWrecks'];
+  'isRoadsideSpotClear', 'findRoadsideSpot', 'tryPlaceRoadWreck', 'placeRoadWrecks', 'richCount',
+  // (2026-10-07, the map-vehicles lane) a road cart's station refuses a seat past the carts' tilt cap
+  'cartGroundPose'];
+// (destruction-350) the placed-hulk budget is a const of the props build's own scope: the extracted road wrecks read it
+// as production sets it (wrecks-270: a map reverted whole to base keeps main's budget; the fixture is a lane cast)
+const wreckBudgetMatch = /const WRECK_TRIS_BUDGET = baseWrecks \? \d+ : (\d+);/.exec(source);
+assert.ok(wreckBudgetMatch, 'the props build sets its placed-hulk budget');
 const definitions = names.map(name => {
   assert.ok(functions.has(name), `execute the actual production ${name}`);
   return functions.get(name);
@@ -30,16 +37,30 @@ const factory = new Function('deps', `
   const { L, heightField, rng, drng, wrng, mulberry32, addDestructible, P,
     authoredRoadStationCount, authoredRoadStationIndex, FENCE_SEG, planUtilityPoleStation,
     utilityPolePlacements, addUtilityPole, wreckRecords, fenceRuns, fixtureSeed, fixtureRoadFence,
-    buckets, box, distToOtherRoads } = deps;
+    buckets, box, distToOtherRoads, resolveDestructibleMeta, destructibleContext } = deps;
+  // The extracted production richCount reads the tier multiplier through this hook; the station
+  // parity checked here runs at the authored counts (the mobile tier's production value).
+  const environmentRichness = () => 1;
   const roads = L.roads, roadsL = roads, roadFence = fixtureRoadFence;
-  const noVeg = heightField._noVeg, v = L.village, placedB = [], seed = fixtureSeed;
+  // (town: the settlement the props dress, props.ts — the village rect unless P.town names another)
+  const noVeg = heightField._noVeg, v = L.village, town = P?.town ? { ...v, ...P.town } : v, placedB = [], seed = fixtureSeed;
   const frng = mulberry32(seed + 606);
   const junction = { x: 0, z: 0 };
-  const SOURCED = { sandbags: true }, wreckCount = 5, bakedTris = 0;
+  const SOURCED = { sandbags: true }, wreckCount = 5, bakedTris = 0, WRECK_TRIS_BUDGET = ${wreckBudgetMatch[1]}, baseWrecks = false;
+  // (props lane A, #14, 2026-10-14) a toppled post is the map's own lamp fallen (streetForms.ts toppledLamp), seated in the
+  // baked bucket: the fixture records where it lies, as it recorded the old dark bar
+  const mapId = 'fixture', streetLampFormOf = () => null, conformYardPiece = () => {};
+  const toppledLamp = () => box(0.09, 0.09, 4.6, 1.4);
   let placedW = 0;
   function* placeWreck(...args) { wreckRecords.push(args); return true; }
   function* placePairedWreck() {}
+  // (the destructible-kits lane, 64cba413b0: PropsMapConfig.rotationalCentre) the props build's twin centre, as production
+  // sets it; a fixture map with one places its hulks in pairs about it (recorded as one placement each)
+  const twinCentre = P?.rotationalCentre ?? null;
+  function* placeWreckPair(...args) { wreckRecords.push(args); return 2; }
   const wreckSpotIsClear = () => true;
+  // (a nest's bedding draws its own stream and places nothing: the scenery lane's buildSandbagBedding, wave 34)
+  const bedSandbagNest = () => {};
   ${stripTypeScriptTypes(definitions)}
   const emitFence = placeFenceRun;
   placeFenceRun = (...args) => { fenceRuns.push(args); emitFence(...args); };
@@ -78,10 +99,14 @@ for (let road = 0; road < 2; road++) for (let i = 0; i < 30; i++) {
   assert.equal(extended[road][at], original[road][i], 'exact original point ownership, not coordinate snapping');
 }
 
+// Three north-south spines and a crossbar joining the first and third: the synthetic road set these checks complete
+// under explicit intents (Frontier Basin carried exactly these intents until its 2026-10-02 redesign).
+const CROSSBAR_INTENTS = [['boundary', 'boundary'], ['boundary', 'boundary'], ['boundary', 'boundary'],
+  [{ junction: 0 }, { junction: 2 }]];
 const crossingSource = [-100, 0, 100].map(x => [[x, -400], [x, 0], [x, 400]]);
 crossingSource.push([-150, -125, -75, 0, 75, 125, 150].map(x => [x, 0]));
 const frozen = JSON.stringify(crossingSource);
-const crossingRoads = completeRoadEndpoints('frontier', crossingSource);
+const crossingRoads = completeRoadsWithIntents(CROSSBAR_INTENTS, crossingSource);
 const crossing = layout(crossingRoads, buildRoadStationOrigins(crossingSource, crossingRoads));
 assert.equal(JSON.stringify(crossingSource), frozen, 'completion and metadata leave source arrays unchanged');
 assert.deepEqual(crossing.roadStations[3], { count: 7, first: 2, last: 4, offset: -1 });
@@ -91,7 +116,7 @@ assert.equal(authoredRoadStationIndex(crossing, 3, 1), -1, 'trimmed approach is 
 assert.equal(authoredRoadStationIndex(crossing, 3, 2), 1);
 assert.equal(authoredRoadStationIndex(crossing, 3, 4), -1, 'a new intersection cannot supply an original successor');
 const exactJoinSource = [...crossingSource.slice(0, 3), [[-100, 0], [-50, 0], [50, 0], [100, 0]]];
-const exactJoinRoads = completeRoadEndpoints('frontier', exactJoinSource);
+const exactJoinRoads = completeRoadsWithIntents(CROSSBAR_INTENTS, exactJoinSource);
 const exactJoinOrigins = buildRoadStationOrigins(exactJoinSource, exactJoinRoads);
 assert.equal(exactJoinOrigins[3], null, 'an exact authored junction keeps original station identity, not a false trimmed marker');
 assert.equal(exactJoinRoads[3][0], exactJoinSource[3][0]);
@@ -113,7 +138,9 @@ function fixture(L, roadDistance = () => 20, options = {}) {
     P: options.props ?? { fences: true, carts: true, inhabit: { carts: 6 }, sandbagLines: 9, telegraph: true, lampposts: true },
     authoredRoadStationCount, authoredRoadStationIndex, FENCE_SEG, planUtilityPoleStation,
     utilityPolePlacements, addUtilityPole: (post, station) => poles.push({ post, station }), wreckRecords, fenceRuns,
-    distToOtherRoads: options.otherRoadDistance ?? (() => 20), buckets: { dark: fallenLamps },
+    distToOtherRoads: options.otherRoadDistance ?? (() => 20), buckets: { dark: fallenLamps, baked: fallenLamps },
+    // a cart's footprint (its seat's tilt is read off the fixture's gently sloping ground: never past the cap)
+    resolveDestructibleMeta: () => ({ r: 1, hw: 0.9, hl: 2 }), destructibleContext: null,
     box: (...dimensions) => Object.defineProperties({ dimensions }, {
       rotateY: { value(yaw) { this.yaw = yaw; } },
       translate: { value(...position) { this.position = position; } },
@@ -123,10 +150,25 @@ function fixture(L, roadDistance = () => 20, options = {}) {
 }
 const stages = ['placeRoadFenceLines', 'placeRoadCarts', 'placeSandbagEmplacements',
   'placeUtilityPoles', 'placeTownLampposts', 'placeStreetLamps', 'placeRoadWrecks'];
+// Exercise the actual pole consumer: subdividing a curve into many small
+// geometric edges must not build a line of poles a metre apart.
+const denseRoads = [Array.from({ length: 401 }, (_, i) => [0, i - 200])];
+const sparseLayout = layout(denseRoads, buildPhysicalRoadStationOrigins('orchard', denseRoads, denseRoads, undefined));
+const physicalPoles = fixture(sparseLayout), densePoles = fixture(layout(denseRoads));
+physicalPoles.methods.placeUtilityPoles(); densePoles.methods.placeUtilityPoles();
+assert.ok(physicalPoles.utilityPolePlacements.length > 0, 'sparse station fixture actually emits poles');
+assert.ok(densePoles.utilityPolePlacements.length > physicalPoles.utilityPolePlacements.length * 10,
+  'dropping physical station mapping detects the dense-curve pole regression');
+for (let i = 1; i < physicalPoles.utilityPolePlacements.length; i++) {
+  const a = physicalPoles.utilityPolePlacements[i - 1].poles[0];
+  const b = physicalPoles.utilityPolePlacements[i].poles[0];
+  assert.ok(Math.hypot(a.x - b.x, a.z - b.z) >= 24 - 1e-7, 'actual primary poles retain physical spacing');
+}
 for (const stage of stages) {
   const before = fixture(originalLayout), after = fixture(completedLayout), naked = fixture(layout(extended));
   for (const item of [before, after, naked]) {
-    const result = item.methods[stage]();
+    // (wrecks-270) the road pass places up to the quota its caller gives it: here the fixture's whole wreckCount
+    const result = item.methods[stage](...(stage === 'placeRoadWrecks' ? [5] : []));
     if (result?.next) [...result];
   }
   for (const key of ['records', 'poles', 'utilityPolePlacements', 'wreckRecords', 'fenceRuns', 'fallenLamps', 'draws']) {
@@ -203,12 +245,9 @@ const metadata = [];
 for (const mapId of MAP_IDS) {
   const config = getMapConfig(mapId), intent = ROAD_ENDPOINT_INTENTS[mapId];
   const completed = createLayout(config);
-  let baselineConfig = config;
-  if (mapId === 'coastal') {
-    const t = config.terrain, grid = t.roads.grid;
-    baselineConfig = { ...config, terrain: { ...t, roads: { ...t.roads,
-      grid: { ...grid, zs: grid.zs.map(row => typeof row === 'number' ? row : { ...row, hi: 256 }) } } } };
-  }
+  // 2026-10-02: Saltmere Bay, rebuilt to the layout brief, keeps physical road stations; its shore lanes' authored
+  // strand limit (262 m) is the same in both layouts, so the round-47 baseline at the old 256 m sample no longer applies.
+  const baselineConfig = config;
   delete ROAD_ENDPOINT_INTENTS[mapId];
   let before;
   try { before = createLayout(baselineConfig); } finally { ROAD_ENDPOINT_INTENTS[mapId] = intent; }
@@ -236,13 +275,18 @@ for (const mapId of MAP_IDS) {
   }
   const count = completed.roadStations?.filter(Boolean).length ?? 0;
   metadataRecords += count;
-  metadata.push({ mapId, arrayEntries: completed.roadStations?.length ?? 0, records: count, integerFields: count * 4 });
+  const sparseIndices = completed.roadStations?.reduce((total, origin) => total + (origin?.indices?.length ?? 0), 0) ?? 0;
+  metadata.push({ mapId, arrayEntries: completed.roadStations?.length ?? 0, records: count,
+    integerFields: count * 4 + sparseIndices, sparseIndices });
   for (let road = 0; road < before.roads.length; road++) {
-    assert.equal(authoredRoadStationCount(completed, road), before.roads[road].length, `${mapId}: original selection range`);
-    for (let i = 0; i < before.roads[road].length - 1; i++) {
+    const beforeCount = authoredRoadStationCount(before, road);
+    assert.equal(authoredRoadStationCount(completed, road), beforeCount, `${mapId}: original selection range`);
+    for (let i = 0; i < beforeCount - 1; i++) {
       const at = authoredRoadStationIndex(completed, road, i);
       if (at < 0) { omitted++; continue; }
-      assert.deepEqual(completed.roads[road].slice(at, at + 2), before.roads[road].slice(i, i + 2), `${mapId}/${road}/${i}: exact original segment/tangent`);
+      const beforeAt = authoredRoadStationIndex(before, road, i);
+      assert.ok(beforeAt >= 0, `${mapId}/${road}/${i}: completion cannot invent a dressing station`);
+      assert.deepEqual(completed.roads[road].slice(at, at + 2), before.roads[road].slice(beforeAt, beforeAt + 2), `${mapId}/${road}/${i}: exact original segment/tangent`);
       mapped++;
     }
   }
@@ -250,7 +294,9 @@ for (const mapId of MAP_IDS) {
 const hashes = Object.fromEntries(['terrain.ts', 'props.ts', 'maps/roadEndpoints.ts', 'maps/roadStations.ts']
   .map(file => [file, createHash('sha256').update(readFileSync(new URL(file, import.meta.url))).digest('hex')]));
 console.log(JSON.stringify({ test: 'roadStations', maps: MAP_IDS.length, mapped, omitted, metadataRecords, hashes, metadata,
-  retainedScalarFields: metadataRecords * 4, newTypedBackingBytes: 0, newCoordinateArrays: 0, nativeRecapture: false,
+  retainedScalarFields: metadata.reduce((total, row) => total + row.integerFields, 0),
+  newIndexArrays: metadata.filter(row => row.sparseIndices > 0).reduce((total, row) => total + row.records, 0),
+  newTypedBackingBytes: 0, newCoordinateArrays: 0, nativeRecapture: false,
   scope: 'actual station consumers; RNG parity only under identical admission, no full-props or vegetation parity claim' }));
 
 const authoredOutput = process.argv.find(arg => arg.startsWith('--authored-exit-out='))?.slice(20);

@@ -4,17 +4,20 @@
 // geometry comes from the shared procedural A2 hull and a new lower,
 // deep-bustle VT turret authored in the game's native +Z-forward frame.
 
+import {addChineseThroatStock,addChineseMovingMantlet} from './chineseGunOpening.ts';
+import { tankSeedId } from '../tankIdAliases.ts';
 import * as THREE from 'three';
 import { KIT, FITTINGS, orientedSlab, muzzleTipDot } from './kit.ts';
-import {
-  chevronSurfacePanel,
-  closedIntegratedChevron,
-  interpolateChevronStation,
-  type ChevronStation,
-} from './chineseChevron.ts';
-import { buildType99AHullOnly } from '../modern2.ts';
-import { addRearFuelDrums, buildZTZ99A2Hull, type ChinaBuilderPort } from './china.ts';
+import { buildZTZ99A2Hull, type ChinaBuilderPort } from './china.ts';
+import { VT4A1_TURRET_OUTLINE } from './chineseTurretOutlines.ts';
+import { addCheekTiles, outlineSolid, type CheekTileCourse } from './chineseTurretSolid.ts';
+import { buildLongwei, buildLongweiTurret } from './longwei.ts';
+import { LONGWEI_FAMILY } from '../longweiFamilyConfig.ts';
 import type { VehicleProfileRecord } from '../profileBuilderAdapter.ts';
+import { TYPE100_PROFILES } from './type100.ts';
+import { ZTZ20_PROFILES } from './ztz20.ts';
+import { ZTZ100_PROTOTYPE_PROFILES } from './ztz100Prototype.ts';
+import { steppedBuilder, type TankProfileBuild } from '../tankBuildCooperation.ts';
 
 type Vec3 = [number, number, number];
 type Owner = 'hull' | 'turret';
@@ -50,6 +53,9 @@ function addChinese125Gun(
   P.addGunExtra(cylZ(config.rootR * 0.56, 0.68, P.q ? 12 : 8,
     config.rootR * 0.94), 0, 0, 0.47);
   P.addGunExtraDark(cylZ(config.rootR * 0.59, 0.08, 12), 0, 0, 0.85);
+  if(P.spec.id==='vt4a1'){
+    P.clear('gunMount','gunMountDark');addChineseMovingMantlet(P,.39,.98);
+  }
   KIT.buildGun(P, { len: config.length, r: 0.071, sleeve: false, collar: false, baseR: 0.105 });
   P.add('gun', cylZ(0.105, config.sleeveEnd - config.sleeveStart, 18, 0.090),
     0, 0, (config.sleeveStart + config.sleeveEnd) * 0.5);
@@ -110,7 +116,7 @@ function buildVT4A1Hull(P: FrontlinePort): void {
   buildZTZ99A2Hull(P);
 }
 
-type VtFamilyVariant = 'vt4a1' | 'type99a';
+type VtFamilyVariant = 'vt4a1';
 
 interface VtFamilyTurretConfig {
   readonly variant: VtFamilyVariant;
@@ -138,29 +144,26 @@ const VT_FAMILY_TURRETS: Readonly<Record<VtFamilyVariant, VtFamilyTurretConfig>>
     heightScale: 0.82, widthScale: 1, depthScale: 1, chevronDepthScale: 1,
     frontShellLengthScale: 1,
     chevronInnerAdvanceM: 0, chevronOuterAdvanceM: 0, chevronLiftM: 0.07,
-    rearExtensionM: 0, rearUndersideLiftM: 0, rearCrownLiftM: 0,
+    // release 240 (the gun-hull lane): the bustle's underside rises aft as the ZTZ-99A2's does, so it clears the engine
+    // deck and its louvres as the turret traverses (it ran flat at 0.02, under the deck)
+    rearExtensionM: 0, rearUndersideLiftM: 0.30, rearCrownLiftM: 0,
     gunY: 0.3198,
     gunZ: 0.75, gunLength: 5.95,
   }),
-  type99a: Object.freeze({
-    variant: 'type99a', pivotY: 1.57, pivotZ: 0.64,
-    heightScale: 0.82, widthScale: 0.96, depthScale: 0.94, chevronDepthScale: 0.94,
-    frontShellLengthScale: 0.90,
-    chevronInnerAdvanceM: 0.18, chevronOuterAdvanceM: 0.04, chevronLiftM: 0,
-    rearExtensionM: 0.50, rearUndersideLiftM: 0.42, rearCrownLiftM: 0.10,
-    gunY: 0.3198,
-    gunZ: 0.74, gunLength: 6.454,
-  }),
 });
 
+/** Release 276: the VT-4's bolted modular panels: three on each module's front, one on its chamfer. */
+const VT4A1_CHEEK_PANELS: readonly CheekTileCourse[] = Object.freeze([
+  { face: 'front', course: 'band', columns: 3, rows: 1, gapM: 0.018, edgeM: 0.025, thicknessM: 0.050 },
+  { face: 'outer', course: 'band', columns: 1, rows: 1, gapM: 0.018, edgeM: 0.025, thicknessM: 0.050 },
+] as const);
+
 function addVtFamilyChevronFoundation(P: FrontlinePort, config: VtFamilyTurretConfig): void {
-  const { box, cylY, polyMultiLoft } = KIT;
+  const { box, cylY, cylZ } = KIT;
   const { variant, heightScale, widthScale, depthScale } = config;
   const heightRatio = heightScale / 0.75;
-  const roofLift = 0.89 * heightScale - 0.6675;
   const sx = (value: number): number => value * widthScale;
   const sz = (value: number): number => value * depthScale;
-  const cz = (value: number): number => value * config.chevronDepthScale;
   const sy = (value: number): number => value * heightRatio;
   const rearProgress = (value: number): number => THREE.MathUtils.clamp(
     (-value - 1.58) / (2.68 - 1.58), 0, 1,
@@ -183,117 +186,40 @@ function addVtFamilyChevronFoundation(P: FrontlinePort, config: VtFamilyTurretCo
   );
   P.turretG.position.set(0, config.pivotY, config.pivotZ);
   P.gunG.position.set(0, config.gunY, config.gunZ);
-  const basePlan: [number, number][] = [
-    // The armored shell stops behind the arrow ridge so the chevrons are the
-    // actual turret front, not applique over a second protruding nose. The
-    // long rear stations form a proper integral bustle at the same time.
-    [0.52, 0.48], [1.08, 0.22], [1.46, -0.10], [1.60, -0.58],
-    [1.54, -1.58], [1.38, -2.22], [0.82, -2.48], [0.52, -2.52],
-    [-0.52, -2.52], [-0.82, -2.48], [-1.38, -2.22], [-1.54, -1.58],
-    [-1.60, -0.58], [-1.46, -0.10], [-1.08, 0.22], [-0.52, 0.48],
-  ];
-  const plan: [number, number][] = basePlan.map(([x, z]) => [sx(x), rearZ(z)]);
-  const lowerHeights = basePlan.map(([, z]) => 0.02
-    + config.rearUndersideLiftM * rearProgress(z));
-  const midHeights = [0.34, 0.40, 0.48, 0.55, 0.62, 0.66, 0.67, 0.67,
-    0.67, 0.67, 0.66, 0.62, 0.55, 0.48, 0.40, 0.34].map((height, index) => (
-    height * heightScale + config.rearCrownLiftM * rearProgress(basePlan[index][1])
-  ));
-  const shellHeight = 0.89 * heightScale;
-  if (config.rearUndersideLiftM > 0) {
-    P.add('turretDark', polyMultiLoft(plan, [
-      { height: lowerHeights.map((height) => height - 0.025), inset: 0.985 },
-      { height: lowerHeights.map((height) => height + 0.035), inset: 0.970 },
-    ]));
-  } else {
-    P.add('turretDark', KIT.polyTurret(plan, 0.09, 0.97, 0.98), 0, -0.04, 0);
-  }
-  P.add('turret', polyMultiLoft(plan, [
-    { height: lowerHeights, inset: 1.00 },
-    { height: midHeights, inset: 1.00 },
-    { height: shellHeight,
-      inset: [0.66, 0.72, 0.80, 0.87, 0.91, 0.94, 0.95, 0.95,
-        0.95, 0.95, 0.94, 0.91, 0.87, 0.80, 0.72, 0.66],
-      centerHeight: shellHeight },
-  ]));
+  // Release 276 (Kevin 2026-11-24, the NORINCO VT-4 photographs): the shell, body and both flat-faced box cheek
+  // modules, is one closed solid lofted from the turret's plan outline (chineseTurretOutlines.ts). Each module's front
+  // stands nearly square to the bore, a 45-degree chamfer turns its outer corner to the vertical side wall, a narrow
+  // bevel runs along its top front edge and an undercut chamfer along its bottom one; the gun channel is cut from the
+  // solid as before. Bolted modular panels on the fronts and chamfers are the only parts that detonate; the solid
+  // under them keeps the front closed when they are spent. (It replaces a loft shell, a roof bridge slab and
+  // Leopard-style chevrons from six hand-typed stations laid over both, with four thin cassettes along each, which
+  // crossed and left slivers at every join.)
+  const outline = VT4A1_TURRET_OUTLINE;
+  // the dark underside: a thin course just inside the floor ring (the floor rises 0.30 m aft over the engine deck)
+  const floor = outline.rings[0];
+  const inset = (ring: typeof floor, k: number, dy: number) => ring.map(([x, y, z]) => [x * k, y + dy, z * k - (1 - k) * 0.35] as const);
+  P.add('turretDark', outlineSolid([inset(floor, 0.985, -0.025), inset(floor, 0.970, 0.035)]));
+  addChineseThroatStock(P, outlineSolid(outline.rings));
   P.add('turret', cylY(sx(1.10), sx(1.16), 0.11, P.q ? 20 : 14), 0, -0.04, shellZ(-0.30));
-  // A low roof bridge overlaps the primary shell and the inner chevron roots.
-  P.add('turret', orientedSlab(
-    [sx(-0.80), sy(0.59), shellZ(0.48)], [sx(0.80), sy(0.59), shellZ(0.48)],
-    [sx(1.18), rearTopY(0.60, -2.30), rearZ(-2.30)],
-    [sx(-1.18), rearTopY(0.60, -2.30), rearZ(-2.30)],
-    [sx(-0.68), sy(0.69), shellZ(0.34)], [sx(0.68), sy(0.69), shellZ(0.34)],
-    [sx(1.03), rearTopY(0.70, -2.26), rearZ(-2.26)],
-    [sx(-1.03), rearTopY(0.70, -2.26), rearZ(-2.26)],
-  ));
-  // Leopard-style chevrons now provide the complete frontal volume. Their
-  // outer stations penetrate the shell shoulder and their inner stations
-  // close around the gun throat, leaving no legacy frontal wedge underneath.
-  const chevronStations = Object.freeze(([
-    { x: 0.22, upperX: 0.22, ridgeX: 0.22, lowerX: 0.22,
-      upperY: 0.615, upperZ: 0.46, ridgeY: 0.300, ridgeZ: 1.68, lowerY: 0.030, lowerZ: 0.78 },
-    { x: 0.38, upperX: 0.34, ridgeX: 0.38, lowerX: 0.40,
-      upperY: 0.615, upperZ: 0.39, ridgeY: 0.300, ridgeZ: 1.61, lowerY: 0.030, lowerZ: 0.79 },
-    { x: 0.82, upperX: 0.62, ridgeX: 0.82, lowerX: 0.78,
-      upperY: 0.608, upperZ: 0.14, ridgeY: 0.293, ridgeZ: 1.36, lowerY: 0.030, lowerZ: 0.68 },
-    { x: 1.18, upperX: 0.86, ridgeX: 1.18, lowerX: 1.18,
-      upperY: 0.593, upperZ: -0.12, ridgeY: 0.278, ridgeZ: 1.10, lowerY: 0.038, lowerZ: 0.44 },
-    { x: 1.50, upperX: 1.04, ridgeX: 1.50, lowerX: 1.58,
-      upperY: 0.570, upperZ: -0.40, ridgeY: 0.255, ridgeZ: 0.82, lowerY: 0.053, lowerZ: 0.30 },
-    // The terminal cap is the physical side join. Its rear upper/lower roots
-    // now finish inside the x=1.46..1.60 turret wall instead of both ending
-    // ahead of it; the cap therefore closes the former daylight seam on
-    // either side while the ridge remains the visible arrow shoulder.
-    { x: 1.68, upperX: 1.48, ridgeX: 1.68, lowerX: 1.60,
-      upperY: 0.560, upperZ: -0.54, ridgeY: 0.245, ridgeZ: 0.54, lowerY: 0.075, lowerZ: -0.12 },
-  ] satisfies readonly ChevronStation[]).map((station) => ({
-    ...station,
-    x: sx(station.x),
-    upperX: sx(station.upperX), ridgeX: sx(station.ridgeX), lowerX: sx(station.lowerX),
-    upperY: sy(station.upperY) + config.chevronLiftM,
-    ridgeY: sy(station.ridgeY) + config.chevronLiftM,
-    lowerY: sy(station.lowerY) + config.chevronLiftM,
-    ...(() => {
-      const progress = THREE.MathUtils.clamp((station.x - 0.22) / (1.68 - 0.22), 0, 1);
-      const advance = THREE.MathUtils.lerp(
-        config.chevronInnerAdvanceM, config.chevronOuterAdvanceM, progress);
-      return {
-        upperZ: cz(station.upperZ) + advance,
-        ridgeZ: cz(station.ridgeZ) + advance,
-        lowerZ: cz(station.lowerZ) + advance,
-      };
-    })(),
-  })));
-  const panelBands = Object.freeze([
-    [0.055, 0.270], [0.300, 0.505], [0.535, 0.755], [0.785, 0.955],
-  ] as const);
-  // The closed chevron is the welded carrier/front casting. It must survive
-  // an ERA detonation; only the raised surface cassettes belong to the visual
-  // ERA cluster. Keeping the carrier in the primary turret also prevents the
-  // spent state from exposing the deliberately truncated shell behind it.
-  for (const side of [-1, 1] as const) {
-    P.add('turret', closedIntegratedChevron(chevronStations, side));
-  }
-  P.visualEraCluster(`${variant}-integrated-chevron-front`, 'turret', () => {
-    for (const side of [-1, 1] as const) {
-      for (const [startT, endT] of panelBands) {
-        const startX = THREE.MathUtils.lerp(chevronStations[0].x,
-          chevronStations.at(-1)!.x, startT);
-        const endX = THREE.MathUtils.lerp(chevronStations[0].x,
-          chevronStations.at(-1)!.x, endT);
-        P.addExternalArmor('turret', chevronSurfacePanel(
-          interpolateChevronStation(chevronStations, startX),
-          interpolateChevronStation(chevronStations, endX),
-          side,
-        ));
+  P.visualEraCluster(`${tankSeedId(variant)}-integrated-chevron-front`, 'turret', () => { // schema-1 name (tankIdAliases.ts)
+    const panels = addCheekTiles(P, outline, VT4A1_CHEEK_PANELS);
+    P.turretG.userData.vtCheekPanels = panels.length;
+    if (P.geometryReceipt) P.turretG.userData.cheekTileRecords = Object.freeze(panels);
+    // two bolt heads at the top and bottom of each panel's face
+    for (const t of panels) {
+      const [b0, b1, b2, b3] = t.base.map((q) => new THREE.Vector3(...q));
+      const n = new THREE.Vector3(...t.normal), yaw = Math.atan2(n.x, n.z);
+      for (const [u, v] of [[0.5, 0.12], [0.5, 0.88]] as const) {
+        const q = b0.clone().lerp(b1, u).lerp(b3.clone().lerp(b2, u), v).addScaledVector(n, t.thicknessM - 0.004);
+        P.add('turretDetail', cylZ(0.016, 0.014, 8), q.x, q.y, q.z, 0, yaw, 0);
       }
     }
   });
   addChinese125Gun(P, {
     length: config.gunLength,
-    rootR: variant === 'type99a' ? 0.26 : 0.25,
-    sleeveStart: variant === 'type99a' ? 1.68 : 1.55,
-    sleeveEnd: variant === 'type99a' ? 3.86 : 3.62,
+    rootR: 0.25,
+    sleeveStart: 1.55,
+    sleeveEnd: 3.62,
   });
 
   // The bustle is structural volume, not a detached basket. These overlapping
@@ -332,12 +258,29 @@ function addVtFamilyChevronFoundation(P: FrontlinePort, config: VtFamilyTurretCo
   mount(P, 'turret', FITTINGS.stowageRack({
     mats: P.mats, w: sx(2.65), d: sz(0.62), h: sy(0.48), posts: 8,
     fill: 0.78, rails: 3, mesh: false, rotation: [0, Math.PI, 0],
-    seed: variant === 'type99a' ? 9940 : 438,
+    seed: 438,
   }), [0, rearBottomY(0.14, -2.78), rearZ(-2.78)]);
 }
 
+/**
+ * A flat-faced machined ring race (rectangular section with chamfered top edges) seated with its underside at `y`, in
+ * the fitting paint, with `bolts` dark bolt heads round its face (tank-accessories round 4, 2026-10-07).
+ */
+function addMachinedRace(P: FrontlinePort, rIn: number, rOut: number, h: number, x: number, y: number, z: number,
+  bolts: number): void {
+  const c = Math.min(0.004, (rOut - rIn) * 0.3);
+  const race = new THREE.LatheGeometry([[rIn, 0], [rOut, 0], [rOut, h - c], [rOut - c, h], [rIn + c, h], [rIn, h - c], [rIn, 0]]
+    .map(([r, yy]) => new THREE.Vector2(r, yy)), P.q ? 32 : 18);
+  P.add('turretDetail', race, x, y, z);
+  const rm = (rIn + rOut) / 2;
+  for (let k = 0; k < bolts; k++) {
+    const a = (k + 0.5) * (Math.PI * 2 / bolts);
+    P.add('turretDark', KIT.cylY(0.006, 0.006, 0.006, 6), x + Math.cos(a) * rm, y + h + 0.002, z + Math.sin(a) * rm);
+  }
+}
+
 function addVtFamilyChevronRoof(P: FrontlinePort, config: VtFamilyTurretConfig): void {
-  const { box, cylY, torus } = KIT;
+  const { box } = KIT;
   const { variant, heightScale, widthScale, depthScale } = config;
   const heightRatio = heightScale / 0.75;
   const roofLift = 0.89 * heightScale - 0.6675;
@@ -356,79 +299,57 @@ function addVtFamilyChevronRoof(P: FrontlinePort, config: VtFamilyTurretConfig):
   const rearTopY = (value: number, z: number): number => (
     sy(value) + config.rearCrownLiftM * rearProgress(z)
   );
-  const shellHeight = 0.89 * heightScale;
 
   // Roof equipment is re-seated to the lower 3/4-height crown. Sights,
   // warning heads and the RWS preserve their own dimensions but no longer
   // hover at the old full-height roof datum.
-  const sightX = variant === 'type99a' ? -0.56 : -0.50;
-  const sightZ = variant === 'type99a' ? 0.06 : 0.16;
+  const sightX = -0.50;
+  const sightZ = 0.16;
   P.addEquipment('turret', box(0.44, 0.34, 0.40), sightX, 0.83 + roofLift, sightZ, 0, -0.05, 0);
   P.addModuleVisual('optics', 'turretGlass', box(0.25, 0.17, 0.020),
     sightX, 0.85 + roofLift, sightZ + 0.21, 0, -0.05, 0);
   P.addEquipment('turret', box(0.48, 0.18, 0.43), 0.47, 0.78 + roofLift, -0.02);
-  P.add('turretDark', torus(0.22, 0.016, 18), 0.47, 0.88 + roofLift, -0.02,
-    Math.PI / 2, 0, 0);
+  // KIT.torus already lies flat; the extra quarter turn stood this hatch ring on edge as a 0.44 m hoop over the roof
+  // (round 3, 2026-10-07: it framed the commander's gun in the critics' stow view and trapped interior-fill boxes)
+  // 2026-10-07 (round 4, wave 215: "the dark rings on the hatch and round the MG pedestal read as loose rubber hoses,
+  // not machined ring mounts"): the round dark tube becomes a flat machined race seated on the hatch block, in the
+  // fitting paint, with its bolt circle.
+  addMachinedRace(P, 0.178, 0.208, 0.014, 0.47, 0.87 + roofLift, -0.02, 10);
   addSmokeAndWarningSuite(P, {
-    warningX: sx(variant === 'type99a' ? 1.08 : 1.02),
-    warningZ: sz(variant === 'type99a' ? -1.38 : -1.52),
+    warningX: sx(1.02),
+    warningZ: sz(-1.52),
     warningY: 0.72 + roofLift,
-    smokeX: sx(variant === 'type99a' ? 1.24 : 1.18),
-    smokeZ: sz(variant === 'type99a' ? -0.18 : -0.08),
-    smokeY: sy(variant === 'type99a' ? 0.42 : 0.39),
+    // release 276: on the side wall behind the cheek module (they stood inside the new box module at x 1.18)
+    smokeX: sx(1.66),
+    smokeZ: sz(-0.30),
+    smokeY: sy(0.44),
   });
   if (variant === 'vt4a1') {
     mount(P, 'turret', FITTINGS.openYokeRws({
-      mats: P.mats, bodySlot: 'turret', sizeStandard: 'k2b-compact-tower',
+      mats: P.mats, bodySlot: 'hull', sizeStandard: 'k2b-compact-tower',
       scale: 0.70, towerRise: 0.08, variant: 'korean-twin', sensorHead: true,
-      sensorMount: 'roof', weapon: true, caliberMm: 12.7,
+      sensorMount: 'roof', weapon: true, caliberMm: 12.7, cls: 'qjc88',
       weaponName: 'QJC-88 remote weapon station', seed: 430,
     }), [0.38, 0.73 + roofLift, -0.86], [0, 0.03, 0]);
     P.addEquipment('turret', box(0.38, 0.15, 0.32), 0.38, 0.69 + roofLift, -0.86);
-  } else {
-    // Type 99A derivative keeps the same roof load path but a distinct PLA
-    // commander station. The broad pedestal, armored panoramic cabinet and
-    // cap are one continuous seated stack; this restores the Type 99A's tall
-    // command silhouette without reintroducing its discarded legacy turret.
-    P.addEquipment('turret', box(0.42, 0.12, 0.40), 0.48, 0.75 + roofLift, -0.72);
-    P.add('turretDark', torus(0.19, 0.014, 18), 0.48, 0.83 + roofLift, -0.72,
-      Math.PI / 2, 0, 0);
-    mount(P, 'turret', FITTINGS.pintleMG({
-      mats: P.mats, cls: 'nsvt', tone: 'two-tone', scale: 0.72,
-      ammo: true, elev: 0.03, rotation: [0, 0.08, 0], seed: 9944,
-    }), [0.48, 0.82 + roofLift, -0.62]);
-    P.addEquipment('turret', box(0.48, 0.30, 0.44), 0.72, 0.82 + roofLift, -1.06);
-    P.addEquipment('turret', box(0.46, 0.36, 0.42), 0.72, 1.12 + roofLift, -1.06,
-      0, -0.03, 0);
-    P.add('turretDark', box(0.38, 0.11, 0.035), 0.72, 1.12 + roofLift, -0.835);
-    P.addModuleVisual('optics', 'turretGlass', box(0.30, 0.075, 0.018),
-      0.72, 1.12 + roofLift, -0.814);
-    P.addEquipment('turret', cylY(0.055, 0.065, 0.31, 12),
-      0.72, 1.47 + roofLift, -1.06);
-    P.addEquipment('turret', box(0.34, 0.18, 0.34),
-      0.72, 1.65 + roofLift, -1.06, 0, -0.03, 0);
-    P.addModuleVisual('optics', 'turretGlass', box(0.22, 0.075, 0.018),
-      0.72, 1.65 + roofLift, -0.878);
-    P.add('turretDetail', cylY(0.025, 0.032, 0.22, 10),
-      0.72, 1.85 + roofLift, -1.06);
   }
   for (const side of [-1, 1] as const) {
     mount(P, 'turret', FITTINGS.stowageRack({
       mats: P.mats, w: sz(1.38), d: sx(0.42), h: sy(0.34), rails: 3, fill: 0.58,
-      seed: (variant === 'type99a' ? 9950 : 432) + side,
+      seed: 432 + side,
     }), [side * sx(1.28), rearTopY(0.35, -1.94), rearZ(-1.94)], [0, side * Math.PI / 2, 0]);
     mount(P, 'turret', FITTINGS.antennaWhip({
       mats: P.mats, h: side < 0 ? 1.18 : 1.05, r: 0.011,
-      seed: (variant === 'type99a' ? 9960 : 434) + side,
+      seed: 434 + side,
     }), [side * sx(0.76), 0.70 + roofLift + config.rearCrownLiftM * rearProgress(-2.12),
       rearZ(-2.12)]);
   }
-  const marking = variant === 'type99a' ? '99A' : 'VT4';
+  const marking = 'VT4';
   P.decal('turret', 'number', marking, 0.23,
-    [-sx(1.59), sy(0.36), sz(-0.72)], -Math.PI / 2);
+    [-sx(1.61), sy(0.36), sz(-0.72)], -Math.PI / 2);
   P.decal('turret', 'number', marking, 0.23,
-    [sx(1.59), sy(0.36), sz(-0.72)], Math.PI / 2);
-  P.topY = Math.max(P.topY || 0, variant === 'type99a' ? 2.12 : 1.28);
+    [sx(1.61), sy(0.36), sz(-0.72)], Math.PI / 2);
+  P.topY = Math.max(P.topY || 0, 1.28);
 }
 
 function addVtFamilyChevronReceipt(P: FrontlinePort, config: VtFamilyTurretConfig): void {
@@ -443,29 +364,23 @@ function addVtFamilyChevronReceipt(P: FrontlinePort, config: VtFamilyTurretConfi
   const rearZ = (value: number): number => (
     shellZ(value) - config.rearExtensionM * rearProgress(value)
   );
-  const shellHeight = 0.89 * heightScale;
 
+  const outline = VT4A1_TURRET_OUTLINE;
   const commonReceipt = Object.freeze({
-    architecture: 'vt-integrated-chevron-family-r5',
+    architecture: 'vt-box-module-turret-r6',
     variant, pivotLocalM: Object.freeze([0, config.pivotY, config.pivotZ]),
-    pivotShiftForwardM: variant === 'vt4a1' ? 0.55 : 0.66,
-    turretHeightScale: heightScale, primaryShellHeightM: shellHeight,
-    widthScale, depthScale, chevronDepthScale: config.chevronDepthScale,
-    frontShellLengthScale: config.frontShellLengthScale,
-    chevronInnerAdvanceM: config.chevronInnerAdvanceM,
-    chevronOuterAdvanceM: config.chevronOuterAdvanceM,
-    chevronLiftM: config.chevronLiftM,
-    rearExtensionM: config.rearExtensionM,
+    pivotShiftForwardM: 0.55,
+    turretHeightScale: heightScale, primaryShellHeightM: outline.section.roofY,
+    widthScale, depthScale,
     rearUndersideLiftM: config.rearUndersideLiftM,
-    rearCrownLiftM: config.rearCrownLiftM,
-    integratedChevronFront: true,
-    chevronsArePrimaryFront: true, chevronTerminalBuriedInSideBelt: true,
-    permanentChevronCarriers: 2, detonatingChevronFacePanels: 8,
+    // release 276: one closed solid from the plan outline; the box cheek modules are its own faces
+    outlineLofted: true,
+    cheekModules: 'flat-box',
+    cheekFrontZM: outline.cheek.tip[1],
+    cheekChamferDeg: 45,
+    cheekPanels: P.turretG.userData.vtCheekPanels,
     spentStateRetainsClosedFront: true,
     permanentArmoredBustle: true,
-    mirroredChevronSideJoins: true, chevronSideJoinGapM: 0,
-    chevronProfile: 'leopard-2a6-derived', sharedPhysicalRidge: true,
-    surfacePanelsPerSide: 4, compoundShoulderTerminal: true,
     gunCenterlineLocalY: config.gunY,
     muzzleWorldZM: config.pivotZ + config.gunZ + config.gunLength,
     warningSensorPedestals: 2, reseatedRoofEquipment: true,
@@ -476,42 +391,24 @@ function addVtFamilyChevronReceipt(P: FrontlinePort, config: VtFamilyTurretConfi
     P.turretG.userData.vt4a1TurretReceipt = Object.freeze({
       ...commonReceipt,
       independentTurret: true, previousTurretHeightScale: 0.75,
-      previousPrimaryShellHeightM: 0.6675, slightlyTallerTurret: true,
-      forwardCenteredTurret: true, legacyFrontalWedgeRemoved: true,
-      upperSlopeDeg: 19, dominantUpperChevron: true,
-      upperRootSetbackM: 1.22, lowerReturnMaxSetbackM: 0.90,
+      previousPrimaryShellHeightM: 0.6675,
+      forwardCenteredTurret: true, legacyFrontalWedgeRemoved: true, legacyChevronsRetired: true,
       roofRws: true, supportedBustleCages: true,
-    });
-  } else {
-    P.turretG.userData.type99aVtDerivativeReceipt = Object.freeze({
-      ...commonReceipt,
-      derivativeOf: 'vt4a1', independentGeometry: true,
-      previousTurretHeightScale: 1.12, matchedVt4a1TurretHeight: true,
-      legacyType99aTurretRemoved: true, oldTurretEquipmentRemoved: true,
-      turretEquipmentReseated: true, dedicatedPlaCommanderStation: true,
-      continuousCommanderSightStack: true, commandSightTopWorldYM: 3.55,
-      exactHullRetained: true, selectedForwardCheekShorteningPct: 10,
-      turretMovedForwardM: 0.42, turretRaisedM: 0.09,
-      slopedBustleUnderside: true, rearHullOverlapEliminated: true,
-      minimumRearDeckClearanceM: 0.02,
-      chevronsReseatedForward: true,
     });
   }
 }
 
-function buildVtFamilyChevronTurret(P: FrontlinePort, config: VtFamilyTurretConfig): void {
-  addVtFamilyChevronFoundation(P, config);
-  addVtFamilyChevronRoof(P, config);
-  addVtFamilyChevronReceipt(P, config);
-}
-
-function buildVT4A1Turret(P: FrontlinePort): void {
-  buildVtFamilyChevronTurret(P, VT_FAMILY_TURRETS.vt4a1);
-}
-
-function buildVT4A1(P: FrontlinePort): void {
+/** The VT4A1 a stage a slice (UI-LOCKDOWN E): the hull, the turret's foundation, its roof (the open-yoke station), the
+ *  receipt and markings. */
+const buildVT4A1 = steppedBuilder(function* (P: FrontlinePort): TankProfileBuild {
   buildVT4A1Hull(P);
-  buildVT4A1Turret(P);
+  yield 'hull';
+  const config = VT_FAMILY_TURRETS.vt4a1;
+  addVtFamilyChevronFoundation(P, config);
+  yield 'turret-foundation';
+  addVtFamilyChevronRoof(P, config);
+  yield 'turret-roof';
+  addVtFamilyChevronReceipt(P, config);
   // All primary widths are authored at their installed dimensions.
   const installedWidthScale = 1;
   P.decal('hull', 'number', P.spec.visual.number || '401', 0.25, [1.82, 1.30, 0.84], Math.PI / 2);
@@ -525,18 +422,26 @@ function buildVT4A1(P: FrontlinePort): void {
       qualityGateFloor: 92, duplicateTrackMeshes: 0,
     });
   }
-}
+});
 
-function buildType99AWithVtDerivative(P: FrontlinePort): void {
-  buildType99AHullOnly(P as never);
-  addRearFuelDrums(P, 1.56, -3.68, 9910, {
-    radius: 0.25, length: 1.12, centerX: 0.61, cradleDepth: 0.34,
-    rearPlateZ: -3.52,
-  });
-  buildVtFamilyChevronTurret(P, VT_FAMILY_TURRETS.type99a);
-}
+/** Release 264 (owner 2026-10-28): the Longwei family's two members on the ZTZ-99A2 / VT-4A1 hull (longweiFamilyConfig.ts),
+ * each the shared hull under a modernized Longwei turret on the VT-4A1's ring; the Baihu carries its number on the
+ * hull's flank as the VT-4A1 does. */
+const LONGWEI_FAMILY_99_PROFILES = Object.fromEntries(LONGWEI_FAMILY
+  .filter((m) => m.host === 'ztz99a2' || m.host === 'vt4a1')
+  .map((m) => [m.id, Object.freeze({ build: steppedBuilder(function* (P: FrontlinePort): TankProfileBuild {
+    buildZTZ99A2Hull(P);
+    yield 'hull';
+    buildLongweiTurret(P, m.kit);
+    if (m.host === 'vt4a1') P.decal('hull', 'number', P.spec.visual.number || m.number, 0.25, [1.82, 1.30, 0.84], Math.PI / 2);
+    P.hullG.userData.longweiFamily = Object.freeze({ host: m.host, sharedHullBuilder: 'buildZTZ99A2Hull', turret: m.kit.revision });
+  }) })]));
 
 export const CHINESE_FRONTLINE_PROFILES = Object.freeze({
   vt4a1: Object.freeze({ build: buildVT4A1 }),
-  type99a: Object.freeze({ build: buildType99AWithVtDerivative }),
+  ztz99_longwei: Object.freeze({ build: buildLongwei }),
+  ...LONGWEI_FAMILY_99_PROFILES,
+  ...TYPE100_PROFILES,
+  ...ZTZ20_PROFILES,
+  ...ZTZ100_PROTOTYPE_PROFILES,
 }) satisfies VehicleProfileRecord;

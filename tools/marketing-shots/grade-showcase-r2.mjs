@@ -2,6 +2,7 @@
 // receives contact-sheet review; this gate rejects incomplete, blank, clipped,
 // flat, undersized, or incorrectly dimensioned masters.
 
+import { launchGuardedBrowser } from '../browser-launch.mjs';
 import puppeteer from 'puppeteer';
 import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -23,12 +24,16 @@ const pngSize = (buffer) => {
   return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
 };
 
-const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
+const browser = await launchGuardedBrowser(puppeteer, { headless: 'new', args: ['--no-sandbox'] });
 const page = await browser.newPage();
 await page.setContent('<canvas id="canvas" width="320" height="180"></canvas>');
 
+// --only <id,...> (2026-10-15, the manual's partial re-capture): grade just those shots' masters; publish-showcase-r2.mjs
+// --only reads such a report
+const only = option('only', null)?.split(',').map((id) => id.trim()).filter(Boolean) ?? null;
+if (only) for (const id of only) if (!config.shots.some((shot) => shot.id === id)) throw new Error(`--only names no shot ${id}`);
 const rows = [];
-for (const shot of config.shots) {
+for (const shot of config.shots.filter((s) => !only || only.includes(s.id))) {
   const file = join(rawDir, shot.source);
   const buffer = readFileSync(file);
   const dimensions = pngSize(buffer);
@@ -126,6 +131,7 @@ const failures = rows.filter((row) => !row.passed);
 const report = {
   generatedAt: new Date().toISOString(),
   expectedCount: config.expectedCount,
+  ...(only ? { only } : {}),
   totals: { images: rows.length, passed: rows.length - failures.length, failed: failures.length },
   rows,
 };

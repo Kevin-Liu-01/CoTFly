@@ -120,7 +120,7 @@ const checkNightLightingCycle = load('checkNightLightingCycle', { validNightLigh
 const checks = load('checkAtmosphereCase', { lightingReceipt,
   clearWeatherState: load('clearWeatherState'), actualLightingChanges: load('actualLightingChanges'),
   requestedScenarios: load('requestedScenarios'), checkNightLightingCycle });
-const weather = (timeOfDay, seed) => ({ version: 2, seed, biome: 'cold', condition: 'clear',
+const weather = (timeOfDay, seed) => ({ version: 4, seed, biome: 'cold', condition: 'clear',
   precipitationIntensity: 0, cloudOpacityMultiplier: 1, fogDensityMultiplier: 1, timeOfDay });
 const state = (timeOfDay, seed) => ({
   weather: weather(timeOfDay, seed), phase: 'battle', mapId: 'winter',
@@ -131,7 +131,7 @@ const state = (timeOfDay, seed) => ({
   fogColor: [.1, .2, .3], environmentIntensity: 1, cloudShadeAmp: .1,
   worldUuid: 'same-world', camera: [[1, 2, 3], [0, 0, 0, 1], 50], playerPose: [1], raster: [2360, 1640],
   nightLighting: { ownerAvailable: true, uuid: 'pool', attached: timeOfDay === 'night',
-    emitterCount: timeOfDay === 'night' ? 3 : 0, playerCoverage: { headlights: 2, shtora: 0 },
+    emitterCount: 3, playerCoverage: { headlights: 2, shtora: 0 },
     lights: ['spot', 'spot', 'point'].map((kind, index) => ({ kind, uuid: `lamp-${index}`,
       intensity: timeOfDay === 'night' ? 80 : 0, castShadow: false, shadowMap: false })),
     materials: [{ uuid: 'lens', masked: true, kind: 'masked', color: [1, 1, 1],
@@ -150,19 +150,22 @@ assert.deepEqual(worldFixtureCases(), [['urban', 'structure-window'], ['airfield
 assert(airfieldConfig.props.tacticalBeats.some(beat => beat.id === 'eastern-radar-berm' && beat.structure === 'relaystation'),
   'relay proof targets an explicitly authored fixture, not an optional congested Urban placement');
 assert.deepEqual(requestedVehicleFixtures([]), []);
-assert.deepEqual(requestedVehicleFixtures(['--vehicle-fixtures=m1a3,mbt70,t90m,t90m_proryv']),
-  ['m1a3', 'mbt70', 't90m', 't90m_proryv']);
-for (const value of ['', 'm1a3,m1a3', 'proryv', 'm1a3,mbt70,t90m,t90m_proryv,m1a1']) {
+assert.deepEqual(requestedVehicleFixtures(['--vehicle-fixtures=m1a3,mbt70,t90am,t90m_proryv']),
+  ['m1a3', 'mbt70', 't90am', 't90m_proryv']);
+assert.deepEqual(requestedVehicleFixtures(['--vehicle-fixtures=namer_ifv,leo2_revolution_proto,cv9040c,m1a2_abrams']),
+  ['namer_ifv', 'leo2_revolution_proto', 'cv9040c', 'm1a2_abrams']);
+for (const value of ['', 'm1a3,m1a3', 'proryv', 'm1a3,mbt70,t90am,t90m_proryv,m1a1']) {
   assert.throws(() => requestedVehicleFixtures([`--vehicle-fixtures=${value}`]), /canonical repair IDs/);
 }
 function focusedRow(kind) {
   const row = { ...structuredClone(good), kind,
-    specId: kind === 'shtora' ? 't90a_vladimir' : 'm1a1',
+    specId: kind === 'shtora' ? 't90a_2006' : 'm1a1',
     fixture: { kind, ownerUuid: 'authored-mesh', materialUuid: 'lens', slot: 7,
       ownerName: kind === 'streetlamp' ? 'destructible-lamp' : '', mask: 1, faceIndex: 12,
       point: [1.2, 2, 3], sourcePoint: [1, 2, 3], lineOfSight: 'authored-emissive-face' } };
   for (const state of [row.day, row.night, row.restored]) {
     state.preset = 'high'; state.playerSpecId = row.specId;
+    state.nightLighting.lights.push(...state.nightLighting.lights.map(light => ({...light, uuid: light.uuid + '-spare', intensity: 0})));
     state.nightLighting.playerCoverage.shtora = 2;
     for (const light of state.nightLighting.lights) light.position = [1, 2, 3];
   }
@@ -324,6 +327,7 @@ for (const mutate of [
   row => { row.legacy[1].nightLighting.lights[0].uuid = 'replaced-legacy-light'; },
   row => { row.restored.nightLighting.lights[0].intensity = 80; },
   row => { row.restored.nightLighting.attached = true; },
+  row => { row.night.nightLighting.attached = false; row.day.nightLighting.attached = true; },
 ]) {
   const bad = structuredClone(good); mutate(bad);
   assert(Object.values(checks(bad, 'mobile')).some(value => !value), 'reject broken actual scenario/lighting/render receipt');
@@ -527,7 +531,7 @@ async function exerciseEquipment(fault = null) {
   const run = load('equipmentPictures', {
     assert, report, save() {}, checkEquipmentGeometry,
     window: { __DEBUG: debug, __equipmentDamageProbe: { beginStateEpoch() {} } },
-    stage: async (...args) => { assert.deepEqual(args, ['verdant', 'leo2a6']); },
+    stage: async (...args) => { assert.deepEqual(args, ['verdant', 'leo2a4']); },
     evaluateWithin: async callback => callback(), readVisualState: () => good.day,
     equipmentGeometryReceipt: fingerprint,
     settle: async count => { assert.equal(count, 5); },
@@ -554,6 +558,7 @@ await exerciseEquipment(); await exerciseEquipment('duplicate'); await exerciseE
 
 for (const fault of [null, 'attached', 'weather', 'lighting', 'lamps', 'lamp-glow']) {
   const baseline = { ...structuredClone(good.day), phase: 'garage', weather: null };
+  baseline.nightLighting.attached = false; baseline.nightLighting.emitterCount = 0;
   const restored = structuredClone(baseline);
   if (fault === 'attached') restored.precipitationAttached = true;
   if (fault === 'weather') restored.weather = good.night.weather;
@@ -586,6 +591,7 @@ assert.equal(coldExpected.timeOfDay, 'night');
 const assertColdNightEntry = load('assertColdNightEntry', { assert, assertRenderedState, validNightLightState });
 async function coldEntryFixture(fault = null) {
   const pool = structuredClone(good.night.nightLighting), calls = [], token = {};
+  pool.lights.push(...pool.lights.map(light => ({...light, uuid: light.uuid + '-spare', intensity: 0})));
   let renders = 0, observedPool = structuredClone(good.day.nightLighting);
   const window = { innerWidth: 1440, innerHeight: 900, __VISUAL_LOAD_TIMINGS: [] };
   const game = { phase: 'garage', battleCount: 0 };

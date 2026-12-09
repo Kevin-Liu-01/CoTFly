@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TANK_SPECS } from '../vehicles/specs.ts';
+import { createWorkerCalls, type WorkerCallTimers } from '../workerCalls.ts';
 import {
   createGarageWorkshopMaterialPalette,
   garageWorkshopFinishKey,
@@ -42,6 +43,9 @@ type WorkerReply = WorkerReplyBase & (
 
 type MaterialPalette = GarageWorkshopMaterialPalette;
 
+/** The engine's cascade registration, which a fallback material joins and leaves like the palette's. */
+type FallbackShadowHooks = Pick<GarageDressingEngineContext, 'setupShadowMaterial' | 'releaseShadowMaterial'>;
+
 type MaterialPaletteKey = Exclude<
   keyof MaterialPalette,
   'dispose' | 'finishKey' | 'textureCount' | 'materialCount'
@@ -49,6 +53,7 @@ type MaterialPaletteKey = Exclude<
 
 const ROLE_MATERIAL_KEYS: Readonly<Record<string, MaterialPaletteKey>> = {
   tireRubber: 'rubber',
+  hullRubber: 'rubber',
   trackSteel: 'trackLink',
   trackBand: 'trackLink',
   armorPaint: 'hull',
@@ -62,6 +67,12 @@ const ROLE_MATERIAL_KEYS: Readonly<Record<string, MaterialPaletteKey>> = {
 };
 
 const NAME_MATERIAL_KEYS: ReadonlyArray<readonly [RegExp, MaterialPaletteKey]> = [
+  // garage r9 (the T-90M glare): a ghillie suit's net and garnish, a decor net and a crate's wood take their colour from
+  // vertex colours and maps the wire omits, so their wire colour is the white those multiply (the suit's foliage
+  // material, configureFoliageMaterial) or a pale map base: rebuilt as plain fallbacks they rendered pure white and
+  // clipped on the T-90M's turret in every Garage. They are the exhibit's cloth and its wood.
+  [/ghillie|_net(_|$)|leaves|garnish/i, 'canvasCloth'],
+  [/wood/i, 'wood'],
   [/glass/i, 'glass'],
   [/runninggeardetail|wheeldisc/i, 'wheels'],
   [/runninggeardark|shadow/i, 'shadow'],
@@ -120,6 +131,7 @@ function materialForWire(
   palette: MaterialPalette,
   fallbacks: THREE.Material[],
   fallbackCache: Map<string, THREE.Material>,
+  shadow: FallbackShadowHooks,
 ): THREE.Material {
   const role = source.role;
   if (role === 'wheelPaint') {
@@ -130,9 +142,13 @@ function materialForWire(
 
   const nameMaterialKey = NAME_MATERIAL_KEYS.find(([pattern]) => pattern.test(objectName))?.[1];
   if (nameMaterialKey) return palette[nameMaterialKey];
+  // any other near-white wire colour is likewise the base of a dropped vertex-colour or map paint (a jerrycan's): the
+  // exhibit's fitting paint, never a white part
+  const color = source.color ?? 0x4a5040;
+  if (((color >> 16) & 0xff) >= 0xe0 && ((color >> 8) & 0xff) >= 0xe0 && (color & 0xff) >= 0xe0) return palette.detail;
 
   const fallbackKey = [
-    source.color ?? 0x4a5040,
+    color,
     source.roughness ?? 0.75,
     source.metalness ?? 0.1,
     source.opacity,
@@ -143,7 +159,7 @@ function materialForWire(
   const cached = fallbackCache.get(fallbackKey);
   if (cached) return cached;
   const material = new THREE.MeshStandardMaterial({
-    color: source.color ?? 0x4a5040,
+    color,
     roughness: source.roughness ?? 0.75,
     metalness: source.metalness ?? 0.1,
     opacity: source.opacity,
@@ -152,6 +168,9 @@ function materialForWire(
     depthWrite: source.depthWrite,
     vertexColors: false,
   });
+  // the fallback joins the Garage's cascade registration like the palette's materials: unregistered, three's plain
+  // directional loop lit it with all four cascade suns at once (about four times the sun on a lit face)
+  shadow.setupShadowMaterial?.(material);
   fallbacks.push(material);
   fallbackCache.set(fallbackKey, material);
   return material;
@@ -164,9 +183,10 @@ function rebuildNodeObject(
   palette: MaterialPalette,
   fallbacks: THREE.Material[],
   fallbackCache: Map<string, THREE.Material>,
+  shadow: FallbackShadowHooks,
 ): THREE.Object3D {
   const resolvedMaterials = source.materials.map((index) =>
-    materialForWire(materials[index], source.name, palette, fallbacks, fallbackCache));
+    materialForWire(materials[index], source.name, palette, fallbacks, fallbackCache, shadow));
   let object: THREE.Object3D;
   if (source.kind === 'instanced') {
     const mesh = new THREE.InstancedMesh(
@@ -206,6 +226,7 @@ async function rebuildNodeTree(
   palette: MaterialPalette,
   fallbacks: THREE.Material[],
   fallbackCache: Map<string, THREE.Material>,
+  shadow: FallbackShadowHooks,
 ): Promise<THREE.Object3D> {
   if (!nodes.length) throw new Error('Garage workshop worker returned an empty node tree');
   const objects: THREE.Object3D[] = [];
@@ -219,6 +240,7 @@ async function rebuildNodeTree(
       palette,
       fallbacks,
       fallbackCache,
+      shadow,
     );
     objects.push(object);
     if (source.parentIndex >= 0) {
@@ -248,6 +270,7 @@ async function visualFromWire(
     palette: GarageWorkshopMaterialPalette;
     release(): void;
   },
+  shadow: FallbackShadowHooks = {},
 ): Promise<GarageWorkshopVisual> {
   const timings: Record<string, number> = { startedAt: Math.round(performance.now()) };
   const geometries: THREE.BufferGeometry[] = [];
@@ -277,6 +300,7 @@ async function visualFromWire(
     palette,
     fallbackMaterials,
     fallbackCache,
+    shadow,
   ) as THREE.Group;
   timings.nodesAt = Math.round(performance.now());
   root.userData.workerGeometryBuildMs = wire.buildMs;
@@ -301,19 +325,28 @@ async function visualFromWire(
       disposed = true;
       if (root.parent) root.parent.remove(root);
       for (const geometry of geometries) geometry.dispose();
-      for (const material of fallbackMaterials) material.dispose();
+      for (const material of fallbackMaterials) {
+        shadow.releaseShadowMaterial?.(material);
+        material.dispose();
+      }
       paletteLease.release();
     },
   };
 }
 
+/** How long the workshop worker may stay silent while it holds an exhibit (ms): the page's single-job workers' 15 s
+ *  (materialPainterWorkerClient.ts; it builds the whole tank before its first batch), twice that before its first answer
+ *  while it loads the fleet's builders. */
+const WORKSHOP_SILENCE_MS = 15_000;
+const WORKSHOP_FIRST_SILENCE_MS = 30_000;
+
 export function createGarageWorkshopTransfer(
   engineCtx: GarageDressingEngineContext,
+  options: { silenceMs?: number; firstSilenceMs?: number; timers?: WorkerCallTimers } = {},
 ): {
   createVisual(specId: string, camoSeed: number): Promise<GarageWorkshopVisual>;
   dispose(): void;
 } {
-  let worker: Worker | null = null;
   let nextRequestId = 1;
   const sharedPalettes = new Map<string, {
     palette: GarageWorkshopMaterialPalette;
@@ -346,22 +379,19 @@ export function createGarageWorkshopTransfer(
       },
     };
   };
-  const pending = new Map<number, {
+  interface WorkshopRequest {
     camoSeed: number;
     wire: GarageWorkshopGeometryWire | null;
     geometryCount: number;
     nodeCount: number;
     resolve(value: GarageWorkshopVisual): void;
     reject(error: Error): void;
-  }>();
-  const handleMessage = (event: MessageEvent<WorkerReply>): void => {
-    const reply = event.data;
-    const request = pending.get(reply.requestId);
-    if (!request) return;
+  }
+  /** One of the worker's messages for its request; true once the request has settled. */
+  const handleReply = (request: WorkshopRequest, reply: WorkerReply): boolean => {
     if (!reply.ok) {
-      pending.delete(reply.requestId);
       request.reject(new Error(reply.message || 'Garage workshop worker failed'));
-      return;
+      return true;
     }
     if (reply.kind === 'begin') {
       request.geometryCount = reply.geometryCount;
@@ -375,72 +405,59 @@ export function createGarageWorkshopTransfer(
         nodes: [],
         payload: reply.payload,
       };
-      return;
+      return false;
     }
     if (!request.wire) {
-      pending.delete(reply.requestId);
       request.reject(new Error('Garage workshop worker sent a batch before its header'));
-      return;
+      return true;
     }
     if (reply.kind === 'geometries') {
       request.wire.geometries.push(...reply.geometries);
-      return;
+      return false;
     }
     if (reply.kind === 'nodes') {
       request.wire.nodes.push(...reply.nodes);
-      return;
+      return false;
     }
-    if (reply.kind !== 'complete') return;
-    pending.delete(reply.requestId);
+    if (reply.kind !== 'complete') return false;
     if (request.wire.geometries.length !== request.geometryCount
       || request.wire.nodes.length !== request.nodeCount) {
       request.reject(new Error('Garage workshop worker transfer was incomplete'));
-      return;
+      return true;
     }
-    void visualFromWire(request.wire, acquirePalette)
+    void visualFromWire(request.wire, acquirePalette, engineCtx)
       .then(request.resolve, request.reject);
+    return true;
   };
-  const handleError = (event: ErrorEvent): void => {
-    const error = new Error(event.message || 'Garage workshop worker failed');
-    for (const request of pending.values()) request.reject(error);
-    pending.clear();
-  };
-  const ensureWorker = (): Worker => {
-    if (worker) return worker;
-    worker = new Worker(new URL('./garageWorkshopGeometryWorker.ts', import.meta.url), {
+  // (improve-271, plan 031) src/workerCalls.ts: a worker silent past its deadline (each streamed batch resets it) or one
+  // that fails rejects what it holds, so garageDressing.ts builds those exhibits in line and the covered Garage restore
+  // settles; the dead worker is terminated and the next request starts a fresh one under R6's count
+  // (src/workerClientHealth.ts)
+  const calls = createWorkerCalls<WorkerReply>({
+    name: 'Garage workshop worker',
+    spawn: () => new Worker(new URL('./garageWorkshopGeometryWorker.ts', import.meta.url), {
       type: 'module',
       name: 'cot-garage-workshop-geometry',
-    });
-    worker.onmessage = handleMessage;
-    worker.onerror = handleError;
-    return worker;
-  };
+    }),
+    idOf: (reply) => reply?.requestId,
+    silenceMs: options.silenceMs ?? WORKSHOP_SILENCE_MS,
+    firstSilenceMs: options.firstSilenceMs ?? WORKSHOP_FIRST_SILENCE_MS,
+    timers: options.timers,
+  });
   return {
     createVisual(specId, camoSeed) {
       const requestId = nextRequestId++;
       return new Promise((resolve, reject) => {
-        pending.set(requestId, {
-          camoSeed,
-          wire: null,
-          geometryCount: 0,
-          nodeCount: 0,
-          resolve,
-          reject,
+        const request: WorkshopRequest = { camoSeed, wire: null, geometryCount: 0, nodeCount: 0, resolve, reject };
+        const posted = calls.post(requestId, { requestId, specId, camoSeed, spec: TANK_SPECS[specId] }, undefined, {
+          reply: (reply) => handleReply(request, reply),
+          fail: reject,
         });
-        ensureWorker().postMessage({
-          requestId,
-          specId,
-          camoSeed,
-          spec: TANK_SPECS[specId],
-        });
+        if (!posted) reject(new Error('Garage workshop worker unavailable'));
       });
     },
     dispose() {
-      worker?.terminate();
-      worker = null;
-      const error = new Error('Garage workshop worker disposed');
-      for (const request of pending.values()) request.reject(error);
-      pending.clear();
+      calls.dispose(new Error('Garage workshop worker disposed'));
       for (const entry of sharedPalettes.values()) entry.palette.dispose();
       sharedPalettes.clear();
     },

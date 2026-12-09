@@ -1,17 +1,18 @@
 import assert from 'node:assert/strict';
-import crypto from 'node:crypto';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
-import { withA5ReturnRollerHistory } from './leopardReturnRollersHistory.mjs';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near = (actual, expected, tolerance, label) => assert.ok(Number.isFinite(actual)
-  && Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected} ±${tolerance}`);
 const cast = (mesh, origin, direction, far = 8) => new THREE.Raycaster(
   new THREE.Vector3(...origin), new THREE.Vector3(...direction), 0, far)
   .intersectObject(mesh, false)[0];
 
 // Independent held-out canonical-source rays: these are not the radial
 // stations used by the new cover primitive, nor any candidate-derived fit.
+// (release 240: the covers stand 0.35 m aft of their source stations, out of the turret's sweep; the source surface
+// witnesses move with them)
+const COVER_AFT_M = .35;
 const coverWitnesses = [
   ['Right',.70,-1.48,1.81869638], ['Right',.84,-1.24,1.80607933],
   ['Right',.97,-1.33,1.80930620], ['Right',.61,-1.58,1.79983345],
@@ -21,33 +22,8 @@ const coverWitnesses = [
   ['Left',-1.035,-1.40,1.78940116],
 ];
 
-// Captured before the A5-only repair at seed4242. The sole original merged
-// turretDetail bucket contains the deliberately reshaped basket and is
-// checked by independent floor/band/wall witnesses below. Every other old
-// rendered mesh, including hull, shell, barrel and all instanced gear, stays
-// pinned; newly named local fittings are the only additional meshes.
-const retained = {
-  high: [244010,'9d3f4c42760ca8b28ef878362195f1921396da4bdd7e586104799a5212eb3baf'],
-  low: [231298,'da95e29da39d55c67c2d46c4dbc1124e7dcd0a4217c84f743fd2535270effb66'],
-};
-function retainedFingerprint(root) {
-  const rows=[];
-  root.traverse(o=>{
-    if (!o.isMesh || o.name==='turretDetail' || o.userData.sourceA5FinalFitting
-      || o.userData.vehicleMarking || o.userData.shadowOnly || o.userData.geometryAuditIgnore
-      || /shadow/i.test(o.name)) return;
-    for (let p=o; p; p=p.parent) if (!p.visible) return;
-    const positions=o.geometry.attributes.position;
-    for (let instance=0; instance<(o.isInstancedMesh ? o.count : 1); instance++) {
-      const matrix=o.matrixWorld.clone();
-      if (o.isInstancedMesh) { const local=new THREE.Matrix4(); o.getMatrixAt(instance,local); matrix.multiply(local); }
-      for (let i=0; i<positions.count; i++) rows.push(new THREE.Vector3()
-        .fromBufferAttribute(positions,i).applyMatrix4(matrix).toArray().map(v=>Math.round(v*1e6)).join(','));
-    }
-  });
-  rows.sort();
-  return [rows.length,crypto.createHash('sha256').update(rows.join('\n')).digest('hex')];
-}
+// The frozen pre-repair world-vertex fingerprint (replayed through the A5 return-roller history) is retired:
+// whole-tank change detection of leo2a5 is the fleet geometry ledger's.
 
 function basketChecks(mesh, quality) {
   const points=[],positions=mesh.geometry.attributes.position;
@@ -57,10 +33,12 @@ function basketChecks(mesh, quality) {
     const plane=points.filter(p=>Math.abs(p.y-y)<.000005);
     assert.ok(plane.length>24,`${quality}: actual floor, bands and wall-boundary vertices remain`);
     const box=new THREE.Box3().setFromPoints(plane);
-    near(box.min.z,-.31457499,.000005,`${quality}: source elliptical basket rear edge`);
-    near(box.max.z,1.63689363,.000005,`${quality}: source elliptical basket forward edge`);
-    near(box.min.x,-.986,.000005,`${quality}: basket transverse radius unchanged`);
-    near(box.max.x,.986,.000005,`${quality}: basket transverse radius unchanged`);
+    // Release 240 (2d3e45ae6e): the carrier turns inside the hull's ring bore, its .986 m source wall in to .975 m on the
+    // same axial scale, so the ellipse's rear and forward edges come in with it (floor and centre unchanged).
+    near(box.min.z,-.30368955,.000005,`${quality}: source elliptical basket rear edge`);
+    near(box.max.z,1.62600816,.000005,`${quality}: source elliptical basket forward edge`);
+    near(box.min.x,-.975,.000005,`${quality}: basket transverse radius inside the ring bore`);
+    near(box.max.x,.975,.000005,`${quality}: basket transverse radius inside the ring bore`);
   }
   near(cast(mesh,[0,.5,.66115932],[0,1,0])?.point.y,.820291,.00002,'source basket floor height unchanged');
   near(cast(mesh,[1.2,1.25,.661],[ -1,0,0])?.point.x,-.28907,.015,
@@ -93,7 +71,7 @@ function roofChecks(tank, quality) {
   const turret=get('rig_turret'), neutralInverse=turret.matrixWorld.clone().invert();
   for (const name of roofNames) {
     const mesh=fixture(name);
-    assert.equal(mesh.parent,turret,`${quality}: ${name} is permanent turret equipment`);
+    assert.ok(mesh.parent === turret,`${quality}: ${name} is permanent turret equipment`);
     assert.equal(mesh.userData.combatHitboxRole,'equipment');
     assert.equal(mesh.userData.destructibleCluster,undefined,'not an ERA/ejectable assembly');
     assertClosed(mesh.geometry);
@@ -164,21 +142,13 @@ function roofChecks(tank, quality) {
 }
 
 for (const quality of ['high','low']) {
-  const tank=createTank('leo2a5_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('leo2a5',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
   const disposed=new Map();
   try {
     tank.root.updateMatrixWorld(true);
     const get=name=>tank.root.getObjectByName(name);
     const fixture=name=>get(`leo2a5_xSourceFixture_${name}`);
-    withA5ReturnRollerHistory(tank,quality,history=>{
-      assert.deepEqual(retainedFingerprint(history),retained[quality],`${quality}: original literal survives the exact return-gear inverse`);
-      const p=get('hull').geometry.attributes.position,old=p.getX(0);
-      try {
-        p.setX(0,old+.125);
-        assert.notDeepEqual(retainedFingerprint(history),retained[quality],
-          'Negative control: actual current armor remains in the fingerprint, not a whole-old-tank substitution');
-      } finally { p.setX(0,old); }
-    });
     basketChecks(get('turretDetail'),quality);
     roofChecks(tank,quality);
     for (const name of [...roofNames,'ServiceCoverRight','ServiceCoverLeft']) {
@@ -186,11 +156,11 @@ for (const quality of ['high','low']) {
       fixture(name).geometry.addEventListener('dispose',()=>disposed.set(name,disposed.get(name)+1));
     }
     for (const [side,x,z,y] of coverWitnesses)
-      near(cast(fixture(`ServiceCover${side}`),[x,3,z],[0,-1,0])?.point.y,y,.004,
+      near(cast(fixture(`ServiceCover${side}`),[x,3,z-COVER_AFT_M],[0,-1,0])?.point.y,y,.004,
         `${quality}: held-out source rounded service-cover surface`);
-    for (const [side,x,z] of [['Right',.776058,-1.378049],['Left',-.765934,-1.365959]]) {
+    for (const [side,x,z] of [['Right',.776058,-1.378049-COVER_AFT_M],['Left',-.765934,-1.365959-COVER_AFT_M]]) {
       const cover=fixture(`ServiceCover${side}`);
-      assert.equal(cover.parent,get('rig_hull'),'service covers stay on the permanent hull');
+      assert.ok(cover.parent === get('rig_hull'),'service covers stay on the permanent hull');
       assert.equal(cover.userData.combatHitboxRole,'equipment');
       assertClosed(cover.geometry);
       const deck=cast(get('hull'),[x,3,z],[0,-1,0]).point.y;
@@ -202,4 +172,4 @@ for (const quality of ['high','low']) {
   } finally { tank.dispose(); }
   assert.ok([...disposed.values()].every(count=>count===1),'every additional geometry is disposed once');
 }
-console.log('leopardA5XDetails: high/low source covers/basket/roof, real air, support, yaw, preservation and disposal pass');
+console.log('leopardA5XDetails: high/low source covers/basket/roof, real air, support, yaw and disposal pass');

@@ -2,17 +2,19 @@ import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import * as THREE from 'three';
 import {createTank} from './tankFactory.ts';
-import {getSpec} from './specs.ts';
+import {getSpec,TANK_SPECS} from './specs.ts';
+import {donorSpec} from './donorSpecs.ts';
 import {SECOND_WAVE_X_IDS,SECOND_WAVE_X_DONORS} from './sourceXSecondWaveSpecs.ts';
 import {stripActivatedEra} from '../game/eraActivation.ts';
 import {createShell} from '../sim/ballistics.ts';
 import {tankPoseFromState,traceTank} from '../sim/armor.ts';
 import {createCombatState,resolveShellHit} from '../sim/damage.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 // Independent named-module census, not the generated triangle count. Passive
 // western armor/cages and the thirteen non-reactive variants are not ERA.
-const ERA_IDS=['t62mv1_x','t72b_1987_x','t80u_x','t72b3_x','t72b3m_x',
-  't72bu_x','t90_x','t90a_burlak_x','t90ms_x'];
+const ERA_IDS=['t62mv1','t72b_1987','t80u','t72b3','t72b3m_2016',
+  't72bu','t90','t90a_burlak','t90ms_tagil'];
 const shellSpec={name:'Second-wave live ERA audit',type:'APFSDS',caliberMm:120,
   pen100Mm:5000,pen1000Mm:5000,pen2000Mm:5000,dmg:1,velocityMps:1700,moduleDmg:0,tracer:'APFSDS'};
 const vector=a=>new THREE.Vector3(...a);
@@ -25,17 +27,21 @@ const ids=arg?arg.slice(6).split(','):SECOND_WAVE_X_IDS;
 assert.equal(SECOND_WAVE_X_IDS.length,23,'complete requested fleet census');
 for(const id of ids)assert.ok(SECOND_WAVE_X_IDS.includes(id),`known second-wave ID ${id}`);
 
+// The T-62MV (274, lane t62-275: the T-62's own cast turret under its 1985 Kontakt-1, profiles/t62Family.ts) has six
+// zones: the glacis, the front side screens and the two turret cheeks. The hull fields carry the first-generation
+// preset; the turret fields keep the values the MV fought with on its former T-72B 1987 turret (t62mv1XArmor.ts), so
+// the rebuild moves its looks, not its balance.
 function expectedZones(id){
   if(!ERA_IDS.includes(id))return[];
   const names=['hull/glacis_era_L','hull/glacis_era_R','turret/turret_era_L','turret/turret_era_R'];
-  if(!['t62mv1_x','t80u_x'].includes(id))names.push('hull/skirt_era_L','hull/skirt_era_R');
-  if(id==='t90ms_x')names.push('turret/side_era_L','turret/side_era_R');
+  if(id!=='t80u')names.push('hull/skirt_era_L','hull/skirt_era_R');
+  if(id==='t90ms_tagil')names.push('turret/side_era_L','turret/side_era_R');
   return names.sort();
 }
 function expectedStats(id,name){
-  if(id==='t62mv1_x')return[15,15,15,.05,280];
+  if(id==='t62mv1')return name.startsWith('turret_')?[15,15,15,.2,450]:[15,15,15,.05,280];
   if(name.startsWith('skirt_'))return[12,12,12,.05,280];
-  return[15,15,15,.2,id==='t80u_x'?400:450];
+  return[15,15,15,.2,id==='t80u'?400:450];
 }
 function assertCensus(id,spec,binding,finish){
   const expected=expectedZones(id);
@@ -176,10 +182,13 @@ function exerciseZone(t,spec,owner,name,quality){
   setPose(t,state());
 }
 for(const id of ids){
-  const original=getSpec(id),donor=getSpec(SECOND_WAVE_X_DONORS[id]);
+  // 2026-09-23 (owner: "no hidden tanks"): the t72b_1987, t72b3 and jpz_e100 donors are unregistered templates now,
+  // so the donor row resolves through donorSpecs.ts (registered spec first, template second).
+  const original=getSpec(id),donor=donorSpec(TANK_SPECS,SECOND_WAVE_X_DONORS[id]);
   const donorSnapshot=JSON.stringify(donor.armor);
   const qualities=ERA_IDS.includes(id)?['high','low']:['low'];
   for(const quality of qualities){
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
     const t=createTank(id,null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
     // Native factory startup installs its real trackShapes in the spec. Take
     // the immutability witness afterward; combat must not rewrite that data.
@@ -196,5 +205,6 @@ for(const id of ids){
   assert.equal(JSON.stringify(donor.armor),donorSnapshot,`${id}: original donor protection untouched`);
   console.log(`sourceXSecondWaveEra: ${id} ${expectedZones(id).length} named zones pass`);
 }
-if(!arg){assert.equal(ERA_IDS.length,9);assert.equal(zoneFlows,208,'52 modules × high/low × neutral/posed');}
+// 2026-10-01: 52 -> 54 modules: the rebuilt T-62MV-1's two removable side fields (4c34b3e8b).
+if(!arg){assert.equal(ERA_IDS.length,9);assert.equal(zoneFlows,216,'54 modules × high/low × neutral/posed');}
 console.log(`sourceXSecondWaveEra: ${ids.length} IDs, ${zoneFlows} live/strip/spent/reset flows, ${skinSamples} corner/center skin samples, ${liveFaces} finite high/low facets pass`);

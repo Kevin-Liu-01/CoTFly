@@ -68,7 +68,7 @@ The destination integration worktree is
 `/Users/kevinliu/.codex/worktrees/cot-abrams-source-x-integrated-20260907`, based
 on `12a5b9aec317107782b5f6505065ada7c721f290`. Its durable priority contract is
 `docs/tank-generation/fleet-style-performance-priority.md`; its measured report
-is `docs/research/fleet-style-performance-baseline-20260907.md`. The baseline
+is `docs/history/research/fleet-style-performance-baseline-20260907.md`. The baseline
 uses an earlier integration snapshot, not the final authoring geometry here.
 Do not copy its input hash to claim acceptance of this newer work.
 
@@ -87,7 +87,7 @@ The selective R5 resync is now applied in the integrated worktree. Interim,
 truthfully measured Abrams marking/anatomy group receipts unblock browser
 preview; they do not freeze ongoing chassis/gear changes or replace the final
 full-fleet generation/release procedure. See
-[the construction and preview receipt](fleet-construction-performance-20260907.md)
+the construction and preview receipt (`fleet-construction-performance-20260907.md`, record not kept)
 for measured paths, cache isolation, current tests and remaining gates. The
 owner clarified that upper shoulder/skirt gaps must close while lower wheels
 remain visible; no full road-wheel-covering skirt extension is authorized.

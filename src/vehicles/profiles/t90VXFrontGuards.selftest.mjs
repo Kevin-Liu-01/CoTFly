@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { addT90VFrontGuard } from './t90VXFrontGuards.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near = (actual, expected, tolerance, label) => assert.ok(Number.isFinite(actual)
-  && Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected} ±${tolerance}`);
 const cast = (mesh, x, z) => new THREE.Raycaster(new THREE.Vector3(x, 2, z),
   new THREE.Vector3(0, -1, 0), 0, 2).intersectObject(mesh, false);
 
@@ -63,7 +63,8 @@ function jointChecks(side) {
 }
 
 for (const quality of ['high','low']) {
-  const tank = createTank('t90a_vladimir_x',null,{ quality, proceduralOnly:true, geometryReceipt:true, batchStatic:false });
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('t90a_vladimir',null,{ quality, proceduralOnly:true, geometryReceipt:true, batchStatic:false });
   try {
     tank.root.updateMatrixWorld(true);
     const hull = tank.root.getObjectByName('hull');

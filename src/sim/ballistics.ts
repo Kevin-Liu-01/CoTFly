@@ -13,8 +13,10 @@ import type { RuntimeValue } from '../runtimeTypes.ts';
 
 import { Vector3 } from 'three';
 
+import * as detMath from './detMath.ts';
 export interface BallisticShellSpec {
   velocityMps: number;
+  maxLifetimeS?: number;
   guided?: boolean;
   gravityScale?: number;
   guidanceTurnRateRadS?: number;
@@ -29,7 +31,7 @@ export interface BallisticShellSpec {
   tracer?: RuntimeValue;
 }
 
-export interface PenetrationSpec {
+interface PenetrationSpec {
   pen100Mm: number;
   pen1000Mm: number;
   pen2000Mm?: number;
@@ -52,6 +54,8 @@ export interface ShellEntity<TSpec extends BallisticShellSpec = BallisticShellSp
   bounces: number;
   carriedThrough: boolean;
   gravityMps2: number;
+  /** Derived launch presentation; never changes ballistic integration. */
+  rocket?: boolean;
 }
 
 type Rng = () => number;
@@ -122,7 +126,7 @@ export function solveBallisticGunLay(
   const dx = aimPoint.x - muzzlePos.x;
   const dy = aimPoint.y - muzzlePos.y;
   const dz = aimPoint.z - muzzlePos.z;
-  const horizontal = Math.hypot(dx, dz);
+  const horizontal = detMath.hypot(dx, dz);
   if (horizontal <= 1e-6) return true;
 
   const v2 = velocity * velocity;
@@ -202,7 +206,7 @@ export function stepShell(shell: ShellEntity, dt: number) {
   shell.distM += shell.pos.distanceTo(shell.prevPos); // true arc length for pen falloff
   shell.vel.y -= gravity * dt;
   shell.ageS += dt;
-  if (shell.ageS > SHELL_MAX_LIFETIME_S) shell.dead = true;
+  if (shell.ageS > (shell.spec.maxLifetimeS ?? SHELL_MAX_LIFETIME_S)) shell.dead = true;
 }
 
 /**
@@ -225,7 +229,7 @@ export function guideShellToward(
   _guideDesired.normalize();
   _guideCurrent.copy(shell.vel).multiplyScalar(1 / speed);
   const dot = Math.max(-1, Math.min(1, _guideCurrent.dot(_guideDesired)));
-  const angle = Math.acos(dot);
+  const angle = detMath.acos(dot);
   if (angle <= 1e-7) return true;
   const rate = typeof shell.spec.guidanceTurnRateRadS === 'number' &&
     Number.isFinite(shell.spec.guidanceTurnRateRadS)
@@ -239,7 +243,7 @@ export function guideShellToward(
       Math.abs(_guideCurrent.y) < 0.9 ? 1 : 0, 0).cross(_guideCurrent);
   }
   _guidePerp.normalize();
-  _guideCurrent.multiplyScalar(Math.cos(turn)).addScaledVector(_guidePerp, Math.sin(turn));
+  _guideCurrent.multiplyScalar(detMath.cos(turn)).addScaledVector(_guidePerp, detMath.sin(turn));
   shell.vel.copy(_guideCurrent).multiplyScalar(speed);
   return true;
 }
@@ -277,7 +281,7 @@ export function penAtDistanceMm(shellSpec: PenetrationSpec, distM: number) {
  */
 export function aimElevationRad(distM: number, velocityMps: number) {
   const s = Math.min(1, Math.max(-1, (G_SHELL * distM) / (velocityMps * velocityMps)));
-  return 0.5 * Math.asin(s);
+  return 0.5 * detMath.asin(s);
 }
 
 /**
@@ -309,7 +313,7 @@ export function applyDispersion(dir: Vector3, a: number, b: number | Rng, c?: Rn
   if (!(sigmaRad > 0)) return;
 
   // Box-Muller pair in units of sigma. Post-8.6 WoT rule (shells doc §8,
-  // docs/research/shells-ballistics.md):
+  // docs/history/research/shells-ballistics.md):
   // a roll landing OUTSIDE the 2σ reticle circle is re-placed UNIFORMLY inside
   // the circle (r = 2√u — area-uniform), which center-biases the rim
   // distribution exactly like the live game, instead of re-rolling the
@@ -319,14 +323,14 @@ export function applyDispersion(dir: Vector3, a: number, b: number | Rng, c?: Rn
   {
     const u1 = Math.max(rng(), 1e-12);
     const u2 = rng();
-    const r = Math.sqrt(-2 * Math.log(u1));
-    x = r * Math.cos(2 * Math.PI * u2);
-    y = r * Math.sin(2 * Math.PI * u2);
+    const r = Math.sqrt(-2 * detMath.log(u1));
+    x = r * detMath.cos(2 * Math.PI * u2);
+    y = r * detMath.sin(2 * Math.PI * u2);
     if (x * x + y * y > 4) {
       const rr = 2 * Math.sqrt(rng());
       const th = 2 * Math.PI * rng();
-      x = rr * Math.cos(th);
-      y = rr * Math.sin(th);
+      x = rr * detMath.cos(th);
+      y = rr * detMath.sin(th);
     }
   }
 
@@ -335,7 +339,7 @@ export function applyDispersion(dir: Vector3, a: number, b: number | Rng, c?: Rn
   _right.crossVectors(dir, _basisRef).normalize();
   _up.crossVectors(_right, dir).normalize();
   dir
-    .addScaledVector(_right, Math.tan(x * sigmaRad))
-    .addScaledVector(_up, Math.tan(y * sigmaRad))
+    .addScaledVector(_right, detMath.tan(x * sigmaRad))
+    .addScaledVector(_up, detMath.tan(y * sigmaRad))
     .normalize();
 }

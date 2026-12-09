@@ -1,3 +1,5 @@
+// roster-guard: partial roster on purpose: the baseline cargo sweep reads the base roster before fleetFactory registers the
+// rest (2c22d203d8), so the fixtures it pins stay the base ids' (tools/roster-read-guard.mjs, arch-25)
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {
@@ -6,6 +8,7 @@ import {
   attachTankDecorations,
   decorManifestFor,
   fleetEquipmentNationStyle,
+  isDecorRunningGearName,
   resolveDecorMode,
   roofMountEuler,
   roofMountPosition,
@@ -56,15 +59,66 @@ const coolerColors = cooler
     }
     return sum.map((value) => value / color.count);
   });
-assert.ok(coolerColors.some(([r, g, b]) => b > r * 2.5 && b > g * 1.4),
-  'beer cooler owns a clearly blue insulated body');
-assert.ok(coolerColors.some(([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) < 0.08),
-  'beer cooler owns a separate neutral lid');
+// 2026-10-06 (tank-accessories round 2): the blind critics read the blue cooler with its grey lid as a toy-coloured
+// civilian box; crews carry it in issue colours, an olive-drab body under a lighter olive lid.
+assert.ok(coolerColors.some(([r, g, b]) => g >= r && g > b * 1.3),
+  'beer cooler owns an olive-drab insulated body');
+assert.ok(coolerColors.every(([r, g, b]) => b <= Math.max(r, g)),
+  'beer cooler carries no blue anywhere');
+const shade = ([r, g, b]) => r + g + b;
+assert.ok(Math.max(...coolerColors.map(shade)) - Math.min(...coolerColors.map(shade)) > 0.01,
+  'beer cooler owns a separate, lighter lid');
 assert.ok(coolerColors.every(([r, g, b]) => Math.max(r, g, b) < 0.78),
   'beer cooler avoids bright high-contrast authored colors');
-assert.ok(cooler.length >= 18,
-  `beer cooler has molded panels, ribs, latches, hinges, and weather bands (${cooler.length} parts)`);
+// round 5 (2026-10-08, the coordinator: "military kit only"): the cooler is an olive insulated container with steel
+// latches and pressed ribs; the civilian drain plug and raised lid panel are gone
+assert.ok(cooler.length >= 10,
+  `the insulated container is a molded body and lid with latches, hinges, grips and pressed ribs (${cooler.length} parts)`);
+// 2026-10-05 (tank-accessories lane): molded stock, not twelve-triangle blocks — the body and lid carry filleted
+// edges, so their normals take many directions instead of the six axis faces of a box.
+const moldedFaces = cooler.filter((part) => part.mat === 'cans').map((part) => {
+  const normal = part.geo.attributes.normal;
+  const directions = new Set();
+  for (let i = 0; i < normal.count; i++) {
+    directions.add(`${normal.getX(i).toFixed(2)},${normal.getY(i).toFixed(2)},${normal.getZ(i).toFixed(2)}`);
+  }
+  return directions.size;
+});
+assert.ok(moldedFaces.filter((count) => count > 12).length >= 2,
+  'cooler body and lid are filleted molded shells (more than twelve normal directions each)');
 for (const part of cooler) part.geo.dispose();
+
+// Every cargo variant authors a coarse level (the far LOD and the mobile tier): the same envelope from no more
+// triangles, built from an identically seeded stream that both levels consume the same way.
+const tri = (geometry) => (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
+for (const variant of FLEET_EQUIPMENT_VARIANTS) {
+  const draws = { 1: 0, 0: 0 };
+  const build = (detail) => {
+    let a = 0x51f15e;
+    const rng = () => { draws[detail]++; a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; };
+    return DECOR_KITS.cargo({ rng, v: variant, detail });
+  };
+  const near = build(1), coarse = build(0);
+  const measure = (parts) => {
+    const box = new THREE.Box3();
+    let triangles = 0;
+    for (const part of parts) {
+      part.geo.computeBoundingBox();
+      box.union(part.geo.boundingBox);
+      triangles += tri(part.geo);
+    }
+    return { box, triangles, size: box.getSize(new THREE.Vector3()) };
+  };
+  const n = measure(near), c = measure(coarse);
+  assert.equal(draws[1], draws[0], `${variant}: near and coarse levels consume the same random draws`);
+  assert.ok(c.triangles <= n.triangles, `${variant}: coarse level is no heavier (${c.triangles} vs ${n.triangles})`);
+  for (const axis of ['x', 'y', 'z']) {
+    assert.ok(c.size[axis] >= n.size[axis] * 0.8 && c.size[axis] <= n.size[axis] * 1.05 + 0.01,
+      `${variant}: coarse ${axis} envelope ${c.size[axis].toFixed(3)} matches near ${n.size[axis].toFixed(3)}`);
+  }
+  assert.ok(n.triangles <= 700, `${variant}: near level stays inside the per-piece budget (${n.triangles})`);
+  for (const part of [...near, ...coarse]) part.geo.dispose();
+}
 
 for (const variant of ['nato-fuel-can', 'blue-water-can', 'twin-can-cradle']) {
   const pair = DECOR_KITS.cargo({ rng: () => 0.37, v: variant });
@@ -133,7 +187,10 @@ assert.ok(basket.length >= 30,
   `shared decorative basket exposes a real lattice and shaped cargo (${basket.length} parts)`);
 assert.ok(!basket.some((part) => part.geo instanceof THREE.PlaneGeometry),
   'decorative basket no longer uses opaque/texture-plane proxy walls');
-assert.ok(basket.filter((part) => part.mat === 'canvas').length >= 7,
+// 2026-10-07 (tank-accessories round 3): the tarp roll's rolled ends are one wound spiral each instead of two
+// concentric eight-segment rings each (the critics read those rings as facets), so the canvas parts are the two
+// duffels, the tarp roll and its two spiral ends; the floor moves from seven parts to five with the same contents.
+assert.ok(basket.filter((part) => part.mat === 'canvas').length >= 5,
   'decorative basket includes shaped packs, flaps, pockets, straps, and a tarp roll');
 assert.equal(basket.meta?.basket, true, 'decorative basket retains placement metadata');
 for (const part of basket) part.geo.dispose();
@@ -165,29 +222,44 @@ for (const normal of [
 }
 for (const part of spareTracks) part.geo.dispose();
 
+// Tow cables are authored along X on a Y=0 clamp plane. Side mounts must
+// keep that long axis fore-aft on either side of the hull.
+for (const side of [-1, 1]) {
+  const normal = new THREE.Vector3(side, 0, 0);
+  const rotation = roofMountEuler(normal, Math.PI / 2);
+  const run = new THREE.Vector3(1, 0, 0).applyEuler(rotation);
+  assert.ok(Math.abs(run.z) > .999999 && Math.abs(run.y) < 1e-6,
+    `side ${side}: tow cable runs along the hull`);
+  assert.ok(new THREE.Vector3(0, 1, 0).applyEuler(rotation).dot(normal) > .999999,
+    `side ${side}: clamp bases face the armor`);
+  const oldRun = new THREE.Vector3(1, 0, 0)
+    .applyEuler(new THREE.Euler(0, Math.PI / 2, side * 1.35));
+  assert.ok(Math.abs(oldRun.y) > .97, 'negative control reproduces the upright cable');
+}
+
 const distributed = new Set();
 for (const id of ALL_TANK_IDS) {
+  // 259: the Strv 103s carry their own period kit (below), never the fleet's cargo pools
+  if (id === 'strv103a' || id === 'strv103b') continue;
+  // 262: the Type 74 and the STB-1 carry their sourced equipment in their builders (below)
+  if (id === 'type74' || id === 'stb1') continue;
   const manifest = decorManifestFor(getSpec(id), () => 0.5);
   const cargo = manifest.filter((row) => row.kit === 'cargo' && (row.p ?? 1) > 0);
   assert.equal(cargo.length, 7, `${id}: deterministic manifest includes a seven-piece field load`);
   assert.equal(new Set(cargo.map((row) => row.v?.v)).size, 7,
     `${id}: equipment set does not repeat the same prop`);
   assert.ok(cargo.every((row) => row.slot[0] === 'fleetCargo'
-    && row.slot[1].routes.length >= (id === 'strv103' ? 1 : 4)),
+    && row.slot[1].routes.length >= 4),
   `${id}: equipment owns its required placement route network`);
   assert.ok(cargo.every((row) => row.v?.nation === getSpec(id).nation),
     `${id}: field equipment inherits the vehicle nation palette`);
   const preferred = cargo.map((row) => row.slot[1].routes[0]);
   assert.deepEqual([...new Set(preferred.map((route) => route[0]))].sort(),
-    (id === 'strv103'
-      ? ['hullRoof']
-      : ['hullRearRack', 'turretRear']).sort(),
+    ['hullRearRack', 'turretRear'].sort(),
     `${id}: preferred equipment stays on the bustle and hull rear rack`);
   const routeStations = new Set(cargo.flatMap((row) => row.slot[1].routes.map((route) => route[0])));
   assert.deepEqual([...routeStations].sort(),
-    (id === 'strv103'
-      ? ['hullRoof']
-      : ['fender', 'hullRearRack', 'rearDeck', 'turretRear', 'turretRoof', 'turretSide']).sort(),
+    ['fender', 'hullRearRack', 'rearDeck', 'turretRear', 'turretRoof', 'turretSide'].sort(),
     `${id}: fallback network covers aft equipment stations only`);
   assert.ok(cargo.every((row) => row.slot[1].routes.every(([station, args]) =>
     station !== 'turretRoof' || args.rear === true)),
@@ -203,35 +275,41 @@ for (const id of ALL_TANK_IDS) {
   `${id}: every fender fallback stays aft of the turret`);
   for (const row of cargo) distributed.add(row.v?.v);
 }
-assert.equal(distributed.size, FLEET_EQUIPMENT_VARIANTS.length,
+// 2026-09-23: only the retired curated loadouts (tiger1, t34_85, m4a3e8, isu152, is7,
+// merkava4) placed these four variants; the vocabulary stays for future manifests.
+// 2026-10-07 (tank-accessories round 4, waves 215 and 217: a cable spool is not crew kit, camp chairs read as toys): no
+// loadout carries the reel or the chair.
+const UNPLACED_VARIANTS = new Set(['cooler-red', 'twin-can-cradle', 'spare-optics-case', 'thermos-crate', 'cable-reel',
+  'folding-chair']);
+for (const v of UNPLACED_VARIANTS) assert.ok(!distributed.has(v), `${v}: no playable loadout places it today`);
+assert.equal(distributed.size, FLEET_EQUIPMENT_VARIANTS.length - UNPLACED_VARIANTS.size,
   `${distributed.size} cargo variants are visibly distributed across the playable fleet`);
 
-const strvCargo = decorManifestFor(getSpec('strv103'), () => 0.5)
-  .filter((row) => row.kit === 'cargo');
-const strvRoofStations = new Map([
-  ['mechanics-tool-chest', { x: 0.65, z: -1.45 }],
-  ['large-rucksack', { x: -0.25, z: -1.45 }],
-  ['fire-extinguisher', { x: -1.05, z: -1.30 }],
-  ['blue-water-can', { x: -0.80, z: -0.20 }],
-  ['beer-cooler-blue', { x: 1.15, z: -1.00 }],
-  ['helmet-bundle', { x: 0.85, z: -0.30 }],
-  ['folded-tarp-pack', { x: -0.25, z: -0.85 }],
-]);
-assert.deepEqual(new Map(strvCargo.map((row) => [row.v?.v, row.slot[1].routes[0][1]])),
-  strvRoofStations,
-  'Strv 103B roof cargo retains its non-overlapping measured station layout');
-assert.ok(strvCargo.every((row) => row.slot[1].routes.length === 1),
-  'Strv 103B roof cargo cannot silently fall back to an unmeasured mount');
-const strvWaterCans = strvCargo.find((row) => row.v?.v === 'blue-water-can');
-assert.ok(strvWaterCans, 'Strv 103B retains its paired blue water cans');
-assert.deepEqual(strvWaterCans.slot[1].routes[0], ['hullRoof', { x: -0.80, z: -0.20 }],
-  'Strv 103B water cans use the annotated roof seat before any fallback');
-assert.ok(strvWaterCans.slot[1].routes.every(([station]) => !station.startsWith('turret')),
-  'Strv 103B water cans cannot return to the virtual turret decoration rig');
-assert.ok(strvCargo.every((row) => row.slot[1].routes[0][0] === 'hullRoof'),
-  'every Strv 103B loose-equipment primitive prefers a measured roof seat');
-assert.ok(strvCargo.every((row) => row.slot[1].routes.every(([station]) => !station.startsWith('turret'))),
-  'Strv 103B steel, can, and canvas cargo cannot enter the virtual turret rig');
+// 259 (owner on the Strv 103s: "make all its deocrations specialized and customized heheh for both a and b"): each
+// S-tank carries its own period kit (decorations.ts STRV103_DECOR), every load at a measured flat roof point or on its
+// fender, none from the fleet cargo pools and none on the virtual turret rig.
+// (a stub spec: this receipt's module graph registers the base fleet only, and the 103A is a Swedish fleet row)
+const strvSpec = (id) => ({ id, nation: 'Sweden', era: 'cold-war', armor: { turretless: true } });
+// (274, owner 2026-11-20 "add all equipment and soldier stuf": the crew's cargo, the helmets, bedrolls and extinguisher)
+for (const [id, kits] of [['strv103a', ['tools', 'tarp', 'bin', 'jerry', 'packs', 'cargo', 'cargo', 'cargo']],
+  ['strv103b', ['tools', 'camonet', 'jerry', 'bin', 'packs', 'cargo', 'cargo']]]) {
+  const manifest = decorManifestFor(strvSpec(id), () => 0.5);
+  assert.deepEqual(manifest.map((row) => row.kit), kits, `${id}: its own field kit, in order`);
+  assert.ok(manifest.every((row) => (row.p ?? 1) === 1 && (row.slot[0] === 'hullRoof' || row.slot[0] === 'fender')),
+    `${id}: every load is always carried, at a measured roof point or on a fender`);
+  const roof = manifest.filter((row) => row.slot[0] === 'hullRoof').map((row) => row.slot[1]);
+  assert.ok(roof.every((a, i) => roof.every((b, j) => i === j || Math.hypot(a.x - b.x, a.z - b.z) > 0.6)),
+    `${id}: the roof loads keep 0.6 m apart`);
+}
+assert.notDeepEqual(decorManifestFor(strvSpec('strv103a'), () => 0.5), decorManifestFor(strvSpec('strv103b'), () => 0.5),
+  'the 103A and the 103B carry different kits');
+
+// 262: the production Type 74 keeps only its crew packs in the bustle basket; the trials STB-1 carries no field load
+// (stub specs, as above: the Japanese rows register lazily)
+const japanSpec = (id) => ({ id, nation: 'Japan', era: 'cold-war' });
+assert.deepEqual(decorManifestFor(japanSpec('type74'), () => 0.5).map((row) => [row.kit, row.slot[0]]), [['packs', 'turretRear']],
+  'type74: its crew packs in the bustle basket, nothing from the cargo pools');
+assert.deepEqual(decorManifestFor(japanSpec('stb1'), () => 0.5), [], 'stb1: the trials prototype carries no field load');
 
 const annotatedRoofHit = {
   p: new THREE.Vector3(-0.80187, 1.82439, -0.19998),
@@ -259,23 +337,18 @@ const strvCanBase = strvCanPosition.clone()
 assert.ok(Math.abs(strvCanBase.sub(annotatedRoofHit.p).dot(annotatedRoofHit.n) + 0.004) < 1e-7,
   'Strv 103B can cradle embeds 4 mm into the roof carrier instead of floating');
 
-const m48 = {
-  id: 'm48', nation: 'USA', era: 'cold-war',
+// Release 262: the M48A5 is rebuilt from the owner's model with its complete equipment (pattonCast.ts); the era field
+// load (a second roof M2, a third whip, a roof lamp, a turret-side tarp, cargo) gives way to the functional smoke pair.
+const m48a5_patton = {
+  id: 'm48a5_patton', nation: 'USA', era: 'cold-war',
   dims: { widthM: 3.63, heightM: 3.09, hullLengthM: 6.95, overallLengthM: 9.30 },
   armor: { turretless: false },
 };
-const m48Cargo = decorManifestFor(m48, () => 0.5)
-  .filter((row) => row.kit === 'cargo');
-const hardCaseIds = new Set([
-  'beer-cooler-blue', 'cooler-red', 'insulated-chest-olive',
-  'fifty-cal-ammo-can', 'wood-ammo-crate', 'ration-case', 'medical-case',
-  'mechanics-tool-chest', 'spare-optics-case', 'thermos-crate',
-]);
-const m48HardCases = m48Cargo.filter((row) => hardCaseIds.has(row.v?.v));
-assert.equal(m48HardCases.length, 2, 'M48 keeps two useful hard cases');
-assert.ok(m48HardCases.every((row) => row.slot[1].routes.every(([station]) =>
-  station !== 'turretRoof' && station !== 'turretRear')),
-'M48 hard cases stay off the commander cupola and turret crown');
+for (const randomValue of [.13, .5, .87]) {
+  assert.deepEqual(decorManifestFor(m48a5_patton, () => randomValue),
+    [{ kit: 'smoke', p: 1, v: { v: '6' }, slot: ['turretCheekPair', {}] }],
+    'the model-authored M48A5 keeps only its smoke pair over its own racks, guns and whips');
+}
 
 const uaM1A1 = {
   id: 'ua_m1a1', nation: 'Ukraine', era: 'modern',
@@ -293,6 +366,16 @@ assert.ok(!uaCargo.some((row) => row.v?.v === 'folding-chair'),
 // Resolve the two real registered variants after the baseline cargo fixture
 // sweep, including their independently authored identity and dimensions.
 await import('./fleetFactory.ts');
+for (const randomValue of [.13, .5, .87]) {
+  assert.deepEqual(decorManifestFor(getSpec('tos1a_tagil'), () => randomValue), [],
+    'the authored battery never receives static turret-roof hatches or cargo');
+}
+assert.equal(decorManifestFor(getSpec('griffin_viper'), () => .5)
+  .find(row => row.kit === 'cable').slot[0], 'hullSideCable',
+'Viper uses its measured horizontal cable seat');
+assert.equal(decorManifestFor(getSpec('griffin50mm'), () => .5)
+  .find(row => row.kit === 'cable').slot[0], 'hullSideTop',
+'Viper repair preserves the source Griffin equipment layout');
 const revolutionManifest = decorManifestFor(getSpec('leo2_revolution'), () => 0.5);
 assert.deepEqual(revolutionManifest, [{
   kit: 'tools', p: 1, v: { set: ['shovel', 'crowbar'] },
@@ -300,35 +383,11 @@ assert.deepEqual(revolutionManifest, [{
 }], 'Revolution retains only its paired tools on the aft left fender, clear of the RWS and EMES recess');
 assert.equal(revolutionManifest.some((row) => row.kit === 'cargo'), false,
   'Revolution has no generic cargo over its source-authored equipment');
-const revolutionProtoCargo = decorManifestFor(getSpec('leo2_revolution_proto'), () => 0.5)
-  .filter((row) => row.kit === 'cargo' && (row.p ?? 1) > 0);
-assert.equal(revolutionProtoCargo.length, 7,
-  'preserved Revolution Proto retains its seven-piece generic field load');
-assert.equal(new Set(revolutionProtoCargo.map((row) => row.v?.v)).size, 7,
-  'preserved Revolution Proto retains seven distinct cargo variants');
-assert.ok(revolutionProtoCargo.every((row) => row.slot[0] === 'fleetCargo'
-  && row.slot[1].routes.length >= 4 && row.v?.nation === 'Germany'),
-'preserved Revolution Proto keeps its German cargo palette and aft placement route network');
-const originalRevolutionCargo = [
-  'cooler-red', 'large-rucksack', 'helmet-bundle', 'nato-fuel-can',
-  'wood-ammo-crate', 'soviet-tool-can', 'folded-tarp-pack',
-];
-assert.deepEqual(revolutionProtoCargo.map((row) => row.v.v), originalRevolutionCargo,
-  'renaming the original Revolution does not reselect its historical cargo');
-assert.deepEqual(revolutionProtoCargo.map((row) => row.slot[1].routes[0]), [
-  ['turretRear', { side: -1 }],
-  ['turretRear', { side: 1 }],
-  ['turretRear', { side: 1 }],
-  ['hullRearRack', { x: -0.22 }],
-  ['turretRear', { side: 1 }],
-  ['turretRear', { side: -1 }],
-  ['turretRear', { side: -1 }],
-], 'Proto retains the original left/right cargo stations, not its new ID hash');
+assert.deepEqual(decorManifestFor(getSpec('leo2_revolution_proto'), () => 0.5), revolutionManifest,
+  'redesigned Proto leaves its authored turret unobstructed and keeps only the fender tools');
 
-// Probe the actual attachment path before geometry seating. These uint32
-// draws were captured from the original HEAD Revolution implementation, not
-// recomputed with the new identity helper. Tiny boxes avoid a fleet build;
-// kit interception verifies both the manifest RNG and per-piece jitter.
+// Exercise the real attachment path: no generic cargo or roof weapons may
+// return on top of the complete owner-authored prototype turret.
 const decorRoot = new THREE.Group();
 const decorHull = new THREE.Group();
 const decorTurret = new THREE.Group();
@@ -340,38 +399,36 @@ const decorTurretGeometry = new THREE.BoxGeometry(3, 1, 3.5);
 decorHull.add(new THREE.Mesh(decorHullGeometry, decorMaterial));
 decorTurret.add(new THREE.Mesh(decorTurretGeometry, decorMaterial));
 const originalKits = { ...DECOR_KITS };
-const cargoDraws = [];
+const builtKits = [];
 const decorDisposables = [];
 try {
-  for (const key of Object.keys(originalKits)) DECOR_KITS[key] = (args) => {
-    if (key === 'cargo') cargoDraws.push({
-      variant: args.v,
-      jitter: Array.from({ length: 4 }, () => args.rng() * 0x100000000),
-    });
+  for (const key of Object.keys(originalKits)) DECOR_KITS[key] = () => {
+    builtKits.push(key);
     return null;
   };
   assert.ok(attachTankDecorations({
     root: decorRoot, hullG: decorHull, turretG: decorTurret,
     spec: getSpec('leo2_revolution_proto'), engineCtx: null,
     disposables: decorDisposables, opts: { proceduralOnly: true, decor: true },
-  }), 'the preserved Proto runs the real decoration attachment path');
-  assert.deepEqual(cargoDraws.map((draw) => draw.variant), originalRevolutionCargo,
-    'runtime attachment preserves every original cargo choice');
-  assert.deepEqual(cargoDraws.map((draw) => draw.jitter), [
-    [3051170153, 681719976, 693460696, 2444083599],
-    [1970203995, 1719474071, 308388225, 829907085],
-    [2496884681, 3658897500, 1451979694, 601508063],
-    [2328603109, 724280760, 1891693289, 2754609698],
-    [4200175483, 3017536333, 175097776, 2989193847],
-    [3286343229, 2541665945, 3033237535, 2324828969],
-    [695239294, 1688196995, 856289333, 1276053702],
-  ], 'Proto preserves the historical manifest seed and all seven piece jitter streams');
+  }), 'the redesigned Proto runs the real decoration attachment path');
+  assert.deepEqual(builtKits, ['tools'], 'runtime decoration does not rebuild the retired roof clutter');
 } finally {
   Object.assign(DECOR_KITS, originalKits);
   for (const disposable of decorDisposables) disposable.dispose?.();
   decorHullGeometry.dispose();
   decorTurretGeometry.dispose();
   decorMaterial.dispose();
+}
+
+// Decor never probes or seats on running gear, but the track GUARDS (mudguards, side skirts) are hull equipment it
+// must seat on and be blocked by (2026-10-05: the bare /track/ caught hullTrackGuardL/R, so a side piece could seat on
+// the hull behind a skirt and the skirt's bucket decided admission; burlakFixedSidePaint.selftest is the fleet case).
+for (const name of ['gearTrackBandL', 'gearTrackPads', 'gearTrackPadsSimplified', 'trackL', 'track_R',
+  'hullRunningGearTrack', 'roadWheelsL', 'sprocketR', 'idlerL', 'returnRollerR']) {
+  assert.equal(isDecorRunningGearName(name), true, `${name} is running gear`);
+}
+for (const name of ['hullTrackGuardL', 'hullTrackGuardR', 'hull', 'turret', 'hullExternalArmor']) {
+  assert.equal(isDecorRunningGearName(name), false, `${name} is a decor support and obstacle`);
 }
 
 console.log(`decorationsEquipment.selftest: ${FLEET_EQUIPMENT_VARIANTS.length} authored variants, `

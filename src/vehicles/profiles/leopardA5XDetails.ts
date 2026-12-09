@@ -1,7 +1,8 @@
 // A5-only first-party fittings from fixed local-source scalar measurements.
 // No source mesh connectivity, buffers, textures or loaders are used here.
 import * as THREE from 'three';
-import { boxUV } from '../factoryGeometry.ts';
+import { boxUV, paintedSurfaceShade } from '../factoryGeometry.ts';
+import { CAMO_UV_REPEATS_PER_M } from '../camoWorldScale.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
 
@@ -13,7 +14,12 @@ function addPart(P: TankBuilderPort, owner: 'hull' | 'turret', name: string,
   // Fixed steel service covers share the body finish; separate optics and
   // hoist fittings retain their own equipment paint.
   const paintedCover = owner === 'hull' && (name === 'ServiceCoverRight' || name === 'ServiceCoverLeft');
-  if (paintedCover) boxUV(geometry, P.spec.visual.camoScale ?? .34);
+  if (paintedCover) {
+    boxUV(geometry, CAMO_UV_REPEATS_PER_M); // round 35: fleet camo density
+    // The hull paint reads vertex colour, which the camouflage buckets bake (their up/down-face shading); this cover
+    // bypasses them, so it bakes the same here. Without it the covers rendered black (2026-10-10).
+    paintedSurfaceShade(geometry);
+  }
   const mesh = new THREE.Mesh(geometry, paintedCover ? P.mats.hull : P.mats.detail);
   mesh.name = `leo2a5_xSourceFixture_${name}`;
   mesh.position.copy(parent.position).multiplyScalar(-1);
@@ -108,8 +114,11 @@ function hoodLeg(a:PlanPoint,b:PlanPoint,direction:number): THREE.BufferGeometry
 }
 
 export function addLeopardA5XSourceDetails(P: TankBuilderPort): void {
-  addPart(P, 'hull', 'ServiceCoverRight', serviceCover(.776058,-1.378049,1.813339));
-  addPart(P, 'hull', 'ServiceCoverLeft', serviceCover(-.765934,-1.365959,1.813270));
+  // Release 240 (the owner: "make sure all tank turrets are clear of hulls"): 0.35 m aft of their source stations, whose
+  // 12 cm domes stood inside the sweep of the right cheek's sight housing (its foot 2.11 m off the ring's axis at 1.70)
+  // and ran through it as the turret turned; their nearest edge is 2.21 m off the axis now, short of the fans.
+  addPart(P, 'hull', 'ServiceCoverRight', serviceCover(.776058,-1.728049,1.813339));
+  addPart(P, 'hull', 'ServiceCoverLeft', serviceCover(-.765934,-1.715959,1.813270));
   addPart(P, 'turret', 'BridgeBase', bridgeBase());
   addPart(P, 'turret', 'BridgeArch', bridgeArch());
   addPart(P, 'turret', 'HoodTop', hoodPlate());

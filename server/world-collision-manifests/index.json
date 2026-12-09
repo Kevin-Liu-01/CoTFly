@@ -5,214 +5,470 @@
   "vegetationSeed": 2001,
   "maps": {
     "verdant": {
-      "bytes": 1216134,
-      "sha256": "7c08dd349fda8a89621058f92705e1a528d44cf5d2da0355b5165ab24f2f195f",
-      "obstacles": 6467,
-      "colliders": 6216,
-      "concealers": 6729
+      "bytes": 1632904,
+      "sha256": "e68c7ebd45c3c6175310a0f6fd730c45bea98bd8877c072380f733eeff7f84c8",
+      "obstacles": 6874,
+      "colliders": 6932,
+      "concealers": 7940
     },
     "desert": {
-      "bytes": 567080,
-      "sha256": "d5e0b78858ee5ae360afb39e9ba910dffda33168d5257ec79de6362c24c6da17",
-      "obstacles": 2380,
-      "colliders": 2336,
-      "concealers": 1822
+      "bytes": 1265583,
+      "sha256": "d2653fb6cfc513929e3cbef8ec93fa8d4bd27856fd2829289a2283ba47532361",
+      "obstacles": 1771,
+      "colliders": 1879,
+      "concealers": 1228
     },
     "winter": {
-      "bytes": 951566,
-      "sha256": "1f284de54e5d3c4e4b0a80b9f7cda3416703147df8ea3087a6da1dd0ec07c451",
-      "obstacles": 5052,
-      "colliders": 4837,
-      "concealers": 4248
+      "bytes": 1677993,
+      "sha256": "6c4ad77f2c5da25003cb0f25d7c533db1fe86c506f34dbb1c0a0f939e606bc7b",
+      "obstacles": 8432,
+      "colliders": 8565,
+      "concealers": 7259
     },
     "urban": {
-      "bytes": 2393886,
-      "sha256": "d2d261233983795bb471145ab9a50108fe7c1f515c4b4b33b830538a7e403149",
-      "obstacles": 3435,
-      "colliders": 5147,
-      "concealers": 2244
+      "bytes": 3530989,
+      "sha256": "5e617bbce4c94d151123d8d3e03104a291ccdb06731f44a6e0a591b7d6fee5cf",
+      "obstacles": 2992,
+      "colliders": 8128,
+      "concealers": 2491
     },
     "coastal": {
-      "bytes": 707379,
-      "sha256": "de5a719fd79a68fc2ba0ebdf6f6d1dfdaa0764c7df930048ef5aa88ba1991b68",
-      "obstacles": 3272,
-      "colliders": 3067,
-      "concealers": 2612
+      "bytes": 1836551,
+      "sha256": "9fcdd38dff2df7b2a451f0d1ca74168be27951e2a32519c00f5ae1b8f052b208",
+      "obstacles": 4141,
+      "colliders": 4690,
+      "concealers": 3675
     },
     "autumn": {
-      "bytes": 1166287,
-      "sha256": "321667e220c3ab527542c7b18b31de6ba6e341bea2c13d287b320ce0bec77506",
-      "obstacles": 6048,
-      "colliders": 5774,
-      "concealers": 6224
+      "bytes": 1987669,
+      "sha256": "6df5fc7ede23e809588ade3fe0548ead0fc730b80ae4e1eae17b97f9a79fa1c7",
+      "obstacles": 6372,
+      "colliders": 6947,
+      "concealers": 5964
     },
     "steppe": {
-      "bytes": 576595,
-      "sha256": "dea1cff7fd128827567387ed94af7d201d9493e9537b9c01b7b6fa079719c664",
-      "obstacles": 2222,
-      "colliders": 1938,
-      "concealers": 1380
+      "bytes": 1163845,
+      "sha256": "4b5d19d76b8948964335d7de5c1bd2c83ea02d1a88acd945c94cd5d691c0775a",
+      "obstacles": 2257,
+      "colliders": 2323,
+      "concealers": 1210
     },
     "railyard": {
-      "bytes": 675354,
-      "sha256": "a24e503851bf3304f073ca02f7ea0dce84db661678b96cd8f00a37ad9af13848",
-      "obstacles": 2563,
-      "colliders": 2402,
-      "concealers": 1821
+      "bytes": 1855191,
+      "sha256": "c6bd0cea1a4b99f90fcedb3d6cf7d0426d00ec45240099c22b7210466d596502",
+      "obstacles": 3453,
+      "colliders": 4179,
+      "concealers": 1902
     },
     "frontier": {
-      "bytes": 1415053,
-      "sha256": "d625e67ee04a97946b7abe5ae5e5413cd821b6b17de619afc9b44b6fd39e5647",
-      "obstacles": 7280,
-      "colliders": 7019,
-      "concealers": 7437
+      "bytes": 2244689,
+      "sha256": "596f66d0ad26aa178ed78909c96f7550344db9198608b7ca16b0eba65a41771b",
+      "obstacles": 8363,
+      "colliders": 9053,
+      "concealers": 8325
     },
     "fjord": {
-      "bytes": 1249748,
-      "sha256": "77a1402377ab3100f36d7cc09a6c6025be28da8cad63423d47040884d341b6c2",
-      "obstacles": 6228,
-      "colliders": 6069,
-      "concealers": 5454
+      "bytes": 2212206,
+      "sha256": "a1538389abbc5030a6815d2cd1547d59b3233dd2fb3dc74bbf846802ca4e5020",
+      "obstacles": 7119,
+      "colliders": 7952,
+      "concealers": 6854
     },
     "delta": {
-      "bytes": 1353668,
-      "sha256": "88fb7e8a76815a1d4b6c52300d0a4c51d6c386b4653c32fe7a16cb8961eb846d",
-      "obstacles": 6902,
-      "colliders": 6661,
-      "concealers": 8308
+      "bytes": 1797961,
+      "sha256": "7320aa9d5139c2aa30ffab27fb9dbef26958d75d0d06738fe3be3e30ffc80d5e",
+      "obstacles": 8820,
+      "colliders": 8805,
+      "concealers": 10067
     },
     "badlands": {
-      "bytes": 770368,
-      "sha256": "3377eb382d2726c5ff9b146c98104ba34f0163c5d5216705006b6c81d3bd3a12",
-      "obstacles": 2662,
-      "colliders": 2487,
-      "concealers": 1692
+      "bytes": 2030865,
+      "sha256": "a06eae12b426b0be7d57baef04c4e5534c3d132cf00281fa91f0dbe4a3198bbb",
+      "obstacles": 2313,
+      "colliders": 2342,
+      "concealers": 219
     },
     "monsoon": {
-      "bytes": 1742620,
-      "sha256": "c2cccf4bbfac459bfa8fe818ad0ff66c6ebdf451c3b1ac10762031c215a7388f",
-      "obstacles": 9146,
-      "colliders": 8904,
-      "concealers": 10961
+      "bytes": 2214412,
+      "sha256": "0b2ae720ff01cee6ef2147827739c7d56df4544902e7f043bb2225a4a60b5158",
+      "obstacles": 9197,
+      "colliders": 9620,
+      "concealers": 10808
     },
     "alpine": {
-      "bytes": 1567845,
-      "sha256": "d8a767281152e377c6f6746e5fd7cbd15e97b7ed0884eb9a2a49df2e9a498c8b",
-      "obstacles": 8288,
-      "colliders": 8101,
-      "concealers": 7347
+      "bytes": 1541079,
+      "sha256": "1c00d325522f3e83baf8ab1d302673e969f2b3bb72fd726a63416ef73be60621",
+      "obstacles": 2594,
+      "colliders": 2744,
+      "concealers": 1113
     },
     "caldera": {
-      "bytes": 1073274,
-      "sha256": "6f4a1d59ee435937ef6c4882bddcd8a0b18749a862ca7d38b45b544742fe313e",
-      "obstacles": 4627,
-      "colliders": 4522,
-      "concealers": 3522
+      "bytes": 1695339,
+      "sha256": "2a1c6fdf382d698135011e76d2f3a9d52d66765e2c523aa743ec24586628977a",
+      "obstacles": 2805,
+      "colliders": 3014,
+      "concealers": 1036
     },
     "foundry": {
-      "bytes": 944078,
-      "sha256": "b0b2fc0191d8441be6c657c819fce3c5a5a65d37cb2c62872eaa644f65e8e9da",
-      "obstacles": 3791,
-      "colliders": 3630,
-      "concealers": 2782
+      "bytes": 1844901,
+      "sha256": "35973575812e0721f00edd77944149e2bd9921f39ee8754a2771429a0661d0b6",
+      "obstacles": 4118,
+      "colliders": 5023,
+      "concealers": 2730
     },
     "ruinspires": {
-      "bytes": 2713428,
-      "sha256": "5579002f75b78dc1848581d8fb63932c4547969f0f3616ca87d32d66f01d9ce9",
-      "obstacles": 2626,
-      "colliders": 4942,
-      "concealers": 962
+      "bytes": 5401302,
+      "sha256": "23772a0d21b7517ceaf758fb4f786ab52958e266a64629fc27017bc769bc1d54",
+      "obstacles": 2452,
+      "colliders": 8821,
+      "concealers": 388
     },
     "blackglass": {
-      "bytes": 1518216,
-      "sha256": "2e0135fab150248e5bfa19e108e8a152ce59fb1e519f661f5dc4da894c4f9d3f",
-      "obstacles": 3421,
-      "colliders": 4304,
-      "concealers": 2181
+      "bytes": 3304535,
+      "sha256": "afa1bc05a34ccda75f331a1551d28f61828917363980900d6a7ed7882a5b7db6",
+      "obstacles": 3289,
+      "colliders": 5623,
+      "concealers": 1916
     },
     "titan_gorge": {
-      "bytes": 799343,
-      "sha256": "9822d29d7ca422d6486cb93847410c8269d11a7ad50dfa96fdb99d29f0b86da9",
-      "obstacles": 2458,
-      "colliders": 2272,
-      "concealers": 1129
+      "bytes": 1839550,
+      "sha256": "a601ceeb007cbfcfe9f50be2b3c89d6edd34cd9bac5bdac195d23db24c13691f",
+      "obstacles": 3173,
+      "colliders": 3286,
+      "concealers": 1225
     },
     "skybridge": {
-      "bytes": 913461,
-      "sha256": "496389fc97d0cb7d01b06d143151254f9039cbcf8ff22147d97e3363afae19b3",
-      "obstacles": 3113,
-      "colliders": 3168,
-      "concealers": 1885
+      "bytes": 1638512,
+      "sha256": "c4ffc80cd6e06a5835c4209a8fcc5a27d45dc109e36e50aba19ff59600cb1865",
+      "obstacles": 2644,
+      "colliders": 3033,
+      "concealers": 1003
     },
     "polders": {
-      "bytes": 828447,
-      "sha256": "4b632184a5341a6c4302457211352c4f1af294594b4568abc8272f311f51b0d1",
-      "obstacles": 3892,
-      "colliders": 3671,
-      "concealers": 3341
+      "bytes": 1503332,
+      "sha256": "f454c1a7d86f2e5d7d83ef92128bb2cd10fe099bc72d59c7fe5f6dadb5adce48",
+      "obstacles": 4253,
+      "colliders": 4926,
+      "concealers": 3393
     },
     "copper_mesa": {
-      "bytes": 618172,
-      "sha256": "f77622e43f07d17b4ab68cbc82c9ba333f01709795e2e92b9d664b7a81ae2cc3",
-      "obstacles": 2483,
-      "colliders": 2302,
-      "concealers": 1742
+      "bytes": 1660678,
+      "sha256": "a76b65b15adc12503a2e6ecb865968dcb2835b56cd0a13a058385fef4656fbb4",
+      "obstacles": 2054,
+      "colliders": 2754,
+      "concealers": 958
     },
     "airfield": {
-      "bytes": 661714,
-      "sha256": "04fab65a2e6894ba1d1da81fdc12155b57d5273252f93e547b5030ca36510952",
-      "obstacles": 3102,
-      "colliders": 3077,
-      "concealers": 2678
+      "bytes": 1238310,
+      "sha256": "53fa85f9d297ccbc519c703ece58575b2bf8989558a668587ca5a93d02783ddd",
+      "obstacles": 4725,
+      "colliders": 5405,
+      "concealers": 3872
     },
     "oasis": {
-      "bytes": 647308,
-      "sha256": "aa1313e9aa86a1f29eda5e35a39a368db82ae053f70288f66c8a4f389ef37955",
-      "obstacles": 2455,
-      "colliders": 2239,
-      "concealers": 1857
+      "bytes": 1342205,
+      "sha256": "386f8a61ad048d07389f611a267beadcce63c76e01bf7a8ede74e3f1408ebb92",
+      "obstacles": 1734,
+      "colliders": 2024,
+      "concealers": 885
     },
     "whiteout": {
-      "bytes": 443452,
-      "sha256": "1a085644cd7cdd29d999ac51f27cc049fa06b1b5f4929ebd711d2b84c8ac3b9b",
-      "obstacles": 1432,
-      "colliders": 1248,
-      "concealers": 791
+      "bytes": 1550586,
+      "sha256": "e9b33e225c5b13bc1c7c8b61dd673b7a32d9af33354d22dc3fc58947100a6ce5",
+      "obstacles": 1120,
+      "colliders": 1413,
+      "concealers": 0
     },
     "orchard": {
-      "bytes": 962714,
-      "sha256": "be3cddcb4810d9a04a17daf72d6c9464b5323a99e824927466bfd2fa2c874ebd",
-      "obstacles": 4326,
-      "colliders": 4081,
-      "concealers": 4381
+      "bytes": 1385969,
+      "sha256": "2dee1c57cc992561397c2874c550a61e9ea6460dd94938e2820447fe81f96560",
+      "obstacles": 4537,
+      "colliders": 4669,
+      "concealers": 4807
     },
     "longleaf": {
-      "bytes": 1091574,
-      "sha256": "7ab6c5d56f72fe1db7af94bf0bde76f20f59ac479c89221c15a7e5b111cce12e",
-      "obstacles": 5550,
-      "colliders": 5338,
-      "concealers": 6070
+      "bytes": 794802,
+      "sha256": "1453c0fc6eb082ceefaec595514a4fe827e95a7cf318c56dd1c3245684f38a64",
+      "obstacles": 2780,
+      "colliders": 2807,
+      "concealers": 2285
     },
     "mangrove": {
-      "bytes": 997210,
-      "sha256": "d5d45ff521f40fef7e980972978b0fe02db15501fb6b3b2e74ac94ed18f2d336",
-      "obstacles": 4878,
-      "colliders": 4700,
-      "concealers": 5625
+      "bytes": 1205695,
+      "sha256": "c2f4337d6cfc910229918f20fa883bafea8300b926bb76267d4d539596a44ffc",
+      "obstacles": 5601,
+      "colliders": 5606,
+      "concealers": 6565
     },
     "saltwind": {
-      "bytes": 759898,
-      "sha256": "769c3ebd33b92243d5ee041e8a65c365d26b3058517ec047f28dbdd6a7669c2f",
-      "obstacles": 3273,
-      "colliders": 3082,
-      "concealers": 2649
+      "bytes": 2202398,
+      "sha256": "5e34ab6aa8db19961545c62ca4b70dd5745b6d374130c3e1cf6ba1d5dbe6e2d0",
+      "obstacles": 8516,
+      "colliders": 8663,
+      "concealers": 4095
     },
     "reservoir": {
-      "bytes": 1184005,
-      "sha256": "f9c607d2c488f0285d9445e984a32cc8f4cc4e88f5ff6ede697d738ec87562dc",
-      "obstacles": 6003,
-      "colliders": 5798,
-      "concealers": 6528
+      "bytes": 1545043,
+      "sha256": "c92a49a97f083841a19612a201fe315274acdccd2219e234c275d8d925ada394",
+      "obstacles": 6399,
+      "colliders": 6589,
+      "concealers": 7034
+    },
+    "mars": {
+      "bytes": 1036577,
+      "sha256": "511849e0aa057e1c628c8f07ad14b1da59264efb5ea2755c822308bae8080bd8",
+      "obstacles": 969,
+      "colliders": 1016,
+      "concealers": 0
+    },
+    "moon": {
+      "bytes": 1164769,
+      "sha256": "974b6c6ae0a3b6a6d218addf976f61f1b12918be6e2ed47094e95759d603193e",
+      "obstacles": 838,
+      "colliders": 1169,
+      "concealers": 0
+    },
+    "cliffbridge": {
+      "bytes": 2194185,
+      "sha256": "2464cea46000e7718bc7b32111a9c5c3942d520394e1c5bf3780528c219146ca",
+      "obstacles": 6779,
+      "colliders": 7841,
+      "concealers": 5379
+    }
+  },
+  "variants": {
+    "assault-trenches": {
+      "verdant": {
+        "bytes": 1801400,
+        "sha256": "2bcd0283f6c33a7f5f5635015c4e29768832a66eb0382d586ec9df83e906e985",
+        "obstacles": 6882,
+        "colliders": 6847,
+        "concealers": 7824
+      },
+      "desert": {
+        "bytes": 1372535,
+        "sha256": "2de00e32844048a5b04ee75c14e8eb914709ddcaedd7dcec9f79ad0dedd97a4b",
+        "obstacles": 1914,
+        "colliders": 1929,
+        "concealers": 1228
+      },
+      "winter": {
+        "bytes": 1756211,
+        "sha256": "c918c84869e837cd3d940fad3662052ce75f09128c42de9341d7a56115aac805",
+        "obstacles": 8471,
+        "colliders": 8566,
+        "concealers": 7234
+      },
+      "urban": {
+        "bytes": 3678479,
+        "sha256": "41eba1f772fd25b5df429f0f74b3f64912d1e15db220dda78bc6e2b5029ff2bf",
+        "obstacles": 3118,
+        "colliders": 8170,
+        "concealers": 2491
+      },
+      "coastal": {
+        "bytes": 2181032,
+        "sha256": "aa273af1f38a87d919171d7628cc2427dace42b1e2e8c36e1ad6d008e46f274d",
+        "obstacles": 4054,
+        "colliders": 4492,
+        "concealers": 3436
+      },
+      "autumn": {
+        "bytes": 2147249,
+        "sha256": "cb05c70015550e6540c3f6d48269c730286fabe0f7dea95ea2cf837406fa4d55",
+        "obstacles": 5886,
+        "colliders": 6330,
+        "concealers": 5313
+      },
+      "steppe": {
+        "bytes": 1248673,
+        "sha256": "32267e3209ac5936d8c6995af3357cddc9e218c2c9debe6783b9d30b38e4730f",
+        "obstacles": 2445,
+        "colliders": 2388,
+        "concealers": 1210
+      },
+      "railyard": {
+        "bytes": 1920410,
+        "sha256": "be18cafbb078760dd577d82e14c6de554fa72e80c6cd2f7e13723cfa4a1f461f",
+        "obstacles": 3580,
+        "colliders": 4226,
+        "concealers": 1902
+      },
+      "frontier": {
+        "bytes": 2295612,
+        "sha256": "98b0e3bbece4dbb8d31fb972d8cca1671d5f9577f758273ce52a7ec1fc8bd10f",
+        "obstacles": 8244,
+        "colliders": 8836,
+        "concealers": 7990
+      },
+      "fjord": {
+        "bytes": 2305004,
+        "sha256": "170df220959f97a6030e5d9f173b52f477c7a5f879b8519070e4cf0395eaf1ee",
+        "obstacles": 7192,
+        "colliders": 7977,
+        "concealers": 6854
+      },
+      "delta": {
+        "bytes": 2050052,
+        "sha256": "a404b6e9bc74452342edfae08755be30e323b2af06cd218e3157d7f1a08f4a62",
+        "obstacles": 9099,
+        "colliders": 9003,
+        "concealers": 10133
+      },
+      "badlands": {
+        "bytes": 2249796,
+        "sha256": "a7d72886094d5ae0d55160c2d16cf77d57f2e1bc514c2b456f8ba8030b5f1b85",
+        "obstacles": 2441,
+        "colliders": 2378,
+        "concealers": 219
+      },
+      "monsoon": {
+        "bytes": 2459109,
+        "sha256": "740b216211a84cc53c13a1fa5ab106de1a049e70928448f423b5d950a78726e3",
+        "obstacles": 9713,
+        "colliders": 10063,
+        "concealers": 11375
+      },
+      "alpine": {
+        "bytes": 1634700,
+        "sha256": "78a171f0f2e69e38f63024f8a097ba2337956d2ad6641adbe179761fe97154f9",
+        "obstacles": 2665,
+        "colliders": 2766,
+        "concealers": 1113
+      },
+      "caldera": {
+        "bytes": 1977217,
+        "sha256": "ab97708f40d99d1b58d8d3a1cefa8ba4e757607657fda1747164dfd85087cf35",
+        "obstacles": 2917,
+        "colliders": 3054,
+        "concealers": 1036
+      },
+      "foundry": {
+        "bytes": 1844901,
+        "sha256": "35973575812e0721f00edd77944149e2bd9921f39ee8754a2771429a0661d0b6",
+        "obstacles": 4118,
+        "colliders": 5023,
+        "concealers": 2730
+      },
+      "ruinspires": {
+        "bytes": 5401302,
+        "sha256": "23772a0d21b7517ceaf758fb4f786ab52958e266a64629fc27017bc769bc1d54",
+        "obstacles": 2452,
+        "colliders": 8821,
+        "concealers": 388
+      },
+      "blackglass": {
+        "bytes": 3304535,
+        "sha256": "afa1bc05a34ccda75f331a1551d28f61828917363980900d6a7ed7882a5b7db6",
+        "obstacles": 3289,
+        "colliders": 5623,
+        "concealers": 1916
+      },
+      "titan_gorge": {
+        "bytes": 2065554,
+        "sha256": "5e71198ae35f1ea1e51f47204b892a311c021196aa1edf32a2bf8931fcf87565",
+        "obstacles": 3287,
+        "colliders": 3321,
+        "concealers": 1225
+      },
+      "skybridge": {
+        "bytes": 1667881,
+        "sha256": "040501bb744fbd30422b2f9e806c0b2b0d8d083b3a6675cef8aaee4afac65241",
+        "obstacles": 2716,
+        "colliders": 3062,
+        "concealers": 1003
+      },
+      "polders": {
+        "bytes": 1658381,
+        "sha256": "9c67ae483505510f1093a3ea993d0c8fd9a34121540e0b4dd3654df1940d69e9",
+        "obstacles": 4554,
+        "colliders": 5135,
+        "concealers": 3562
+      },
+      "copper_mesa": {
+        "bytes": 1758790,
+        "sha256": "01805c756d539f66a5987633d879f39219f25dbc6f2fb3db58ed8c0440768f09",
+        "obstacles": 2223,
+        "colliders": 2792,
+        "concealers": 932
+      },
+      "airfield": {
+        "bytes": 1352356,
+        "sha256": "87669e9330a795363fcbd6c4920ee91341e566feb284cc84269c7c295824094c",
+        "obstacles": 4768,
+        "colliders": 5420,
+        "concealers": 3872
+      },
+      "oasis": {
+        "bytes": 1616098,
+        "sha256": "bf82f5af377199de608a45b930afcc67c57ee7aa6a57e31237ff132a818fd29f",
+        "obstacles": 1892,
+        "colliders": 2087,
+        "concealers": 889
+      },
+      "whiteout": {
+        "bytes": 1726163,
+        "sha256": "964fcb3f14d50887d402faa9d9e1b832984dc2e0474a46dee09f9346fc672ce9",
+        "obstacles": 1260,
+        "colliders": 1464,
+        "concealers": 0
+      },
+      "orchard": {
+        "bytes": 1391434,
+        "sha256": "02c69374971fc0e8df63384b4f331205b5a76e35486dac5e68a4bb72cb83f22a",
+        "obstacles": 4604,
+        "colliders": 4651,
+        "concealers": 4705
+      },
+      "longleaf": {
+        "bytes": 975366,
+        "sha256": "77c8fb317e0715bf0ab8515fe3a95c85db88f3da50b7d52c1224fa1ab9016914",
+        "obstacles": 2986,
+        "colliders": 2921,
+        "concealers": 2358
+      },
+      "mangrove": {
+        "bytes": 1412254,
+        "sha256": "6d4ffcccd734e140c7e1ee3aa3b40ccef0f83c2f0cf96210f0cffdf57bf2295b",
+        "obstacles": 5765,
+        "colliders": 5701,
+        "concealers": 6628
+      },
+      "saltwind": {
+        "bytes": 2391687,
+        "sha256": "90aa0b925d7cc2fdfbcfcd5ea6332afe8875a2aafb5dd45a31a15369eecff40d",
+        "obstacles": 8613,
+        "colliders": 8621,
+        "concealers": 3968
+      },
+      "reservoir": {
+        "bytes": 1643167,
+        "sha256": "e35c6498a2d7bac7c7063a6001c3f107afeb55e4a4cf097a5dd62c62dcbe3048",
+        "obstacles": 6540,
+        "colliders": 6679,
+        "concealers": 7102
+      },
+      "mars": {
+        "bytes": 1263368,
+        "sha256": "e313ed96423c17860c8cd271f70e4092cab50c75acee66ec830d8937683a1de6",
+        "obstacles": 1089,
+        "colliders": 1054,
+        "concealers": 0
+      },
+      "moon": {
+        "bytes": 1379706,
+        "sha256": "d5c596c63f060af94d044cbb5729cf682d182c9c85f2d61cc303479fadb8018a",
+        "obstacles": 979,
+        "colliders": 1217,
+        "concealers": 0
+      },
+      "cliffbridge": {
+        "bytes": 2194185,
+        "sha256": "2464cea46000e7718bc7b32111a9c5c3942d520394e1c5bf3780528c219146ca",
+        "obstacles": 6779,
+        "colliders": 7841,
+        "concealers": 5379
+      }
     }
   }
 }

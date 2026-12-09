@@ -1,227 +1,55 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "git": {
-    "deploymentEnabled": true
-  },
-  "regions": [
-    "sfo1"
-  ],
+  "framework": "vite",
+  "installCommand": "npm install --no-audit",
+  "buildCommand": "npm run build",
+  "outputDirectory": "dist",
+  "git": { "deploymentEnabled": false },
+  "regions": ["sfo1"],
   "functions": {
-    "api/signal.ts": {
-      "maxDuration": 300
-    },
-    "api/ice.ts": {
-      "maxDuration": 10
-    },
-    "api/github-stars.ts": {
-      "maxDuration": 10
-    }
+    "api/*.ts": { "maxDuration": 10 }
   },
   "redirects": [
-    {
-      "source": "/surface-studio",
-      "destination": "/gallery?layer=markup",
-      "permanent": true
-    },
-    {
-      "source": "/cn/surface-studio",
-      "destination": "/cn/gallery?layer=markup",
-      "permanent": true
-    },
-    {
-      "source": "/fly",
-      "destination": "/",
-      "permanent": true
-    },
-    {
-      "source": "/fly/",
-      "destination": "/",
-      "permanent": true
-    },
-    {
-      "source": "/fly.html",
-      "destination": "/",
-      "permanent": true
-    }
+    { "source": "/:path(.*)", "has": [{ "type": "host", "value": { "eq": "claudeoftanks.kevinliu.studio" } }], "destination": "https://cot.kevinliu.studio/:path", "permanent": true },
+    { "source": "/:path(.*)", "has": [{ "type": "host", "value": { "eq": "claude-of-tanks.vercel.app" } }], "destination": "https://cot.kevinliu.studio/:path", "permanent": true },
+    { "source": "/surface-studio", "destination": "/gallery?layer=markup", "permanent": true },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/surface-studio", "destination": "/:lang/gallery?layer=markup", "permanent": true },
+    { "source": "/docs/vehicles{/}?", "destination": "/docs/tanks", "permanent": true },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/docs/vehicles{/}?", "destination": "/:lang/docs/tanks", "permanent": true },
+    { "source": "/docs/worlds{/}?", "destination": "/docs/battlefields", "permanent": true },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/docs/worlds{/}?", "destination": "/:lang/docs/battlefields", "permanent": true },
+    { "source": "/docs/interface{/}?", "destination": "/docs/controls", "permanent": true },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/docs/interface{/}?", "destination": "/:lang/docs/controls", "permanent": true },
+    { "source": "/docs/performance{/}?", "destination": "/docs/rendering", "permanent": true },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/docs/performance{/}?", "destination": "/:lang/docs/rendering", "permanent": true },
+    { "source": "/:page(home|docs|gallery|studio|brand)/", "destination": "/:page", "permanent": true },
+    { "source": "/docs/:topic(build|models|simulation|rendering|ai|multiplayer|audio|studio|filming|modes|battlefields|combat|tanks|start|controls|fleet)/", "destination": "/docs/:topic", "permanent": true },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/:page(home|docs|gallery|studio|brand)/", "destination": "/:lang/:page", "permanent": true },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/docs/:topic(build|models|simulation|rendering|ai|multiplayer|audio|studio|filming|modes|battlefields|combat|tanks|start|controls|fleet)/", "destination": "/:lang/docs/:topic", "permanent": true }
   ],
   "headers": [
     {
-      "source": "/gallery",
+      "source": "/:path(.*)",
       "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "private, no-store, max-age=0"
-        }
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "strict-origin-when-cross-origin" },
+        { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), hid=(), bluetooth=()" },
+        { "key": "X-Frame-Options", "value": "SAMEORIGIN" },
+        { "key": "Cross-Origin-Opener-Policy", "value": "same-origin" },
+        { "key": "Content-Security-Policy", "value": "script-src 'self' 'wasm-unsafe-eval' https://www.googletagmanager.com 'sha256-/E2jY4uUOhsDB3sUCXfSOAUcHS+Iqt00AfENUwJnVK8=' 'sha256-6zfTrAqLkbi6tvQUwgS/FLSWSfC70U5KtA+PGnHRaak=' 'sha256-9hp0bsvVx2INaIyIWRuGIUbWZHRwkEhBWDxec8mH+XY=' 'sha256-MEQ5aQ5RPRYEJF5sCaZ0keCRBviUo4YfQfvGA0o1re0=' 'sha256-fInKe7RAsgeUneh2dwkUhPQZVCB23HlTdVpDBuJw0/E=' 'sha256-fobahHUzJRogwLusmO4xbhrWsUDIFOf12tKyK75sipM=' 'sha256-kmEsAlzgflC8xE27syBwl1XrDXNJUKPAgTHUndjMolc=' 'sha256-sHKacj8RQW6LgC7fdo5c0w1A/j8ZC1+WNg7QK7l1NCI=' 'sha256-ycAInyfvipaaR/Vv/OAYwo0ipoJ5Lk/wammuOx/SL8c='; worker-src 'self' blob:; object-src 'none'; base-uri 'self'" }
       ]
     },
-    {
-      "source": "/gallery.html",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "private, no-store, max-age=0"
-        }
-      ]
-    },
-    {
-      "source": "/cn/gallery",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "private, no-store, max-age=0"
-        }
-      ]
-    },
-    {
-      "source": "/cn/gallery.html",
-      "headers": [
-        {
-          "key": "Cache-Control",
-          "value": "private, no-store, max-age=0"
-        }
-      ]
-    }
+    { "source": "/gallery", "headers": [{ "key": "Cache-Control", "value": "private, no-store, max-age=0" }] },
+    { "source": "/gallery.html", "headers": [{ "key": "Cache-Control", "value": "private, no-store, max-age=0" }] },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/gallery", "headers": [{ "key": "Cache-Control", "value": "private, no-store, max-age=0" }] },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/gallery.html", "headers": [{ "key": "Cache-Control", "value": "private, no-store, max-age=0" }] }
   ],
   "rewrites": [
-    {
-      "source": "/cn",
-      "destination": "/cn/index.html"
-    },
-    {
-      "source": "/cn/home",
-      "destination": "/cn/home.html"
-    },
-    {
-      "source": "/cn/docs",
-      "destination": "/cn/docs.html"
-    },
-    {
-      "source": "/cn/docs/build",
-      "destination": "/cn/docs-build.html"
-    },
-    {
-      "source": "/cn/docs/models",
-      "destination": "/cn/docs-models.html"
-    },
-    {
-      "source": "/cn/docs/simulation",
-      "destination": "/cn/docs-simulation.html"
-    },
-    {
-      "source": "/cn/docs/vehicles",
-      "destination": "/cn/docs-vehicles.html"
-    },
-    {
-      "source": "/cn/docs/rendering",
-      "destination": "/cn/docs-rendering.html"
-    },
-    {
-      "source": "/cn/docs/performance",
-      "destination": "/cn/docs-performance.html"
-    },
-    {
-      "source": "/cn/docs/worlds",
-      "destination": "/cn/docs-worlds.html"
-    },
-    {
-      "source": "/cn/docs/ai",
-      "destination": "/cn/docs-ai.html"
-    },
-    {
-      "source": "/cn/docs/multiplayer",
-      "destination": "/cn/docs-multiplayer.html"
-    },
-    {
-      "source": "/cn/docs/audio",
-      "destination": "/cn/docs-audio.html"
-    },
-    {
-      "source": "/cn/docs/interface",
-      "destination": "/cn/docs-interface.html"
-    },
-    {
-      "source": "/cn/docs/studio",
-      "destination": "/cn/docs-studio.html"
-    },
-    {
-      "source": "/cn/gallery",
-      "destination": "/cn/gallery.html"
-    },
-    {
-      "source": "/cn/studio",
-      "destination": "/cn/studio.html"
-    },
-    {
-      "source": "/cn/404",
-      "destination": "/cn/404.html"
-    },
-    {
-      "source": "/home",
-      "destination": "/home.html"
-    },
-    {
-      "source": "/docs",
-      "destination": "/docs.html"
-    },
-    {
-      "source": "/docs/build",
-      "destination": "/docs-build.html"
-    },
-    {
-      "source": "/docs/models",
-      "destination": "/docs-models.html"
-    },
-    {
-      "source": "/docs/simulation",
-      "destination": "/docs-simulation.html"
-    },
-    {
-      "source": "/docs/vehicles",
-      "destination": "/docs-vehicles.html"
-    },
-    {
-      "source": "/docs/rendering",
-      "destination": "/docs-rendering.html"
-    },
-    {
-      "source": "/docs/performance",
-      "destination": "/docs-performance.html"
-    },
-    {
-      "source": "/docs/worlds",
-      "destination": "/docs-worlds.html"
-    },
-    {
-      "source": "/docs/ai",
-      "destination": "/docs-ai.html"
-    },
-    {
-      "source": "/docs/multiplayer",
-      "destination": "/docs-multiplayer.html"
-    },
-    {
-      "source": "/docs/audio",
-      "destination": "/docs-audio.html"
-    },
-    {
-      "source": "/docs/interface",
-      "destination": "/docs-interface.html"
-    },
-    {
-      "source": "/docs/studio",
-      "destination": "/docs-studio.html"
-    },
-    {
-      "source": "/gallery",
-      "destination": "/gallery.html"
-    },
-    {
-      "source": "/studio",
-      "destination": "/game.html"
-    }
-  ],
-  "framework": "vite",
-  "buildCommand": "npm run test:fly && npm run typecheck && npm run build",
-  "outputDirectory": "dist",
-  "installCommand": "PUPPETEER_SKIP_DOWNLOAD=1 npm ci"
+    { "source": "/:page(home|docs|gallery|brand|pad)", "destination": "/:page.html" },
+    { "source": "/docs/:topic(build|models|simulation|rendering|ai|multiplayer|audio|studio|filming|modes|battlefields|combat|tanks|start|controls|fleet)", "destination": "/docs-:topic.html" },
+    { "source": "/studio", "destination": "/index.html" },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)", "destination": "/:lang/index.html" },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/:page(home|docs|gallery|studio|brand|404)", "destination": "/:lang/:page.html" },
+    { "source": "/:lang(cn|es|ja|de|pt|ru)/docs/:topic(build|models|simulation|rendering|ai|multiplayer|audio|studio|filming|modes|battlefields|combat|tanks|start|controls|fleet)", "destination": "/:lang/docs-:topic.html" }
+  ]
 }

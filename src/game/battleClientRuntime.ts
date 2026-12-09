@@ -26,12 +26,8 @@ export {
   shellAmmunitionCapacity,
 } from '../sim/ammunition.ts';
 export { isPostwarVehicleEra } from '../vehicles/taxonomy.ts';
-export {
-  cooldownRemaining,
-  resetConsumableCooldowns,
-  startConsumableCooldown,
-} from './consumables.ts';
-export { CONSUMABLE_RULES } from './consumables.ts';
+export { CONSUMABLE_SLOTS } from '../sim/consumableRules.ts';
+export { useSoloConsumable } from './soloConsumables.ts';
 export {
   advancePreBattleCountdown,
   resolveVisiblePreBattleSeconds,
@@ -47,3 +43,6 @@ export {
   pickMobileAutoAimTarget,
 } from './mobileAutoAim.ts';
 export { requestTankSelfRight } from '../sim/rollover.ts';
+export { requestTankJump } from '../sim/movement.ts';
+// turbo-spin-275: Turbo and F's meaning in a jump mode, the action step's own rules (sim/modeMoves.ts)
+export { pressSelfRight, requestHullAirSpin, requestHullTurbo } from '../sim/modeMoves.ts';

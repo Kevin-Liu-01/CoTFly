@@ -1,8 +1,8 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
-import type { RoomInvite } from '../net/roomInvite.ts';
+import type { RoomInvite } from '../mp/session/roomInvite.ts';
 import { resolveLocalePath } from '../ui/localeRouting.ts';
 
-export interface StartupLocation {
+interface StartupLocation {
   search?: string;
   pathname?: string;
   href?: string;
@@ -12,7 +12,7 @@ interface RoomInviteModule {
   parseRoomInvite(value: RuntimeValue): RoomInvite | null;
 }
 
-export interface StartupIntent {
+interface StartupIntent {
   studioRequested: boolean;
   studioMapId: string;
   pendingRoomInvite: Promise<RoomInvite | null> | null;
@@ -21,7 +21,7 @@ export interface StartupIntent {
 export function createStartupIntent(
   location: StartupLocation,
   loadRoomInvite: () => Promise<RoomInviteModule> =
-    async () => await import('../net/roomInvite.ts'),
+    async () => await import('../mp/session/roomInvite.ts'),
 ): StartupIntent {
   const params = new URLSearchParams(location?.search || '');
   const studioRequested = resolveLocalePath(location?.pathname || '/').pathname === '/studio'

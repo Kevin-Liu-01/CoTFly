@@ -16,12 +16,18 @@ import { captureAutumnCropRow } from './autumnHeadlands.ts';
 // browser appearance, raster-overdraw, construction-time or FPS acceptance.
 const { values } = parseArgs({ options: { out: { type: 'string' } } });
 const source = readFileSync(new URL('./props.ts', import.meta.url), 'utf8');
+// (props lane A, #18b, 2026-10-14: the crop fields' owner is maps/cropKit.ts, extracted from props.ts unchanged)
+const cropSource = readFileSync(new URL('./maps/cropKit.ts', import.meta.url), 'utf8');
 const lighting = readFileSync(new URL('../engine/lighting.ts', import.meta.url), 'utf8');
 function declaration(text, name) {
   const tree = ts.createSourceFile('owner.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const found = [];
   function visit(node) {
     if (ts.isFunctionDeclaration(node) && node.name?.text === name) found.push(node.getText(tree));
+    // a module-level scratch the functions share (lighting.ts COVERAGE_HISTOGRAM, lockdown-251) copies the same way
+    if (ts.isVariableStatement(node) && node.declarationList.declarations.some((d) => ts.isIdentifier(d.name) && d.name.text === name)) {
+      found.push(node.getText(tree));
+    }
     ts.forEachChild(node, visit);
   }
   visit(tree);
@@ -51,7 +57,8 @@ assert.match(rngSource, /^export function mulberry32\(/);
 // The public owner becomes a local declaration inside this test port.
 const rngFixture = await loadFixture(`${rngSource.replace(/^export /, '')}\nreturn mulberry32;`, []);
 const mulberry32 = rngFixture({});
-const mipSource = ['isDrawableImage', 'alphaCoverage', 'downsampleCoverageMip', 'correctMipCoverage', 'buildCoverageMipmaps']
+const mipSource = ['isDrawableImage', 'alphaCoverage', 'downsampleCoverageMip', 'COVERAGE_HISTOGRAM', 'correctMipCoverage',
+  'buildCoverageMipmaps']
   .map(name => declaration(lighting, name)).join('\n');
 const mipFixture = await loadFixture(`${mipSource}\nreturn buildCoverageMipmaps;`, ['document', 'ImageData', 'HTMLCanvasElement']);
 const buildMips = mipFixture({
@@ -92,8 +99,8 @@ function legacyCropTexture(crng, _col, aniso) {
   return texture;
 }
 const painterNames = ['canvas2d', 'paintWetCropLeaves', 'paintCropPanicle', 'biomeCropHeight', 'biomeCropLean', 'paintCropStalk',
-  'finishStandingCrop', 'finishBrokenCrop', 'paintBiomeCrop', 'createCropTexture'];
-const painterSource = painterNames.map(name => declaration(source, name)).join('\n');
+  'finishStandingCrop', 'finishBrokenCrop', 'paintGrainStalk', 'paintBiomeCrop', 'createCropTexture'];
+const painterSource = painterNames.map(name => declaration(cropSource, name)).join('\n');
 const painterBindings = ['THREE', 'document', '_col', 'P', 'aniso'];
 const painterExports = '\nreturn { createCropTexture, paintWetCropLeaves, paintCropPanicle };';
 const painterFixture = await loadFixture(painterSource + painterExports, painterBindings);
@@ -135,6 +142,11 @@ function assertIdentity(form, levels) {
     assert.ok(full.bottom > full.covered * .65, 'harvest is predominantly short cut stubble');
     assert.ok(full.upper > 0 && full.upper < full.covered * .30, 'sparse intact standing heads remain');
     assert.ok(full.gold > full.covered * .8, 'dry harvest pigment');
+  } else if (form === 'grain') {
+    // ground lane (wave 71, Verdant: "a picket fence of chopsticks"): standing ripe grain — its ears and awns up in the
+    // card, gold, in uneven clumps (the columns the stalks hold vary along the card; no column band is solid)
+    assert.ok(full.upper > full.covered * .30, 'the grain stands: its ears and upper stems fill the card\'s top');
+    assert.ok(full.gold > full.covered * .8, 'ripe grain pigment');
   } else {
     assert.ok(full.upper > full.covered * .30, 'wet-edge plants retain substantial upright foliage');
     assert.ok(full.green > full.covered * .8, 'green wet-edge crop pigment');
@@ -219,7 +231,7 @@ function checkAttachments() {
 
 const rowNames = ['cropPlotAvoidsSpawns', 'cropPlotCornersAreLevel', 'appendCropRowGeometry', 'appendCropRows',
   'tryPlaceCropPlot', 'finalizeCropFields', 'placeCropFields', '_mustReplace', 'cropAttributeNormal'];
-const rowSource = rowNames.map(name => declaration(source, name)).join('\n');
+const rowSource = rowNames.map(name => declaration(cropSource, name)).join('\n');
 const rowFixture = await loadFixture(`${painterSource}\n${rowSource}\nplaceCropFields(); return group;`,
   ['THREE', 'document', '_col', 'aniso', 'seed', 'group', 'L', 'v', 'P', 'heightField', 'noVeg', 'mulberry32',
     'cropRowSegmentIsSupported', 'mergeGeometries', 'engineCtx', 'autumnCropRows', 'captureAutumnCropRow']);
@@ -236,15 +248,15 @@ function buildPlots(mapId, seed) {
     autumnCropRows, captureAutumnCropRow,
     cropRowSegmentIsSupported, mergeGeometries, engineCtx: { setupShadowMaterial(material) { buildMips(material.map, .42); } },
   });
-  assert.equal(api, group); assert.equal(group.children.length, 1);
+  assert.ok(api === group); assert.equal(group.children.length, 1);
   if (autumnCropRows) assert.ok(autumnCropRows.length > 0, 'Autumn executes the real emitted-row observer');
   return group.children[0];
 }
 function checkRows() {
   for (const seed of [2001, 1337]) {
-    const old = buildPlots('verdant', seed);
+    const old = buildPlots('frontier', seed);
     try {
-      for (const mapId of ['autumn', 'delta']) {
+      for (const mapId of ['autumn', 'delta', 'verdant']) {
         const actual = buildPlots(mapId, seed);
         try {
           for (const [key, attr] of Object.entries(old.geometry.attributes)) {
@@ -252,7 +264,7 @@ function checkRows() {
           }
           assert.deepEqual(actual.geometry.index.array, old.geometry.index.array, 'plot admission/row spans unchanged');
           for (const key of ['alphaTest', 'alphaToCoverage', 'side', 'vertexColors', 'roughness', 'metalness',
-            'envMapIntensity', 'transparent', 'depthWrite']) assert.equal(actual.material[key], old.material[key], key);
+            'envMapIntensity', 'transparent', 'depthWrite']) assert.ok(actual.material[key] === old.material[key], key);
           assert.equal(actual.material.customProgramCacheKey(), 'world-crop-authored-normal-v1');
           assert.equal(Object.values(actual.material).filter(v => v?.isTexture).length, 1);
           assert.deepEqual([actual.castShadow, actual.receiveShadow, actual.matrixAutoUpdate], [false, false, false]);
@@ -265,15 +277,16 @@ function checkRows() {
 if (values.out) mkdirSync(values.out, { recursive: true });
 const receipt = [];
 const targets = MAP_IDS.filter(id => getMapConfig(id).props.cropForm);
-assert.deepEqual(targets, ['autumn', 'delta'], 'only the two authored opt-ins change');
+assert.deepEqual([...targets].sort(), ['autumn', 'delta', 'verdant'], 'only the three authored opt-ins change');
 assert.equal(getMapConfig('autumn').props.cropForm, 'harvest');
 assert.equal(getMapConfig('delta').props.cropForm, 'wet-upright');
+assert.equal(getMapConfig('verdant').props.cropForm, 'grain');
 let completed = false;
 const failures = [];
 try {
   const cases = MAP_IDS.filter(id => !targets.includes(id)).map(id => [getMapConfig(id).props.cropForm, 2516]);
   // Production terrain1337 -> props2002 -> crop stream2517, plus all R2 seeds.
-  for (const form of ['harvest', 'wet-upright']) for (const seed of [2516, 2517, 1852, 0, 0xffffffff, 9347]) cases.push([form, seed]);
+  for (const form of ['harvest', 'wet-upright', 'grain']) for (const seed of [2516, 2517, 1852, 0, 0xffffffff, 9347]) cases.push([form, seed]);
   for (const [form, seed] of cases) {
     try { checkRaster(form, seed, receipt); }
     catch (error) { failures.push(new Error(`${form ?? 'legacy'}/${seed}: ${error.message}`, { cause: error })); }

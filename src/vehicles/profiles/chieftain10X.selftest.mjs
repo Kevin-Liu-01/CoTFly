@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank, KIT } from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near = (got, target, tolerance, label) => assert.ok(Number.isFinite(got)
-  && Math.abs(got - target) <= tolerance, `${label}: ${got}; source ${target} ± ${tolerance}`);
 const ray = (meshes, origin, direction, far = 15) => new THREE.Raycaster(
   new THREE.Vector3(...origin), new THREE.Vector3(...direction), 0, far,
 ).intersectObjects(meshes, false)[0];
@@ -116,7 +116,7 @@ function checkMeasuredCourse(root, meshes, gear) {
   assert.deepEqual(layout.wheelZs,
     [-2.174642, -1.254642, -.289679, .630321, 1.700374, 2.620374],
     'source six road-wheel axles do not move to clear the belt');
-  near(layout.wheelY, .474396, .000001, 'source road axle height');
+  near(layout.wheelY, .467955, .000001, 'source road axle height');
   const pitch = shoes[0].userData.trackShoePitchM;
   for (let phase = 0; phase < 48; phase++) {
     gear.update(pitch * phase / 48, -pitch * phase / 48, 0);
@@ -133,7 +133,7 @@ function measuredTank(quality) {
   const build = KIT.buildRunningGear;
   KIT.buildRunningGear = (...args) => { gear = build(...args); return gear; };
   try {
-    return { tank: createTank('chieftain_mk10_x', null, { proceduralOnly: true,
+    return { tank: createTank('chieftain_mk10', null, { proceduralOnly: true,
       geometryReceipt: true, quality, batchStatic: false }), gear };
   } finally { KIT.buildRunningGear = build; }
 }
@@ -142,6 +142,7 @@ function measuredTank(quality) {
 // generated receipts. Source units are the independently qualified .025 m
 // anchor; flattened glTF origins are explicitly not mechanical datums.
 for (const quality of ['high', 'low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const { tank, gear } = measuredTank(quality);
   try {
     const root = tank.root;
@@ -159,8 +160,8 @@ for (const quality of ['high', 'low']) {
     near(point.y, 1.912199, 1e-6, 'actual straight bore Y');
     near(point.z, 1.550505, 1e-6, 'explicit inferred barrel-root pitch station');
     near(muzzle.getWorldPosition(new THREE.Vector3()).z, 7.093385, 1e-6, 'source muzzle');
-    assert.equal(get('gunMount').parent, pitch, 'actual mantlet pitches');
-    assert.equal(get('gun').parent, recoil, 'barrel and muzzle fixture recoil');
+    assert.ok(get('gunMount').parent === pitch, 'actual mantlet pitches');
+    assert.ok(get('gun').parent === recoil, 'barrel and muzzle fixture recoil');
     const gun = get('gun'), mount = get('gunMount');
     // Held-out scalar sections of source turret_barrel_0. These reject the
     // old misplaced 165 mm-radius evacuator without importing its geometry.

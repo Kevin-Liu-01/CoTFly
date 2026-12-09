@@ -1,5 +1,6 @@
 /** Redrock's canyon continues beyond the playable square on the existing ring.
  * Shared geological shape, not another mountain/noise profile or scene owner. */
+import type { FarmsteadStyle } from './borderFarmsteads.ts';
 import { sampleRedrockCanyon } from './redrockCanyon.ts';
 import type { Color } from 'three';
 
@@ -12,6 +13,34 @@ interface CanyonRing {
 
 export interface CanyonGround {
   getHeightAt(x: number, z: number): number;
+  /** Round 36: the map's macro relief evaluated past the square (terrain.ts outlandHeightAt); optional for receipts. */
+  getOutlandHeightAt?(x: number, z: number): number;
+  /** Round 47 (2026-09-23): the map's own bay contours evaluated past the square — wetness 0..1 and the bay's water
+   * level — so the ring's marine faces and the sheet apron continue the coast instead of a radial sector. */
+  getOutlandWaterAt?(x: number, z: number): { wetness: number; level: number } | null;
+  /** Round 63 (2026-09-24): 0..1 where the ring's near rows must seat on the outland itself (terrain.ts, a railway
+   * cutting's mouth); absent on every map without one, whose ring is byte-identical. */
+  getOutlandSeatWeightAt?(x: number, z: number): number;
+  /** The map-borders lane (2026-10-03): the near ring's share of the continued ground (1) against the authored ranges (0). */
+  getBorderHandOverAt?(x: number, z: number): number;
+  /** The map-borders lane: the border's woods (0 open … 1 wooded). */
+  getBorderWoodsAt?(x: number, z: number): number;
+  /** The map-borders lane: the border's hedgerows (0 … 1 on a field boundary's tree line). */
+  getBorderHedgeAt?(x: number, z: number): number;
+  /** The map-borders lane: the farmsteads past the edge — how many, their build, the field system they square to. */
+  _borderFarmsteads?: { count: number; style: FarmsteadStyle; fieldAngle: number; buildings?: boolean };
+  /** The map-borders lane: the hedged stretches of the field boundaries past the edge (borderHedgerows.ts). */
+  _borderHedgeLines?(maxOut: number, keep?: (x: number, z: number) => boolean): { xs: number[]; zs: number[]; w: number[] }[];
+  /** The road exits past the edge: [metres off the nearest exit road, its presence 0..1] (terrain.ts roadExitAt). */
+  _roadExitAt?(x: number, z: number, out: [number, number]): [number, number];
+  /** The roads that leave the square, as their exit lines past the edge (terrain.ts roadExits). */
+  _roadExitLines?(): readonly { xs: ArrayLike<number>; zs: ArrayLike<number>; length: number }[];
+  /** The exits as they lie on a built ring, given its vertices: the carriageway attribute there and the lines cut where
+   * each runs out (terrain.ts roadExitOnRing). */
+  _roadExitOnRing?(ring: { positions: ArrayLike<number>; heights: ArrayLike<number> }): {
+    at(x: number, z: number, out: [number, number]): [number, number];
+    lines: readonly { xs: ArrayLike<number>; zs: ArrayLike<number>; length: number }[];
+  };
 }
 
 interface SeamPoint { angle: number; x: number; z: number; height: number }
@@ -89,7 +118,11 @@ export function seatHorizonTerrainSeam(ring: CanyonRing, ground: CanyonGround): 
  * open. Lowering only a skyline row would leave another mountain in the way. */
 export function shapeRedrockOutland(ring: CanyonRing, ground?: CanyonGround): void {
   const columns = ring.heights.length / ring.rows.length;
-  if (ground) refineCanyonSeam(ring, columns, ground);
+  // The restored 1049e4e mesa rows start their first landform only ~70 m
+  // outside the playable rim, so the four square corners must be seam
+  // stations themselves; a chord across a corner otherwise climbs 3 m above
+  // the conditioned ground before the next row is reached.
+  if (ground) refineCanyonSeam(ring, columns, ground, true);
   ring.maxHeight = 1;
   for (let index = columns; index < ring.heights.length; index++) {
     const offset = index * 3;
@@ -103,7 +136,8 @@ export function shapeRedrockOutland(ring: CanyonRing, ground?: CanyonGround): vo
       ring.positions[offset + 2] *= scale;
     }
     const x = ring.positions[offset], z = ring.positions[offset + 2];
-    const height = seam && ground ? ground.getHeightAt(x, z) : sampleRedrockCanyon(x, z);
+    const height = seam && ground ? ground.getHeightAt(x, z)
+      : ground?.getOutlandHeightAt?.(x, z) ?? sampleRedrockCanyon(x, z);
     ring.heights[index] = height;
     ring.positions[offset + 1] = height;
     ring.maxHeight = Math.max(ring.maxHeight, ring.heights[index]);

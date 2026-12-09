@@ -1,3 +1,6 @@
+import { beginAuxiliaryStation } from './auxiliaryStation.ts';
+import { antennaPart } from './antennaPart.ts';
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
 // Independent T-90MS Tagil X source-scalar construction. No existing vehicle
 // builder, source mesh, texture, vertex table, or source rig is used at runtime.
 import * as THREE from 'three';
@@ -14,8 +17,12 @@ import {addT90MSSideAssembly} from './t90msXSideAssembly.ts';
 import {addT90MSOpticalHead} from './t90msXOpticalHead.ts';
 import {addT90MSRearCradles,addT90MSRearCase,addT90MSRearFenderCourses} from './t90msXHullEnds.ts';
 import {addT90MSHullCages} from './t90msXHullCages.ts';
+import {addT90BowGuard,toothedRubberStrip,type BowGuardStation} from './t90AwXFenders.ts';
+import {glacisEraContainers,type GlacisEraBand} from './t90AwXDetails.ts';
 import type {TankBuilderPort} from '../tankFactoryCore.ts';
-export const T90MS_X_DATUMS=T90MS_X_SOURCE_DATUMS;
+import {addShtoraEyes} from './shtora.ts';
+import { libraryStationGun } from './libraryRoofMg.ts';
+const T90MS_X_DATUMS=T90MS_X_SOURCE_DATUMS;
 const YAW=T90MS_X_DATUMS.turretPivot,GUN=T90MS_X_DATUMS.trunnion;
 const {box,cylX,cylZ,torus}=KIT;
 const cylY=(r:number,h:number,n=28)=>KIT.cylY(r,r,h,n);
@@ -34,73 +41,128 @@ function hull(P:TankBuilderPort):void{
   P.add('hull',cylY(1.24025,.053,48),-.00095,1.519,.118);
   for(const side of [-1,1])fenders(P,side);
 }
+// The source fender's top line (z, top, underside).
+const FENDER:readonly(readonly[number,number,number])[]=[[-1.00495,1.515,1.287],[0,1.505,1.287],[1,1.469,1.287],[2,1.409,1.286],
+  [2.8,1.351,1.267],[3.10,1.307,1.237],[3.30,1.256,1.210],[3.50,1.135,1.101],[3.67675,.809,.777]];
+const fenderTop=(z:number):number=>{
+  for(let i=1;i<FENDER.length;i++)if(z<=FENDER[i][0]){const[a,ya]=FENDER[i-1],[b,yb]=FENDER[i];return ya+(yb-ya)*(z-a)/(b-a);}
+  return FENDER[FENDER.length-1][1];
+};
+// 267 (S1; the 266 critics: "the bow mudguards read as oversized wedges jutting forward over the tracks"): the shoulder
+// fender ends with the side screens (z 2.985), its underside rising there to a 14 mm edge, and the bow guard ahead of it
+// is sheet steel (t90AwXFenders addT90BowGuard): a 12 mm shelf with a turned lip, a hinge where the line breaks down at
+// z 3.31, and a 10 mm toe flap on the source line to its 3.677 tip, narrowing to the source's nose (its sections: x
+// 1.02-1.78 at z 3.5, 1.07-1.55 at 3.6, 1.10-1.28 at 3.65), never further forward or wider than the 266 guard.
+const MS_SHOULDER_END=2.985;
+const MS_TOE:readonly BowGuardStation[]=[[3.314,.956,1.792,fenderTop(3.314),.002,.030,.040],[3.42,.962,1.790,fenderTop(3.42),.006,.045,.035],
+  [3.52,1.000,1.770,fenderTop(3.52),.018,.07,.030],[3.60,1.050,1.690,fenderTop(3.60),.025,.075,.025],
+  [3.65,1.090,1.580,fenderTop(3.65),.02,.055,.020],[3.67675,1.140,1.440,fenderTop(3.67675),.01,.03,.015]];
 function fenders(P:TankBuilderPort,side:number):void{
   addT90MSRearFenderCourses(P,side);
   const l=Math.min(side*.956,side*1.792),r=Math.max(side*.956,side*1.792);
-  const rows:readonly(readonly[number,number,number])[]=[[-1.00495,1.515,1.287],[0,1.505,1.287],[1,1.469,1.287],[2,1.409,1.286],
-    [2.8,1.351,1.267],[3.10,1.307,1.237],[3.30,1.256,1.210],[3.50,1.135,1.101],[3.67675,.809,.777]];
+  const rows=[...FENDER.filter(([z])=>z<=2.8),[MS_SHOULDER_END,fenderTop(MS_SHOULDER_END),fenderTop(MS_SHOULDER_END)-.014] as const];
   P.addMudguard('t90ms-x-source-fender','hull',sectionSolid(rows.map(([z,t,b])=>({z,ring:[[l,b],[r,b],[r,t-.007],[l,t]]}))));
-  // The hanging curtain is a separate narrow sheet, not a filled side wall.
+  addT90BowGuard(P,side,'t90ms-x-bow-guard',[[MS_SHOULDER_END,0,.004],[3.10,0,.012],[3.20,.002,.02],[3.302,.004,.03]]
+    .map(([z,fi,fo])=>[z,.956,1.792,fenderTop(z),fi,fo,.045] as const),MS_TOE,[[1.01,1.24],[1.30,1.52],[1.58,1.75]]);
+  // The hanging curtain is a separate narrow sheet, not a filled side wall. 267 (S3; the 266 critics: "flat hems"):
+  // each is cut into four trapezoid teeth between V notches 80 mm deep along its foot (t90AwXFenders toothedRubberStrip);
+  // its 21 mm sheet, outer face (x 1.7765) and corners stay, which the spaced-armour recipe reads (sourceXSovietAuxArmor.ts).
   for(const[z,d]of [[-.669,.67],[-.001,.655],[.662,.650],[1.328,.655],[1.999,.661],[2.659,.634]]){
-    P.addMudguard('t90ms-x-lower-curtain','hullRubber',box(.021,.322,d-.005),side*1.766,.598,z);
+    const a=z-(d-.005)/2,b=z+(d-.005)/2;
+    P.addMudguard('t90ms-x-lower-curtain','hullRubber',toothedRubberStrip(a,b,.719,.282,.08,(b-a)/4,.035,.021).translate(side*1.766,0,0));
     P.addEquipment('hullDetail',box(.02,.022,d-.012),side*1.766,.763,z);
   }
 }
 function runningGear(P:TankBuilderPort):void{
   // Source left axles are ~76 mm aft of right axles. Actual road stations use
   // the measured side arrays; the unchanged belt course uses pair midpoints.
-  P.gear=KIT.buildRunningGear(P,{style:'rubber',wheelPattern:'pressed-six',wheelR:.3884,wheelY:.4485,wheelW:.4206,
+  // owner 2026-09-22 ("standardize our wheels across NATIONS"): the road-wheel face is the Russia nation construction
+  // (T-90 donor, nationWheelSets.ts), fitted by the running-gear builder into this hull's own wheel envelope.
+  P.gear=KIT.buildRunningGear(P,{style:'rubber',trackPattern:'soviet-single-pin',wheelR:.3884,wheelY:.4485,wheelW:.4206,
     wheelZs:[-1.7806,-.9404,-.08855,.76255,1.6144,2.46025],
     wheelZsLeftM:[-1.81590002775,-.97714999318,-.12659997866,.72445000755,1.57635003328,2.42254996300],
     wheelZsRightM:[-1.74285000563,-.90240001678,-.05049999041,.80055001006,1.65250003338,2.49795007706],
-    xc:1.437,trackW:.4876,trackTh:.014,
+    xc:1.437,trackW:.4876,trackTh:.030, // Russian X track standard 2026-09-12: band .030, pad .036, web .018
     idler:{z:3.14985,y:.87725,r:.26365,trackR:.250},sprocket:{z:-2.49745,y:.8275,r:.3627,trackR:.343},
+    // FSP-03 2026-09-25 (owner: rollers wherever the real vehicle has them): the T-72/T-90 family carries three
+    // return rollers per side (FAS T-72 entry; the source `support wheels` node, docs/references/tanks/t90a_x.md);
+    // the 2026-09-23 rollerless reading is reversed and the source-measured stations return byte-for-byte.
     rollers:[{z:-1.5043,y:1.07865,r:.12335},{z:.1704,y:1.07865,r:.12335},{z:1.8357,y:1.07865,r:.12335}],rollerR:.12335,
     returnRollerWidthM:.0982,returnRollerInsetM:.103,topY:1.214,botY:.039,arms:true,coveredTop:true,paintedEnds:true,
-    wheelFaceDepthScale:.87,sprocketDepthScale:.82,idlerDepthScale:.82,linkPitchM:.138,
-    // Keep the recessed painted dish visible inside closed neutral tire stock.
-    wheelTireInnerRadiusM:.33402,
-    trackShoeDimensions:{padHeight:.029,grouserHeight:.010,webHeight:.014,hornHeight:.040,pinRadius:.009,pinCentreY:0},
+    sprocketDepthScale:.82,idlerDepthScale:.82,linkPitchM:.138,
+    trackShoeDimensions:{padHeight:.036,grouserHeight:.010,webHeight:.018,hornHeight:.040,pinRadius:.009,pinCentreY:0},
   });
 }
+// 267 (S3; the 266 critics: "the glacis armour reads flat"): the glacis Relikt as rows of welded containers over the
+// source's two cover stations (t90AwXDetails glacisEraContainers), each band on the plate its 266 slab lay on (24 and
+// 22 mm under that slab's face, the lower one with its knee at z 2.933): three rows of three a side above, two below.
+const msGlacisEra=(side:number):readonly GlacisEraBand[]=>{
+  const x0=side<0?.0104:-.008,x1=side<0?.8972:.878;
+  return [{z0:2.024,z1:2.711,x0,x1,plate:[[2.024,1.409],[2.711,1.076]],rows:3,cols:3,h0:.030,h1:.046},
+    {z0:2.6893,z1:3.1924,x0,x1,plate:[[2.6893,1.18764],[2.933,1.021],[3.1924,.83054]],rows:2,cols:3,h0:.028,h1:.040}];
+};
 function glacis(P:TankBuilderPort):void{
   for(const side of [-1,1]){
-    const l=side<0?-.8972:-.008,r=side<0?-.0104:.878;
     P.destructibleCluster(`glacis_era_${side<0?'L':'R'}`,()=>{
-      P.addExternalArmor('hull',markEraHitFaces(roofSheet([[2.024,l,r,1.433,1.433],[2.711,l,r,1.10,1.10]],.024),[0,1,0]));
-      P.addExternalArmor('hull',markEraHitFaces(roofSheet([[2.6893,l,r,1.20964,1.20964],[2.933,l,r,1.043,1.043],[3.1924,l,r,.85254,.85254]],.022),[0,1,0]));
-      for(const x of [side*.158,side*.454,side*.750])for(const z of [2.14,2.35,2.57])
-        P.addExternalArmor('hull',markEraFurniture(box(.265,.012,.024).rotateX(.451)),x,1.442-(z-2.024)*.485,z);
-      for(const x of [side*.13,side*.72])P.addExternalArmor('hull',markEraFurniture(box(.068,.029,.090).rotateX(.53)),x,1.15,2.843);
+      for(const band of msGlacisEra(side)){
+        const {cover,bolts}=glacisEraContainers(side,band,P.q);
+        P.addExternalArmor('hull',markEraHitFaces(cover,[0,1,0]));
+        if(P.q)P.addExternalArmor('hull',markEraFurniture(bolts));
+      }
+      // 2026-10-19 (owner float sweep): the lower lugs stood 20 mm over the nose sheet (y 1.15); seated 2 mm in. 267: on
+      // the lower band's first-row containers, which stand 14 mm over the 266 sheet there.
+      for(const x of [side*.13,side*.72])P.addExternalArmor('hull',markEraFurniture(box(.068,.029,.090).rotateX(.53)),x,1.146,2.843);
     });
     P.addEquipment('hullDetail',markVehicleNightLens(cylZ(.066,.11,24),'headlight'),side*.774,1.108,2.858);
     for(const dx of [-.093,.093])P.addEquipment('hullDetail',beamBetween([side*.774+dx,1.015,2.874],[side*.774+dx,1.245,2.730],.008));
   }
   P.addEquipment('hullDetail',cylY(.294,.038,32).scale(1,1,.83),-.056,1.494,1.609);
 }
+/** 267 (S3; the 266 critics: "the side skirts read as plain slabs"): one Relikt container of a skirt screen, a closed
+ * box from the screen's backing out to the 266 cover's 13 mm face, 10 mm chamfers round its face (square
+ * ends at low quality). */
+function skirtContainer(side:number,inner:number,face:number,y0:number,y1:number,a:number,b:number,fine:boolean):THREE.BufferGeometry{
+  const c=.010,ring=(inset:number):Array<readonly[number,number]>=>{
+    const pts:Array<readonly[number,number]>=[[inner,y0+inset],[face-c-inset,y0+inset],[face-inset,y0+c+inset],[face-inset,y1-c-inset],
+      [face-c-inset,y1-inset],[inner,y1-inset]];
+    return side<0?pts.map(([x,y])=>[-x,y] as const).reverse():pts;
+  };
+  return sectionSolid(fine?[{z:a,ring:ring(c)},{z:a+c,ring:ring(0)},{z:b-c,ring:ring(0)},{z:b,ring:ring(c)}]:[{z:a,ring:ring(0)},{z:b,ring:ring(0)}]);
+}
 function skirts(P:TankBuilderPort):void{
   for(const side of [-1,1])for(const[z,d]of [[-.67086,.6536],[-.00331,.6557],[.66249,.6498],[1.32764,.6547],[1.99864,.6613],[2.65939,.6344]]){
     const x=side<0?-1.78658:1.78406,t=z>2.5?1.36644:1.43438;
     P.addEquipment('hullDetail',box(.025,t-.763,d-.007),x-side*.035,(t+.763)/2,z);
+    // the containers run from the backing's face (12.5 mm off its centre) to the old cover's outer face, the source's
+    // plan width (30 mm past it read 19.5 % over the source's plan at its outer station: geometry gate, 267); two bolt
+    // heads (high quality) hold each lid at its outer corners and go with it
+    const inner=Math.abs(x)-.035+.0125,face=Math.abs(x)+.0065,a=z-(d-.003)/2,b=z+(d-.003)/2;
     P.destructibleCluster(`skirt_era_${side<0?'L':'R'}`,()=>{
-      P.addExternalArmor('hull',markEraHitFaces(box(.013,t-1.139,d-.003),[side,0,0]),x,(t+1.139)/2,z);
-      P.addExternalArmor('hull',markEraHitFaces(box(.013,.3002,d-.003),[side,0,0]),x,.90963,z);
+      for(const[y0,y1]of [[1.139,t],[.7595,1.0597]]){
+        P.addExternalArmor('hull',markEraHitFaces(skirtContainer(side,inner,face,y0,y1,a,b,P.q),[side,0,0]));
+        if(P.q)P.addExternalArmor('hull',markEraFurniture(KIT.mergeAll([a+.045,b-.045].map(zz=>
+          box(.010,.022,.022).translate(side*(face+.003),y0>1.1?y1-.035:y0+.035,zz)))));
+      }
     });
   }
 }
 function engineDeck(P:TankBuilderPort):void{
-  for(const x of [-.47,.47]){
+  // 2026-10-19 (owner float sweep): the two grille sheets stood 15 mm over the falling deck; each is dropped onto it.
+  for(const x of [-.47,.47])P.snapGroup('t90ms-deck-grille',()=>{
     P.addEquipment('hullDetail',roofSheet([[-2.76,x-.439,x+.439,1.570,1.570],[-2.168,x-.439,x+.439,1.553,1.553]],.014));
     for(let i=0;i<16;i++)P.addEquipment('hullDark',box(.85,.007,.014),x,1.572-i*.001,-2.736+i*.036);
-  }
+  },{reachM:.05,mode:'down'});
   P.addEquipment('hullDetail',box(1.847,.029,.659),-.009,1.518,-1.67);
   for(const[x,z,w,d,y,p]of [[-1.36,-.41,.53,1.07,1.514,.02],
     [-1.36,.72,.53,1.09,1.478,.041],[-1.36,1.93,.53,.88,1.419,.063],[1.417,-.604,.291,.974,1.516,.022],
     [1.462,.87,.254,1.092,1.472,.041],[1.385,2.062,.335,.780,1.410,.066],[1.326,-1.6485,.507,1.037,1.517,.01]]){
     P.addEquipment('hullDetail',box(w,.027,d).rotateX(p),x,y,z);
-    for(const dz of [-d*.40,d*.40])P.addEquipment('hullDetail',box(w*.86,.013,.024).rotateX(p),x,y+.020,z+dz);
+    // 2026-10-19 (owner float sweep): the tread ribs kept the plate's mid height, so on pitched plates the forward rib
+    // stood 18-22 mm proud and the aft one sank in; each now follows the plate's pitch, 1 mm into its face.
+    for(const dz of [-d*.40,d*.40])P.addEquipment('hullDetail',box(w*.86,.013,.024).rotateX(p),x,y+.019-dz*Math.tan(p),z+dz);
   }
-  for(const x of [-.18135,.5563])P.addEquipment('hullDetail',box(.696,.090,.1816).rotateX(.37),x,1.57665,-3.04885);
+  // 2026-10-19 (owner float sweep): the two louvre boxes stood 73 mm off the falling stern deck; each is seated on it.
+  for(const x of [-.18135,.5563])P.snapGroup('t90ms-stern-louvre',()=>P.addEquipment('hullDetail',box(.696,.090,.1816).rotateX(.37),x,1.57665,-3.04885),{reachM:.09});
 }
 function rearAndHullCages(P:TankBuilderPort):void{
   P.addEquipment('hullDetail',cylX(.105,3.35,28),-.008,1.0115,-3.213);
@@ -155,7 +217,8 @@ function cheeks(P:TankBuilderPort):void{
     [1.49613,1.94346,.63247,.28630,.786],[1.28843,1.94343,.84039,.28622,.787],[1.08038,1.94350,1.04857,.28622,.787],
     [.87270,1.94345,1.25640,.28620,.786],[.43556,1.94191,1.45030,.28621,0]])cheekModule(P,x,y,z,w,yaw);
   for(const[x,z]of [[-.29,.74],[-.09,.74],[.11,.74],[-.29,.41],[-.09,.41],[.11,.41],[-.29,.06],[-.09,.06],[.11,.06]]){
-    const y=2.18-z*.073;
+    // 2026-10-19 (owner float sweep): the forward row stood 18 mm over the roof; it is seated 2 mm in.
+    const y=2.18-z*.073-(z>.5?.02:0);
     P.destructibleCluster(`turret_era_${x<0?'L':'R'}`,()=>P.addExternalArmor('turret',markEraHitFaces(box(.19,.042,.308),[0,1,0]).rotateX(.073),x-YAW[0],y-YAW[1],z-YAW[2]));
   }
 }
@@ -163,6 +226,8 @@ function sideArmor(P:TankBuilderPort):void{
   addT90MSSideAssembly(P);
 }
 function bustle(P:TankBuilderPort):void{
+  // 267: the open bustle basket stays body, not stowage (stowagePart.ts): the print's basket node starts at y 1.81 and
+  // matches the build's piece for piece nowhere, so the gate keeps it on both sides.
   top(P,'turretDetail',boxSections([[-2.4092,.61,2.100,1.66],[-2.28,.660,2.1163,1.6292],[-1.70,.66,2.1163,1.675],[-1.5899,.64,2.10,1.70]]),-.0127,0,0);
   top(P,'turretDetail',box(.5082,.0127,.751),-.00955,2.12014,-1.99081);
   top(P,'turretDetail',box(1.5049,.3445,.0957),.0088,1.91174,-2.49616);
@@ -180,7 +245,8 @@ function bustle(P:TankBuilderPort):void{
 function roofEquipment(P:TankBuilderPort):void{
   P.addCupola('turret',cylY(.4162,.0854,32),-.6981-YAW[0],2.15749-YAW[1],-.28881-YAW[2]);
   top(P,'turretDetail',cylY(.369,.0962,32).scale(1,1,.966),-.69845,2.21759,-.27691);
-  top(P,'turretDetail',cylY(.307,.034,8).scale(1,1,.973),-.6997,2.30309,-.29336);
+  // 2026-10-19 (owner float sweep): the cupola's top ring stood 20 mm over its drum; seated 1 mm in.
+  top(P,'turretDetail',cylY(.307,.034,8).scale(1,1,.973),-.6997,2.2817,-.29336);
   P.addCupola('turret',cylY(.365,.08,32).scale(1,1,.88),.6966-YAW[0],2.126-YAW[1],-.82061-YAW[2]);
   top(P,'turretDetail',cylY(.353,.027,32).scale(1,1,.88),.6966,2.172,-.82061);
   top(P,'turretDetail',box(.7227,.0376,.4903).rotateY(.20),.4937,2.20149,-.53816);
@@ -189,30 +255,62 @@ function roofEquipment(P:TankBuilderPort):void{
   for(const[x,y,z,w,h,d]of [[-.7893,2.21074,-1.02396,.2739,.1695,.3877],
     [-.5509,2.21269,-1.44001,.4871,.189,.2978],[.3728,2.39604,-1.14116,.1611,.1611,.1143],
     [.2836,2.60454,-1.08261,.2415,.0635,.2568],[.2756,2.81889,-1.07821,.0841,.3066,.1094]])top(P,'turretDetail',box(w,h,d),x,y,z);
-  top(P,'turretDetail',cylY(.029,.4644,16),.27545,2.39039,-1.07821);
-  top(P,'turretDetail',cylY(.01735,.4073,12),-.7956,2.72854,-2.38676);
+  // 2026-10-19 (owner float sweep): the met mast stood 30 mm over the roof and its head 30 mm over its plate; the mast
+  // runs down into the roof and a short stem carries the head off the plate. The rear whip stood 416 mm over the bustle stowage with
+  // nothing under it; it runs down onto that stowage, 42 mm further forward (top height unchanged).
+  top(P,'turretDetail',cylY(.029,.4954,16),.27545,2.37489,-1.07821);
+  top(P,'turretDetail',cylY(.02,.04,12),.2756,2.651,-1.07821);
+  top(P,'turretDetail',antennaPart(cylY(.01735,.8253,12)),-.7956,2.51954,-2.345);
   antenna(P);
 }
 function antenna(P:TankBuilderPort):void{
   addT90MSAntennaSeat(P);
   const rows=[[0,0],[.0129,0],[.0185,.0694],[.0115,.1385],[.012,.5989],[.0094,.6042],[.0093,.7922],
     [.0064,.7986],[.0086,.8041],[.0082,1.0165],[.0078,1.2289],[.0074,1.4414],[.007,1.6538],[.0066,1.8662],[.0062,2.0786],[.0058,2.291],[0,2.291]];
-  top(P,'turretDetail',new THREE.LatheGeometry(rows.map(([r,h])=>new THREE.Vector2(r,h)),6).rotateY(Math.PI/6),.55525,2.45610,-1.42175);
+  top(P,'turretDetail',antennaPart(new THREE.LatheGeometry(rows.map(([r,h])=>new THREE.Vector2(r,h)),6).rotateY(Math.PI/6)),.55525,2.45610,-1.42175);
 }
-function aps(P:TankBuilderPort):void{
+function aps(P:TankBuilderPort,shtora:boolean):void{
   for(const side of [-1,1]){
     const x=side*.6735;
     top(P,'turretDetail',box(.4431,.4117,.030),x,2.07304,1.65329);
     top(P,'turretDetail',boxSections([[-.17,.1903,.095,-.1344],[-.10,.1903,.1344,-.1344],[.17,.174,.095,-.1344]]),x,2.09509,1.68259);
-    top(P,'turretDark',box(.278,.198,.013),x,2.09509,1.855);
     top(P,'turretDetail',box(.33,.16,.30).rotateY(side*.785),side*.92,2.06129,1.30144);
     top(P,'turretDetail',beamBetween([side*.78,1.87,1.44],[x,1.984,1.65],.02),0,0,0);
   }
+  // owner 2026-09-16 ("add proper shtora eyes to these"): the housings' blank dark faces become the
+  // OTShU-1-7 emitter set — housing, ring and red night lens, louvre bars, side plates and bracket —
+  // from the shared Shtora vocabulary, seated on the housing fronts (lens face ~1.86, proud of the plate)
+  // owner 2026-09-16: "make the t-90ms tagil have blue shtora eyes"
+  // 2026-10-30 (t90-family-266): the T-90MS obr. 2011 (t90.ts) keeps the housings blank; the T-90MS carries no Shtora
+  if(shtora)addShtoraEyes(P,{x:.6735,y:2.09509-YAW[1],z:1.75-YAW[2],scale:.9,round:true,kit:true,offset:[-YAW[0],0,0],lens:'blue'});
+}
+/** A vertical round head of radius `r`, `h` tall about y 0, whose front (+z) is cut back to a flat pocket `2a` wide
+ * with its floor `floor` ahead of the axis. */
+function pocketedHead(r:number,a:number,floor:number,h:number):THREE.BufferGeometry{
+  const edge=Math.sqrt(r*r-a*a),from=Math.atan2(edge,-a),to=Math.atan2(edge,a)+Math.PI*2;
+  const plan=new THREE.Shape();
+  plan.moveTo(-a,edge);
+  plan.absarc(0,0,r,from,to,false);
+  plan.lineTo(a,floor);plan.lineTo(-a,floor);plan.lineTo(-a,edge);
+  // the plan in x, z (shape y is +z) extruded down, then centred on y 0
+  return new THREE.ExtrudeGeometry(plan,{depth:h,bevelEnabled:false,curveSegments:14}).rotateX(Math.PI/2).translate(0,h/2,0);
 }
 function remoteWeapon(P:TankBuilderPort):void{
-  for(const[y,r,h]of [[2.19559,.2553,.1636],[2.28619,.2881,.0244],[2.30229,.308,.0098],[2.34454,.21715,.0747],[2.52154,.21715,.2803]])
+  const station=beginAuxiliaryStation(P,{name:'t90msRemoteGun',caliberMm:12.7,
+    yaw:[-.5514-YAW[0],2.28619-YAW[1],-1.12601-YAW[2]],
+    pivot:[-.582-YAW[0],2.86869-YAW[1],-1.52451-YAW[2]],
+    muzzle:[-.582-YAW[0],2.91609-YAW[1],-.71541-YAW[2]]});
+  // 267 (the accessory-contact receipt: the sight window "touches nothing within 15 mm", 2.3 cm inside the drum): the
+  // source station (t90ms_x_source.glb, rays round its yaw axis) is a 434 mm drum to y 2.423 under a 388 mm head to
+  // 2.662 whose front carries a pocket 210 mm wide, its floor 124 mm ahead of the axis, under a lip at 156 mm, the dark
+  // sight window standing in it. The build ran the drum to the head's top, which buried the window 63 mm deep. The
+  // drum stops at the head, the head and lip carry the pocket, and the window stands on its floor (5 mm into it) with
+  // its face where it was.
+  for(const[y,r,h]of [[2.19559,.2553,.1636],[2.28619,.2881,.0244],[2.30229,.308,.0098],[2.36515,.21715,.1157]])
     top(P,'turretDetail',cylY(r,h,32),-.5514,y,-1.12601);
-  top(P,'turretDark',box(.1872,.206,.012),-.55185,2.53519,-.9786);
+  top(P,'turretDetail',pocketedHead(.194,.105,.124,.222),-.5514,2.534,-1.12601);
+  top(P,'turretDetail',pocketedHead(.194,.105,.156,.017),-.5514,2.6535,-1.12601);
+  top(P,'turretDark',box(.1872,.206,.0344),-.55185,2.53519,-.98981);
   for(const x of [-.740,-.353]){
     const wall=sectionSolid([[-1.725, {low:2.80,high:2.90}],[-1.55,{low:2.38,high:2.99469}],[-1.33,{low:2.55,high:2.985}]].map(([z,r])=>{
       const a=r as {low:number;high:number};return{z:z as number,ring:[[x-.014,a.low],[x+.014,a.low],[x+.014,a.high],[x-.014,a.high]] as Array<readonly[number,number]>};
@@ -222,11 +320,13 @@ function remoteWeapon(P:TankBuilderPort):void{
   top(P,'turretDetail',box(.1592,.1963,.1075),-.55225,2.61824,-1.42976);
   top(P,'turretDetail',box(.2251,.1328,.1015),-.5857,2.44879,-1.43366);
   top(P,'turretDetail',box(.1201,.3027,.1162),-.708,2.81694,-1.37851);
+  station.mark('yaw');
   const mg=sourceMachineGun(P,YAW);
-  mg.add('turretDark',box(.1045,.1622,.2656),-.5796,2.86869,-1.52451);
-  mg.add('turretDetail',box(.125,.0826,.7422),-.58005,2.88699,-1.44731);
-  mg.add('turretDark',cylZ(.02055,.5591,24),-.582,2.91609,-.99496);
-  mg.add('turretDetail',box(.0393,.07,.3701),-.494,2.90,-1.51816);mg.finish();
+  // Owner 2026-10-28 ("... show actual machine guns that need to be actual machine guns of current dimensions"): the
+  // remote gun is the fleet's Kord construction (libraryRoofMg.ts libraryStationGun) on the station's bore and muzzle,
+  // in place of the traced receiver block, cover, rod and side bar.
+  libraryStationGun(mg,{cls:'kord',x:-.582,boreY:2.91609,pivotZ:-1.52451,muzzleZ:-.71541});
+  station.attachPitch(mg.finish());
 }
 function smoke(P:TankBuilderPort):void{
   const stocks:readonly(readonly[number,number,number,number,number,number])[]=[
@@ -239,8 +339,11 @@ function smoke(P:TankBuilderPort):void{
   ];
   for(const[x,y,z,dx,dy,dz]of stocks){
     const q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),new THREE.Vector3(dx,dy,dz).normalize());
-    top(P,'turretDark',blindTube(.0453,.032,.1947,.12,24).applyQuaternion(q),x,y,z);
-    top(P,'turretDetail',beamBetween([x*.94,y-.10,z-.09],[x-dx*.075,y-dy*.075,z-dz*.075],.011),0,0,0);
+    // 2026-10-19 (owner float sweep): nine tubes and their struts stood 17-75 mm off the cheek stock; each is seated.
+    P.snapGroup('t90ms-smoke-tube',()=>{
+      top(P,'turretDark',markSmokeTube(blindTube(.0453,.032,.1947,.12,24),[0,0,1],true).applyQuaternion(q),x,y,z);
+      top(P,'turretDetail',beamBetween([x*.94,y-.10,z-.09],[x-dx*.075,y-dy*.075,z-dz*.075],.011),0,0,0);
+    },{reachM:.08});
   }
 }
 function mainGun(P:TankBuilderPort):void{
@@ -249,8 +352,13 @@ function mainGun(P:TankBuilderPort):void{
   P.add('gunMount',castSections([[1.21923,.24,.24,1.987,1.579,1.81431],[1.370072,.278,.278,2.00441,1.55981,1.81431],
     [1.50,.20,.20,1.979,1.615,1.81431],[1.64223,.128,.128,1.94231,1.68631,1.81431]],GUN));
   addT90MSGunBase(P);
+  // Owner 2026-09-22 ("the point of adding holes instead of carving them into the barrel is that we
+  // save on triangles"): the tube is closed at the source tip. Until then it turned into the measured
+  // 125 mm bore (radius .0625) down to the source opaque floor 4.99215984344482, a 1.3028 m recess
+  // that sat entirely behind the factory's dark mouth disc; the depth stays recorded here, in
+  // awSecondWaveGeometry.selftest.mjs (SOURCES.t90ms_tagil.floor) and docs/references/tanks/t90ms_x.source-measurements.json.
   const p=[[0,1.64246],[.1267,1.64246],[.10921,2.20456],[.10034,3.91206],[.11787,3.91206],[.120615,4.84766],
-    [.09160,4.84766],[.093205,6.05276],[.086625,6.05276],[.086745,6.18166],[.093375,6.19726],[.093505,tip],[.0625,tip],[.0625,floor],[0,floor]];
+    [.09160,4.84766],[.093205,6.05276],[.086625,6.05276],[.086745,6.18166],[.093375,6.19726],[.093505,tip],[0,tip]];
   P.add('gun',new THREE.LatheGeometry(p.map(([r,z])=>new THREE.Vector2(r,z)),32).rotateX(Math.PI/2),0,0,-GUN[2]);
   // Actual muzzle-reference fixture, correctly recoil-owned, with the measured
   // small open optical stock. It is not an enlarged full muzzle collar.
@@ -259,9 +367,16 @@ function mainGun(P:TankBuilderPort):void{
   P.add('gun',box(.065,.041,.030),0,.103,6.079-GUN[2]);
   P.muzzleZ=tip-GUN[2];
 }
-export function buildT90MSX(P:TankBuilderPort):void{
+/** Explicit family derivation: the complete original fixed chassis, without a turret. */
+export function buildT90MSXChassis(P:TankBuilderPort):void{
+  P.hullG.position.set(0,0,0);
+  hull(P);runningGear(P);glacis(P);skirts(P);engineDeck(P);rearAndHullCages(P);
+}
+function buildT90MSX(P:TankBuilderPort,shtora=true):void{
   P.hullG.position.set(0,0,0);P.turretG.position.set(...YAW);P.gunG.position.set(GUN[0]-YAW[0],GUN[1]-YAW[1],GUN[2]-YAW[2]);
   P.topY=T90MS_X_DATUMS.highestFittingM-YAW[1];
-  hull(P);runningGear(P);glacis(P);skirts(P);engineDeck(P);rearAndHullCages(P);turret(P);cheeks(P);sideArmor(P);bustle(P);roofEquipment(P);aps(P);remoteWeapon(P);smoke(P);mainGun(P);
+  buildT90MSXChassis(P);turret(P);cheeks(P);sideArmor(P);bustle(P);roofEquipment(P);aps(P,shtora);remoteWeapon(P);smoke(P);mainGun(P);
 }
-export const T90MS_X_PROFILES={t90ms_x:{build:buildT90MSX}} as const;
+export const T90MS_X_PROFILES={t90ms_tagil:{build:(P:TankBuilderPort):void=>buildT90MSX(P)}} as const;
+/** The Tagil build with blank sensor housings, for the T-90MS obr. 2011 (t90.ts). */
+export function buildT90MSXWithoutShtora(P:TankBuilderPort):void{buildT90MSX(P,false);}

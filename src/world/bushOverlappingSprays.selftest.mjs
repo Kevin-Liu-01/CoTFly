@@ -127,7 +127,7 @@ function volume(g) {
   for (let i = 0; i < p.count; i++) assert.ok(Math.hypot(p.getX(i), p.getZ(i)) <= 2, 'unchanged concealment radius contains foliage');
 }
 function contract(g) {
-  assert.equal(g.index, null); assert.equal(g.attributes.position.count, 192);
+  assert.ok(g.index === null); assert.equal(g.attributes.position.count, 192);
   assert.deepEqual(Object.keys(g.attributes).sort(), ['aFlex', 'color', 'normal', 'position', 'uv']);
   assert.deepEqual(Object.fromEntries(Object.entries(g.attributes).map(([k, a]) => [k, a.itemSize])),
     { position: 3, normal: 3, uv: 2, color: 3, aFlex: 1 });
@@ -171,6 +171,9 @@ function negatives() {
     const g = a.geometry.clone(); try { mutate(g); assert.throws(() => contract(g), pattern); } finally { g.dispose(); }
   };
   try {
+    // round 77 (2026-09-26): the legacy sheets come through the current foliageCard, which now carries aCard (the
+    // cards' cascade sample); drop it so the negative exercises the shape rejections, not the attribute set
+    b.geometry.deleteAttribute('aCard');
     assert.throws(() => contract(b.geometry), /positive-up|corner UVs|folded corners|fold|grounded/, 'legacy bowed sheets rejected');
     reject(g => g.attributes.normal.array.fill(0), /unit authored normals/);
     reject(g => g.attributes.position.setXYZ(1, ...point(g, 0).toArray()), /shared triangle|nonzero triangle/);
@@ -215,7 +218,8 @@ function nonBush() {
     try { identical(a, b); } finally { a.dispose(); b.dispose(); }
   }
 }
-assert.equal(MAP_IDS.length, 30);
+// Mars mode (2026-09-18): Olympus Basin joins the catalog (31 maps)
+assert.equal(MAP_IDS.length, 33);
 for (const id of MAP_IDS) {
   const v = { species: ['pine', 'oak'], bushSpecies: 'oak', palettes: {}, ...getMapConfig(id).vegetation };
   assert.ok(v.species.every(s => TREE_SPECIES.includes(s)));

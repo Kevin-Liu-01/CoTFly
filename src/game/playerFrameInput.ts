@@ -30,8 +30,12 @@ interface FrameInputPort {
   virtualActive(): boolean;
   consumeMouseDelta(out: Point2, dtSeconds: number, sniper: boolean): Point2;
   getCursorNdc(out: Point2): Point2;
+  /** Optional: a port without it keeps the cursor on the page. */
+  isCursorOnPage?(): boolean;
   getSettings(): Pick<InputSettings, 'rmbMode'>;
   isDown(actionId: ActionId): boolean;
+  /** Hold-or-toggle latches end when the player can no longer drive (paused, kill cam, wrecked, out of battle). */
+  releaseToggles?(): void;
 }
 
 interface TankInput {
@@ -58,6 +62,8 @@ export interface CameraFrameInput {
   cursorAim: boolean;
   cursorX: number;
   cursorY: number;
+  /** cursor-aim-pan-274: cursor aim with the cursor on the page; the rig pans the view at the screen edge. */
+  cursorPan: boolean;
   autoAimPoint: Point3 | null;
 }
 
@@ -71,7 +77,7 @@ export interface PlayerFrameSample {
   player: PlayerEntity | null;
 }
 
-export interface PlayerFrameInputOptions {
+interface PlayerFrameInputOptions {
   input: FrameInputPort;
   hasAmmo(slot: number): boolean;
   forceFire(): boolean;
@@ -106,6 +112,7 @@ export function createPlayerFrameInput({
     cursorAim: false,
     cursorX: 0,
     cursorY: 0,
+    cursorPan: false,
     autoAimPoint: null,
   };
   let wheelStep = 0;
@@ -125,6 +132,7 @@ export function createPlayerFrameInput({
 
   function updateTankInput(sample: PlayerFrameSample): void {
     const player = sample.player;
+    if (!player || !playerCanDrive(sample)) input.releaseToggles?.();
     if (!player) return;
     const tankInput = player.input;
     if (!playerCanDrive(sample)) {
@@ -162,6 +170,7 @@ export function createPlayerFrameInput({
 
   function updateCursorAim(sample: PlayerFrameSample, cursorAim: boolean): void {
     camera.cursorAim = sample.inBattle && !sample.paused && !sample.cameraLocked && cursorAim;
+    camera.cursorPan = camera.cursorAim && input.isCursorOnPage?.() !== false;
     if (!camera.cursorAim) return;
     input.getCursorNdc(cursorNdc);
     camera.cursorX = cursorNdc.x;
@@ -181,7 +190,14 @@ export function createPlayerFrameInput({
     const aimAvailable = battleAimIsAvailable(sample);
     camera.rmb = aimAvailable && !cursorAim &&
       (freeLookHeld || (rmbMode === 'freelook' && rmbHeld));
-    if (sample.player?.input) sample.player.input.aimLocked = camera.rmb;
+    // A wreck has no gunner (owner 2026-10-13: "even if im destroyed, the tank in bottom left corner can have its
+    // turret rotating"): the camera rig keeps writing the live sight into input.aimPoint after death (a reviving
+    // mode keeps the chase view through the countdown), and the fixed step lays any unlocked gun toward it, so the
+    // dead player's turret yaw — the damage panel's and the minimap's — chased the mouse. Lock it, as the network
+    // authority does for a destroyed seat (authoritativeMatch applyNetworkInput); a revive releases it.
+    if (sample.player?.input) {
+      sample.player.input.aimLocked = camera.rmb || sample.player.combat?.destroyed === true;
+    }
     camera.aimHold = aimAvailable && rmbMode === 'hold' && rmbHeld;
     camera.shiftPressed = !sample.cameraLocked && (
       sniperToggleHeld ||

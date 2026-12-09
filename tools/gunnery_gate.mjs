@@ -1,4 +1,5 @@
-import { acquireCaptureLock as acquireLock, releaseCaptureLock as releaseLock } from './capture-lock.mjs';
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 // Automated player hull-hit-rate gate (controls_gunnery r6).
 // FAILS (exit 1) unless >=80% of fully-settled aim-assisted shots at <=350 m
 // (moving targets included) register a tank impact, across 8 random-roster
@@ -9,9 +10,9 @@ import { acquireCaptureLock as acquireLock, releaseCaptureLock as releaseLock } 
 // Usage: node tools/gunnery_gate.mjs [--battles 8] [--shots 6] [--min 80]
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
-await acquireLock();
-process.on('exit', releaseLock);
+const hold = await openCaptureHold({ label: 'gunnery_gate', timeoutMs: 10 * 60 * 1000 });
 
 const args = process.argv.slice(2);
 const opt = (n, f) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : f; };
@@ -43,7 +44,7 @@ await server.listen();
 const url = `http://localhost:${server.config.server.port}/`;
 console.log(`[gunnery-gate] vite up at ${url}`);
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
   // gunnery r1: the whole 8-battle run is ONE page.evaluate; battle staging
@@ -60,7 +61,7 @@ page.on('pageerror', (e) => consoleErrors.push(String(e)));
 let failed = false;
 try {
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+  await waitForBootLoaded(page, { timeout: 120000 });
 
   const report = await page.evaluate(async (BATTLES, SHOTS_PER) => {
     const D = window.__DEBUG;
@@ -230,7 +231,7 @@ try {
       });
     };
     const runBattle = async (battleIndex) => {
-      await D.startBattle('m1a2');
+      await D.startBattle('m1a1_abrams_hc');
       // LANE STAGING (controls_gunnery r4, critic minor #3): the gate's job
       // is measuring GUNNERY, not spawn luck — a 4x5 run gated only 5/20
       // shots because most spawn standoffs offer no settled <=350 m LOS
@@ -339,6 +340,6 @@ try {
 } finally {
   await browser.close();
   await server.close();
-  releaseLock();
+  await hold.release();
 }
 process.exit(failed ? 1 : 0);

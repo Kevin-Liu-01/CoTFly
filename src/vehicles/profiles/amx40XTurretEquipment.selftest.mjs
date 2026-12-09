@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near=(got,expected,tolerance,label)=>assert.ok(Number.isFinite(got)&&Math.abs(got-expected)<=tolerance,
-  `${label}: ${got}, source ${expected} ± ${tolerance}`);
 const cast=(meshes,p,d,far=10)=>new THREE.Raycaster(new THREE.Vector3(...p),
   new THREE.Vector3(...d),0,far).intersectObjects(meshes,false)[0];
 
@@ -41,7 +41,8 @@ function checkInsulators(meshes,turret,detail,dark) {
 }
 
 for(const quality of ['high','low']) {
-  const tank=createTank('amx40_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('amx40',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
   try {
     tank.root.updateMatrixWorld(true);
     const meshes=[];tank.root.traverse(m=>{if(m.isMesh&&!m.name.startsWith('procShadow_')&&!m.userData.vehicleMarking)meshes.push(m)});

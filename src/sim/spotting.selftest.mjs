@@ -27,7 +27,7 @@ function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a
 function tank(id, team, x, z, opts = {}) {
   return {
     id, team,
-    spec: opts.spec || { id: opts.specId || 'm4a3e8', role: opts.role || 'medium', dims: { heightM: 2.7 } },
+    spec: opts.spec || { id: opts.specId || 'fixture_medium', role: opts.role || 'medium', dims: { heightM: 2.7 } },
     state: { pos: { x, y: 0, z }, speed: opts.speed || 0 },
     combat: { destroyed: !!opts.destroyed },
   };
@@ -47,9 +47,9 @@ for (const id of Object.keys(BASE_CAMO)) {
   ok(c.moving <= c.still, `${id}: moving camo <= stationary`);
   ok(c.still > 0 && c.still < 0.5, `${id}: stationary camo in (0, 0.5)`);
 }
-ok(BASE_CAMO.tiger1.still < BASE_CAMO.m4a3e8.still, 'heavy rates below medium');
-ok(BASE_CAMO.is2.still < BASE_CAMO.t34_85.still, 'IS-2 below T-34-85');
-ok(VIEW_RANGE_M.m1a2 > VIEW_RANGE_M.tiger1, 'modern optics out-spot WW2');
+ok(BASE_CAMO.m1a1_abrams_hc.still < BASE_CAMO.t90am.still, 'Abrams rates below T-90M');
+ok(VIEW_RANGE_M.m551a1_tts > VIEW_RANGE_M.t90am, 'dedicated Sheridan scouting out-spots assault MBTs');
+ok(VIEW_RANGE_M.m1a1_abrams_hc > viewRangeOf({ id: 'kv2', role: 'heavy' }), 'modern optics out-spot the WW2 role fallback');
 ok(viewRangeOf({ id: 'nope', role: 'heavy' }) === 360, 'role view fallback');
 near(baseCamoOf({ id: 'nope', role: 'td' }, false), 0.30, 1e-9, 'role camo fallback');
 
@@ -109,16 +109,17 @@ function mkSys(concealers, tanks, extra = {}) {
 
 console.log('[7] paint bonus shifts the margin');
 {
-  // panther_g still camo 0.20; spotter vr 370 -> spotRange = 306.
-  // at 304 m: spotted bare, hidden with +3.5% paint (spotRange 294.8).
-  const spotter = tank('e1', 'enemy', 0, 0, { specId: 'tiger1', cls: 'heavy' });
-  const target = tank('p1', 'player', 0, 304, { specId: 'panther_g' });
+  // m1a1_abrams_hc still camo 0.17; spotter t90am vr 430 -> spotRange = 356.9.
+  // at 355 m: spotted bare, hidden with +3.5% paint (spotRange 341.85).
+  // (The archived tiger1 / panther_g rows retired on 2026-09-23.)
+  const spotter = tank('e1', 'enemy', 0, 0, { specId: 't90am', cls: 'mbt' });
+  const target = tank('p1', 'player', 0, 355, { specId: 'm1a1_abrams_hc', role: 'mbt' });
   const bare = mkSys([], [spotter, target]);
   bare.forceCheck(1);
-  ok(bare.isSpotted('p1', 'enemy'), 'no paint @304 m: spotted');
+  ok(bare.isSpotted('p1', 'enemy'), 'no paint @355 m: spotted');
   const painted = mkSys([], [spotter, target], { getCamoBonus: () => CAMO_PAINT_BONUS });
   painted.forceCheck(1);
-  ok(!painted.isSpotted('p1', 'enemy'), `+${CAMO_PAINT_BONUS} paint @304 m: hidden`);
+  ok(!painted.isSpotted('p1', 'enemy'), `+${CAMO_PAINT_BONUS} paint @355 m: hidden`);
 }
 
 console.log('[8] moving penalty');
@@ -216,7 +217,7 @@ console.log('[14] getConcealment snapshot');
   const sys = mkSys([{ x: 0, z: 250, r: 3, add: 0.35 }], [spotter, target]);
   const c1 = { ...sys.getConcealment(target, 1) }; // snapshot object is reused — copy
   ok(c1.inBush && c1.bush > 0 && !c1.moving && !c1.fired, 'in-bush stationary snapshot');
-  near(c1.camo, combineCamo({ base: 0.24, bush: 0.35 }), 1e-9, 'snapshot camo matches formula');
+  near(c1.camo, combineCamo({ base: baseCamoOf(target.spec, false), bush: 0.35 }), 1e-9, 'snapshot camo matches formula');
   sys.notifyFired('p1', 2);
   const c2 = sys.getConcealment(target, 2.1);
   ok(c2.fired && c2.bush === 0 && c2.camo < c1.camo, 'after firing: bush lit, camo collapsed');
@@ -299,13 +300,13 @@ console.log('[16] armor doc §9: damaged radio halves intel share range');
 
 console.log('[17] muzzle-flash reveal resolves fire intel THROUGH the formula');
 {
-  // m4a3e8 (still camo 0.24) at 435 m from an m1a2 spotter (vr 445):
+  // m4a3e8 (still camo 0.24) at 435 m from an m1a1_abrams_hc spotter (vr 445):
   // cold: spotRange 350.2 < 435 -> hidden. Firing bloom-strips own camo to
   // 0.0432 -> spotRange 427.9, STILL < 435 — the formula alone never reveals
   // this shooter, which is exactly where the old ai.ts hard bypass lived.
   // The flash branch reveals it (open ground, bloom hot, inside the
   // spotter's view range, LOS clear).
-  const spotter = tank('e1', 'enemy', 0, 0, { specId: 'm1a2', cls: 'mbt' });
+  const spotter = tank('e1', 'enemy', 0, 0, { specId: 'abramsx', cls: 'mbt' });
   const shooter = tank('p1', 'player', 0, 435);
   const open = mkSys([], [spotter, shooter]);
   open.forceCheck(1);
@@ -316,7 +317,7 @@ console.log('[17] muzzle-flash reveal resolves fire intel THROUGH the formula');
 
   // r5 WoT-parity clamp: firing only strips camo — the flash must never
   // extend detection past the SPOTTER'S view range. A tiger1 (vr 370) at
-  // 400 m does NOT get the reveal an m1a2 (vr 445) gets.
+  // 400 m does NOT get the reveal an m1a1_abrams_hc (vr 445) gets.
   const spotterVr = tank('e1', 'enemy', 0, 0, { specId: 'tiger1', cls: 'heavy' });
   const pastVr = mkSys([], [spotterVr, tank('p1', 'player', 0, 400)]);
   pastVr.notifyFired('p1', 2);
@@ -335,13 +336,13 @@ console.log('[17] muzzle-flash reveal resolves fire intel THROUGH the formula');
   ok(!bush.isSpotted('p1', 'enemy'), 'bush ambush @350 m survives its own shot');
 
   // The flash respects hard cover and the 445 m clamp.
-  const spotter3 = tank('e1', 'enemy', 0, 0, { specId: 'm1a2', cls: 'mbt' });
+  const spotter3 = tank('e1', 'enemy', 0, 0, { specId: 'abramsx', cls: 'mbt' });
   const walled = mkSys([], [spotter3, tank('p1', 'player', 0, 435)],
     { raycast: () => ({ dist: 100 }) });
   walled.notifyFired('p1', 2);
   walled.forceCheck(2.05);
   ok(!walled.isSpotted('p1', 'enemy'), 'flash reveal still blocked by hard cover');
-  const spotter4 = tank('e1', 'enemy', 0, 0, { specId: 'm1a2', cls: 'mbt' });
+  const spotter4 = tank('e1', 'enemy', 0, 0, { specId: 'abramsx', cls: 'mbt' });
   const far = mkSys([], [spotter4, tank('p1', 'player', 0, MAX_SPOT_RANGE_M + 30)]);
   far.notifyFired('p1', 2);
   far.forceCheck(2.05);
@@ -351,7 +352,7 @@ console.log('[17] muzzle-flash reveal resolves fire intel THROUGH the formula');
   // MUZZLE_FLASH_BLOOM_MIN (~1.4 s) no longer benefits from the flash.
   ok(fireBloomAt(0, 1.3) >= MUZZLE_FLASH_BLOOM_MIN &&
      fireBloomAt(0, 2.5) < MUZZLE_FLASH_BLOOM_MIN, 'flash window ~1.4 s');
-  const spotter5 = tank('e1', 'enemy', 0, 0, { specId: 'm1a2', cls: 'mbt' });
+  const spotter5 = tank('e1', 'enemy', 0, 0, { specId: 'abramsx', cls: 'mbt' });
   const cold = mkSys([], [spotter5, tank('p1', 'player', 0, 435)]);
   cold.notifyFired('p1', 2);
   cold.forceCheck(4.6); // bloom 0.22 — still bloom-hot camo-wise, flash gone
@@ -364,9 +365,9 @@ console.log('[18] notifyFired pulls the shooter\'s next check in (no cadence wai
 {
   // At 435 m the check cadence is 2 s. Without the pull-in, a shot fired
   // right after a scheduled check would stay unresolved for up to 2 s; the
-  // reveal must land on the very next update() tick. (m1a2 spotter: the
+  // reveal must land on the very next update() tick. (m1a1_abrams_hc spotter: the
   // shooter sits inside its 445 m view range for the r5-clamped flash.)
-  const spotter = tank('e1', 'enemy', 0, 0, { specId: 'm1a2', cls: 'mbt' });
+  const spotter = tank('e1', 'enemy', 0, 0, { specId: 'abramsx', cls: 'mbt' });
   const shooter = tank('p1', 'player', 0, 435);
   const sys = mkSys([], [spotter, shooter]);
   const dt = 1 / 60;
@@ -420,6 +421,31 @@ console.log('[19] getConcealment double-bush truth while the fire bloom is hot (
   sys3.notifyFired('p4', 0.5, 88);
   ok(sys3.getConcealment(me3, 0.6).bush === 0,
     'no-leak: unspotted enemies never feed the hot snapshot');
+}
+
+console.log('[respawn] spotting belongs to one life');
+{
+  for (const force of [false, true]) {
+    const observer = tank('observer', 'player', 0, 0);
+    const target = tank('returning', 'enemy', 0, 30);
+    const sys = mkSys([], [observer, target]);
+    const advance = time => force ? sys.forceCheck(time) : sys.update(1 / 60, time);
+    for (let life = 0; life < 5; life++) {
+      const time = 10 + life * 10;
+      target.state.pos.z = 30;
+      sys.forceCheck(time);
+      ok(sys.isSpotted(target.id, 'player'), 'each life can be spotted normally');
+      sys.notifyFired(target.id, time, 120);
+      target.combat.destroyed = true;
+      advance(time + 0.1);
+      ok(!sys.isSpotted(target.id, 'player'), 'death clears authority spotting before the linger expires');
+      target.combat = { destroyed: false };
+      target.state.pos.z = 1500;
+      advance(time + 2);
+      ok(!sys.isSpotted(target.id, 'player'), 'respawning outside vision does not inherit the old sighting');
+      ok(sys.getConcealment(target, time + 2).bloom === 0, 'new life does not inherit old muzzle-flash bloom');
+    }
+  }
 }
 
 console.log('');

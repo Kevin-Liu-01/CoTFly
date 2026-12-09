@@ -1,4 +1,13 @@
-const MEDIA_ROOT = '/media/battle-reels-v3';
+import { onLocaleChange, t } from '../ui/i18n.ts';
+import { designationHtml, holdNameText } from './designations.ts';
+import { importWhenOnline, markLoadFailed, pressFailed } from '../ui/components/loadFailure.ts';
+import type { PickerItem } from '../ui/components/picker.ts';
+import reelsMap from '../presentation/blobMediaFamilies/site50-reels.json' with { type: 'json' };
+import { familyMediaUrl, type BlobMediaFamily } from '../presentation/blobMediaFamily.ts';
+
+const MEDIA_ROOT = '/media/site50-r14/reels';
+/** The reels' films on Vercel Blob (media-blob-279): their paths are built per reel here. */
+const REELS_MEDIA = reelsMap as BlobMediaFamily;
 
 export interface BattleReel {
   id: string;
@@ -8,35 +17,42 @@ export interface BattleReel {
   poster: string;
 }
 
+// [take id, its title's catalog key, its battlefield's catalog key]: twenty of the site fifty's takes, 720p with their
+// sound (tools/media-r5/site-media/picks.json)
 const REEL_SOURCES: ReadonlyArray<readonly [string, string, string]> = [
-  ['01_m1a2_sepv3_vs_t90m_verdant', 'M1A2 Abrams SEPv3 vs T-90M', 'Verdant Fields'],
-  ['02_strv122_vs_k2_desert', 'Strv 122 vs K2 Black Panther', 'Sirocco Wadi'],
-  ['03_challenger_3_vs_leo2a7v_winter', 'Challenger 3 vs Leopard 2A7V', 'Frosthollow'],
-  ['04_type10b_vs_ztz99a2_urban', 'Type 10B vs ZTZ-99A2', 'Steinburg'],
-  ['05_leclerc_xlr_vs_t14_coastal', 'Leclerc XLR vs T-14 Armata', 'Saltmere Bay'],
-  ['06_kf51b_vs_abramsx_autumn', 'KF51B Panther vs AbramsX', 'Amberford'],
-  ['07_m1a2_tusk_vs_t90sm_steppe', 'M1A2 TUSK vs T-90SM', 'Tarkhan Steppe'],
-  ['08_ua_t84_oplot_m_vs_pt91_twardy_railyard', 'T-84 Oplot-M vs PT-91 Twardy', 'Cinder Junction'],
-  ['09_pl01_105_vs_k2b_frontier', 'PL-01 105 vs K2B', 'Frontier Basin'],
-  ['10_merkava4b_vs_ariete_c2_fjord', 'Merkava Mk.4B vs Ariete C2', 'Nordhavn Fjord'],
-  ['11_m1a2_sepv2_vs_type99a_delta', 'M1A2 Abrams SEPv2 vs Type 99A', 'Jade River Delta'],
-  ['12_leo2_revolution_vs_t72b3m_badlands', 'Leopard 2 Revolution vs T-72B3M', 'Redrock Divide'],
-  ['13_challenger2_vs_leclerc_monsoon', 'Challenger 2 vs Leclerc', 'Monsoon Ridge'],
-  ['14_type10_vs_k1a1_alpine', 'Type 10 vs K1A1', 'Glacier Pass'],
-  ['15_m1a1ha_vs_t80u_caldera', 'M1A1HA Abrams vs T-80U', 'Obsidian Caldera'],
-  ['16_ua_m1a1_vs_ua_t64bv_foundry', 'Ukrainian M1A1 vs T-64BV', 'Ironworks'],
-  ['17_leo2a6m_vs_t90ms_desert', 'Leopard 2A6M vs T-90MS', 'Desert engagement'],
-  ['18_merkava3d_vs_amx40_winter', 'Merkava Mk.3D vs AMX-40', 'Winter engagement'],
-  ['19_type90a_vs_pt91m_verdant', 'Type 90A vs PT-91M', 'Verdant engagement'],
-  ['20_m1a2_vs_ua_t80u_kursk_coastal', 'M1A2 Abrams vs T-80U Kursk', 'Coastal engagement'],
+  ['s01-main-street-push', 'media.site50.short.s01MainStreetPush', 'map.urban'],
+  ['s04-column-under-fire', 'media.site50.short.s04ColumnUnderFire', 'map.verdant'],
+  ['s05-barn-advance', 'media.site50.short.s05BarnAdvance', 'map.verdant'],
+  ['s06-farm-charge', 'media.site50.short.s06FarmCharge', 'map.verdant'],
+  ['s07-lake-shellfire', 'media.site50.short.s07LakeShellfire', 'map.alpine'],
+  ['s08-market-push', 'media.site50.short.s08MarketPush', 'map.oasis'],
+  ['s11-container-rows', 'media.site50.short.s11ContainerRows', 'map.railyard'],
+  ['s18-street-knockout', 'media.site50.short.s18StreetKnockout', 'map.urban'],
+  ['s19-roof-tiles', 'media.site50.short.s19RoofTiles', 'map.urban'],
+  ['s20-road-return-fire', 'media.site50.short.s20RoadReturnFire', 'map.verdant'],
+  ['s21-fields-assault', 'media.site50.short.s21FieldsAssault', 'map.verdant'],
+  ['s23-village-crossroads', 'media.site50.short.s23VillageCrossroads', 'map.verdant'],
+  ['s24-ice-duel', 'media.site50.short.s24IceDuel', 'map.alpine'],
+  ['s26-minaret-fire', 'media.site50.short.s26MinaretFire', 'map.oasis'],
+  ['s27-caravanserai-kill', 'media.site50.short.s27CaravanseraiKill', 'map.oasis'],
+  ['s29-fjord-road-kill', 'media.site50.short.s29FjordRoadKill', 'map.fjord'],
+  ['s33-water-tower', 'media.site50.short.s33WaterTower', 'map.railyard'],
+  ['s34-furnace-salvo', 'media.site50.short.s34FurnaceSalvo', 'map.foundry'],
+  ['s38-church-knockout', 'media.site50.short.s38ChurchKnockout', 'map.winter'],
+  ['s39-lakeside-village', 'media.site50.short.s39LakesideVillage', 'map.reservoir'],
+  ['s225-verdant-duel', 'media.site50.short.s225VerdantDuel', 'map.verdant'],
+  ['s226-church-duel', 'media.site50.short.s226ChurchDuel', 'map.winter'],
+  ['s227-oasis-duel', 'media.site50.short.s227OasisDuel', 'map.oasis'],
+  ['s228-street-1v2', 'media.site50.short.s228Street1v2', 'map.urban'],
 ];
 
-export const BATTLE_REELS: readonly BattleReel[] = Object.freeze(REEL_SOURCES.map(([id, title, map]) => Object.freeze({
+// The names resolve on read: this list is built when the module loads, before a Chinese page's catalog has arrived.
+export const BATTLE_REELS: readonly BattleReel[] = Object.freeze(REEL_SOURCES.map(([id, titleKey, mapKey]) => Object.freeze({
   id,
-  title,
-  map,
-  video: `${MEDIA_ROOT}/${id}.mp4`,
-  poster: `${MEDIA_ROOT}/${id}.webp`,
+  get title() { return t(titleKey); },
+  get map() { return t(mapKey); },
+  video: familyMediaUrl(REELS_MEDIA, `${MEDIA_ROOT}/${id}.mp4`),
+  poster: familyMediaUrl(REELS_MEDIA, `${MEDIA_ROOT}/${id}.webp`),
 })));
 
 function reelNumber(index: number): string {
@@ -54,28 +70,90 @@ export function mountBattleReels(scope: Document = document): void {
   const map = root.querySelector<HTMLElement>('[data-battle-reel-map]');
   const count = root.querySelector<HTMLElement>('[data-battle-reel-count]');
   if (!video || !source || !grid || !title || !map || !count) return;
+  // The player sits far below the fold: its poster loads as it nears the viewport, never before a scroll (SPEC 8.3).
+  const deferredPoster = video.dataset.poster;
+  if (deferredPoster && !video.poster) {
+    if (typeof IntersectionObserver !== 'function') video.poster = deferredPoster;
+    else {
+      const near = new IntersectionObserver((entries) => {
+        if (!entries.some((entry) => entry.isIntersecting)) return;
+        if (!video.poster) video.poster = deferredPoster;
+        near.disconnect();
+      }, { rootMargin: '25% 0px' });
+      near.observe(video);
+    }
+  }
 
-  grid.innerHTML = BATTLE_REELS.map((reel, index) => `
-    <button class="battle-reel-card" type="button" data-battle-reel-index="${index}" aria-pressed="${index === 0}">
-      <img src="${reel.poster}" alt="" loading="lazy" decoding="async">
-      <span><b>${reelNumber(index)}</b><strong>${reel.title}</strong><small>${reel.map}</small></span>
-    </button>
-  `).join('');
-
-  const buttons = [...grid.querySelectorAll<HTMLButtonElement>('[data-battle-reel-index]')];
   let activeIndex = 0;
+  // the takes are the kit's picker (cards), loaded with its sheet when the library nears the screen: each by its poster,
+  // its title and its battlefield; one press plays it
+  let reels: { setItems(items: readonly PickerItem[], value?: string | null): void; setValue(id: string | null): void } | null = null;
+  const reelItems = (): PickerItem[] => BATTLE_REELS.map((reel) => ({ id: reel.id, name: holdNameText(reel.title), facts: [reel.map], media: { poster: reel.poster } }));
+  let picked = false;
+  // (asked once, never while offline: a module that did not arrive is not asked for again in this document, so the
+  // player keeps its opening take, the grid keeps the kit's error state and its next press reloads the page once online)
+  const mountPicker = (): void => {
+    importWhenOnline(() => Promise.all([import('../ui/components/picker.ts'), import('../ui/pickerText.ts'), import('./docsPickers.css')])
+      .then(([{ createPicker }, { pickerText }]) => {
+        reels = createPicker(grid, {
+          id: 'docs-battle-reel', label: t('docs.studio.reelsGridAria'), items: reelItems(), value: BATTLE_REELS[activeIndex].id,
+          layout: 'cards', text: pickerText(),
+          // the take under the pointer or the focus shows its poster on the player while it is not playing
+          onPreview: (item) => {
+            if (video.paused) video.poster = (BATTLE_REELS.find((reel) => reel.id === item?.id) ?? BATTLE_REELS[activeIndex]).poster;
+          },
+          onChoose: (item) => selectReel(BATTLE_REELS.findIndex((reel) => reel.id === item.id)),
+        });
+      }), () => {
+      markLoadFailed([grid]);
+      grid.addEventListener('click', () => pressFailed(grid));
+    });
+  };
+  // ... or once the page has loaded and gone idle, whichever comes first: the grid grows from its search bar to two dozen
+  // cards as it mounts, and a mount at the near margin moved what follows it on screen after a fast scroll (the loading
+  // census: CLS 0.113 on a phone). Its cards' pictures still wait for the screen (the picker's own lazy loading).
+  const mountOnce = (): void => {
+    if (picked) return;
+    picked = true;
+    mountPicker();
+  };
+  if (typeof IntersectionObserver !== 'function') mountOnce();
+  else {
+    const near = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      near.disconnect();
+      mountOnce();
+    }, { rootMargin: '600px 0px' });
+    near.observe(grid);
+    const idle = (): void => {
+      if ('requestIdleCallback' in window) requestIdleCallback(() => { near.disconnect(); mountOnce(); }, { timeout: 3000 });
+      else setTimeout(() => { near.disconnect(); mountOnce(); }, 1500);
+    };
+    if (document.readyState === 'complete') idle();
+    else addEventListener('load', idle, { once: true });
+  }
+
+  const caption = (index: number): void => {
+    const reel = BATTLE_REELS[index];
+    // a designation (T-90M, 2A7V) never breaks inside: the caption wraps before it
+    title.innerHTML = designationHtml(reel.title);
+    map.textContent = `${reel.map} · ${t('docs.studio.reelSpec')}`;
+    count.textContent = `${reelNumber(index)} / ${BATTLE_REELS.length}`;
+    video.setAttribute('aria-label', t('docs.studio.reelAria', { title: reel.title, map: reel.map }));
+  };
+  caption(0); // the page's static caption is the English one the media wiring writes
+  // A Chinese page's catalog can land after the mount: the cards and the caption follow it.
+  onLocaleChange(() => {
+    reels?.setItems(reelItems(), BATTLE_REELS[activeIndex].id);
+    caption(activeIndex);
+  });
 
   const selectReel = (index: number, play = true): void => {
     const reel = BATTLE_REELS[index];
     if (!reel) return;
 
-    buttons.forEach((button, buttonIndex) => {
-      button.setAttribute('aria-pressed', String(buttonIndex === index));
-    });
-    title.textContent = reel.title;
-    map.textContent = `${reel.map} // 14.7 seconds // 720p`;
-    count.textContent = `${reelNumber(index)} / ${BATTLE_REELS.length}`;
-    video.setAttribute('aria-label', `${reel.title} at ${reel.map}`);
+    reels?.setValue(reel.id);
+    caption(index);
 
     if (activeIndex !== index) {
       video.pause();
@@ -87,25 +165,4 @@ export function mountBattleReels(scope: Document = document): void {
     if (play) video.play().catch(() => {});
   };
 
-  grid.addEventListener('click', (event) => {
-    const button = event.target instanceof Element
-      ? event.target.closest<HTMLButtonElement>('[data-battle-reel-index]') : null;
-    if (!button) return;
-    selectReel(Number(button.dataset.battleReelIndex));
-  });
-
-  grid.addEventListener('keydown', (event) => {
-    if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-    const focused = scope.activeElement;
-    const current = focused instanceof HTMLButtonElement ? buttons.indexOf(focused) : -1;
-    if (current < 0) return;
-    event.preventDefault();
-    const widthBand = scope.body?.dataset.cotWidth;
-    const columns = widthBand === 'phone' || widthBand === 'compact' ? 2 : 4;
-    const offset = event.key === 'ArrowLeft' ? -1
-      : event.key === 'ArrowRight' ? 1
-        : event.key === 'ArrowUp' ? -columns : columns;
-    const next = Math.max(0, Math.min(buttons.length - 1, current + offset));
-    buttons[next].focus();
-  });
 }

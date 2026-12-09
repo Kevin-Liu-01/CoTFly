@@ -1,17 +1,18 @@
-export interface BattlePhasePolicyOptions {
+interface BattlePhasePolicyOptions {
   getPhase(): string;
   hasResult(): boolean;
   hasControllablePlayer(): boolean;
+  /** The kill-cam replay's own flag (killcam.ts `active`, the one owner: killcamScreen.ts), never an edge-fed copy. */
   isKillcamActive(): boolean;
   isBattleLoadVisible(): boolean;
 }
 
-export interface PointerRecaptureState {
+interface PointerRecaptureState {
   settingsOpen: boolean;
   spectating: boolean;
 }
 
-export interface BattlePhasePolicy {
+interface BattlePhasePolicy {
   isBattle(): boolean;
   isGarage(): boolean;
   canOpenBattleSettings(): boolean;
@@ -56,7 +57,8 @@ export function createBattlePhasePolicy(
     isPauseEligible: () => isBattle() && !hasResult() && !isKillcamActive(),
     isBattleStageVisible: () => isBattle() && !isBattleLoadVisible(),
     canRecapturePointer: ({ settingsOpen, spectating }: PointerRecaptureState) => (
-      hasLivePlayer() && !settingsOpen && !isKillcamActive() && !spectating
+      isBattle() && !hasResult() && (hasControllablePlayer() || spectating)
+      && !settingsOpen && !isKillcamActive() && !isBattleLoadVisible()
     ),
     shouldPresentDisconnect: () => isBattle() && !hasResult(),
   });

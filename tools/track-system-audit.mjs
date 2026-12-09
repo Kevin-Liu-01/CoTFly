@@ -9,10 +9,13 @@
 // --round settles each vehicle on a deterministic convex cylindrical course
 // and captures both sides for mandatory visual review of the complete shoe run.
 
+import { eachBrowserChunk } from './browser-id-chunks.mjs';
 import { createServer } from 'vite';
+import { uniqueIds } from './id-list.mjs';
 import puppeteer from 'puppeteer';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 await import('../src/vehicles/tankFactory.ts');
 const { ALL_TANK_IDS } = await import('../src/vehicles/specs.ts');
@@ -23,11 +26,12 @@ const outputArg = process.argv.find((arg) => arg.startsWith('--output='));
 const roundShotsArg = process.argv.find((arg) => arg.startsWith('--round-shots='));
 const battleShotsArg = process.argv.find((arg) => arg.startsWith('--battle-shots='));
 const runTurning = process.argv.includes('--turning');
+const roughGround = process.argv.includes('--rough-ground');
 const runBattle = process.argv.includes('--battle') || runTurning;
 const runRound = process.argv.includes('--round');
 const skipStatic = process.argv.includes('--skip-static');
 const ids = idArg
-  ? idArg.slice(6).split(',').map((id) => id.trim()).filter(Boolean)
+  ? uniqueIds(idArg.slice(6).split(',').map((id) => id.trim()).filter(Boolean), 'track-system-audit --ids')
   : [...ALL_TANK_IDS];
 const maps = (mapArg ? mapArg.slice(7) : 'badlands')
   .split(',').map((id) => id.trim()).filter(Boolean);
@@ -47,20 +51,17 @@ const server = await createServer({
 });
 await server.listen();
 const port = server.config.server.port;
-const browser = await puppeteer.launch({
-  headless: 'new',
-  args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
-});
 
 const staticRows = [];
 const roundRows = [];
 const battleRows = [];
 let failed = false;
-try {
+/** Every pass over one browser chunk's ids; `entries` are [index in ids, id] pairs, so rows append in id order. */
+async function auditChunk(browser, entries) {
   if (!skipStatic) {
     const page = await browser.newPage();
     page.setDefaultTimeout(180000);
-    for (const [index, id] of ids.entries()) {
+    for (const [index, id] of entries) {
       await page.goto(
         `http://localhost:${port}/tools/track-system-audit.html?id=${encodeURIComponent(id)}`,
         { waitUntil: 'domcontentloaded' },
@@ -83,7 +84,7 @@ try {
     const roundPage = await browser.newPage();
     roundPage.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
     roundPage.setDefaultTimeout(180000);
-    for (const [index, id] of ids.entries()) {
+    for (const [index, id] of entries) {
       for (const view of ['left', 'right']) {
         await roundPage.goto(
           `http://localhost:${port}/tools/track-system-audit.html?id=${encodeURIComponent(id)}`
@@ -119,14 +120,17 @@ try {
     let pageError = null;
     battlePage.on('pageerror', (error) => { pageError = String(error?.message || error); });
     await battlePage.goto(`http://localhost:${port}/?nosplash=1`, { waitUntil: 'domcontentloaded' });
-    await battlePage.waitForFunction('window.__GAME_READY === true', { polling: 100 });
+    await waitForBootLoaded(battlePage, { polling: 100 });
     await battlePage.evaluate(() => {
       window.__DEBUG.flags.rosterExact = true;
+      // every audited battle held alive and still (src/dev/battleHold.ts): the bots stand off the inspection camera and
+      // never fire, and the audited player takes no damage
+      window.__DEBUG.battleHold.set(true);
     });
-    for (const [index, id] of ids.entries()) {
+    for (const [index, id] of entries) {
       const mapId = maps[index % maps.length];
       pageError = null;
-      await battlePage.evaluate(({ tankId, battlefield }) => {
+      await battlePage.evaluate(async ({ tankId, battlefield }) => {
         const debug = window.__DEBUG;
         debug.rig.release();
         // Keep a valid 4v4 control roster around the audited player. A forced
@@ -137,7 +141,8 @@ try {
           .filter((specId) => specId !== tankId)
           .slice(0, 7);
         debug.flags.rosterExact = true;
-        debug.startBattle(tankId, battlefield);
+        await debug.beginSoloBattle({ specId: tankId, mapId: battlefield, randomRoster: false });
+        await debug.battleAtmosphere.prepare(1, battlefield, ['day']);
       }, { tankId: id, battlefield: mapId });
       await battlePage.waitForFunction(
         (tankId) => window.__DEBUG.game.phase === 'battle'
@@ -146,6 +151,28 @@ try {
         { polling: 50 },
         id,
       );
+      if (roughGround) await battlePage.evaluate(async () => {
+        const T = await import('/node_modules/three/build/three.module.js');
+        const { createTankState } = await import('/src/sim/movement.ts');
+        const d = window.__DEBUG, hf = d.world.heightField, e = d.game.player;
+        const obstacles = d.world.getObstacles();
+        let best = null;
+        for (let z = -420.31; z < 421; z += 31.173) for (let x = -420.13; x < 421; x += 29.371) {
+          if (hf.getWaterMaskAt(x, z) > .02 || hf.getNormalAt(x, z).y < .93) continue;
+          // Keep the inspection camera and both track runs clear of foliage,
+          // too: a crushable tree is still an opaque visual obstruction.
+          if (obstacles.some(o => x > o.min[0] - 12 && x < o.max[0] + 12
+            && z > o.min[2] - 12 && z < o.max[2] + 12)) continue;
+          const score = hf.getHeightAtFast(x, z) - hf.getContactHeightAt(x, z);
+          if (!best || score > best.score) best = { x, z, score };
+        }
+        if (!best) throw new Error('no open drivable contact probe');
+        Object.assign(e.state, createTankState(e.spec,
+          new T.Vector3(best.x, hf.getContactHeightAt(best.x, best.z), best.z), .57));
+        const eye = new T.Vector3(-9.5, 1.8, 0).applyAxisAngle(new T.Vector3(0, 1, 0), .57).add(e.state.pos);
+        d.rig.setExternalPose(eye, e.state.pos.clone().add(new T.Vector3(0, .75, 0)), 38);
+        d.game.preBattleS = 0;
+      });
       await battlePage.evaluate(() => new Promise((resolve) => {
         // Let the suspension and map-support solve settle before sampling the
         // shoe-to-heightfield clearance. Eight presentation frames was
@@ -197,7 +224,16 @@ try {
         if (turning && trackScrollDifferentialM < 0.08) {
           failures.push(`turning maneuver produced only ${trackScrollDifferentialM.toFixed(3)} m track differential`);
         }
-        const heightAt = debug.world?.heightField?.getHeightAt?.bind(debug.world.heightField);
+        // Inspect the mesh that is actually on screen, including its current
+        // LOD; an analytic-height check cannot catch collision/mesh gaps.
+        const terrain = debug.world?.group.getObjectByName('terrain');
+        const terrainMeshes = terrain?.children.filter(o => o.isMesh && o.name === '') ?? [];
+        const terrainRay = new THREE.Raycaster();
+        const rayOrigin = new THREE.Vector3(), down = new THREE.Vector3(0, -1, 0);
+        const heightAt = terrainMeshes.length ? (x, z) => {
+          terrainRay.set(rayOrigin.set(x, 300, z), down);
+          return terrainRay.intersectObjects(terrainMeshes, false)[0]?.point.y ?? NaN;
+        } : null;
         if (!heightAt) failures.push('battlefield height sampler unavailable');
 
         const analyzeUnit = (unitId) => {
@@ -294,6 +330,7 @@ try {
             const instance = new THREE.Matrix4();
             const world = new THREE.Matrix4();
             const position = new THREE.Vector3();
+            const contactCorner = new THREE.Vector3();
             const quaternion = new THREE.Quaternion();
             const scale = new THREE.Vector3();
             const bandA = new THREE.Vector3();
@@ -400,15 +437,24 @@ try {
                     maxShoeBandGapError = Math.max(maxShoeBandGapError, courseError);
                   }
                 }
-                const clearance = box.min.y - heightAt(center.x, center.z);
+                // Compare each rotated sole corner at its own X/Z. Pairing
+                // a world AABB's downhill Y with its centre's uphill terrain
+                // invents penetration on an otherwise parallel cross-slope.
+                let clearance = Infinity;
+                const bounds = pads.geometry.boundingBox;
+                for (const x of [bounds.min.x, bounds.max.x]) {
+                  for (const z of [bounds.min.z, bounds.max.z]) {
+                    // Shoe-local +Y is OUTWARD from the course: it points
+                    // down on the loaded run. -Y is the internal guide horn.
+                    contactCorner.set(x, bounds.max.y, z).applyMatrix4(world);
+                    clearance = Math.min(clearance,
+                      contactCorner.y - heightAt(contactCorner.x, contactCorner.z));
+                  }
+                }
                 minClearance = Math.min(minClearance, clearance);
-                // Battle support keeps the rendered hull a small distance
-                // above the sampled heightfield (and the value varies by a
-                // few centimetres while suspension settles on cross-slopes).
-                // Treat shoes inside that support envelope as terrain-seated;
-                // the independent negative-clearance gate below remains the
-                // strict protection against actual terrain penetration.
-                if (clearance < 0.16) {
+                // A loaded run must be within six centimetres of the actual
+                // triangles. The former 16 cm allowance hid visible hovering.
+                if (clearance < 0.06) {
                   nearGroundBySide[sideIndex]++;
                   maxNearClearance = Math.max(maxNearClearance, clearance);
                 }
@@ -481,6 +527,7 @@ try {
         return {
           id: tankId,
           mapId: battlefield,
+          position: { x: state.pos.x, y: state.pos.y, z: state.pos.z },
           turning,
           motion: {
             speedMps: Number((state.speed || 0).toFixed(3)),
@@ -504,7 +551,7 @@ try {
           debug.rig.setExternalPose(eye, target, 38);
         });
         result.screenshot = resolve(battleShotsDir,
-          `${id}-${mapId}${runTurning ? '-turning' : ''}.png`);
+          `${id}-${mapId}${roughGround ? '-rough' : ''}${runTurning ? '-turning' : ''}.png`);
         await battlePage.screenshot({ path: result.screenshot });
       }
       if (runTurning) await battlePage.keyboard.up('KeyA');
@@ -520,8 +567,22 @@ try {
     }
     await battlePage.close();
   }
+}
+
+try {
+  // A fresh browser per chunk of ids runs every pass for its ids (tools/browser-id-chunks.mjs).
+  await eachBrowserChunk('tools/track-system-audit.mjs', ids, async (chunk, { launch }) => {
+    const browser = await launch(puppeteer, {
+      headless: 'new',
+      args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
+    });
+    try {
+      await auditChunk(browser, chunk.map((id) => [ids.indexOf(id), id]));
+    } finally {
+      await browser.close();
+    }
+  });
 } finally {
-  await browser.close();
   await server.close();
 }
 

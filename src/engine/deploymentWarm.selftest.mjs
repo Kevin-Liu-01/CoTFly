@@ -206,4 +206,168 @@ for (const fail of [false, true]) {
   } finally { f.dispose(); }
 }
 
-console.log('deploymentWarm.selftest: bounded terrain/vegetation/props/player cohorts, descendant-safe masks, LOD/light/CSM restoration and iterator cleanup passed');
+// (2026-10-24, perf-245) a cohort draws whatever the warm camera frames: its renderables' culling is off for that one
+// private render and back after it — culled to the deployment camera, the far side of the map (and a staged opponent
+// anywhere but in front) met its first draw when a camera was thrown onto it
+{
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera();
+  camera.lookAt(0, 0, -1);
+  camera.updateMatrixWorld(true);
+  const root = new THREE.Group();
+  scene.add(root);
+  const geometry = new THREE.BoxGeometry();
+  const material = new THREE.MeshBasicMaterial();
+  const behind = new THREE.Mesh(geometry, material);
+  behind.position.set(0, 0, 500);
+  const ahead = new THREE.Mesh(geometry, material);
+  ahead.position.set(0, 0, -20);
+  const always = new THREE.Mesh(geometry, material);
+  always.frustumCulled = false;
+  root.add(behind, ahead, always);
+  const renders = [];
+  for (const _ of createIsolatedForwardWarmBatches({ scene, root, cohortSize: 1, warmRender() {
+    const selected = [behind, ahead, always].filter((mesh) => mesh.layers.mask !== 0);
+    renders.push(selected.map((mesh) => mesh.frustumCulled));
+  } })) { /* one cohort a step */ }
+  assert.equal(renders.length, 3, 'one render per cohort');
+  assert.ok(renders.every((flags) => flags.length === 1 && flags[0] === false), 'each cohort draws uncull\'d, whatever the camera frames');
+  assert.equal(behind.frustumCulled, true, 'culling is back after the render');
+  assert.equal(ahead.frustumCulled, true);
+  assert.equal(always.frustumCulled, false, 'an object that never culls is left as it was');
+  geometry.dispose(); material.dispose();
+}
+
+// (2026-10-26, the room-stalls lane) preUpload: each cohort first renders with its drawn geometries' draw counts at 0 (an
+// 'upload' batch: three uploads the buffers and binds the programs, nothing draws), then draws; the counts come back
+{
+  const scene = new THREE.Scene(), world = new THREE.Group(), props = new THREE.Group();
+  props.name = 'props';
+  const shared = new THREE.BoxGeometry();
+  shared.setDrawRange(0, 30);
+  const meshes = Array.from({ length: 5 }, (_, i) => new THREE.Mesh(i < 2 ? shared : new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()));
+  props.add(...meshes);
+  world.add(props);
+  scene.add(world);
+  const original = meshes.map((mesh) => mesh.geometry.drawRange.count);
+  const seen = [];
+  const run = (preUpload) => [...createDeploymentForwardWarmBatches({ scene, worldGroup: world, preUpload,
+    warmRender() {
+      seen.push(meshes.map((mesh) => (mesh.layers.mask === 0 ? 'masked' : mesh.geometry.drawRange.count)));
+    } })];
+  const batches = run(true);
+  assert.deepEqual(batches.map((batch) => batch.phase ?? 'draw'), ['upload', 'draw', 'upload', 'draw'],
+    'every cohort uploads before it draws');
+  assert.deepEqual(batches.map((batch) => batch.objects), [4, 4, 1, 1]);
+  assert.deepEqual(seen[0], [0, 0, 0, 0, 'masked'], 'the upload render draws nothing: its cohort\'s counts at 0, the rest masked');
+  assert.deepEqual(seen[1], [30, 30, ...original.slice(2, 4), 'masked'], 'the draw render meets the real counts');
+  assert.deepEqual(seen[2], ['masked', 'masked', 'masked', 'masked', 0]);
+  assert.deepEqual(meshes.map((mesh) => mesh.geometry.drawRange.count), original, 'every count restored, a shared geometry once');
+  seen.length = 0;
+  assert.ok(run(false).every((batch) => batch.phase === undefined), 'without preUpload the batches are as before');
+  assert.equal(seen.length, 2);
+}
+
+// the room's opening warm opts in and lets the GPU catch up after every batch (main.ts openingEffects)
+{
+  const { readFileSync } = await import('node:fs');
+  const main = readFileSync(new URL('../main.ts', import.meta.url), 'utf8');
+  const opening = main.slice(main.indexOf('openingEffects: async'), main.indexOf('shotCards:', main.indexOf('openingEffects: async')));
+  assert.ok(opening.includes('preUpload: true,') && opening.includes('catchUpFrames += await waitForGpuCatchUp(catchUp);'),
+    'the room opening uploads each cohort ahead of its draws and waits for the GPU between batches');
+}
+
+// (fx-light-root-281) a light root lends another root's cohort its lights, nothing it draws. The fx root holds the pooled
+// muzzle and explosion lights beside fx-replay-veil, under which every effect lives: a light root is never hidden (the
+// program keys count its lights), so every cohort drew the whole veil (ruinspires-gpu-step-281: a warm's stale fracture
+// batches, 1,186-1,830 draws a frame at entry). Here a heavy mesh sits under a veil like fx's, beside a lamp mesh that
+// parents a light: no cohort of another root draws either, every light stays on the drawn path, and every flag and mask
+// is back before each yield. (Control: this block against 9a95336245's deploymentWarm.ts fails "the veil draws".)
+{
+  const geometry = new THREE.BoxGeometry(), material = new THREE.MeshBasicMaterial();
+  const mesh = (name) => { const object = new THREE.Mesh(geometry, material); object.name = name; return object; };
+  const scene = new THREE.Scene(), camera = new THREE.Camera();
+  const world = new THREE.Group(); world.name = 'world';
+  const props = new THREE.Group(); props.name = 'props';
+  for (let i = 0; i < 5; i++) props.add(mesh(`prop-${i}`));
+  world.add(props);
+  const player = new THREE.Group(); player.name = 'player';
+  for (let i = 0; i < 4; i++) player.add(mesh(`hull-${i}`));
+  const fx = new THREE.Group(); fx.name = 'fx';
+  const veil = new THREE.Group(); veil.name = 'fx-replay-veil';
+  const heavy = mesh('planted-heavy');
+  const pool = new THREE.Group(); pool.name = 'pool';
+  pool.add(mesh('pooled-0'), mesh('pooled-1'));
+  const parked = new THREE.Group(); parked.name = 'parked'; parked.visible = false; parked.add(mesh('parked-0'));
+  const nested = new THREE.Group(); nested.name = 'nested-root'; nested.add(mesh('nested-0'), mesh('nested-1'));
+  veil.add(heavy, pool, parked, nested);
+  const muzzle = new THREE.PointLight(); muzzle.name = 'muzzle';
+  const explosion = new THREE.PointLight(); explosion.name = 'explosion';
+  explosion.add(mesh('light-child'));
+  const lamp = mesh('lamp'); lamp.layers.enable(3);
+  const lampLight = new THREE.PointLight(); lampLight.name = 'lamp-light';
+  lamp.add(lampLight, mesh('lamp-shade'));
+  fx.add(muzzle, explosion, veil, lamp);
+  const plainLights = new THREE.Group(); plainLights.add(new THREE.DirectionalLight());
+  scene.add(world, player, fx, plainLights);
+  const fxDrawables = [];
+  fx.traverse((object) => { if (object.isMesh) fxDrawables.push(object); });
+  const original = [];
+  scene.traverse((object) => original.push({ object, visible: object.visible, mask: object.layers.mask }));
+  const restored = (label) => {
+    for (const state of original) {
+      assert.equal(state.object.visible, state.visible, `${label}: ${state.object.name || state.object.type} visibility restored`);
+      assert.equal(state.object.layers.mask, state.mask, `${label}: ${state.object.name || state.object.type} mask restored`);
+    }
+  };
+  const observe = () => {
+    const drawn = [], lit = [];
+    scene.traverseVisible((object) => {
+      if (!object.layers.test(camera.layers)) return;
+      if (object.isMesh) drawn.push(object.name);
+      if (object.isLight) lit.push(object.name || object.type);
+    });
+    return { drawn, lit };
+  };
+  const allLights = ['muzzle', 'explosion', 'lamp-light', 'DirectionalLight'];
+  const renders = [];
+  for (const _ of createDeploymentForwardWarmBatches({ scene, worldGroup: world, playerRoot: player,
+    warmRender: () => renders.push(observe()) })) restored('deployment');
+  assert.ok(renders.length >= 4, 'the deployment warm rendered its cohorts');
+  for (const { drawn, lit } of renders) {
+    assert.deepEqual(drawn.filter((name) => fxDrawables.some((object) => object.name === name)), [],
+      'the veil draws in no deployment cohort: a light root lends its lights only');
+    assert.deepEqual([...lit].sort(), [...allLights].sort(), 'every light, the lamp\'s nested one too, stays on the drawn path');
+  }
+  assert.deepEqual(renders.flatMap((render) => render.drawn).sort(),
+    [...props.children, ...player.children].map((object) => object.name).sort(), 'each world and player renderable draws once');
+
+  // an isolated warm of another root: the same lending
+  renders.length = 0;
+  for (const _ of createIsolatedForwardWarmBatches({ scene, root: player, cohortSize: 2,
+    warmRender: () => renders.push(observe()) })) restored('isolated player');
+  assert.equal(renders.length, 2);
+  for (const { drawn, lit } of renders) {
+    assert.ok(drawn.every((name) => name.startsWith('hull-')), `the isolated player cohort draws its hull only (drew ${drawn})`);
+    assert.deepEqual([...lit].sort(), [...allLights].sort());
+  }
+
+  // fx's own warm (root === the light root) is as before: one fx renderable a cohort, the lights lit
+  renders.length = 0;
+  for (const _ of createIsolatedForwardWarmBatches({ scene, root: fx, cohortSize: 1,
+    warmRender: () => renders.push(observe()) })) restored('isolated fx');
+  assert.deepEqual(renders.map((render) => render.drawn.filter((name) => !name.startsWith('hull-') && !name.startsWith('prop-'))),
+    renders.map((render) => render.drawn), 'fx\'s own warm hides every other root');
+  assert.deepEqual(renders.map((render) => render.drawn.length), renders.map(() => 1), 'one fx renderable a cohort');
+  assert.ok(renders.some((render) => render.drawn[0] === 'planted-heavy'), 'fx\'s own warm still draws its own drawables');
+
+  // a cohort root inside a light root keeps its chain: the nested group draws, its veil siblings do not
+  renders.length = 0;
+  for (const _ of createIsolatedForwardWarmBatches({ scene, root: nested, cohortSize: 4,
+    warmRender: () => renders.push(observe()) })) restored('isolated nested');
+  assert.deepEqual(renders.map((render) => render.drawn.sort()), [['nested-0', 'nested-1']]);
+  assert.deepEqual([...renders[0].lit].sort(), [...allLights].sort());
+  geometry.dispose(); material.dispose();
+}
+
+console.log('deploymentWarm.selftest: bounded terrain/vegetation/props/player cohorts, descendant-safe masks, LOD/light/CSM restoration and iterator cleanup passed; preUpload uploads each cohort with zero draw counts before it draws; a light root lends other cohorts its lights only');

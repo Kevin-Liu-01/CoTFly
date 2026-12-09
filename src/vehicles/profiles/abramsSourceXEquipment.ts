@@ -1,3 +1,6 @@
+import { beginAuxiliaryStation, stationFromGun } from './auxiliaryStation.ts';
+import { antennaPart } from './antennaPart.ts';
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
 import { drainTankBuild, tankProfileCheckpoint, type TankProfileBuild } from '../tankBuildCooperation.ts';
 // First-party sparse reconstruction of the owner's SEP v2 equipment study.
 // Numbers are authored surface/axis measurements in the canonical metre frame,
@@ -8,10 +11,11 @@ import { FITTINGS, KIT } from './kit.ts';
 import { closedSectionLoft, planeBoundedArmor, profiledTube, roundMember, type XYZ } from './abramsSourceXGeometry.ts';
 import { buildAbramsSourceXCitv } from './abramsSourceXCitv.ts';
 import { markEraHitFaces } from './eraHitFaces.ts';
-import { sourceStowageBag, type SourceStowageBagName } from './abramsSourceXStowage.ts';
+import { jerrycanParts } from '../accessoryKits.ts';
+import { ammoCanParts, fieldChestParts } from './fieldChest.ts';
 import { sourceMainRackStrip, sourceMainRackSupports, sourceExtendedRack } from './abramsSourceXRack.ts';
 import { buildAbramsSourceXAftCase } from './abramsSourceXAftCase.ts';
-import { sourceContainers, sourceContainerReceivers } from './abramsSourceXContainers.ts';
+import { SOURCE_CONTAINER_SEATS, sourceContainerReceivers } from './abramsSourceXContainers.ts';
 import { buildAbramsSourceXCrows, abramsCrowsReceiver } from './abramsSourceXCrows.ts';
 import { hardenSourceMuzzleRim, sourceMuzzleAssembly } from './abramsSourceXMuzzle.ts';
 import { buildAbramsSourceXCounterAssault } from './abramsSourceXCounterAssault.ts';
@@ -22,14 +26,14 @@ import { abramsCommanderLid, abramsCommanderCap } from './abramsSourceXHatches.t
 import { abramsAratBracket } from './abramsSourceXAratBrackets.ts';
 import { compactRoundMember } from '../compactRoundMember.ts';
 
-export interface AbramsSourceXEquipmentOptions {
+interface AbramsSourceXEquipmentOptions {
   a1: boolean;
   urbanArmor: boolean;
   curvedArat: boolean;
   sepv3: boolean;
   ukrainian: boolean;
 }
-export interface AbramsSourceXEquipmentFrame {
+interface AbramsSourceXEquipmentFrame {
   turret: [number, number, number];
   gun: [number, number, number];
 }
@@ -40,7 +44,7 @@ interface EquipmentContext {
   frame: AbramsSourceXEquipmentFrame;
 }
 
-export const ABRAMS_SOURCE_X_EQUIPMENT_DATUMS = Object.freeze({
+const ABRAMS_SOURCE_X_EQUIPMENT_DATUMS = Object.freeze({
   boreAxis: [-.0200025, 1.849085] as const,
   tubeRearZ: 2.029245,
   muzzleZ: 5.809425,
@@ -87,21 +91,6 @@ function tubeY(outer: number, inner: number, height: number, segments = 40): THR
 
 function annularZ(outer: number, inner: number, depth: number, segments = 32): THREE.BufferGeometry {
   return tubeY(outer, inner, depth, segments).rotateX(Math.PI / 2);
-}
-
-function curvedWallY(outer: number, inner: number, height: number,
-  start: number, end: number, segments: number): THREE.BufferGeometry {
-  const points: THREE.Vector2[] = [];
-  for (let i = 0; i <= segments; i++) {
-    const a = start + (end - start) * i / segments;
-    points.push(new THREE.Vector2(outer * Math.sin(a), -outer * Math.cos(a)));
-  }
-  for (let i = segments; i >= 0; i--) {
-    const a = start + (end - start) * i / segments;
-    points.push(new THREE.Vector2(inner * Math.sin(a), -inner * Math.cos(a)));
-  }
-  return new THREE.ExtrudeGeometry(new THREE.Shape(points), { depth: height, bevelEnabled: false,
-    steps: 1 }).rotateX(-Math.PI / 2).translate(0, -height / 2, 0);
 }
 
 /** Five separate walls and inset glazing: the mouth has actual empty depth. */
@@ -168,9 +157,12 @@ function mainGun(C: EquipmentContext): void {
     { z: 5.574435, r: .094165 }, { z: 5.587425, r: .08434 },
     { z: 5.605275, r: .08434 }, { z: 5.605275, r: .07724 },
     { z: 5.809425, r: .07724 },
-  ], .06064, C.P.q ? 64 : 20)), [x, y, 0], 'gun', 'gun');
-  // Recess terminates at the measured source bore stock, not at the muzzle.
-  emit(C, 'BoreRearWall', KIT.cylZ(.06064, .003, C.P.q ? 40 : 24), [x, y, 4.842055], 'gun', 'gunDark');
+  ], .06064, C.P.q ? 64 : 20, false)), [x, y, 0], 'gun', 'gun');
+  // Owner 2026-09-22 ("the point of adding holes instead of carving them into the barrel is that we
+  // save on triangles"): the tube is closed at the source tip. Its measured source bore — radius
+  // .06064, recess terminating at the source bore stock z 4.842055 (0.967 m behind the 5.809425
+  // muzzle), formerly the BoreRearWall disc — stays recorded here and in abramsSourceXMuzzle.selftest;
+  // the factory's dark mouth disc at the tube edge hid that recess entirely (owner 2026-09-11).
   // Eccentric evacuator: r=.160675 m, with its axis 36.115 mm above the
   // bore. Using its .19679 m crown as a centred radius would overfill below.
   const oval = (z: number, rx: number, ry: number, cy: number) => ({ z,
@@ -185,8 +177,13 @@ function mainGun(C: EquipmentContext): void {
     oval(3.944565, .1166, .116535, y), oval(3.954265, .1166, .116535, y),
   ]), [0, 0, 0], 'gun', 'gun');
   for(const part of sourceMuzzleAssembly())emit(C,part.name,part.geometry,[0,0,0],'gun','gun');
-  emit(C, 'CoaxSleeve', annularZ(.04441, .014, .43585, C.P.q ? 32 : 16), [-.338839, 1.984485, 2.61298], 'gun', 'gunMount');
+  // 2026-10-19 (owner float sweep): the sleeve's back stopped 25 mm short of the mantlet; it runs 30 mm further back
+  // (its muzzle end is unchanged)
+  emit(C, 'CoaxSleeve', annularZ(.04441, .014, .46585, C.P.q ? 32 : 16), [-.338839, 1.984485, 2.59798], 'gun', 'gunMount');
   opticalHood(C, 'MantletLamp', [-.212357, 2.097845, 2.5261], [.10382, .10484, .0988], 0, 'gun');
+  // 2026-10-19 (owner float sweep): the lamp hung 0.2 m ahead of the mantlet face with nothing under it; an arm from the
+  // face carries it
+  emit(C, 'MantletLampArm', KIT.box(.04, .04, .25), [-.212357, 2.06, 2.37], 'gun', 'gunMount');
 }
 
 function mgMesh(C: EquipmentContext, group: THREE.Group, name: string, geometry: THREE.BufferGeometry,
@@ -222,7 +219,8 @@ function sourceM2(C: EquipmentContext, name: string, center: XYZ, owner: Owner,
   }
   for (const s of [-1, 1]) {
     mgMesh(C, group, `${name}Spade${s}`, KIT.box(.03299, .126, .033), [s * .0622, .004, -.348]);
-    mgMesh(C, group, `${name}SpadeLink${s}`, KIT.box(.081, .023, .052), [s * .040, -.027, -.303]);
+    // 2026-10-19 (owner float sweep): the link stopped 2.5 mm short of the grip; it runs 4 mm into it (front kept)
+    mgMesh(C, group, `${name}SpadeLink${s}`, KIT.box(.081, .023, .058), [s * .040, -.027, -.306]);
   }
   mgMesh(C, group, `${name}ChargingHandle`, KIT.cylX(.010, .064, 10), [.068, -.012, .02]);
   mgMesh(C, group, `${name}FrontSight`, KIT.box(.012, .055, .014), [0, .045, 1.166]);
@@ -269,8 +267,11 @@ function roofHatches(C: EquipmentContext): void {
   }
   commanderPeriscopes(C);
   for (const [x, label] of [[.3640055, 'Left'], [-.500608, 'Right']] as const) {
-    box(C, `BlastPanel${label}`, [.80316, .04552, 1.12474], [x, 2.429685, -1.510275], 'turret', 'turret', 0, 'hatch');
-    for (const z of [-1.80, -1.35]) emit(C, `BlastLatch${label}${z}`, KIT.cylY(.072, .072, .017, 20), [x, 2.46094, z]);
+    // 2026-10-19 (owner float sweep): the left panel and its latches stood 46 mm over the bustle roof; dropped onto it.
+    C.P.snapGroup(`abrams-blast-panel-${label}`, () => {
+      box(C, `BlastPanel${label}`, [.80316, .04552, 1.12474], [x, 2.429685, -1.510275], 'turret', 'turret', 0, 'hatch');
+      for (const z of [-1.80, -1.35]) emit(C, `BlastLatch${label}${z}`, KIT.cylY(.072, .072, .017, 20), [x, 2.46094, z]);
+    }, { reachM: .06, mode: 'down' });
   }
   gunnersPrimarySight(C);
 }
@@ -306,6 +307,9 @@ function gunnersPrimarySight(C: EquipmentContext): void {
     [nx, ny, nz, d], [-nx, -ny, -nz, -d + .002],
     [1, 0, 0, x1], [-1, 0, 0, -x0], [0, 1, 0, 2.45555], [0, -1, 0, -2.276235],
   ]), [0, 0, 0], 'turret', 'turretGlass');
+  // 2026-10-22 (owner float calls): the left pane stood alone 9.8 mm from the right one; a mullion bar fills the slot
+  // between their edges (both panes meet it at z .8674 there) and carries it.
+  emit(C, 'GunnersSightMullion', new THREE.BoxGeometry(.00983, .17932, .016), [-.819345, 2.365893, .8674], 'turret', 'turretDark');
 }
 
 function gunnersSightFlanges(C: EquipmentContext): void {
@@ -388,6 +392,9 @@ function crows(C: EquipmentContext, lowProfile: boolean): void {
   // inferences; only the full-height SEP v2 station is measured by this OBJ.
   const drop = lowProfile ? .265 : 0;
   crowsFoldedCover(C);
+  const local=(p:XYZ):[number,number,number]=>[p[0]-C.frame.turret[0],p[1]-C.frame.turret[1],p[2]-C.frame.turret[2]];
+  const station=beginAuxiliaryStation(C.P,{name:'abramsSourceXCrows',caliberMm:12.7,
+    yaw:local([-.713066,2.560105,.633836]),pivot:local([-.714903,3.2519-drop,.465713]),muzzle:local([-.714903,3.2519-drop,1.744713])});
   emit(C, 'CrowsSlew', KIT.cylY(.125, .125, .0327, 40), [-.713066, 2.560105, .633836]);
   emit(C, 'CrowsStem', KIT.cylY(.09473, .09473, .06173, 20), [-.713066, 2.60731, .633896]);
   emit(C, 'CrowsRotator', KIT.cylY(.10692, .10692, .06682, 20), [-.713084, 2.671185, .633811]);
@@ -398,11 +405,14 @@ function crows(C: EquipmentContext, lowProfile: boolean): void {
   }
   box(C, 'CrowsCrossmember', [.5983, .052, .314], [-.713147, 2.83942, .35096]);
   box(C, 'CrowsFrontCradle', [.39757, .040, .19237], [-.714809, 2.83935, .854761]);
+  station.mark('yaw');
   box(C, 'CrowsAmmoBox', [.35601, .15999, .41181], [-.441105, 3.28964 - drop, .524621]);
   box(C, 'CrowsFeedNeck', [.119, .050, .137], [-.640, 3.248 - drop, .493]);
   buildAbramsSourceXCrows((name, geometry, glass) => emit(C, name, geometry,
     [0, 0, 0], 'turret', glass ? 'turretGlass' : 'turret'), C.P.q, drop);
-  sourceM2(C, 'CrowsM2', [-.714903, 3.251900 - drop, .465713], 'turret');
+  station.mark('pitch');
+  const weapon=sourceM2(C, 'CrowsM2', [-.714903, 3.251900 - drop, .465713], 'turret');
+  weapon.position.set(0,0,0);station.weapon.add(weapon);
 }
 
 function crowsFoldedCover(C: EquipmentContext): void {
@@ -572,7 +582,10 @@ function localCommanderStation(C: EquipmentContext, a1: boolean): void {
   for (const s of [-1, 1]) box(C, `${label}WeaponEar${s}`, [.035, .172, .112],
     [-.507216 + s * .071, 2.723, -.014]);
   box(C, `${label}WeaponCradle`, [.177, .028, .184], [-.507216, 2.794, -.014]);
-  sourceM2(C, `${label}CommanderM2`, [-.507216, 2.863, .050], 'turret');
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): the commander's M2 is a working station, pitching on
+  // the cradle ears' trunnion (y 2.80, z -0.014) and turning about it
+  stationFromGun(sourceM2(C, `${label}CommanderM2`, [-.507216, 2.863, .050], 'turret'),
+    { name: `abramsSourceX${label}Station`, caliberMm: 12.7, pivot: [0, -.063, -.064], muzzle: [0, 0, 1.279] });
 }
 
 function shieldPanel(C: EquipmentContext, name: string, a: XYZ, b: XYZ, bottom: number, top: number): void {
@@ -741,7 +754,9 @@ function loaderWeapon(C: EquipmentContext, shields: boolean): void {
   const group = new THREE.Group();
   for(const part of sourceLoaderWeapon(!!C.P.q))mgMesh(C,group,part.name,part.geometry,[0,0,0]);
   for(const part of sourceLoaderFeed())mgMesh(C,group,part.name,part.geometry,[0,0,0]);
-  mgMesh(C, group, 'LoaderM240Barrel', profiledTube([{ z: .18, r: .0116 }, { z: .644, r: .0116 },
+  // 2026-10-22 (owner float calls): the barrel began 37 mm ahead of the receiver's collar (8 mm over the fore
+  // receiver); it now starts on the collar's .143 front face.
+  mgMesh(C, group, 'LoaderM240Barrel', profiledTube([{ z: .143, r: .0116 }, { z: .644, r: .0116 },
     { z: .655, r: .013205 }, { z: .696, r: .013205 }], .004, 16), [0, .011, 0]);
   group.position.set(.840 - C.frame.turret[0], 2.69153 - C.frame.turret[1], -.06037 - C.frame.turret[2]);
   group.rotation.y = Math.atan2(.829, .559);
@@ -749,6 +764,8 @@ function loaderWeapon(C: EquipmentContext, shields: boolean): void {
   group.name = 'abramsSourceX_LoaderM240';
   group.userData.sourceOwner = 'Object_102';
   C.P.turretG.add(group);
+  // VH.14: the loader's M240 is a working station on its skate pintle (pitching on the receiver's trunnion)
+  stationFromGun(group, { name: 'abramsSourceXLoaderStation', caliberMm: 7.62, muzzle: [0, .011, .696] });
   if (!shields) return;
   for(const part of sourceLoaderShields())emit(C,part.name,part.geometry,[0,0,0],'turret',part.glass?'turretGlass':'turret');
   shieldPanel(C, 'CommanderShieldInboard', [-.075, 0, .041], [-.286, 0, -.395], 2.678275, 3.146435);
@@ -761,11 +778,13 @@ function smoke(C: EquipmentContext): void {
   for (const [side, x] of [[-1, -1.566945], [1, 1.430295]] as const) {
     box(C, `SmokeBase${side}`, [.277, .054, .297], [x, 2.035, .579], 'turret', 'turret', side * .31);
     for (let row = 0; row < 2; row++) for (let i = 0; i < 3; i++) {
-      const geometry = annularZ(.043, .032, .166, C.P.q ? 18 : 8);
+      const geometry = markSmokeTube(annularZ(.043, .032, .166, C.P.q ? 18 : 8),[0,0,1],true);
       geometry.rotateX(-.70);
       geometry.rotateY(side * .46);
+      // 2026-10-19 (owner float sweep): the lower tubes stood 10-29 mm over their bases; both banks sit 31 mm lower,
+      // on the bases.
       emit(C, `SmokeTube${side}_${row}_${i}`, geometry,
-        [x + (i - 1) * .096, 2.105 + row * .072, .635 - row * .105]);
+        [x + (i - 1) * .096, 2.074 + row * .072, .635 - row * .105]);
     }
   }
 }
@@ -787,17 +806,51 @@ function basketRail(C: EquipmentContext, label: string, y: number, rearZ: number
   for (let i = 1; i < points.length; i++) rail(C, `${label}_${i}`, points[i - 1], points[i]);
 }
 
-function bag(C: EquipmentContext, name: SourceStowageBagName): void {
-  for (const part of sourceStowageBag(name, !!C.P.q)) {
-    emit(C, part.name, part.geometry, [0, 0, 0], 'turret', 'turretCloth');
+// Owner markup 2026-10-14 ("actual tank equipment ... in lieu of random thingies", on the M1A2 SEPv2's aft duffel
+// bag and the blank faces of its corner cans): the bustle rack carries real field equipment. The three tossed canvas
+// sacks are gone; the four source cans become the fleet's pressed 20 L jerrycan (stamped X faces, three-grip handle,
+// spout) on the same trays and seats; the rack bays hold steel stowage chests and rows of M2A1 ammunition cans. Rack
+// datums are turret-local (main rack floor y 0.412, bays split by the receiving plates at x -0.585, -0.068 and 0.448,
+// z -3.182..-2.684; extension floor y 0.404, x -1.065..0.926, z -3.70..-3.19); every item clears the plates, trays,
+// stiles and courses.
+function bustleRackStowage(C: EquipmentContext): void {
+  const P = C.P, high = !!P.q;
+  for (const [i, [x, y, z, yaw]] of SOURCE_CONTAINER_SEATS.entries()) {
+    const can = jerrycanParts(0.95, [-1, 1], high);
+    const paint = [can.body, ...can.stamps, can.spine, ...can.grips];
+    // issue stowage in the army's drab, never the camouflage (critic panel 2026-10-15; fieldChest.ts issued)
+    for (const g of paint) g.userData.issueDrab = true;
+    for (const [k, g] of paint.entries()) emit(C, `BustleCan${i}_${k}`, g.rotateY(Math.PI / 2 + yaw), [x, y + .002, z]);
+    if (can.spout) emit(C, `BustleCan${i}_Spout`, can.spout.rotateY(Math.PI / 2 + yaw), [x, y + .002, z], 'turret', 'turretDark');
   }
+  const place = (parts: { paint: THREE.BufferGeometry[]; dark: THREE.BufferGeometry[] }, x: number, y: number, z: number, yaw = 0) => {
+    for (const g of parts.paint) P.addEquipment('turret', g, x, y, z, 0, yaw, 0);
+    for (const g of parts.dark) P.addEquipment('turretDark', g, x, y, z, 0, yaw, 0);
+  };
+  // the two middle bays: one chest each, latches aft
+  // 2026-10-19 (owner float sweep): the left chest stood 22 mm off the bustle wall, touching neither it nor the rack;
+  // each chest is seated against the wall
+  for (const x of [-.327, .190]) P.snapGroup('abrams-bustle-chest', () =>
+    place(fieldChestParts(.44, .30, .42, {high, front: -1, handles: false}), x, .412, -2.930), { reachM: .04 });
+  // the outer bays behind the can trays: a row of five M2A1 cans standing long side fore and aft, latches aft, filling
+  // each bay between its frame and its receiving plate (critic panel 2026-10-15: two rows of two left the bay's inner
+  // third bare, its floor cross members reading as a loose dark bar, and the rows' lids overlapped 8 mm). Measured
+  // turret-local stock: left bay x -1.527 (frame) .. -0.592 (plate), right bay 0.455 .. 1.388; rear lower strip at
+  // z -3.187, the corner jerrycans from z -2.846; a can is 0.163 across its lid and 0.322 long with its latch, so the
+  // row spans z -3.1785..-2.8565 with 1.2 cm between cans and 3.5 cm to the frame and plate.
+  for (const cx of [-1.0595, .9215]) for (let k = -2; k <= 2; k++) {
+    place(ammoCanParts(high), cx + k * .175, .412, -3.013, Math.PI / 2);
+  }
+  // the extension: two chests side by side
+  place(fieldChestParts(.88, .34, .40, {high, front: -1}), -.55, .404, -3.450);
+  place(fieldChestParts(.78, .34, .40, {high, front: -1}), .42, .404, -3.450);
 }
 
 function* rearEquipmentCooperativeSteps(C: EquipmentContext, fullLoadout: boolean, cooperative = false): TankProfileBuild {
   // Four source U-shaped courses, posts and sparse floor rails. There is no
   // opaque basket-sized slab and no membrane closing the spaces between bars.
   for (const [i, y] of [1.910915, 2.029575, 2.159575, 2.28926].entries()) {
-    basketRail(C, `BasketCourse${i}`, y, -2.7842, -1.5498, 1.4209, -2.2914);
+    basketRail(C, `BasketCourse${i}`, y, -2.7842, -1.5498, 1.4209, -2.2714);   // 2026-10-19 (owner float sweep): front ends into the bustle
   }
   yield* tankProfileCheckpoint(cooperative, "rearEquipment:for (const [i, y] of [1.910915, 2.029575, 2.159575, 2.28926].entries()) {");
   const lowerStrip = sourceMainRackStrip();
@@ -811,21 +864,17 @@ function* rearEquipmentCooperativeSteps(C: EquipmentContext, fullLoadout: boolea
     for (const z of [.65, -.5, -1.52]) rail(C, `SideGuardFoot${s}_${z}`, [x, 1.71, z], [x, 1.832, z], .011);
   }
   yield* tankProfileCheckpoint(cooperative, "rearEquipment:for (const s of [-1, 1]) {");
-  for (const part of buildAbramsSourceXAftCase()) emit(C, part.name, part.geometry);
+  // 2026-10-19 (owner float sweep): the case's front face stood 18 mm behind the bustle (and with it the whole rack it
+  // carries); it sits 2 mm into the bustle face
+  for (const part of buildAbramsSourceXAftCase()) emit(C, part.name, part.geometry.translate(0, 0, .020));
   yield* tankProfileCheckpoint(cooperative, "rearEquipment:for (const part of buildAbramsSourceXAftCase()) emit(C, part.name, part.geometry);");
   rearRadioMast(C);
   yield* tankProfileCheckpoint(cooperative, "rearEquipment:rearRadioMast(C);");
   if (fullLoadout) {
     for (const part of sourceExtendedRack()) emit(C, part.name, part.geometry);
   yield* tankProfileCheckpoint(cooperative, "rearEquipment:for (const part of sourceExtendedRack()) emit(C, part.name, part.geometry);");
-    bag(C, 'AftBagLeft');
-  yield* tankProfileCheckpoint(cooperative, "rearEquipment:bag(C, 'AftBagLeft');");
-    bag(C, 'AftBagCenter');
-  yield* tankProfileCheckpoint(cooperative, "rearEquipment:bag(C, 'AftBagCenter');");
-    bag(C, 'AftBagRight');
-  yield* tankProfileCheckpoint(cooperative, "rearEquipment:bag(C, 'AftBagRight');");
-    for (const part of sourceContainers(!!C.P.q)) emit(C, part.name, part.geometry);
-  yield* tankProfileCheckpoint(cooperative, "rearEquipment:for (const part of sourceContainers(!!C.P.q)) emit(C, part.name, part.geometry);");
+    bustleRackStowage(C);
+  yield* tankProfileCheckpoint(cooperative, "rearEquipment:bustleRackStowage(C);");
     for (const part of sourceContainerReceivers()) emit(C, part.name, part.geometry);
   yield* tankProfileCheckpoint(cooperative, "rearEquipment:for (const part of sourceContainerReceivers()) emit(C, part.name, part.geometry);");
     // The tall source item is a thick electronic antenna stock, not a whip.
@@ -847,9 +896,12 @@ function* rearEquipmentCooperativeSteps(C: EquipmentContext, fullLoadout: boolea
   for (const x of [1.069285, -1.20545]) {
     // Selected source owner58, distinct from the aft electronic mast78.
     // Its narrow upper rods retain the source's stepped section and height.
-    emit(C, `WhipFoot${x}`, KIT.cylY(.020, .033075, .0944, 24), [x, 2.421745, -2.101085]);
-    emit(C, `WhipStock${x}`, KIT.cylY(.033075, .033075, 1.1729, 24), [x, 3.055395, -2.101085]);
-    emit(C, `WhipTip${x}`, KIT.cylY(.0172, .0172, .53513, 12), [x, 3.909410, -2.101085]);
+    // 2026-10-19 (owner float sweep): each whip's foot stood 76 mm off the roof edge; seated on the nearest stock.
+    C.P.snapGroup(`abrams-whip-${x}`, () => {
+      emit(C, `WhipFoot${x}`, KIT.cylY(.020, .033075, .0944, 24), [x, 2.421745, -2.101085]);
+      emit(C, `WhipStock${x}`, antennaPart(KIT.cylY(.033075, .033075, 1.1729, 24)), [x, 3.055395, -2.101085]);
+      emit(C, `WhipTip${x}`, antennaPart(KIT.cylY(.0172, .0172, .53513, 12)), [x, 3.909410, -2.101085]);
+    }, { reachM: .10 });
   }
   yield* tankProfileCheckpoint(cooperative, "rearEquipment:for (const x of [1.069285, -1.20545]) {");
 }
@@ -920,8 +972,10 @@ function reactiveCassette(C: EquipmentContext, side: number, build: () => void):
   C.P.destructibleCluster(plate.name, build);
 }
 
-function rearAratCourse(C: EquipmentContext, curved: boolean, side: number): void {
+function rearAratCourse(C: EquipmentContext, curved: boolean, side: number, trophy = false): void {
   for (let i = 0; i < 7; i++) {
+    // the Trophy HV launcher assembly (abramsSourceXSepv3Kit.ts, z -1.54 .. -.76) takes stations 1-3
+    if (trophy && i >= 1 && i <= 3) continue;
     const z = -1.793205 + i * .33286, topX = 1.66374 + i * .02265 + (side < 0 ? .13617 : 0);
     const bottom = i < 4 ? 1.832995 : 1.761055, top = bottom + .43671;
     const x = side * (topX - .110);
@@ -950,9 +1004,9 @@ function foreAratCourse(C: EquipmentContext, curved: boolean, side: number): voi
   }
 }
 
-function turretArat(C: EquipmentContext, curved: boolean): void {
+function turretArat(C: EquipmentContext, curved: boolean, trophy = false): void {
   for (const side of [-1, 1]) {
-    rearAratCourse(C, curved, side);
+    rearAratCourse(C, curved, side, trophy);
     foreAratCourse(C, curved, side);
   }
 }
@@ -981,8 +1035,9 @@ export function* buildAbramsSourceXEquipmentCooperativeSteps(P: TankBuilderPort,
   yield* tankProfileCheckpoint(cooperative, "buildAbramsSourceXEquipment:loaderWeapon(C, options.urbanArmor);");
   smoke(C);
   yield* tankProfileCheckpoint(cooperative, "buildAbramsSourceXEquipment:smoke(C);");
-  yield* rearEquipmentCooperativeSteps(C, options.curvedArat, cooperative);
-  if (options.urbanArmor) turretArat(C, options.curvedArat);
+  // the SEPv3 (owner 2026-09-15) carries the extended rack and full stowage like the urban SEP v2
+  yield* rearEquipmentCooperativeSteps(C, options.curvedArat || options.sepv3, cooperative);
+  if (options.urbanArmor) turretArat(C, options.curvedArat, options.sepv3);
   yield* tankProfileCheckpoint(cooperative, "buildAbramsSourceXEquipment:if (options.urbanArmor) turretArat(C, options.curvedArat);");
   // Ukrainian service does not, by itself, prove a specific field cage or ERA
   // kit. The documented A1 station remains the only roof configuration delta.

@@ -1,0 +1,34 @@
+{
+ "heavy:arcology": {
+  "floating": 0,
+  "dangling": 2
+ },
+ "heavy:broadcasttower": {
+  "floating": 1,
+  "dangling": 0
+ },
+ "heavy:megatower": {
+  "floating": 1,
+  "dangling": 1
+ },
+ "heavy:parkingdeck": {
+  "floating": 1,
+  "dangling": 0
+ },
+ "kit:chouf:ruin": {
+  "floating": 1,
+  "dangling": 0
+ },
+ "kit:kyushu:factory": {
+  "floating": 4,
+  "dangling": 0
+ },
+ "kit:savoyard:tavern": {
+  "floating": 1,
+  "dangling": 0
+ },
+ "regional-light:kohima:longhouse/intact": {
+  "floating": 0,
+  "dangling": 2
+ }
+}

@@ -35,7 +35,7 @@ incomplete or invalid samples refuse certification, and any failed budget exits
 nonzero. Idle, event-driven Garage output is not a 60 FPS benchmark: use the
 Garage action/transition probes for responsiveness instead.
 
-The [matrix reuse and cadence follow-up](research/frame-matrix-reuse-20260910.md)
+The [matrix reuse and cadence follow-up](history/research/frame-matrix-reuse-20260910.md)
 records native pixel parity, measured battle intervals, unsuccessful acquisitions,
 and limitations without attributing untraced historical stalls to a guessed cause.
 
@@ -45,6 +45,64 @@ triangle counts in new X/Revolution and older Challenger builds. It requires
 per-ID cost attribution, reusable quality-aware primitives and real cold/warm/
 rapid-switch measurements. That backlog is open; it is not an assertion that
 triangles alone explain the latency or that fleet optimization has passed.
+
+The [Garage switch profile](performance/garage-switch-profile-20260925.md)
+(2026-09-25) closed FSP-01's measurement and the reported stalls:
+`tools/garage-switch-probe.mjs --profile` records long tasks, the runtime's
+`__GARAGE_SWITCH` stage spans, program deltas and frame gaps per selection on
+a production preview. The stall was not triangle count: the first frame with a
+new hero blocked on its deferred shader links (0.25–1.1 s), the core builder
+step is one 50–120 ms task, and revisits rebuilt through a four-entry LRU. The
+pedestal now prepares links before reveal and builds the two adjacent cards in
+the quiet window (desktop residency six); `tools/garage-switch-probe.selftest.mjs`
+gates warm switches in the post group.
+
+Tank energy highlights stay on the existing vehicle surfaces and add no geometry
+or draw calls. Stable models no longer undergo periodic recursive scans: hierarchy
+change listeners discover streamed parts, while a flat binding check catches repaired
+materials. The listeners are released with the effect. Each style evaluates only its
+own wave pattern instead of computing the Juggernaut pattern before replacing it.
+The original localized hit-ripple calculation and bounded six-contact pool are
+preserved; the rim uses a simple squared falloff.
+
+`node tools/tank-energy.browser.mjs` renders the real M1A2 with one and fourteen
+vehicles, quiet and impact-active effects, and saves screenshots and timing receipts
+under `.qa-dev/tank-energy/`. It uses native GPU queries when available and explicitly
+labels the render-plus-flush fallback. Set `COT_ENERGY_BASELINE` to a Vite-served copy
+of the previous effect module for a paired comparison. These isolated effect samples
+are not whole-game FPS measurements; the game still needs its normal battle checks.
+
+Mode previews use the same readiness principle. Opening the mode selector
+transfers the optional preview code; it does not start preparing a battlefield.
+Only the actual launch controls signal deployment intent. Juggernaut, CTF and
+Infected share their compiled energy materials and change pattern/color uniforms.
+The current Garage tank also retains these materials when switching to an ordinary
+mode: a zero-strength branch restores the original paint, and returning to an aura
+applies uniforms immediately without entering the pending preparation state. This
+cache is bounded to the current tank and released on tank replacement or battle
+entry. Garage shaders omit the battle-only hit-ripple calculations; battle effects
+retain the full contact animation. First-time preparation uses the actual Garage
+forward and late-FX render targets and layer masks to avoid another program variant
+on reveal.
+The selected preview prepares new equipment and shader links before its first
+visible frame, retaining the previous complete canvas while menus and the network
+pump remain active. Tank or mode changes cancel superseded preparation, and battle
+entry cancels all pending Garage work. Mobile tank switches also wait for bounded
+shader preparation instead of deferring that cost to the reveal frame.
+
+Solo and multiplayer loading install the initial vehicle mode effects before
+shader preparation. `garageModePreviewRuntime.selftest.mjs` covers cancellation,
+readiness and retry; `tools/garage-mode-preview.browser.mjs` records mode timing,
+checks material reuse across ordinary-mode round trips and rapid selections,
+records program counts and animation-frame gaps, and captures desktop, phone landscape
+and battle-return views. Timing receipts include menu interaction, so they are
+end-to-end readiness measurements, not isolated GPU compile durations.
+
+AC-130 entry prepares an aircraft-only flight anchor rather than the selected
+tank. Solo and multiplayer skip the pilot's tank builder, camouflage textures,
+and damage-panel masks while still preparing ground escorts. Loading rosters
+identify pilots as AC-130 aircraft. Flight anchors are disposed on exit and cannot
+enter either the Garage hero cache or the reusable tank pool.
 
 ## Build-local procedural plaster relief
 
@@ -87,7 +145,20 @@ Solo Battle hover/focus/touch is an explicit preload boundary. It resolves the
 deterministic next solo roster without mutating the battle ordinal, transfers
 only those profile families, starts the selected map promise, and decodes the
 shipped deterministic FX atlases. Private/LAN/Ranked intent must not start that
-solo warm: it transfers the selected network handoff instead. Once a room is
+solo warm: it transfers the selected network handoff instead.
+
+Passive Garage dwell transfers code, never constructs. Once the Garage is ready
+and quiet (1.5 s, then an idle callback), `src/app/battleChunkPrefetch.ts`
+adds a low-priority `modulepreload` for each chunk the game document lists, two
+at a time, at the `idle` fetch class (`src/engine/fetchClasses.ts`). The build
+writes that list (`tools/viteBattleChunkPrefetch.ts`): the static-import
+closure of the solo entry's dynamic imports (world and kits, effects, HUD, warm,
+start and client runtimes), less the boot graph, as an inert JSON script the
+CSP does not hash. A modulepreload fetches and compiles and evaluates nothing,
+so the press's own imports still run every module. Roster and map-specific
+chunks stay out. Before it, a cold press at 4 Mbps waited about 6 s at 2 %
+"Surveying terrain" for 2.8 MB of these chunks with the main thread idle
+(entry-cpu-278). Save-Data skips it. Once a room is
 joined, its exact roster families transfer concurrently and a fixed host map
 may build behind the garage-lull gate; Random remains unresolved until start.
 
@@ -165,9 +236,11 @@ is presented beneath the boot cover immediately and starts the same transaction,
 so reload cannot strand a hidden pack on the renderer clear color. Stale rapid-
 switch promises never become visible. One modern four-bay maintenance graph is
 demand-loaded in quiet slices after readiness, optimized once, and shared by
-all ten environments. Its static Burlak, Abrams, T-90M, and K2 displays occupy
-four quadrants without per-frame update work or per-variant duplication;
-Verdant's extra wall clutter remains a separate visibility branch.
+all ten environments. Its static Burlak, Abrams, T-90M, and K2 displays surround
+the podium without per-frame update work or per-variant duplication;
+Verdant's extra wall clutter remains a separate visibility branch. The Abrams
+bay merges as its own nested display owner (a few extra draws) so a switch
+can move it between Verdant's canister station and the outdoor station.
 
 One frozen presentation pose is shared by the stage, hero pedestal, return path,
 and camera runtime. There are no per-location heading or camera branches. The
@@ -409,16 +482,19 @@ does not require paying for a network boundary when no boundary exists.
 
 ## Network delivery cost
 
-Authority runs at 60 Hz and sends state at 20 Hz. The state channel is
-replaceable: old snapshots should not queue behind newer snapshots. Ordered
-control and reliable one-shot events use a separate lane.
+Authority runs at 60 Hz and publishes state at 20 Hz over one reliable ordered
+channel per seat: snapshots are deltas against the viewer's acknowledged
+baseline with a keyframe every two seconds, and a visible entity's row refreshes
+every snapshot when near or engaged, every second in the middle band, every
+third far away (`server/match/interestTiers.ts`).
 
 The browser samples a bounded snapshot buffer. Remote tanks interpolate.
 The local tank predicts shared movement and reconciles. Snapshot decoding,
 sampling, and presentation reuse storage where practical.
 
-Ranked WebSocket delivery coalesces pending state even though the transport is
-ordered, preventing obsolete frames from consuming the reliable queue.
+The transport counts a drop instead of queueing a frame that would leave more
+than 64 KB unsent, and a refusal sustained for 5 s closes the link as
+`backpressure` rather than letting obsolete state pile up behind control traffic.
 
 ## Effects burst control
 
@@ -426,15 +502,16 @@ Network events can arrive in a batch even when the original actions were
 spread across authority ticks. Running every explosion, wreck swap, debris
 emitter, smoke column, and audio effect synchronously can create a long task.
 
-src/net/presentationEventQueue.ts classifies work:
+`src/mp/match/events.ts` bounds the release:
 
-- durable and critical state applies immediately;
-- inexpensive presentation may run immediately;
-- heavy cosmetic effects enter a bounded per-frame admission queue.
+- a reliable event is released only once the presentation renders the tick it
+  belongs to; the viewer's own accepted shots bypass that delay;
+- at most three events per rendered frame, and a heavy one (shot, hit, impact,
+  destruction, prop) ends the flush.
 
-This changes presentation scheduling, not chronology or outcome. The queue
-retains event identity and cause so destruction remains correct while the
-expensive visual layers are spread across frames.
+This changes presentation scheduling, not chronology or outcome. The events
+keep their order and cause, so destruction remains correct while the expensive
+visual layers are spread across frames.
 
 ## Canvas readback
 
@@ -445,17 +522,532 @@ the implementation choose a readback-appropriate backing strategy.
 The option should be used only for genuinely readback-heavy canvases. It can
 reduce GPU acceleration for draw-heavy canvases, so it is not a global flag.
 
+## Workers share the page's chunks (2026-10-02)
+
+Vite bundles every `new Worker(new URL(...))` as a separate build, so a worker that imports the fleet used to
+re-emit every page module it reaches under other hashes: the wreck bake worker's graph was 12.40 MB raw /
+2.26 MB brotli and the Garage workshop worker's 2.53 MB, all of it page code. `tools/viteSharedWorkers.ts` (a
+build-only plugin listed in `vite.config.ts`) emits those two workers as entries of the page build instead, so
+they statically import the chunk files the page loads and the browser serves them from its HTTP cache. Two
+details keep page chunks unchanged and safe in a worker: Vite's preload helper is guarded (no `document`: import
+directly; no `window`: rethrow), and the Garage worker gets a private copy of the stateless 298-byte
+`profileBuilderAdapter.ts` so the page's `fleetFactory` chunk is not split (that split would add a request to
+the game and gallery boot). The workers execute exactly their source static closures (199 and 154 repository
+modules, plus `three.core` and the helper); a misconfigured worker, an unused private copy or a changed helper
+fails the build (`tools/viteSharedWorkers.selftest.mjs` builds a fixture and runs its worker in a realm with
+no `document`, with the unguarded helper as the failing control).
+
+Measured: `dist/assets` 954 files / 34.86 MB → 682 / 27.66 MB; a fresh-profile session (Garage boot, the
+five workshop exhibits, a solo battle on Desert with its five wreck donors) fetched 312 → 275 `/assets` files,
+16.16 → 11.21 MB raw, 3.800 → 2.744 MB brotli; the game, gallery, home, docs and 404 boot closures keep their
+request counts. Both workers' replies were byte-identical between the two builds in headless Chrome (the
+workshop's `begin` message differs only in its `buildMs` timing field). The match host worker keeps its own
+bundle: its spec-only graph would split four boot chunks (+5 game / +4 gallery requests) or pull the builder
+core into the host. The small sky, cloud, schematic, painter and texture workers are single self-contained
+files. Baking wrecks on the main thread instead would cost 36–158 ms per donor (Node, first bake) as single
+long tasks under the loading countdown, which is why the worker stays.
+
+## Shader programs minified at build (2026-10-02)
+
+The game's shader programs ship as JS literals with long explanatory comments. `tools/viteGlslMinify.ts` (a
+build-only transform listed in `vite.config.ts`) removes GLSL comments, line-start indentation, trailing
+whitespace and blank lines from the literals under `src/` that hold a complete stage (`void main() {`). It never
+joins lines (every `#` directive stays on its own line and starts it), never changes text inside a line, never
+touches `${…}` interpolations, tagged templates or a literal's outer edges, and leaves a literal alone when a
+comment could continue past it. Library shaders (three's chunks, postprocessing) and shader fragments are never
+rewritten: game code patches them by verbatim anchors, some indented across lines — the first cut also stripped
+three's chunks and broke `lighting.ts`'s `'\t\t#pragma unroll_loop_end\n\t#elif defined (USE_SHADOWMAP)'`
+anchor ("shadow-density anchors not found", the boot never finished). Every rewrite is checked at build time (the
+GLSL token stream and the directive lines must be unchanged, or the build fails), and
+`tools/viteGlslMinify.selftest.mjs` checks all 66 project programs against the 37 patch anchors the source uses.
+
+Measured: game boot 3,626,263 → 3,594,943 B raw and 871,651 → 861,280 B brotli (the entry chunk 775,316 →
+744,287 B raw); 232 literal pieces, 47 kB of source. In headless Chrome every program linked in both builds
+(Garage 88/88, Studio Desert 159–182), with no console or page error, and the Desert Studio capture differed from
+the unminified build by no more than two captures of one build differ from each other (23,292 px, max Δ 54,
+against 22–27 thousand px, max Δ 29–60).
+
+## Battle hull static draw merges (2026-10-02, P21)
+
+Battle and Garage builds (`batchStatic`) fold every contiguous run of a hull's final coplanar depth-layer order
+whose meshes share an articulation owner, material, vertex layout, raster flags, LOD switch, near-hull shadow and
+distance-detail membership into one draw (`src/vehicles/staticDrawMerge.ts`). Every color-pass mesh has a unique
+polygon offset (`installCoplanarDepthLayers`), so only a run with no foreign layer between its members can share
+one offset without reversing a cross-mesh winner; unmerged meshes keep their exact layer and the run takes its
+top layer. Only parts already at their owner's frame fold (every vertex byte and world matrix unchanged), at most
+16,384 vertices per merged draw; running gear, ERA/equipment/weapon damage buffers, proxies, markings,
+transparent, multi-material, instanced and batched meshes never fold. The merged draw's side table
+(`staticMergeParts.ts`) keeps each source's name, userData, layer, geometry and frame chain; rest contact, the
+presentation floor and the showroom framing box replay the sources exactly, and near-hull shadow casters,
+distance-detail records, night lenses and smoke sockets move to the merged draw.
+
+Measured (node census, near-visible forward draws, the 217-hull fleet; on the 219-tank tree the rewritten
+national concepts and the two new hulls stay equal to the unmerged build draw for draw, and the new hulls fold
+nothing): bots 58.2 → 55.8 per hull, player builds
+58.8 → 56.4; the five Abrams source-X hulls (`m1a2_abrams`, `m1a2_abrams_tusk`, `m1a2_abrams_sepv2`, `m1a2_abrams_sepv3`,
+`ua_m1a2_abrams`) −88 each, 76 hulls −1 or −2, 135 unchanged. The round-79 estimate (27 per hull) counted same-material
+meshes regardless of layer order, LOD switch, shadow or detail class; folding across a foreign layer is not
+pixel-exact. Same-build pairs (`?staticmerge=off`, one ABBA per map, a pinned 14v14 roster with one Abrams
+source-X bot, headless High, 1600×900): at chase only the player and one or two bots are on screen (the other
+hulls submitted just their off-screen `fx_impactDecals`, fixed below), so calls move by 0 to −6; an overview of the field drops
+93 draws on Verdant Fields and Sirocco Wadi (tank forward 841 → 748), and the phone tier 93–102. An Abrams
+source-X player hull is −87 to −89 calls in every chase frame and −181 to −184 with two in an overview. CPU
+frame-time deltas stayed inside this loaded host's noise (GPU-bound 22–38 ms frames; the four seeded overview
+pairs read −0.5 to −1.6 ms at p25). `staticDrawMerge.selftest.mjs` and the fleet-wide off/merged comparison
+hold the merged scene equal draw for draw. Float-target captures (13 vehicles × bot and player builds × High and
+Low × six cameras, every capture of a pose in one task, so the renderer's own run-to-run noise is exactly 0 px
+and a 0.5 mm shift moves at least 31,962 px) were bit-identical in 302 of 312 pose captures; ten differed by one
+pixel (`ua_m1a2_abrams` and `m1a2_abrams_sepv3` chase, `challenger3` at 140 m), from the polygon-offset compression
+inside a run. The opt-in translation bake (`staticDrawMerge: 'translations'`, `?staticmerge=translations`) saves
+more draws but moved up to 1,615 px (float rounding of baked positions), so it is not the default.
+
+Impact decals now cull with their own quads. Each scarred hull's `fx_impactDecals` mesh had
+`frustumCulled = false`, so an off-screen or distant hull with a scar still submitted that one draw every frame.
+`writeQuad` (`src/fx/impactDecals.ts`) keeps the mesh's bounding sphere over the quads it writes (pool reuse
+empties it) and the mesh uses the default culling; the covered network warm lifts culling on its staged scar for
+that one draw. Same build, the pinned 14v14 roster, each pose read live and with the pre-fix submission restored
+in the page (decal meshes unculled) as an ABBA (draw counts, so the pairs are exact): chase forward draws
+319 → 309 on Verdant Fields, 304 → 295 on Sirocco Wadi and 301 → 291 at the phone tier, with ten of the 28 hulls
+carrying a scar. The hulls that submit any draw fall from 13 to 3, 11 to 2 and 13 to 3. The overview, with
+every scarred hull in view, is unchanged.
+
+Those ten scars were the rare combat warm's own. It stamps one armour scar per fielded hull so its hidden-variant
+compile prepares the impact-decal program inside every hull, and their only cleanup was the destruction warm's
+`resetAll`, which a cached destruction warm skips; the covered deployment always warms destruction first. With
+every bot frozen from the first battle frame (no shell fired), ten of the 28 hulls carried a scar at rollout on a
+fresh profile and again on a second battle entry, on Verdant Fields and Sirocco Wadi: all on the player's side
+(the enemies' countdown-built roots are detached, so the decal sweep drops theirs). The rare warm now clears exactly
+the scars it stamped once that compile is done, or when it fails or is closed (`createCombatRareWarmSteps`): no
+scarred hull in any of the four entries. The overview loses those ten draws (966 → 956 and 953 → 943 forward
+calls); the rollout chase pose, with the scarred allies off screen and already culled, is unchanged (293 and 287).
+
+## Frame budget (2026-10-02)
+
+Owner target: desktop High holds 60 fps (16.7 ms) on a mid-range laptop GPU; phones keep their cheaper path.
+
+### Method
+
+`tools/frame-budget-probe.mjs` measures production builds (`vite preview`, one headless Chrome on hardware ANGLE,
+the repo's capture flags) in A B B A slots. Each slot is a fresh page: the High preset pinned before boot, a solo
+battle with the 14 v 14 sides switch and a pinned roster (`t90m` for the player, 27 opponents taken from the
+sorted catalog, so every build of one catalog fields the same hulls), the sourced textures awaited, every bot frozen
+and the governor pinned at full scale. Per viewport (1600×900 and 1920×1080 at device pixel ratio 1) and view
+(`chase`, the hull-relative chase pose; `centre-far`, the battle overview) it settles, then samples whole frames and
+the prefix decomposition through `tools/frame-pass-timer.mjs`:
+
+- GPU per pass: one `EXT_disjoint_timer_query_webgl2` query per frame, from the frame's start to a checkpoint that
+  rotates over the frame (world simulations, clouds, shadow maps, main scene draw, aerial, late FX, bloom, sun
+  shafts, lens flare, grade, SMAA, upscale); a pass is the difference of consecutive checkpoint medians. Split
+  queries (one per pass) over-count on ANGLE's Metal backend — their pieces summed to 4–5.5× the whole frame in the
+  pilots, flushed or not — so they are a diagnostic only (`--segmented`).
+- CPU per pass: `performance.now()` around the same boundaries (the main thread's render path), draw calls and
+  triangles from `renderer.info`; `--profile` adds a CDP CPU profile at the first pose, self time per emitted chunk
+  per frame, which attributes the work no label covers (the audio engine's per-frame update among it).
+- Pairs: a delta is the median of the A B B A pair deltas, both shown. The machine is shared with other sessions'
+  headless browsers; the probe records the load and the foreign GPU processes' CPU per slot. Under that load the
+  whole-frame query reads high — in the pilots 20–55 ms against a presented interval of 16.5–16.7 ms, a span that
+  includes other work rather than the frame's occupancy — so the tables lead with p25 and the paired deltas.
+- The A/A noise rule (2026-11-25, tree-breakdown-277). A delta counts only against its view's A/A spread: the widest
+  single-ABBA delta of one dist measured against itself. The spreads live in `tools/frame-budget-aa-noise.json`, and
+  `--report` prints each view's spread beside its delta (`judgeReport`). A delta from fewer than four pairs (one ABBA
+  is two) inside the spread is inconclusive, never a pass or a fail. So is one within twice the spread of the bar
+  (`--bar-pct`). A change near its bar is measured with `--pattern=ABBAABBA` or more. Ruinspires desktop, dist
+  c7d111fad4, five A/A runs (14 ABBAs): chase 900p ±4.0 %, centre-far 900p ±6.2 %, centre-far 1080p ±3.8 % (GPU
+  median), and chase 1080p ±21.7 %.
+  - The chase 1080p spread comes from one run. Both of its middle slots read 27.6 ms against 22.2-23.2 ms outside them,
+    with foreign GPU under 12 % and the thermal state nominal. Two ABBAABBA A/As then put it down to neither slot
+    position nor in-slot order. One measured chase 1080p alone: 24.1-25.8 ms over 8 slots. The other measured every
+    view: 21.9-22.3 ms over 8 slots. It was the machine, once, which neither the foreign-GPU reading nor the thermal
+    state saw.
+  - The example: dome-detail-276's Blackglass verdict, +9 % GPU at chase 1920x1080 from one ABBA. Under the rule it
+    is inconclusive (inside ±21.7 %). It re-paired at +1.7 % after its fix.
+  - Each sample also records its clock and the thermal state at each end. The probe waits for a quiet GPU before each
+    slot (`--gpu-quiet`), and a slot that saw foreign GPU use is tainted, so its pairs are judged TAINTED.
+- Toggles (`--toggle=shadow-cache|sim-sleep`): A B B A blocks of a runtime switch inside one page and pose, with
+  moving views (`chase@7`, the pose gliding over the ground at 7 m/s) where the cascades' snapped poses change.
+- Light presets (the ground lane's holds 14–16, 2026-10-04): a control toggle — a uniform the shader never reads —
+  swung −0.82 to +0.76 ms between quartets under other sessions' GPU load. The land-use block read 2.7–3.2 ms at Low
+  in two holds and 0.4–1.1 ms in the next, and a fixed GPU ballast drawn every frame did not lower it. On this
+  machine a light frame does not inflate a toggle's cost through an idle-clocked GPU; foreign GPU load does. Report a
+  control beside any toggle under a millisecond, and take at least four quartets an arm.
+- The pages' agreement (2026-10-05, the ground lane's hold 51): two pages of one dist can draw different scenes — the
+  base drew 685 scene draws and 3.50 M triangles there, its twin 369 and 3.20 M, and the twin's −8.3 ms "null" compared
+  the two — so every slot reads its scene's draws and triangles at the first pose before it measures, with a census of
+  its visible meshes by subtree, and `judgeScenes` holds it against the slots before it. Scene identity is the twins'
+  triangles (slots of one root) within `--twin-tris-tol` (3 %); draws may wander `--draws-tol` (25 %: dynamic culling
+  moved them 3.8–5.9 % cycle to cycle within one dist on Verdant and ±11 % on mr2's chase pages while the triangles held
+  within 1–3 %, and the draws only need to catch a gross difference such as hold 51's 46 %); another build's own delta is
+  accepted once two of its stagings in a row repeat its triangles within `--stable-tol` (1 %). A slot that fails is
+  staged again before it measures (three readings at most), an earlier slot the judgement implicates measures again at
+  the end of the run, and a slot whose measured counts leave its staged reading, or a report row whose slots disagree,
+  is VOID. Every sample records its scene draws and triangles. `--scene-check=off` is for a change that adds or removes
+  draws on purpose.
+- Unchanged pictures: `tools/shadow-cache-truth.mjs` renders every scenario through the cache and without it inside
+  one page task (temporal AA and the cloud history held, so a frame is a function of the scene state) and runs the
+  2026-09-12 consecutive-frame flicker meter on live frames; `tools/frame-capture-compare.mjs` compares the probe's
+  `--shots` captures across builds on the pixels each build reproduces across its own two loads.
+
+### The mid-range proxy
+
+Measuring machine: Apple M5 Max, 40-core GPU. Proxy: GeForce RTX 4050 Laptop with a Ryzen 7 7840HS, the volume
+gaming-laptop pairing. Throughput ratios from published results (notebookcheck):
+
+| | RTX 4050 Laptop | M5 Max 40-core | ratio |
+| --- | ---: | ---: | ---: |
+| 3DMark Wild Life Extreme | 13,488 | 39,389 | 0.342 |
+| 3DMark Steel Nomad Light | 7,254 | 16,191 | 0.448 |
+| 3DMark Steel Nomad | 1,669 | 3,924 | 0.425 |
+| Geekbench 6 single-core (7840HS / M5 Max) | 2,664 | 4,268 | 0.624 |
+
+The projection takes the most conservative GPU ratio (Wild Life Extreme) and the single-core CPU ratio for the main
+thread: `projected = max(GPU here / 0.342, main thread here / 0.624)`. For 16.7 ms on the proxy the frame must
+take at most 5.7 ms of GPU here (7.5 ms at the Steel Nomad Light ratio) and 10.4 ms of main thread. The Radeon 780M
+(the same CPU's iGPU) is 0.126 (Wild Life Extreme 4,945) to 0.171 (Steel Nomad Light 2,775) of this GPU — a third
+of the 4050 — and would need 2.1–2.9 ms here.
+
+### The changes
+
+- Static shadow-caster cache (P20, `src/engine/shadowStaticCache.ts`). Each desktop cascade keeps a depth copy of
+  the battle world's casters (the world root `map.ts` freezes after its build) rendered from the cascade's snapped
+  light pose; a frame that keeps the pose and the static content copies it into the live map and draws only the
+  dynamic casters on top (hulls, wrecks, effects, the cloud gobos, and any world caster seen changing on
+  consecutive frames — a moored hull's bob, a falling tree, a toppling pole — until it has been still for a
+  second). The static content is hashed every frame from what three's shadow traversal reads (visibility, layers,
+  cast flag, geometry and draw range, materials and versions, world matrix, instance count and every instanced
+  stream's version, the router's cascade masks); a change, a pose change (cascade snap, sun) or a map reallocation
+  re-renders that layer. A cascade takes the cache only once its snapped pose has held for two lighting updates: a
+  camera on the move re-snaps nearly every cascade every frame — on live frames, driving and turning, 315 of 315
+  cached cascade renders were re-renders, each the ordinary render plus a copy and a second pass — so a moving
+  cascade renders the ordinary way and the saving is the held camera's: a parked or aiming hull, the overview, a
+  held sniper view. A reuse always copies the static layer back (a single-light render — the deployment warm, the
+  covered prime — writes the live map without the cache seeing it). Phones keep the plain render. Cost: one depth
+  copy per cascade (5 bytes a texel): 68 MB on High (2048² ×3 + 1024²), 52 MB on Medium, 273 MB on Ultra.
+  Rendered proof (`tools/shadow-cache-truth.mjs`, Verdant Fields and Monsoon, 1600×900): the uncached render twice
+  differs by 0 px, and every scenario — still, a hull moved and turned and back, camera steps of 0.37 m, 11 cm and
+  1.8 m across the snaps, the sun turned 7° and back, a felled tree and a destroyed prop through 240 frames of their
+  fall (the falling caster promoted to the dynamic layer), a hull driving past a still camera for 25 frames and a
+  25-step camera dolly — renders 0 px apart through the cache and without it. On live frames (temporal AA on, the
+  flicker meter's one-frame blips at 320×180, cache on and off in A B B A segments) driving and turning took no
+  cached path at all (0 re-renders, 0 reuses: the ordinary render) and their blip counts differ by less than the
+  segments of one mode do; parked, the cascades reused 258–315 of 315 renders, the blips stayed level or fell
+  (Verdant 1.7 / 1.2 against 2.9 / 1.5, Monsoon 66 / 53 against 96 / 139) and the presented rate rose from 39 / 40
+  to 47 / 49 fps on Verdant and from 38 / 35 to 48 / 51 fps on Monsoon on this shared machine.
+- The governor (`src/engine/post.ts`, `adaptiveQualityPolicy.ts`, `gpuFrameTimer.ts`): High may now lower its
+  raster on a native-density display (device pixel ratio below 1.75) down to `nativeDynMin` 0.67 per axis, FSR1's
+  quality ratio, reconstructed by EASU + RCAS to the native canvas (retina keeps 0.9). Every fourth frame's GPU time
+  is sampled; a window's median lets the policy predict an up-step's cost (taken only if
+  `gpu × (next / now)² ≤ 0.85 × budget`), cut proportionally (at most two 0.09 steps) and leave a main-thread
+  overload to the tier lever. A sample longer than 1.2 × the presented frame interval is not occupancy and is set
+  aside, so a pessimistic timer can never hold the scale down. Without the extension (Firefox, Safari) the cadence
+  rules decide as before.
+- Default tiers (`quality.ts` `heuristicAutoCap`): discrete GPUs (RTX 4050 class and up) start on High with the
+  governor; the RDNA iGPUs that name their model (Radeon 680M / 760M / 780M / 880M / 890M) and Intel's Arc iGPUs
+  (Meteor Lake "Arc Graphics", Lunar Lake 130V / 140V) now start on Medium like the generic iGPUs; Strix Halo's
+  8050S / 8060S and the RX / Pro / Arc A / B dGPUs stay uncapped.
+- Idle simulations: the water-ripple field (512², up to three steps a frame) sleeps after 20 s without a hull in
+  the water or a splash, set to rest (its largest wake is then ~1e-7 m) until the next disturbance; the tall-grass
+  pressure field (256²) steps every eighth frame with the summed time while every stamp and the window hold (its
+  max/decay step composes exactly), and steps every frame again the moment anything moves.
+- The horizon ring bound to the terrain material builds no vista program: its own material only carries the
+  relief atlas, the canopy tile and the haze the terrain bands and the ring forest read, and the empty face group
+  that made three link and bind the vista program every frame is gone.
+- Boot entry: the cache (`shadowStaticCache.ts`, loaded with the first battle world), the GPU timer (loaded at the
+  governor's first decision over a battle world) and the r8 cascade caster proxies (`shadowCasterProxies.ts`, moved
+  out of `lighting.ts` and imported when the first lighting rig is created) live outside the entry chunk: 762,514 →
+  760,037 bytes raw and 227,873 → 227,153 brotli against the PR head (a24eb4770). Until a module arrives the ordinary path
+  renders — every caster into every cascade (a proxy only drops instances outside its cascade, so the maps are the
+  same), the cadence rules.
+
+### Before / after (the PR head d3202245c against this branch)
+
+A B B A slots per map (base, new, new, base: each cell lists a label's two slots), the pinned 14 v 14 roster, High,
+the governor pinned at 1, each pose a still camera (the static shadow cache's case; a moving camera renders the
+ordinary way). Draw calls are exact; CPU is the main thread's render path (world update to the end of the post
+transaction); presented fps is the median frame interval at the game's 60 fps cap. The machine's load average ran
+40–225 with other sessions' headless browsers on the GPU: the whole-frame GPU query (last column) reads 13–27 ms
+while the same frames presented every 16.7 ms, so it measures spans with other work in them, not occupancy, and is
+listed only for completeness; the prefix decomposition per pass was swamped the same way (negative steps) and is
+kept in the probe's JSON only.
+
+| pose | draws base → new | shadow draws | render-path CPU ms (base / base → new / new) | shadow CPU ms | presented fps | frame GPU p25 ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| verdant · centre-far · 1600x900 | 500 / 421 → 261 / 261 | 297 / 218 → 60 / 60 | 7.5 / 7.2 → 5.7 / 6.3 | 2.4 / 1.9 → 1.0 / 1.2 | 60 / 61 → 60 / 60 | 17.4 / 14.5 → 18.8 / 17.6 |
+| verdant · chase · 1600x900 | 774 / 777 → 538 / 521 | 369 / 369 → 135 / 118 | 11.3 / 11.3 → 7.8 / 7.8 | 3.8 / 3.8 → 1.6 / 1.4 | 61 / 61 → 60 / 60 | 18.4 / 20.0 → 19.7 / 19.2 |
+| verdant · centre-far · 1920x1080 | 501 / 501 → 262 / 261 | 297 / 297 → 60 / 60 | 7.0 / 8.1 → 4.9 / 5.9 | 2.5 / 2.9 → 1.0 / 1.2 | 60 / 60 → 60 / 61 | 17.6 / 16.7 → 16.6 / 16.4 |
+| verdant · chase · 1920x1080 | 774 / 777 → 538 / 538 | 369 / 369 → 135 / 135 | 10.9 / 12.4 → 8.1 / 8.3 | 3.3 / 4.3 → 1.7 / 1.9 | 60 / 60 → 60 / 59 | 19.9 / 20.0 → 20.4 / 18.5 |
+| desert · centre-far · 1600x900 | 366 / 366 → 171 / 171 | 206 / 206 → 12 / 12 | 8.4 / 8.3 → 6.9 / 7.6 | 2.0 / 1.9 → 0.5 / 0.7 | 60 / 60 → 60 / 60 | 15.8 / 16.5 → 22.8 / 26.8 |
+| desert · chase · 1600x900 | 590 / 586 → 419 / 434 | 289 / 289 → 121 / 138 | 9.6 / 14.6 → 8.2 / 12.6 | 3.3 / 5.0 → 2.0 / 3.3 | 61 / 56 → 61 / 55 | 13.3 / 15.4 → 18.3 / 25.9 |
+| desert · centre-far · 1920x1080 | 378 / 379 → 183 / 184 | 206 / 206 → 12 / 12 | 7.0 / 5.8 → 5.5 / 5.7 | 2.0 / 1.5 → 0.6 / 0.4 | 60 / 60 → 61 / 60 | 15.2 / 18.7 → 20.0 / 22.3 |
+| desert · chase · 1920x1080 | 588 / 584 → 434 / 415 | 289 / 289 → 138 / 121 | 9.8 / 9.6 → 8.3 / 8.3 | 3.5 / 3.4 → 2.2 / 1.8 | 59 / 60 → 60 / 60 | 21.4 / 22.2 → 22.2 / 24.4 |
+| whiteout · centre-far · 1600x900 | 355 / 304 → 176 / 176 | 183 / 132 → 6 / 6 | 7.1 / 8.2 → 6.3 / 6.7 | 1.4 / 1.5 → 0.4 / 0.4 | 60 / 59 → 61 / 60 | 24.1 / 23.0 → 16.6 / 22.9 |
+| whiteout · chase · 1600x900 | 634 / 645 → 451 / 448 | 322 / 322 → 129 / 129 | 9.5 / 10.9 → 8.6 / 8.8 | 2.9 / 3.7 → 2.1 / 1.9 | 61 / 60 → 60 / 60 | 21.6 / 21.1 → 18.4 / 19.1 |
+| whiteout · centre-far · 1920x1080 | 355 / 355 → 177 / 178 | 183 / 183 → 8 / 8 | 6.5 / 6.5 → 5.4 / 7.2 | 1.6 / 1.4 → 0.5 / 0.8 | 60 / 60 → 60 / 59 | 23.8 / 25.7 → 22.8 / 27.1 |
+| whiteout · chase · 1920x1080 | 569 / 649 → 436 / 448 | 256 / 325 → 112 / 128 | 9.2 / 11.3 → 9.5 / 10.7 | 2.6 / 3.9 → 2.2 / 2.5 | 60 / 60 → 60 / 59 | 25.4 / 26.8 → 21.0 / 26.3 |
+| monsoon · centre-far · 1600x900 | 369 / 428 → 206 / 205 | 170 / 231 → 13 / 13 | 12.1 / 11.9 → 7.7 / 6.2 | 2.9 / 3.6 → 0.8 / 0.5 | 54 / 40 → 59 / 60 | 23.2 / 17.1 → 20.4 / 18.5 |
+| monsoon · chase · 1600x900 | 671 / 600 → 456 / 456 | 318 / 244 → 104 / 104 | 13.7 / 16.8 → 10.1 / 7.8 | 4.6 / 5.0 → 2.3 / 1.4 | 34 / 44 → 59 / 60 | 70.7 / 61.1 → 20.1 / 23.1 |
+| monsoon · centre-far · 1920x1080 | 438 / 378 → 217 / 214 | 231 / 170 → 9 / 9 | 11.4 / 9.2 → 5.5 / 5.8 | 3.6 / 2.6 → 0.4 / 0.5 | 58 / 59 → 60 / 60 | 17.8 / 20.1 → 18.1 / 20.2 |
+| monsoon · chase · 1920x1080 | 670 / 598 → 455 / 471 | 318 / 244 → 104 / 121 | 16.4 / 16.0 → 8.9 / 9.3 | 5.8 / 4.7 → 1.9 / 2.1 | 49 / 35 → 60 / 60 | 38.9 / 22.5 → 21.8 / 21.8 |
+
+What the rows show: the cache removes 135–240 draws a frame at a held camera (shadow draws 132–369 → 6–138, the
+dynamic hulls and cloud gobos are what remain) and 1–3.5 ms of shadow CPU; the render path falls 1–3.5 ms on Verdant
+Fields and Sirocco Wadi, 0.2–1 ms on Whiteout and 4–7 ms on Monsoon, where the base build fell to 34–58 fps at
+three of four poses (its main thread had 1.3 ms of idle a frame in the CDP profile against 6.4 ms in the new build)
+and the new one held 59–60. The audio engine's per-frame main-thread work is a 0.07–0.12 ms line item in both
+builds (CDP self time of its chunks). Across builds the captures differ on pixels both builds reproduce only along
+the borders of animated regions: Whiteout 0 px at all four poses, Verdant and Sirocco 3–171 px (grass blades
+beside a hull, a distant forest edge), Monsoon 158–1,105 px except the 1080p overview, the slot's last capture,
+whose cloud field — and its shadow on the ground — had drifted differently (the base build's slower frames
+reached it later); the cache's rendered proof is the in-page comparison above.
+
+### The cache in one page (`--toggle=shadow-cache`)
+
+Cache on and off in A B B A blocks at one pose of one page, 1600×900, all four maps (off / off → on / on):
+
+| pose | draws | render-path CPU ms | shadow CPU ms |
+| --- | --- | --- | --- |
+| Verdant chase | 753 / 674 → 519 / 519 | 11.2 / 11.1 → 9.6 / 10.3 | 3.5 / 3.2 → 2.0 / 2.4 |
+| Verdant overview | 498 / 499 → 262 / 245 | 8.1 / 7.8 → 6.6 / 6.4 | 2.7 / 2.8 → 1.4 / 1.1 |
+| Sirocco chase | 522 / 587 → 436 / 419 | 8.9 / 8.9 → 7.5 / 7.9 | 2.4 / 2.6 → 1.6 / 1.6 |
+| Sirocco overview | 318 / 329 → 176 / 181 | 7.9 / 6.4 → 5.6 / 5.5 | 1.3 / 1.3 → 0.4 / 0.4 |
+| Whiteout chase | 627 / 627 → 434 / 418 | 9.5 / 10.8 → 8.4 / 7.9 | 3.1 / 3.6 → 1.9 / 1.6 |
+| Whiteout overview | 301 / 352 → 177 / 177 | 7.2 / 5.3 → 4.9 / 4.8 | 1.2 / 1.1 → 0.4 / 0.5 |
+| Monsoon chase | 670 / 669 → 473 / 455 | 9.7 / 9.2 → 8.0 / 8.1 | 3.1 / 2.9 → 1.8 / 1.7 |
+| Monsoon overview | 424 / 429 → 204 / 207 | 7.1 / 7.0 → 5.6 / 5.5 | 1.6 / 1.7 → 0.4 / 0.4 |
+| moving chase (`chase@7`, 7 m/s), every map | equal within the blocks' spread | equal within the blocks' spread | equal |
+
+The moving pose takes no cached path — 0–3 reuses in 1,152–1,159 cascade renders, every cascade re-snapping every
+frame and rendering the ordinary way — so the cache costs nothing there; at the held poses 1,131–1,158 of the
+cascade renders were reuses (4–24 re-renders: the first held frame, and at the overview 3–6 static-content
+changes during the sample). Every block presented at the 60 fps cap except one Whiteout block during a load spike,
+so the GPU saving shows only as throughput below the cap: in the parked flicker segments above (TAA on, frames
+under the cap) the presented rate rose 8–13 fps with the cache on (39 / 40 → 47 / 49 on Verdant, 38 / 35 → 48 / 51
+on Monsoon).
+
+### The governor's scale (`--scales=1,0.82,0.67`, 1920×1080)
+
+High pinned at each step of the governor's ladder down to its native-density floor, Verdant Fields and Whiteout,
+chase and overview: the 3D view keeps 74–78 % of its native edge energy (summed luminance gradients outside the
+HUD) at 0.82 and 69–74 % at 0.67, reconstructed by EASU + RCAS (the HUD stays native); the whole-frame GPU p25 fell
+17–28 % at 0.67 on this shared GPU (Verdant chase 27.1 → 22.8 → 19.4 ms), where a GPU-bound laptop would shed up
+to 55 % of its raster work. The policy's own state machine — the predicted up-step, the proportional cut, the
+main-thread guard, the trust rule — is held by `resolutionGovernor.selftest.mjs`: driven by a frame model of a
+4050-class GPU (8 ms fixed + 18 ms × scale², a 9 ms main thread, vsync-quantized presentation) it settles at a
+scale between 0.67 and 0.85 inside the budget within 8 s and makes no change from 20 s to the end of the two-minute
+run, where the
+cadence-only rules probe upward and are pushed back periodically; a 21 ms main thread keeps full resolution.
+
+### Projected mid-range frame
+
+- Main thread. The new build's render path at a held camera is 4.9–10.7 ms here (chase 7.8–10.7, overview 4.9–7.7)
+  and, with no cached path while the camera moves, 9.2–13.0 ms at a moving chase; the CDP profile puts the whole
+  main thread at 9.4–12.4 ms busy in each 16.7 ms frame at a held chase with the bots frozen. At the 7840HS's
+  single-core ratio (0.624) that is 15–20 ms held and 15–21 ms for the moving render path alone, before the 27
+  bots' AI: a mid-range laptop is main-thread bound at or above 16.7 ms in a 14 v 14 battle. These numbers come from a machine running at load average 40–225,
+  so they are upper bounds, but the conclusion stands: the next 60 fps work on mid-range hardware is the main
+  thread (three's per-draw submission is 4.3–5.0 ms of it here), not the raster.
+- GPU. The proxy needs ≤ 5.7 ms of GPU here (≤ 7.5 ms at the Steel Nomad Light ratio). This shared GPU cannot
+  certify that: every pose presented at the 60 fps cap, so occupancy here is below 16.7 ms, but the timer's spans
+  (13–27 ms) include other sessions' work. If the 4050 is GPU-bound, High's governor has the raster lever down to
+  0.67² = 45 % of the pixels, reconstructed by EASU + RCAS; the cache removes the static casters' shadow draws at
+  a held camera.
+- Where the frame was over budget here, the changes fixed it: Monsoon's base build presented 34–58 fps at three of
+  its four poses (main thread saturated: 1.3 ms idle a frame), the new build 59–60.
+
+### Risks and follow-ups
+
+- Static shadow cache: 68 MB of depth copies on High (273 MB on Ultra). Its correctness rests on the per-frame hash
+  covering what three's shadow traversal reads; a static caster whose depth material animated vertices from a
+  uniform would not be seen (none does today: the foliage depth materials do not sway, LOD and occlusion fades are
+  instanced streams). It saves only at a held camera; making the far cascade's fit follow the camera position
+  rather than its frustum would let the far cascades reuse while driving (a lighting-lane decision).
+- The governor on a shared or tiled GPU: samples longer than the presented interval are set aside, so such a
+  machine runs the cadence rules (and their periodic up-probes) as before.
+- High's native floor lowers sharpness under load on 1080p laptops (EASU + RCAS reconstruct it); the 780M / 680M /
+  Arc iGPUs now start on Medium.
+- The caster proxies arrive asynchronously at boot: until then heavy owners draw every instance into every cascade
+  (the same maps, more shadow draws for those first frames).
+- Not measured here: a live-governor run with an emulated 4050 and Medium's cost — this machine's GPU timer cannot
+  drive or judge them. A quiet machine or the target laptop is the remaining certification step.
+
+## Near tree pools culled to the view (2026-10-07)
+
+A near tree pool (one InstancedMesh per species variant: trunk, cards and the shadow-only crown proxy) holds every
+near tree around the camera and is never frustum-culled, so every near tree drew its wood and cards and cast its
+shadow wherever the camera looked. The whole-PR census put the vegetation at +0.67 to +0.78 M scene triangles a view
+on Verdant against main. `src/world/vegetation.ts` now keeps each pool's slots in two runs, the trees the main
+camera's view can reach first, and the main camera draws only that run:
+
+- A tree is in the first run when its bounding sphere, or its shadow, meets the camera's frustum. The frustum is
+  widened by 4°, the spheres are padded by 4 m of movement and 2 m of sway, and the shadow is the sphere swept away
+  from the sun until its top lands (height / sin(elevation), 8 m of slope allowance, capped at twice the near reach).
+  A felled tree is always in the run.
+- The runs are re-sorted only when the camera turns or moves past those margins, its lens or the sun changes, a pool
+  is rebuilt, a tree is felled, righted or re-seated by a crater, or every 60 updates. A tree crosses between the runs
+  by a swap of two slots rewritten in place with ranged uploads (slot by slot below 24 swaps a pool, the span above).
+  The range objects are pooled, so a turning camera allocates nothing. The partition's add and remove keep the runs: a
+  tree joining in view enters the first run at once.
+- Every slot keeps its own tree's data whichever run it is in. Each pool mesh's `onBeforeRender` gives the culling
+  camera the run and any other camera (the minimap's capture, a warm render) the whole pool. A frame without a camera
+  (the battle warm, the Studio, the capture tools that call `world.update` with a position only) draws every near
+  tree. The shadow proxy draws the run in the cascades, so the r8 caster proxies compact from the same
+  light-extended set.
+- The adopted trees over the red line (`adoptOutlandTrees`, 2026-10-14) draw from their batch's own near pools; those
+  pools join the same cull. The near tier's caster profile (`updateNearTierShadowReach`) is still measured over every
+  near tree, culled or not, which is a superset of what the pools draw.
+- `world.update` and `vegetation.update` take the rendering camera as an optional fifth argument; the frame
+  presentation runtime and the shot frame pass it. The cull is opt-in (2026-10-23, below: `NEAR_VIEW_CULL_DEFAULT`
+  false): `?treeCull=1` turns it on for a page and `?treeCull=0` off, and `window.__TREE_DEBUG.noViewCull` false / true
+  does the same live; the frame-budget probe's `--toggle=tree-cull` flips the latter inside one page.
+  `src/world/treeViewCull.selftest.mjs` holds the slots exact, the runs conservative against the true frustum (the
+  sun low behind the camera included), the adopted batch culled at the line and the near partition unchanged.
+
+Still-camera A/B, measured on the 2026-10-08 trees branch before the port to the current tree (1600×900, the cull on,
+off and on again in one JS task, TAA, GTAO and the static shadow cache off, every cascade redrawn, the terrain stream
+settled; bots hidden):
+
+| map | pose | near trees drawn (on / off) | frame triangles on / off | draws on / off | px over 14 lum: on−off / on−on |
+|---|---|---|---|---|---|
+| Verdant | chase | 390 / 797 | 5.49 / 6.56 M | 584 / 584 | 0 / 0 |
+| Verdant | bird | 357 / 886 | 4.52 / 5.96 M | 415 / 444 | 0 / 0 (exact) |
+| Verdant | sun low behind the camera | 876 / 929 | 6.01 / 6.13 M | 426 / 427 | 192 / 410 |
+| Coastal | chase | 225 / 445 | 5.44 / 5.99 M | 555 / 555 | 427 / 617 |
+| Coastal | bird | 150 / 468 | 4.12 / 5.01 M | 401 / 413 | 0 / 0 (exact) |
+| Coastal | sun low behind the camera | 392 / 452 | 4.80 / 4.91 M | 359 / 359 | 339 / 698 |
+
+The on−off difference stays under the renderer's own on−on floor (clouds and particles); the diffs show nothing in
+the trees or their shadows. In the live frame (the same-page toggle, the static shadow cache on) the scene lost 17.6 %
+of its triangles at Verdant's chase and 23 % at its bird view, 11 % and 20 % on Coastal, with the main-thread time
+unchanged. The near radius held at 200 m: at the chase pose the cull saves what 130 m would (Verdant −17.2 % at 130 m,
+−17.6 % culled; Coastal −13.2 % and −11.3 %) with no visible change, and it draws no fewer pools there (each keeps a
+tree in view), so the census's +10 vegetation draws stay.
+
+Open: the frame-budget probe's later cycles on that branch read the cull arm 1.6 to 1.7 ms slower in GPU time on
+Verdant while it drew 0.68 M fewer scene triangles. `?treeCullOrder=stable` (each pool's trees in their uncull'd
+order, the run first) and `?treeCullOrder=sorted` (the run front to back from the camera) are the diagnostic arms for
+whether the swaps' instance order costs the GPU; the default is the swaps. Re-measure GPU time on the current tree
+before relying on the triangle saving: until the `tree-cull` toggle's A/B says the GPU gains, the cull ships off.
+
+## Far tree impostors: one pool (2026-11-13, world-pools-impostors-273)
+
+The draw census (`tools/draw-census.mjs`: every `renderBufferDirect` call of whole frames charged to its object's world
+subtree, name and material, main and shadow passes apart; an instanced call with count 0 is a submission, not a draw)
+put a held battle frame at 270 to 320 color-pass draws on six maps (desktop High, 14 v 14, bots frozen and hidden,
+1920x1080). The far tree impostors drew one quad pool per species and far variant (8 on a four-species map), and as many
+again for the trees adopted over the red line, the horizon ring's forest and the hinterland. The quads differed only in
+four per-vertex constants (the species' first atlas row, the mirror flag, the variants baked, the elevated row) and the
+needle share. `TreeImpostorLibrary.poolGeometry` now makes one quad with those as instanced attributes (`aImpCell`,
+`aImpNeedle`), written with each slot (`cellOf`, `needleOf`; vegetation.ts `writeImpostorCell`, the static owners'
+`fillTreeImpostorCells`): the battlefield's far tier, each adopted batch, the ring forest and the hinterland draw one pool
+each. Same program, same per-instance values, same instance data; no per-frame work is added (the slot writes carry
+five floats more), and the pool's capacity is the living trees' (one far slot a tree), half the memory of a pool per
+species and far variant at the species' full count.
+
+Measured: the draw census against this branch's base (origin/main 8a036d66ff), production builds, desktop High, 14 v 14, every bot
+frozen and hidden, 1920x1080 (draw counts are exact; the shadow passes are unchanged: the far tier casts nothing):
+
+| map | chase: color-pass draws base → new | overview: base → new |
+| --- | ---: | ---: |
+| Verdant | 304 → 291 (−13) | 201 → 188 (−13) |
+| Monsoon | 318 → 303 (−15) | 207 → 192 (−15) |
+| Autumn | 298 → 284 (−14) | 194 → 180 (−14) |
+
+No per-frame work is added, so the change cannot cost frame time; a wall-clock A/B on this shared Mac (load 15–37, the
+frame-budget probe and a thread-CPU trace of the render loop) could not resolve a 13–15-draw saving either way.
+
+Rendered proof (`tools/world-pools-truth.mjs`; fixed cameras, temporal AA held, the clouds' history frozen, the wind
+clock set, each frame rendered and read back in one task): the battlefield's impostor layout as the base drew it (one pool per species and far variant: 2 shared pools → 16),
+rebuilt in the page from the shared pools' own instance data and drawn in the same scene state, against the merged
+pools, at four poses (chase, overview, bird, side) on Verdant, Monsoon and Autumn. The A/A floor (the frame twice) is 0 px
+at every pose; restoring the merged pools returns 0 px. The two layouts differ by 0 px at 9 of the 12 poses and by 2–4 px
+(max 21/255) at Verdant's overview and Monsoon's chase and overview, every one inside a mass of distant crowns: two
+species' quads tying at a cutout edge, whose draw order the merge interleaves (foliage edges). The ring forest's merged
+pool was checked the same way on Verdant and Monsoon (2026-11-12, item/world-pools-272): 0 px outside the same crown
+edges. The hinterland's pool is built by the same pool geometry and cell fill.
+
+The destructible props' batches (one `BatchedMesh` per shared material, another 30 to 40 draws) wait on their own gate
+(item/world-pools-272): they add per-render work (the members' streams mirrored, the instances culled and ordered), so
+they ship only where their main-thread cost is shown below the submission cost they save.
+
 ## Asset and geometry policy
 
 Playable tanks are assembled from first-party code and cached/generated
-presentation assets. The runtime no longer loads comparison GLBs for playable
-vehicles. Public builds also remove quarantined source material, reducing
-artifact size and eliminating obsolete source-loading branches from the public
+presentation assets. The runtime loads no model file for playable
+vehicles, and public builds ship none, which keeps artifact size down and
+keeps obsolete source-loading branches out of the public
 path.
 
 Vehicle portraits, silhouettes, and diagrams are generated ahead of time.
 The garage does not need to reconstruct armor diagrams by reading pixels from
 live tank frames.
+
+## Far hulls: one draw each (2026-11-14, far-hull-273)
+
+The world-pools census put 14 allies past the far LOD at 439 colour-pass draws over 172 materials, every material one
+vehicle's own, and couch split screen redraws them per pane. Past FAR_LOD_ENTER_M a battle build now draws what its far
+LOD shows as one mesh (`src/vehicles/farHullDraw.ts`, `farLodHullDraw` on the vehicle's root), built in a frame of its
+own after the stand-ins (one far build at a time, `claimFarLodBuild`):
+
+- **What it carries**: the far hull's stand-ins, the far running gear, and every other plain draw still showing at that
+  range (the hull's and turret's plates, which damage edits; the track bands; the bores; the fittings; the lamps'
+  lenses). The live draws are vertex-clustered as the stand-ins are (5 cm, a long thin part at its own cell) and parked
+  while the draw shows; a live draw's edit or swapped geometry clusters it again and rebuilds the draw, and its visibility
+  is a flag in its record.
+- **One material**: a copy of the vehicle's armour paint under its whole compile chain (the cascade registration, the
+  readability floors, the field dust, the disarmed burn mask with the scoped armour paint) and one patch. Each piece has a
+  record row in a small float texture: map, roughness, metalness and normal weights, sky-light share, clearcoat, specular,
+  armour-paint mode, the four vehicle switches (as branches), the weapon finish's settled dust and grime (its edge wear
+  resolves to nothing at this range), the lens's emission slot, its owner and its far coplanar depth. A part's own texture
+  set (weapon steel, rubber, track links, a kit's paint) draws as its linear mean; the camouflage keeps its map.
+- **Articulation**: each piece names its owner (hull, turret, gun pitch frame, station); the owners' matrices relative to
+  the root are a uniform array refreshed before the draw, and the program's model, model-view and normal matrices are the
+  owner's (three's vertex chunks expanded first, so every chunk and hook reads them). A part with a transform of its own is
+  baked into its parent's frame; a mirrored frame winds its triangles the other way.
+- **Coplanar order**: each piece's far depth offset (coplanarDepth.ts) in clip space, one depth-buffer unit per unit.
+- **Left out, counted** (`root.userData.farLod.hullDraw.fallbacks`): transparent or alpha-tested draws (the markings, the
+  camouflage nets), the ghillie leaves' own program, instanced and batched draws, a 25th owner. The far LOD never shows on a
+  wreck, so the burn, the dents and the wreck's swaps stay with the detail. Shadows are the articulated shadow batch's
+  already: one caster draw a hull a cascade, unchanged.
+
+`?farHullDraw=0` (or `window.__FAR_HULL_DEBUG.set(false)`) draws the far LOD as before; `__FAR_HULL_DEBUG.exclude(test)`
+draws the pieces a material test picks their own way (the in-page bisection, `tools/far-hull-truth.mjs --bisect`).
+
+Measured (desktop High 1920x1080 and the phone tier 1280x720, 14 v 14 pinned, bots frozen and shown, `tools/draw-census.mjs
+--bots`): colour-pass draws charged to vehicles, base 407b1714b9 against this change.
+
+| tier · map | far-allies vehicle draws | far-allies main-pass draws | chase main-pass draws |
+| --- | ---: | ---: | ---: |
+| desktop · Verdant | 437 → 71 | 692 → 326 | 383 → 383 |
+| desktop · Monsoon | 448 → 49 | 706 → 307 | 472 → 472 |
+| desktop · Autumn | 459 → 175 | 700 → 416 | 371 → 376 |
+| phone · Verdant | 435 → 69 | 652 → 286 | 346 → 376 |
+| phone · Monsoon | 444 → 47 | 651 → 254 | 409 → 409 |
+| phone · Autumn | 454 → 173 | 653 → 372 | 346 → 379 |
+
+The overview pose (centre-far) draws no vehicle on either build. The chase rows' differences are one SEPv2 standing inside
+the dual merge's 27-30 m band, whose draws depend on how it came there: the same build history gives the same draws on
+both trees at every distance from near and from far (a node ladder over 20-120 m). Pieces carried: 1,215 of 1,272 over 42
+vehicle loads (95.5%) before the last carries (static emission, double-sided canvas, baked transforms); 33/33 and 30/30 on
+the SEPv3 and T-90M receipts. Couch split screen (`tools/couch-panes.browser.mjs --layouts=1,2,4 --measure`, Verdant):
+draws 536 → 475 at one pane, 848 → 767 at two, 2,106 → 1,857 at four; the panes' cameras ride their seats, so few
+vehicles stand far there. Memory per map (a browser a map): the draws' own buffers 11.5 MB for 14 far hulls (0.82 MB a
+hull); the browser tree 4.39-4.72 GB on both builds, inside its map-to-map spread. The far LOD's first build per vehicle
+took 11-16 ms median on base and 28-41 ms with the draw built in the same frame; it is now built in a frame of its own.
+
+Rendered proof (`tools/far-hull-truth.mjs`: fixed far cameras, the temporal AA held, the clouds frozen, the wind clock
+set, the same scene state drawn both ways in one page task): the A/A floor is 0 px at every pose; the one draw against
+the far LOD's draws, at most 61 px over 8/255 of 1.44 M (Verdant far-allies), 0 px at six of the nine poses, the changed
+vehicle pixels within 2.5 % of the far LOD's mean colour. A blind A/B (registration written before the frames,
+`tools/far-hull-ab.mjs`: 36 vehicle crops from the nine poses, 6 before-against-before controls, three fresh critics):
+after won 58 of 108, one-sided p = 0.81 for "after loses"; pass (the rule: no loss at p < 0.10). The sim is untouched:
+`tools/sim-determinism-audit.mjs` (Verdant, seed 7, 3,600 ticks) IDENTICAL on both trees, final 33703c13935a04a6. Boot
+requests unchanged (game 146 → 146, `npm run check:bundle`), the game page +6.9 KB brotli. Render-path CPU time (thread
+time, `tools/frame-thread-cpu.mjs --bots --view=far-allies --warm --load-gate=10`, its rule written before the run, four
+pairs each A/A and A/B, PASS only past 2S): inconclusive, so no speedup is claimed. Every A/B pair ran faster on the one
+draw (−1.15 to −1.61 ms a frame, median −1.39) against an A/A spread 2S of 1.92 ms (2026-11-26, Verdant, 11 far
+hulls, draws 744/755 → 427/442); no regression by any pair. Phone GPU (`tools/phone-entry-gpu.mjs --scenario=solo
+--maps=monsoon --settle=30 --far-census`, the control `?farHullDraw=0` on the same build, A B B A, its rule written before
+the run: growth at most 2 % of the entry peak): the entry peak 308.3 MB on both arms (+0.0 MB) and +2.1 MB live after a
+30 s settle with 3 far hulls built (about 0.7 MB a hull, as on desktop); PASS.
 
 ## World reuse
 
@@ -514,9 +1106,15 @@ host is competing for CPU/GPU is reported as `REFUSED`, not as a valid pass or
 failure. Use `npm run perf:loading` for the exhaustive boot/map/Studio/tank
 selection matrix.
 
-Use the network render probe:
+For multiplayer presentation and performance use the peer-to-peer rigs (the
+v1 network render probe left with the cutover, MULTIPLAYER-V2.md §13.10):
 
-    npm run test:net:render
+    npm run test:net:v2:p2p
+    npm run test:net:v2:p2p:soak
+
+The first drives three real browsers through a hosted match and a host
+migration; the soak reports host tick cost, uplink, migrations and desync
+against the §13.8 budgets. DEVELOPMENT.md lists the rest of `test:net:v2:*`.
 
 See DEV-PERF-TRACE.md for trace fields.
 
@@ -547,6 +1145,43 @@ consume its width, height, input, and panel-mode semantics rather than growing
 their own device-label breakpoints. Native display density and internal scene
 resolution remain independent: phones retain native DOM/canvas presentation,
 while the 3D renderer may scale within the output-pixel and quality budgets.
+
+A pinch is a magnifier, never a resize (2026-10-15, owner: "using both my
+fingers on track pad to like expand the screen in landing causes a bunch of
+weirdness and layout shifts"). Desktop trackpad pinch and phone pinch zoom the
+visual viewport, whose width and height shrink by the zoom while the layout
+viewport stays put. `layoutViewportSize()` measures the visible area
+unmagnified: visual size x `pinchZoomFactor()`, the root's `clientWidth` (the
+layout viewport, which no pinch changes) over `visualViewport.width`, exactly 1
+within a pixel. At rest that is exactly the visual viewport, which keeps the
+iOS third-party-browser and on-screen-keyboard cases; under any pinch it is the
+unchanged layout size. The factor is never `visualViewport.scale`: iOS rests at
+a page scale other than 1 with no pinch (Safari page zoom 125 % reports scale
+1.25 on a 322 px visual viewport; an iPad window narrower than Safari's
+minimum effective device width lays out 1024 px wide at scale 0.39), where
+visual size x scale oversized or shrank the whole app (2026-10-16 iOS 26.5
+simulator review). A pixel of change that comes with a pinch is held as
+rounding. The size variables, bands, panel
+policy, `cot:layoutchange` and so the renderer only move on a real window
+resize, browser zoom (cmd +/-, which changes the CSS-pixel viewport and fires
+a window resize) or an orientation change; a zoomed pan schedules nothing, and
+unchanged values are never rewritten. The index.html seed, the battle HUD
+lanes, HUD customisation and editor, and rich tooltips read the same helper.
+The public pages keep browser pinch-zoom for accessibility; the game page
+cancels it (`ui/pinchZoomGuard.ts`), and on a page already pinch-zoomed in the
+camera canvases (garage showroom, Studio, gallery orbit) leave the zoom-out
+half of a pinch to the browser (`pinchRestoresPage()`), so the page un-zooms
+over them too.
+
+Panel policy (2026-09-19, owner: "we're cutting it all off a lil too early, it's
+not mobile yet but we already lost all the side panel details"): a fine-pointer
+window keeps the two persistent Garage sidebars from
+`PERSISTENT_PANELS_MIN_WIDTH` (900 px) up — the plates narrow through the
+tablet-persistent rules in `garage.css` and the UI scale falls to 0.78 before
+anything is hidden — and only phones, compact widths, short heights and
+coarse-pointer tablets or laptops fold the panels into overlays. The former
+laptop pressure rule (narrower than 1240 px or taller than 900 px) folded
+ordinary desktop windows.
 
 For multiplayer, release evidence must include two fresh browser profiles with
 empty storage and caches completing create, invite-link join, ready, an entire
@@ -762,6 +1397,27 @@ forward draws and 90,000 forward-pass triangle submissions per battle frame,
 while the exact native-shadow receipt remained unchanged at 267 calls and
 1.31 million triangles. The optimization changes neither visible geometry nor
 shadow geometry.
+
+Near-hull detail casters (2026-09-20, owner: "shadows look weird on tanks").
+A convex proxy has no concavities, so a hull's turret never shadowed its own
+deck, the gun never shadowed the glacis, and the ground shadow was a box that
+floated at belly height because the running gear was not among the proxy's
+support points. `engine/nearVehicleShadowDetail.ts` lets at most the four
+nearest hulls within 70 m of the camera cast their authored armour shells,
+gun, track bands and instanced running gear (28 meshes at most, never the
+30k-triangle detailed track pads, greeble, decals or fills) into the cascade
+whose depth range covers them, while their proxies are hidden for that
+cascade only. The shadow router (`engine/renderLayers.ts`) renders the CSM
+lights one at a time when a cascade policy is installed and flips the flags
+around each light, restoring them exactly; with no policy, or for the single
+light the deployment shadow warm renders, the call is the one three makes.
+The convex proxies themselves are unchanged (their byte-exact armour-derived
+hulls are pinned by the source-study coverage receipts), so a hull beyond the
+near set still casts the floating belly-height box — at 70 m and more that
+offset is a pixel or two. Desktop tiers with a 2K+ near cascade only; `__SHADOW_DEBUG.noVehicleDetail` keeps every hull on proxies
+for A/B probes. Measured on Verdant with two hulls in the near cascade: frame
+medians 16.7 ms on vs 16.6 ms off (vsync-bound, 506 calls / 5.0 M triangles
+either way).
 
 Destroyed-only char and ember atlases are also demand-owned. Constructing a
 live or showroom tank no longer bakes those canvases merely because its
@@ -1043,6 +1699,106 @@ residency remained flat at 282 geometries and 103 textures. Final static merging
 removed 441 display draws and released 354 source geometries without changing
 the 374,952 submitted workshop triangles.
 
+## Field size — 2026-09-18
+
+The sides switch (owner: "a switch that's default set to 7v7 but then switching it does 14v14 and
+you can also enter custom numbers of allies and enemies … go up to a number that you test is the
+total limit to how many tanks can be in a game before performance is unacceptable") needed a field
+ceiling. A scratch probe (`.qa-dev/field-perf-probe.mjs`, never staged: a private-cache vite server
+over the round-21 worktree, headless Chromium on the hardware ANGLE path, `tier=desktop`, a stored
+sides arrangement, a real Standard entry with `t90m` on `verdant`, then 15 s of driving and
+firing) recorded the dev flight recorder's live frame gaps for four field sizes on the M5 Max
+desktop. Two other release gates were running (1-minute load 37 → 143 across the runs), so the
+absolute numbers are pessimistic; the per-vehicle slope is the signal.
+
+| Field (player included) | Entry → live | Live fps | Gap p50 | p90 | p99 | Draw calls | Sim share |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 14 (7 v 7) | 26.5 s | 37.5 | 25.3 ms | 33.5 | 48.0 | 561 | 98 % |
+| 28 (14 v 14) | 38.9 s | 27.9 | 31.2 ms | 42.5 | 67.7 | 722 | 101 % |
+| 42 (21 v 21) | 44.3 s | 23.5 | 39.4 ms | 53.5 | 70.7 | 1151 | 98 % |
+| 56 (28 v 28) | 57.2 s | 19.0 | 49.7 ms | 68.3 | 82.9 | 1129 | 82 % |
+
+The frame gap grows about 0.6 ms per vehicle under that load (the simulation — bot AI, spotting,
+contacts — owns the frame at every size; draw calls double from 14 to 42 vehicles), and the entry
+grows about 0.7 s per vehicle. `BATTLE_FIELD_LIMIT` is 42: the 14 v 14 preset keeps a wide margin,
+a custom field may reach 1 v 41 or 20 v 21, and the 56-vehicle field's fifty-second entry and
+sub-20 fps under load put it past the acceptable line. Re-measure on a quiet machine before raising
+the limit (`sim/matchRuleset.ts`, `docs/GAME-MODES.md` "Sides"). The loading screen's reveal budget
+scales with the field for the same reason (`game/battleEntryLifecycle.ts` `revealTimeoutForField`).
+
+## Endless Horde field on the mobile tier — 2026-10-17
+
+The zombie rebalance (gameplay-227, `docs/GAME-MODES.md` "Zombie balance") grew the Horde's field: four allied bots and
+a twenty-strong pool (`sim/matchRuleset.ts` `endless_horde`), so the field peaks at 25 live vehicles from wave 7 (1 + 4
++ 20), against 17 before (1 + 2 + 14, reached from wave 8). The waves most runs reach field fewer: waves 1-6 bring 6, 8,
+10, 13, 15 and 17 hostiles, and the probe's human seat lasted 4.7 waves on average. The peak was measured two ways on the
+M5 Max under other sessions' load, old field and new field interleaved so the drift falls on both:
+
+- **Mobile tier, rendered.** A scratch probe (`horde-mobile-frames.mjs`, never staged; one capture-lock hold of 5:42)
+  served the worktree through the map-probe dev server, emulated the mobile lap's iPhone (892 x 412 landscape, DSF 3,
+  iPhone UA) on headless Chromium over ANGLE with `?tier=mobile`, entered a real solo Endless Horde on Verdant in
+  `m1a1_abrams_hc`, drove the waves up with `__DEBUG.slayEnemies` until the whole pool was live (arranged first wave
+  12; old wave 2, new wave 5) and sampled 20 s of rAF gaps with the full field live throughout (1-minute load 56-87).
+
+  | Field (live) | fps | Gap p50 | p90 | p99 | Frames over 33 ms / 50 ms | Draw calls |
+  | --- | --- | --- | --- | --- | --- | --- |
+  | 17 (old peak), run 1 / run 2 | 53.3 / 54.3 | 16.7 / 16.7 ms | 25.0 / 25.0 | 34.5 / 33.3 | 17 / 1, 4 / 1 | 574 / 585 |
+  | 25 (new peak), run 1 / run 2 | 38.8 / 41.8 | 25.0 / 25.0 ms | 33.4 / 33.3 | 50.1 / 49.9 | 62 / 8, 43 / 4 | 786 / 734 |
+
+- **Simulation, headless.** The shared authority on Verdant with every seat a bot and the first wave set to the whole
+  pool (`horde-sim-cost.mjs`, never staged; 4 seeds, the first 45 simulated seconds, 1-minute load 127-134): a step cost
+  6.7 ms on average at 17 live (p95 41.6 ms) and 10.8 ms at 25 (p95 59.7 ms), +62 % for +47 % vehicles.
+
+At its peak the new field costs about a quarter of the mobile tier's frame rate (54 to 40 fps on this host, the median
+frame from one vsync to one and a half, p99 33 to 50 ms) and draw calls rise by about a third. Both fields sit over the
+mobile lap's `fight` budget (gap p95 20 ms) on this loaded host and the dev build, the 17 already at p90 25 ms. The
+peak stays below the 28-vehicle 14 v 14 preset every tier already offers, and the arrangement panel's pool (6-20) and
+allied bots (0-6) shrink a Horde for a device that needs it. Re-run both probes before raising the pool or the allies,
+and treat the Horde's `enemies` and `allies` as the field-size knobs if a mobile field budget is introduced.
+
+## Endless Horde live cap — 2026-10-19 (gameplay-modes-228)
+
+The rebuilt Horde (`docs/GAME-MODES.md` "Bot aggression per mode") grows every round without a cap (24 hostiles on round
+5, 52 on round 9), so the field is bounded by a live cap instead of the pool: at most `maxAlive` (16) hostiles at once,
++1 a further human, never over `maxAliveCap` (20) or the pool (`hordeMaxAlive` in `sim/matchRuleset.ts`); the rest queue
+and trickle in as the field thins, and the twenty pool identities rest and rotate, so the entity count never grows. The
+solo peak is 21 live vehicles (the player, four allies and sixteen hostiles), between the two fields measured above (17:
+53-54 fps; 25: 39-42 fps on the mobile tier of this host) and four under the 10-17 peak; a five-human room peaks at 25
+(five humans, twenty hostiles at the cap) — the 10-17 peak, inside the 14 v 14 preset. The harness's `horde.law.peakAliveMax`
+reads 16 on every solo run (`tools/mode-aggression-targets.json` `horde.peakAlive`).
+
+Measured once on the mobile tier (2026-10-19, `.qa-dev/modes228-captures.mjs` part `perf`, never staged; the mobile
+lap's iPhone, 892 x 412 landscape at DSF 3, `?tier=mobile`, headless Chromium over ANGLE; a solo Horde on Verdant in
+`m1a1_abrams_hc` driven to round 5, the swarm, until 16 hostiles stood with the four allies: 21 live) for 20 s of rAF
+gaps: 31 fps, gap p50 33.3 ms, p90 33.4, p99 50.1, 71 frames over 33 ms and 8 over 50 ms, at a 1-minute load of 80-84
+from other sessions (the 10-17 runs above sat at 56-87). The frame held at every other vsync throughout; the plan's
+40 fps at the solo peak is not shown on this loaded host, and the probe needs a quiet re-run before it is a verdict
+(open, gameplay-modes-228 round 2).
+
+A room seats at most six distinct bot vehicles a side (`TEAM_NATIONS_RULES.mpDistinctBotSpecsPerSide`): before, every bot
+cloned a human's pick, so a room loaded one or two profiles; it now loads up to twelve more. Host boot and client join on
+the mobile tier with the larger profile set are not yet measured (open).
+
+## Vista pass — 2026-09-19
+
+The horizon vista pass (round 24: 431-column ring with a subdivided ridged ladder, the layered world-anchored
+vista material, terrain-material rim bands and an 8000-instance ring forest — ARCHITECTURE.md §3.1.3) was
+measured with the same field probe as the sides switch (`.qa-dev/field-perf-probe.mjs`, `m1a1_abrams_hc` on `verdant`,
+6 v 7, 15 s live, headless Chromium on ANGLE, `tier=desktop`), the vista worktree against main at cc2b452dc, back
+to back on the M5 Max desktop under a 1-minute load of 35–40 from other sessions:
+
+| Build | Live fps | Gap p50 | p90 | p99 | Perf HUD fps / p50 / p95 | Entry → live |
+| --- | --- | --- | --- | --- | --- | --- |
+| main cc2b452dc | 56.8 | 16.9 ms | 20.2 | 31.0 | 54.9 / 16.7 / 25.2 | 17.4 s |
+| vista pass | 55.0 | 17.3 ms | 21.3 | 33.4 | 52.5 / 16.9 / 25.7 | 18.7 s |
+
+The forest is one draw per species and detail class (eight InstancedMeshes; the four near-class meshes cast into
+the cascade): about 1500 rich crowns (≈180 triangles), 4500 rim-band crowns (≈70) and 2000 range crowns (≈25), some
+0.6 M triangles in total, so the frame gap moves by well under a millisecond at the median and about 2 ms at p99 —
+inside the run-to-run noise of a loaded machine. The tone-only base atlas takes 3,072 recipe samples instead of
+98,304 per map, and the five vista tiles are authored once per page. Mobile keeps the older per-vertex ring programs
+and no ring forest (`maxInstances` 0 below the desktop tier).
+
 ## Reporting a performance result
 
 Record:
@@ -1099,3 +1855,22 @@ regression record.
   backing store is native through DPR 3 while under the 4 MP mobile output
   budget. Adaptive scene/post density remains an independent performance
   lever and its reconstruction mode is exposed in telemetry.
+
+
+### Combat equipment visibility at range
+
+`src/vehicles/combatVisibility.ts` protects gameplay-tagged armor/equipment,
+ERA-bound geometry, weapon stock, smoke apertures and complete working weapon
+assemblies from both renderer LOD cutoffs and mobile/bot cosmetic detachment.
+Authored wrappers remain intact through profile assembly; their combat-bearing
+levels receive an infinite cull horizon afterward. Cosmetic detail keeps its
+existing distance thresholds. This changes visibility only, not geometry,
+collision, damage or spotting.
+
+Regression: `node src/vehicles/combatVisibility.selftest.mjs` covers 31 vehicles
+(including every external-launcher platform), both geometry tiers, six ranges
+through 720 metres and ERA consumption/reset. The native rendered gate
+`nice -n 19 node tools/combat-visibility.browser.mjs` verifies actual color-pass
+submission: all 55 checked combat meshes remain at 540 metres while total
+fixture draws fall from 135 to 97. These are fixture draw counts, not a fleet FPS
+claim. Evidence is retained locally under `.qa-dev/combat-visibility/`.

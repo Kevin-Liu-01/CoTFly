@@ -24,12 +24,25 @@ dependency order and timing; `battleWarmRuntime.ts` owns battle-only terrain,
 wreck, Studio/shared FX, and covered deployment-program residency behind a
 retryable typed access facade; `ai.ts`
 owns bot decisions and is injected into the headless multiplayer authority;
-`input.ts` normalizes devices; `profile.ts` persists real local match history;
+`jevCommander.ts` is the Jev commander (docs/JEV-COMMANDER.md): one text-only
+team document per team every few seconds (rotating bounded batches for large teams) through an injected transport,
+TypeSafe's answers gated by freshness and confidence into standing orders the
+classic controller takes through `setOrder()` and drops on expiry — the
+shared local controller owns mission driving, coordinated flanks, fall safety and ability reflexes even without orders (docs/BOT-TACTICS.md); `jevProtocol.ts` is the shared
+wire schema the proxy validates and builds the questions from;
+`input.ts` normalizes devices; `vehicleActions.ts` is the one table of a vehicle's actions (order, key, glyph, name)
+that the HUD's controls row, Settings › Controls, the input defaults and the Garage (`ui/vehicleActionList.ts`) read;
+`profile.ts` persists real local match history;
+`serviceRecord.ts` tracks medals through each battle from bus events (main.ts
+supplies the player/team/clock context) and keeps the medal case, achievement
+tiers and last 25 battles in `cot.service.v1`, emitting `service:medal` live
+and `service:battleAwards` at the end; medals never unlock anything;
 `playerBattleActions.ts` owns ammunition, consumable, special-action, and
 local-versus-network command policy without importing the combat runtime;
-`equipment.ts` owns the strict catalog, persistence, legal-loadout, multiplier,
-combat-attachment, bot-default, and Garage-stat contract shared by both
-authorities;
+`equipment.ts` owns the Garage's picker, persistence and stat card, and
+re-exports the rules from the DOM-free `src/sim/equipmentRules.ts` (the strict
+catalog, legal-loadout, multiplier, combat-attachment and bot-default contract
+shared by both authorities and read by the rooms Worker's rulesets);
 `playerFrameInput.ts` owns allocation-free per-frame movement, fire, mouse,
 touch, cursor fallback, zoom, free-look, and sniper-mode sampling;
 `pointerLockFeedbackRuntime.ts` owns pointer-lock denial/restoration listeners,
@@ -47,10 +60,16 @@ and the paint-before-fade Garage recovery transaction for failed cold entry;
 `sniperFillRuntime.ts` owns the retained shadow-free close-cover scope light;
 `combatFeedbackRuntime.ts` owns discrete ERA, hit-confirm, camera-recoil,
 prop-destruction, and Garage-residency reactions on the shared event bus;
-`armorAimOverlay.ts` owns the typed, bounded scoped plate-penetration overlay;
+`armorAimOverlay.ts` owns the typed, bounded scoped plate-penetration overlay
+(painted on the vehicle's own paint by `vehicles/materials.ts` ARMOR_PAINT, zone by
+zone from `armorZones.ts`'s plates; `armorPaintPanels.ts` bakes each part's zone and
+leaves bare what a round's damage never reads: gear, and parts standing off the
+armour the authority traces);
 `battleFrameRuntime.ts` owns pause edges, retained input sampling, network
-cadence, pre-battle hold, fixed-step debt, result progression, and rendered
-pose interpolation;
+cadence, pre-battle hold, the countdown's presentation edges (one rollout a
+battle, solo or network, late for a network battle joined after its count;
+each whole second of the running count), fixed-step debt, result progression,
+and rendered pose interpolation;
 `battlePresentationRuntime.ts` owns solo/network pose selection, spotting
 residency, running-gear detail cadence, vehicle FX, and light prop contact;
 `battleHudFrameRuntime.ts` owns the retained HUD frame, spectator perspective,
@@ -58,10 +77,51 @@ spotting disclosure, aim publication, scoped armor targeting, and damage-panel
 transaction;
 `battleResultPresentationRuntime.ts` owns live player-death holds, result
 replay handoff, final verdict presentation, and round/exit reset state;
+`battleEnding.ts` is the pure battle-ending director (beat per mode × verdict
+reason, the deciding objective from observed mode events, the beat clock and
+skip), `battleEndingCamera.ts` poses its camera beats through the rig, and
+`killcamSelection.ts` is the pure final-kill replay policy the killcam reads;
 `killcamAccess.ts` owns retryable replay acquisition and its stable inactive
-facade; `killcam.ts` owns replay presentation, while `studio.ts` renders the
+facade; `killcam.ts` owns replay presentation, and its `active` flag is the one
+"a replay owns the screen" fact (`killcamScreen.ts` publishes it on the bus: the
+battle input owner, the audio overlay and the phase policy read it, never a copy
+fed by `killcam:begin`/`killcam:done`), while `studio.ts` renders the
 Scene Studio and `studioTimeline.ts` owns its strict JSON-safe storyboard and
-allocation-free camera/actor sampling contract.
+allocation-free camera/actor sampling contract. The Studio film renderer is
+`studioFilmPlan.ts` (pure film block, speed ramps, monotone cut-aware shutter
+schedules, adaptive counts, Halton jitter), `studioFilm.ts` (accumulation
+session: TAA bypass, per-sample cascades, cloud settle, flare film clock),
+`studioFilmExport.ts` (lazy WebCodecs encoder) and `studioFilmMux.ts` (pure
+MP4/WebM containers); while a film is open the live tick and Studio input stand
+still, the timeline advances unrounded, smoke emitters pulse on the 60 Hz grid
+and track phase follows the exact sample instant. `studioPicture.ts` owns the
+pure Studio picture schema (neutral default, clamps, named looks, minimal
+`state()` diff, thin-lens/letterbox/grain-seed physics) that
+`engine/cinemaPost.ts` renders; a neutral stage must never insert a pass.
+`studioLight.ts` owns the pure
+Studio times of day (a superset of the battle times, authored relative to each
+map's sky) and the scene `light` block; `studioLightRuntime.ts`, demand-loaded
+only by main.ts's Studio port, applies a plan over the battle owner's authored
+day (sky, key, readability, the baked horizon light, the ring's shadow re-bake,
+blue-hour/night lamps) and restores every value on a return to day, a world
+switch or Studio exit. Battles never import either file.
+The Studio opens shell-first: entering it or changing its battlefield runs under
+`studio.ts` `withStage()` — the panels show at once and wait inert while the
+viewport shows the map's card and the build's stage (`studioPanel.ts`
+`setStage`/`setStageProgress`); a loaded scene loads only its own tanks and the
+rest of the fleet warms at idle (`__STUDIO.ready()` awaits it), and
+`window.__STUDIO_LOAD` names each part of the load. The exit keeps the cover and
+a direct `/studio` boot the boot veil (docs/STUDIO.md).
+Watch mode (watch-mode-243) is a watched battle: any listed mode
+(`sim/matchRuleset.ts` `WATCH_RULES`) set up as a solo battle whose human seat a
+bot drives. `watchSeat.ts` owns the seats (`openWatchSeats` hands the player's
+seat to its parked brain; `takeWatchSeat`/`leaveWatchSeat` swap a living bot's
+hull with the watcher between fixed steps, so a replay is still the replay of its
+inputs); `watchController.ts` turns the watcher's input into the three views —
+the drone, a ride-along on any living tank, and Drive in that bot's seat through
+the player's own path — over `engine/watchCamera.ts`; `src/app/watchRuntime.ts`
+composes it into the battle, and `battleHudFrameRuntime.ts` shows the ridden
+tank's HUD read-only. The sim never reads the controller.
 `garagePedestalRuntime.ts` owns hero construction, shader submission, warm LRU
 residency, switch convergence, and battle visual handoff; it composes
 `garagePedestalPreloader.ts` for exact card-intent and quiet neighbor warming.
@@ -145,13 +205,24 @@ that resets round-scoped presentation, activates the world and roster, and
 publishes the solo battle phase; `soloBattleStartAccess.ts` keeps it out of
 Garage/multiplayer boot until covered solo intent.
 The corresponding multiplayer lifecycle lives in
-`src/net/networkBattlePresentationRuntime.ts`; `main.ts` supplies renderer and
-world adapters but must not reimplement its preparation/readiness/reveal order.
-Keep it behind `src/net/networkBattlePresentationAccess.ts` so Garage and solo
-boot do not evaluate or allocate multiplayer-only presentation policy.
+`src/mp/session/browserComposition.ts`; `main.ts` supplies renderer and world
+adapters (`multiplayerAppPorts()`) but must not reimplement its
+preparation/readiness/reveal order. Keep it behind
+`src/mp/session/compositionAccess.ts` so Garage and solo boot do not evaluate
+or allocate multiplayer-only presentation policy.
 
 ## Patterns to follow / invariants
 <!-- agent-docs:fill:patterns -->
+**One core, two drivers** (the owner, 2026-10-29; docs/ARCHITECTURE.md §1.6). In this directory `solo*` names the
+**local driver**: `state.ts` and the `soloBattle*` owners, with `battleFrameRuntime.ts`, the Proving Ground, Watch,
+killcam, replays, the campaign and Jev. They run the shared core on the page, with input, the fixed step and the render
+in one frame. They use no match client, prediction, interpolation, input-delay buffer, loopback, room or wire message,
+and nothing from `src/mp`. `ai.ts` and `botAbilities.ts` belong to the core: they import no driver.
+`tools/driver-boundaries.selftest.mjs` fails on any edge from a local owner into `src/mp` or the room host, including
+lazy imports and Worker entries. It also fails when main.ts's local entries (`beginLocalBattleEntry`, `beginLocalBattle`)
+name the online composition. An off-thread local simulation is still a local driver, and it needs the owner's OK after
+they have played it.
+
 Keep authoritative rules deterministic and Node-runnable. Inject world, bus,
 RNG, and presentation dependencies. Keep garage-safe session data in
 `stateCore.ts`, visual/roster policy in `rosterState.ts`, and combat integration
@@ -186,7 +257,9 @@ device polling through `playerFrameInput.ts`; keep the render loop ignorant of
 bindings and device modes. Route rendered tank updates through
 `battlePresentationRuntime.ts`; never apply the solo interpolation buffer to
 already-smoothed network poses. Bot changes require both focused AI tests and
-battle probes.
+battle probes. A commander change runs `node src/game/jevCommander.selftest.mjs`
+and `node src/game/ai.selftest.mjs` (the classic path must stay green and
+unchanged); a real played battle uses the dev proxy (`npm run jev:dev`).
 Route mobile battle UI acquisition through `mobileBattleInputAccess.ts`; do not
 restore touch/auto-aim promise state or sound-toggle state in `main.ts`.
 Route phase-sensitive browser predicates through `battlePhasePolicy.ts`; do not
@@ -214,9 +287,9 @@ composition root.
 Route post-acquisition solo round reset and phase activation through
 `soloBattleStartRuntime.ts`; preload its access owner before the synchronous
 handoff and do not rebuild that transaction in `main.ts`.
-Route cold network entry changes through `networkBattlePresentationRuntime.ts`;
-keep partial bridges private until roster preparation and initial authority
-succeed.
+Route cold network entry changes through `src/mp/session/browserComposition.ts`
+(`beginRoom`); keep a new presentation private until the roster and the first
+authority frame succeed.
 Route result, death-beat, and replay-handoff changes through
 `battleResultPresentationRuntime.ts`; keep those latches out of `tick()`.
 Garage scene-pack changes must pass the architecture, terrain-generation,
@@ -233,3 +306,10 @@ do not add small-prop shadow casters or variant-specific Garage lights.
 calls; deepen that seam incrementally through `rosterState.ts` without pulling
 the solo graph back into garage boot. Entity IDs historically equal spec IDs
 and must not remain so in multiplayer.
+The mode energy skin (`juggernautVisual.ts`) is one material per drawn
+material, a program-variant twin included. In a mode that lights tanks
+(`matchRuleset.ts` `modeLightsTanks`) every tank wears it dormant from its
+staging (`prepareModeEnergy` in the streamers' `onVisualReady`, the opening
+warm's `prepareModeVisuals`) until the battle's exit clears it. Never end a
+skin on a scene removal (spotting detaches unseen enemies) and never swap
+materials on a role change: both relink programs on a live frame.

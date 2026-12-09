@@ -4,6 +4,7 @@ import {createTank,ensureTankBuilder,isTankBuilderReady} from './fleetFactory.ts
 import {SECOND_WAVE_X_IDS} from './sourceXSecondWaveSpecs.ts';
 import {combatAnatomyCalibration} from './combatAnatomyCalibrationRegistry.ts';
 import {vehicleMarkingSeats} from './vehicleMarkingSeatRegistry.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 // This process intentionally never imports the eager tankFactory/profile
 // registry. A CPU geometry test on that route cannot verify browser loading.
@@ -14,18 +15,19 @@ for(const id of SECOND_WAVE_X_IDS){
   assert.equal(vehicleMarkingSeats(id),null,`${id}: no eager marking pack`);
 }
 for(const id of SECOND_WAVE_X_IDS){
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   await ensureTankBuilder(id);
   assert.equal(isTankBuilderReady(id),true,`${id}: complete playable loading path`);
   assert.ok(combatAnatomyCalibration(id),`${id}: real generated anatomy group`);
   assert.ok(vehicleMarkingSeats(id),`${id}: real generated marking group`);
-  if(id==='leclerc_x')assert.equal(isTankBuilderReady('leclerc_classic_x'),false,
+  if(id==='leclerc_xlr')assert.equal(isTankBuilderReady('amx56'),false,
     'the separately requested older Leclerc has its own lazy owner');
   const tank=createTank(id,null,{quality:'low',proceduralOnly:true,geometryReceipt:true});
   try{
     for(const name of ['hull','rig_hull','rig_turret','rig_gun'])
       assert.ok(tank.root.getObjectByName(name),`${id}: loaded native ${name}`);
-    if(id==='jpz_e100_x'){
-      assert.equal(tank.root.getObjectByName('turret'),undefined,
+    if(id==='jpz_e100'){
+      assert.ok(tank.root.getObjectByName('turret') === undefined,
         'the E100 casemate is fixed hull stock, not a rotating turret');
       const hull=tank.root.getObjectByName('hull');
       hull.geometry.computeBoundingBox();

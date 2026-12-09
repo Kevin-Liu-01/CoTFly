@@ -3,9 +3,11 @@
 //   E equals the numbered missile slot, click launches and consumes one round,
 //   cursor movement steers the missile, and its launcher reloads independently.
 
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
 import { existsSync } from 'node:fs';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 const port = 7860 + Math.floor(Math.random() * 80);
 const server = await createServer({
@@ -33,7 +35,7 @@ try {
   const url = `http://localhost:${server.config.server.port}/?nogate&nosplash`;
   console.log(`[atgm-guidance] vite up at ${url}`);
   const systemChrome = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-  browser = await puppeteer.launch({
+  browser = await launchGuardedBrowser(puppeteer, {
     headless: 'new',
     ...(existsSync(systemChrome) ? { executablePath: systemChrome } : {}),
     args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
@@ -42,7 +44,7 @@ try {
   await page.setViewport({ width: 1280, height: 720, deviceScaleFactor: 1 });
   page.on('pageerror', (error) => pageErrors.push(String(error)));
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+  await waitForBootLoaded(page, { timeout: 120000 });
 
   await page.evaluate(async () => {
     const D = window.__DEBUG;

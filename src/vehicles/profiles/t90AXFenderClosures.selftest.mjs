@@ -4,6 +4,7 @@ import {createTank} from '../tankFactory.ts';
 import {installCanvasFixture} from '../canvasFixture.test-support.mjs';
 import {extrusionStock,stockWinding} from '../../../tools/stock-extrusion-audit.mjs';
 import {trackCourseIntervals} from '../../../tools/track-course-intervals.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const restore=installCanvasFixture();
 const localBox=(side,x0,x1,y0,y1)=>new T.Box3(
@@ -12,7 +13,8 @@ const ray=(objects,x,y,z,side)=>new T.Raycaster(new T.Vector3(side*x,y,z),
   new T.Vector3(-side,0,0),0,4).intersectObjects(objects,false)[0];
 
 try{for(const quality of ['high','low']){
-  const tank=createTank('t90a_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('t90a',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
   try{
     const root=tank.root;root.updateMatrixWorld(true);
     const hull=root.getObjectByName('hull'),skin=root.getObjectByName('hullFixedPaintedBodywork');
@@ -20,7 +22,7 @@ try{for(const quality of ['high','low']){
     assert.equal(skin.parent.name,'rig_hull','fixed bodywork never disappears with greeble LOD');
     assert.equal(skin.userData.combatHitboxRole,'nonArmor','cosmetic skin does not create structural ballistic armor');
     assert.equal(skin.userData.appearanceRole,'armorPaint');
-    assert.equal(skin.material,hull.material,'same camouflaged body material');
+    assert.ok(skin.material === hull.material,'same camouflaged body material');
     assert.ok(skin.material.map&&skin.geometry.attributes.uv&&skin.geometry.attributes.color,'real camo UVs and weathering');
     assert.equal(skin.geometry.attributes.position.count/3,144,'two twenty-triangle long returns plus two 52-triangle curved bow returns');
     const added=extrusionStock(skin),old=extrusionStock(hull);

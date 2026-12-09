@@ -10,13 +10,18 @@ fire, ammunition, reloads, and destruction remain active.
 - `npm run balance:update` deliberately records an approved tuning pass.
 - `npm run balance:check` fails when canonical stats and the recorded receipt
   disagree.
+- Changing a tank's stats or a scenario means running `npm run balance:update`
+  and committing `docs/balance/deterministic-matchups.json` with the change:
+  `tools/balance-matchups.selftest.mjs` runs `--check` in the default tier
+  (`npm test`), so a stale or hand-edited receipt fails there. A scenario whose
+  band is not the reviewed 0.2-0.8 carries a `ruling` saying why and since when.
 
 Run any two saved vehicles against each other with the same authoritative
 range model:
 
 ```sh
-node tools/balance-matchups.mjs --a=challenger1 --b=t90a --seeds=101,211
-node tools/balance-matchups.mjs --a=spz_puma_s1 --b=bmpt_t90 \
+node tools/balance-matchups.mjs --a=challenger1_mk2 --b=t90a_2004 --seeds=101,211
+node tools/balance-matchups.mjs --a=spz_wotan --b=bmpt_t90 \
   --a-shell=2 --b-shell=2 --advance-to=60
 ```
 

@@ -8,6 +8,7 @@ import {
   registerProfiledBuilders,
   robustFloorY,
 } from './tankFactoryCore.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 function referenceRobustFloorY(values) {
   const sorted = values.slice().sort((a, b) => a - b);
@@ -59,7 +60,7 @@ KIT.jerryCan({
   },
 }, 'hullDetail', 1, 2, 3, 0.25);
 const jerryCanBodies = jerryCanParts.filter(
-  ({ geometry }) => geometry.userData.designFamily === 'cot-field-jerry-can-v2',
+  ({ geometry }) => geometry.userData.designFamily === 'cot-field-jerry-can-v3',
 );
 assert.equal(jerryCanBodies.length, 2, 'the core jerry-can primitive always emits a pair');
 assert.deepEqual(jerryCanBodies.map(({ geometry }) => geometry.userData.pairIndex), [0, 1]);
@@ -72,7 +73,7 @@ assert.notEqual(
 );
 
 assert.throws(
-  () => createTank('m4a3e8', null, { proceduralOnly: true, geometryReceipt: true }),
+  () => createTank('kv2', null, { proceduralOnly: true, geometryReceipt: true }),
   /Import tankFactory\.ts/,
   'the internal core rejects use before the public fleet facade configures it',
 );
@@ -82,11 +83,13 @@ assert.throws(
 );
 assert.throws(
   () => configureTankFactory({
-    canonicalBuilderPacks: [['duplicate', { m4a3e8() {} }]],
+    // The core owns no builder since leo2a7 left (2026-10-01), so the disjointness
+    // guard is exercised across two packs that both claim one id.
+    canonicalBuilderPacks: [['first', { shared() {} }], ['duplicate', { shared() {} }]],
     profiledBuilders: {},
     fittings: {},
   }),
-  /Duplicate canonical builder m4a3e8/,
+  /Duplicate canonical builder shared in duplicate/,
 );
 assert.throws(
   () => configureTankFactory({
@@ -131,18 +134,18 @@ Object.defineProperty(performance, 'now', {
 });
 try {
   for (const staged of [false, true]) {
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
     diagnosticClock = 0;
     const options = { proceduralOnly: true, geometryReceipt: true };
-    let tank, firstCheckpointAt;
+    let tank, checkpoints = 0;
     if (staged) {
-      const steps = createTankSteps('m4a3e8', null, options);
+      const steps = createTankSteps('kv2', null, options);
       let result = steps.next();
-      firstCheckpointAt = diagnosticClock;
-      while (!result.done) { diagnosticClock += 1000; result = steps.next(); }
+      while (!result.done) { diagnosticClock += 1000; checkpoints++; result = steps.next(); }
       tank = result.value;
-    } else tank = createTank('m4a3e8', null, options);
+    } else tank = createTank('kv2', null, options);
     try {
-      assert.equal(tank.root.name, 'tank_m4a3e8');
+      assert.equal(tank.root.name, 'tank_kv2');
       const timing = tank.root.userData.coreBuildTiming;
       assert.equal(timing.startedAt, 0.125, 'actual core execution starts the exact raw clock receipt');
       const endpoints = ['startedAt', 'materialsStartedAt', 'materialsFinishedAt',
@@ -162,8 +165,9 @@ try {
       const assemblyMs = timing.finishedAt - timing.bindMergeFinishedAt;
       assert.equal(setupMs + materialsMs + authoredMs + bindMergeMs + assemblyMs,
         timing.finishedAt - timing.startedAt, 'non-overlapping stages plus setup account for the complete core interval');
-      if (staged) assert.ok(timing.finishedAt <= firstCheckpointAt,
-        'decoration/finalizer waits never enter the first core-step receipt');
+      // click-perf-244: the core yields at its stage checkpoints; each wait here is 1000 ms of the fake clock
+      if (staged) assert.ok(checkpoints > 1 && timing.finishedAt - timing.startedAt < 1000,
+        'no checkpoint, decoration or finalizer wait enters the core receipt');
     } finally { tank.dispose(); }
   }
 } finally {

@@ -62,8 +62,10 @@
 // Exits non-zero on any failed assertion or page error.
 // Usage: node tools/controls-probe.mjs
 
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { readinessExpression, waitForBootLoaded } from './game-readiness.mjs';
 
 const failures = [];
 let checks = 0;
@@ -108,7 +110,7 @@ await server.listen();
 const url = `http://localhost:${server.config.server.port}/`;
 console.log(`[controls-probe] vite up at ${url}`);
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -156,7 +158,7 @@ async function boot(mode, { stubNoLock, denyFirst = 0, width, height }) {
   for (let attempt = 0; ; attempt++) {
     try {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
-      await page.waitForFunction('window.__GAME_READY === true', { timeout: 90000 });
+      await waitForBootLoaded(page, { timeout: 90000 });
       break;
     } catch (err) {
       if (attempt >= 1) throw err;
@@ -242,8 +244,9 @@ async function runMode(mode, { stubNoLock, width, height }) {
   // ceiling (cold first entry measures ~10 s)
   let phase = 'garage';
   try {
-    await page.waitForFunction('window.__DEBUG.game.phase === "battle"', { timeout: 20000 });
-    await page.waitForFunction('!document.querySelector(".cot-bl.on")', { timeout: 20000 });
+    // (2026-11-02 audit S3) the battle is on screen: the lifecycle's own edge (tools/game-readiness.mjs), where the phase
+    // then the loader's class read early when the class came after the phase; the two 20 s ceilings as one
+    await page.waitForFunction(readinessExpression('battleRevealed'), { timeout: 40000 });
     phase = 'battle';
   } catch (_) {
     phase = await page.evaluate(() => window.__DEBUG.game.phase);
@@ -273,7 +276,7 @@ async function runMode(mode, { stubNoLock, width, height }) {
   const lockState = await page.evaluate(() => ({
     locked: window.__DEBUG.input.isLocked(),
     cursorAim: window.__DEBUG.input.isCursorAim(),
-    toast: !!document.querySelector('.cot-lock-toast'),
+    toast: !!document.querySelector('.cot-battle-notices .cot-lock-notice:not([data-state="exit"])'),
   }));
   const verifyLockPresentation = () => {
     if (stubNoLock) {
@@ -473,11 +476,11 @@ async function runMode(mode, { stubNoLock, width, height }) {
     await page.keyboard.press('KeyL');
 
     const debugBefore = await page.$eval('#cot-perfhud', (node) => getComputedStyle(node).display !== 'none');
-    await page.keyboard.press('F8'); await sleep(100);
+    await page.keyboard.press('F9'); await sleep(100);
     const debugAfter = await page.$eval('#cot-perfhud', (node) => getComputedStyle(node).display !== 'none');
-    check(mode, 'F8 toggles the diagnostics dashboard', debugAfter !== debugBefore,
+    check(mode, 'F9 toggles the diagnostics dashboard', debugAfter !== debugBefore,
       `${debugBefore} -> ${debugAfter}`);
-    await page.keyboard.press('F8');
+    await page.keyboard.press('F9');
 
     await page.keyboard.press('Escape'); await sleep(120);
     const settingsOpen = await page.evaluate(() => window.__DEBUG.settings.isOpen());
@@ -571,7 +574,7 @@ async function runMode(mode, { stubNoLock, width, height }) {
       // Resume through the real footer button. That click is the user gesture
       // which production uses to regain pointer lock; a programmatic
       // noRelock close leaves keyboard Fire intentionally gated off.
-      const resume = await page.$eval('.cot-settings .resume', (node) => {
+      const resume = await page.$eval('.cot-settings .cot-set-close', (node) => {
         const r = node.getBoundingClientRect();
         return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
       });
@@ -634,7 +637,7 @@ async function runMode(mode, { stubNoLock, width, height }) {
     check(mode, 'rebound fire key (F) fires a shell', firedAfter === firedBefore + 1,
       `player shells ${firedBefore} -> ${firedAfter}`);
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 90000 });
-    await page.waitForFunction('window.__GAME_READY === true', { timeout: 90000 });
+    await waitForBootLoaded(page, { timeout: 90000 });
     const persisted = await page.evaluate(() => window.__DEBUG.input.getBinding('fire', 0));
     check(mode, 'fire rebind persists across reload', persisted === 'KeyF', `fire=${persisted}`);
     await page.evaluate(() => window.__DEBUG.input.resetBindings());
@@ -733,8 +736,9 @@ async function runDenyRetryMode() {
   await page.mouse.click(btn.cx, btn.cy);
   let phase = 'garage';
   try {
-    await page.waitForFunction('window.__DEBUG.game.phase === "battle"', { timeout: 20000 });
-    await page.waitForFunction('!document.querySelector(".cot-bl.on")', { timeout: 20000 });
+    // (2026-11-02 audit S3) the battle is on screen: the lifecycle's own edge (tools/game-readiness.mjs), where the phase
+    // then the loader's class read early when the class came after the phase; the two 20 s ceilings as one
+    await page.waitForFunction(readinessExpression('battleRevealed'), { timeout: 40000 });
     phase = 'battle';
   } catch (_) {
     phase = await page.evaluate(() => window.__DEBUG.game.phase);
@@ -747,7 +751,7 @@ async function runDenyRetryMode() {
     attempts: window.__LOCK_ATTEMPTS ? window.__LOCK_ATTEMPTS() : -1,
     locked: window.__DEBUG.input.isLocked(),
     cursorAim: window.__DEBUG.input.isCursorAim(),
-    toast: !!document.querySelector('.cot-lock-toast'),
+    toast: !!document.querySelector('.cot-battle-notices .cot-lock-notice:not([data-state="exit"])'),
     fired: window.__PROBE.fired,
   }));
 

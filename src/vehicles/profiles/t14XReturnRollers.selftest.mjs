@@ -9,18 +9,12 @@ import {getSpec} from '../specs.ts';
 import {createTankState} from '../../sim/movement.ts';
 import {auditVisibleReturnRollerContact} from '../returnRollerContactTest.mjs';
 import {matrix,finiteClearance,continuousShoeClearance,moving} from '../returnRollerPhysicsTest.mjs';
+import { graphLabels } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-// Exact published 6aa3bb6bf inputs: immutable preservation witness, not a
-// freshly blessed candidate snapshot. Four rollers/side is an inferred T14
-// layout; this test certifies physical construction, never primary history.
-const ORIGINAL={wheelR:.3385,wheelW:.5455,wheelY:.4166,xc:1.343,
- wheelZs:[-2.1577,-1.3711,-.5740,.2150,1.0117,1.8668,2.7725],
- trackW:.550,trackTh:.068,topY:1.085,botY:.072,
- trackShoeDimensions:{padHeight:.018,grouserHeight:.008,webHeight:.012,
- hornHeight:.036,pinRadius:.012,pinCentreY:0},
- sprocket:{z:-2.9680,y:.8107,r:.3075,trackR:.19},
- idler:{z:3.5280,y:.8503,r:.2753,trackR:.185},
- style:'rubber',arms:true,paintedEnds:true,coveredTop:true};
+// The literal published 6aa3bb6bf gear inputs (a frozen preservation witness) are retired: whole-tank change
+// detection of t14_armata is the fleet geometry ledger's. Four rollers/side is an inferred T14 layout; this test
+// certifies physical construction. The roller-free twin below is a live same-run build of the current builder.
 const stats={builds:0,poses:0,negativeControls:0,rows:[]};
 // Finite-stock and continuous near/far proof reuses the maintained four-
 // Leopard regression's method; no metadata-only roller/support assertion.
@@ -30,8 +24,8 @@ const hash=g=>{const h=createHash('sha256');for(const key of Object.keys(g.attri
 function capture(id,build,quality,old){
  let port,cfg,gear;const emissions=[],original=KIT.buildRunningGear;
  KIT.buildRunningGear=(p,input)=>{
-  const {rollers,rollerR,returnRollerWidthM,returnRollerInsetM,returnRollerGeometry,loopPoints,...retained}=input;
-  assert.deepEqual(retained,ORIGINAL,'Every pre-existing gear input remains exact');
+  const {rollers,rollerR,returnRollerWidthM,returnRollerInsetM,returnRollerGeometry,loopPoints,botY,...retained}=input;
+  assert.ok(Math.abs(botY-KIT.groundSeatBotY(p.spec,input))<1e-9,'botY is the ground-datum seat (2026-09-17)');
   if(old)returnRollerGeometry.dispose(); // Inverse control never transfers this unused rotor to KIT.
   cfg=old?retained:input;return gear=original(p,cfg);
  };
@@ -57,10 +51,10 @@ function body(root){const out=[];root.traverse(o=>{
 });return out;}
 function rollerBounds(c){
  const tire=c.port.hullG.getObjectByName('gearReturnRollerRotors');
- assert.equal(tire.count,8);assert.deepEqual(tire.material,[c.port.mats.rubber,c.port.mats.wheels]);
+ assert.equal(tire.count,8);assert.deepEqual(graphLabels(tire.material),graphLabels([c.port.mats.rubber,c.port.mats.wheels]));
  assert.equal(tire.visible,true);assert.equal(tire.userData.appearanceRole,undefined,'Composite preserves its distinct material roles');
- assert.equal(c.port.hullG.getObjectByName('gearReturnRollerTires'),undefined);
- assert.equal(c.port.hullG.getObjectByName('gearReturnRollerDiscs'),undefined);
+ assert.ok(c.port.hullG.getObjectByName('gearReturnRollerTires') === undefined);
+ assert.ok(c.port.hullG.getObjectByName('gearReturnRollerDiscs') === undefined);
  const bounds=[];
  for(let i=0;i<8;i++){
   const m=matrix(tire,i,c.port.hullG),center=new T.Vector3().setFromMatrixPosition(m),box=new T.Box3();let radius=0;
@@ -80,8 +74,8 @@ function mounts(c,bounds){
  const mesh=c.port.hullG.getObjectByName('gearReturnRollerSpindles');
  assert.equal(mesh.count,8);assert.equal(mesh.geometry.parameters.radiusTop,.026);
  assert.equal(mesh.geometry.parameters.radialSegments,c.port.q?8:4);assert.equal(mesh.geometry.parameters.openEnded,false);
- assert.equal(mesh.material,c.port.mats.wheels);assert.equal(mesh.userData.runningGear,true);
- assert.equal(mesh.parent,c.port.hullG,'Mounts share the roller assembly owner, not a disposable detail LOD');
+ assert.ok(mesh.material === c.port.mats.wheels);assert.equal(mesh.userData.runningGear,true);
+ assert.ok(mesh.parent === c.port.hullG,'Mounts share the roller assembly owner, not a disposable detail LOD');
  for(const [i,b]of bounds.entries()){
   const g=mesh.geometry.clone().applyMatrix4(matrix(mesh,i,c.port.hullG));g.computeBoundingBox();const box=g.boundingBox,side=Math.sign(b.center.x);g.dispose();
   assert.ok(box.min.x<b.center.x&&box.max.x>b.center.x,'Spindle crosses finite hub interior');
@@ -95,10 +89,11 @@ function mounts(c,bounds){
 }
 
 for(const quality of['high','low']){
- const old=capture('t14_x',buildT14X,quality,true),current=capture('t14_x',buildT14X,quality,false);
+ await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+ const old=capture('t14_armata',buildT14X,quality,true),current=capture('t14_armata',buildT14X,quality,false);
  try{
-  assert.equal(old.port.hullG.getObjectByName('gearReturnRollerTires'),undefined);
-  assert.equal(old.port.hullG.getObjectByName('gearReturnRollerRotors'),undefined);
+  assert.ok(old.port.hullG.getObjectByName('gearReturnRollerTires') === undefined);
+  assert.ok(old.port.hullG.getObjectByName('gearReturnRollerRotors') === undefined);
   assert.deepEqual(current.emissions,old.emissions,'Every old hull/turret/fitting emission remains byte-identical');
   assert.deepEqual(body(current.tank.root),body(old.tank.root),'Actual original structural buffers, materials and owner frames remain exact');
   for(const name of['rig_hull','rig_turret','rig_gun'])assert.deepEqual(current.tank.root.getObjectByName(name).matrixWorld.elements,old.tank.root.getObjectByName(name).matrixWorld.elements);
@@ -147,13 +142,13 @@ for(const quality of['high','low']){
   const perRollerTriangles=triangles('gearReturnRollerRotors')+triangles('gearReturnRollerSpindles');
   const budget=quality==='high'?160:80;
   assert.equal(perRollerTriangles,budget,'Complete closed rotor plus finite spindle meets unchanged cost budget');
-  stats.rows.push({id:'t14_x',quality,rollerInstances:8,minimumRoadWheelClearanceLowerBoundM:movingResult.roadMinimum,minimumTrackClearanceM:clearance,continuousShoeClearanceM:continuous,perRollerTriangles,budget,performance:perRollerTriangles<=budget?'PASS':'FAIL'});
+  stats.rows.push({id:'t14_armata',quality,rollerInstances:8,minimumRoadWheelClearanceLowerBoundM:movingResult.roadMinimum,minimumTrackClearanceM:clearance,continuousShoeClearanceM:continuous,perRollerTriangles,budget,performance:perRollerTriangles<=budget?'PASS':'FAIL'});
   stats.rows.at(-1).measuredSuspensionStrokes=movingResult.strokes;
   console.log(JSON.stringify(stats.rows.at(-1)));
  }finally{old.dispose();current.dispose();}
  let battle,battleGear;const buildBattleGear=KIT.buildRunningGear;
  KIT.buildRunningGear=(P,cfg)=>battleGear=buildBattleGear(P,cfg);
- try{battle=createTank('t14_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:true,battleDetailLod:true,camoSeed:4242});stats.builds++;}
+ try{battle=createTank('t14_armata',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:true,battleDetailLod:true,camoSeed:4242});stats.builds++;}
  finally{KIT.buildRunningGear=buildBattleGear;}
  const disposal=['gearReturnRollerRotors','gearReturnRollerSpindles'].map(name=>{
   const mesh=battle.root.getObjectByName(name),count={name,geometry:0,instances:0};
@@ -162,7 +157,7 @@ for(const quality of['high','low']){
  });
  try{
   if(quality==='high')assert.ok(battle.root.userData.battleDetailGroupCount>0);
-  const state=createTankState(getSpec('t14_x'),new T.Vector3(),0);
+  const state=createTankState(getSpec('t14_armata'),new T.Vector3(),0);
   for(const distance of[150,300,15])for(const yaw of[0,Math.PI/2,Math.PI]){
    state.turretYaw=yaw;
    battle.syncFromState(state,1/60,distance);
@@ -176,7 +171,7 @@ for(const quality of['high','low']){
   stats.rows.at(-1).visibleSupport=contacts.map(row=>({distance:row.distance,phases:row.phases,
    maximumGapM:row.maximumVisibleSupportGapM,shoeOnlyMaximumGapM:row.shoeOnlyMaximumGapM,owner:row.worst?.owner}));
   for(const row of contacts){
-   assert.equal(row.contact,'PASS',`t14_x/${quality}: actual visible stock gap ${row.maximumVisibleSupportGapM} m exceeds 6 mm at ${row.distance} m`);
+   assert.equal(row.contact,'PASS',`t14_armata/${quality}: actual visible stock gap ${row.maximumVisibleSupportGapM} m exceeds 6 mm at ${row.distance} m`);
    assert.ok(row.eligibility.filter(e=>e.name.startsWith('gearTrackBand')).every(e=>e.drawable&&e.effectiveElements>0&&e.instanceCount===1),
     'Supporting bands retain nonzero real draw ranges at every native shoe LOD');
    if(row.distance<150)assert.ok(row.shoeOnlyMaximumGapM>.006,'Shoe-only negative evidence cannot substitute for the visible supporting band');
@@ -194,17 +189,17 @@ for(const quality of['high','low']){
    const {returnRollerGeometry,...cfg}=input;returnRollerGeometry.dispose();
    return legacyGear=nativeBuild(P,cfg);
   };
-  try{legacy=createTank('t14_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:true,battleDetailLod:true,camoSeed:4242});stats.builds++;}
+  try{legacy=createTank('t14_armata',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:true,battleDetailLod:true,camoSeed:4242});stats.builds++;}
   finally{KIT.buildRunningGear=nativeBuild;}
   try{
-   const state=createTankState(getSpec('t14_x'),new T.Vector3(),0);
+   const state=createTankState(getSpec('t14_armata'),new T.Vector3(),0);
    const rows=auditVisibleReturnRollerContact(legacy,legacyGear,state,{radiusM:.09});
    for(const row of rows)assert.equal(row.contact,'FAIL','Actual legacy LOW crown remains a failing visible-support control');
    stats.rows.at(-1).legacyLowSupportGapM=rows.map(row=>row.maximumVisibleSupportGapM);
    stats.negativeControls++;
   }finally{legacy.dispose();}
  }
- const control=createTank('t14',null,{quality,proceduralOnly:true,geometryReceipt:true,camoSeed:4242});stats.builds++;
+ const control=createTank('object148_proto',null,{quality,proceduralOnly:true,geometryReceipt:true,camoSeed:4242});stats.builds++;
  try{
   const rollers=control.root.getObjectByName('gearReturnRollerTires');assert.equal(rollers.count,8,'Original T14 control remains untouched; not historical count proof');
   const actual=[];for(let i=0;i<rollers.count;i++){const m=new T.Matrix4();rollers.getMatrixAt(i,m);actual.push(new T.Vector3().setFromMatrixPosition(m).toArray());}

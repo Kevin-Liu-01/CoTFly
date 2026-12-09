@@ -1,7 +1,14 @@
 import type * as THREE from 'three';
+import { noteFieldWrite, noteTextureRetired } from './fieldWrites.ts';
+
+/** (2026-11-02 audit R4) every write of scene.environment is counted, so a holder across awaits (the watchdog) can tell. */
+function setEnvironment(scene: THREE.Scene, texture: THREE.Texture | null): void {
+  scene.environment = texture;
+  noteFieldWrite(scene, 'environment');
+}
 
 /** The two validated procedural skies cover authored day/night returns. */
-const RETAINED_ENVIRONMENTS = 2;
+export const RETAINED_ENVIRONMENTS = 2;
 
 /** Per-Sky ownership: no shared render targets, partial bakes, or dead-context hits. */
 export class SkyEnvironmentCache {
@@ -10,17 +17,29 @@ export class SkyEnvironmentCache {
   private context: ReturnType<THREE.WebGLRenderer['getContext']> | null = null;
   private rendererInfo: THREE.WebGLRenderer['info'] | null = null;
   private active: THREE.WebGLRenderTarget | null = null;
+  /**
+   * (garage-env-276) the Garage's per-pack set while it shows (0: none asked). The bakes that stay resident are the
+   * larger of it and the device's retained count (integ/278: mobile-gpu-reset-278's phone keeps one in battle).
+   */
+  private capacity = 0;
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
+  private readonly retainedLimit: () => number;
 
-  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
+  /**
+   * `retained`: how many validated environments stay cached (read at every installation). (mobile-gpu-reset-278) A
+   * phone keeps one: each 768x1024 half-float cubeUV target is 6 MB of its battle entry's GPU peak.
+   */
+  constructor(renderer: THREE.WebGLRenderer, scene: THREE.Scene, retained: () => number = () => RETAINED_ENVIRONMENTS) {
     this.renderer = renderer;
     this.scene = scene;
+    this.retainedLimit = retained;
   }
 
   private readonly disposed = (event: { target: THREE.WebGLRenderTarget }): void => {
     this.forget(event.target);
-    if (this.scene.environment === event.target.texture) this.scene.environment = null;
+    noteTextureRetired(event.target.texture);
+    if (this.scene.environment === event.target.texture) setEnvironment(this.scene, null);
   };
 
   private readonly textureDisposed = (event: { target: THREE.Texture }): void => {
@@ -38,7 +57,8 @@ export class SkyEnvironmentCache {
   private release(target: THREE.WebGLRenderTarget): void {
     if (!this.owned.has(target)) return;
     this.forget(target);
-    if (this.scene.environment === target.texture) this.scene.environment = null;
+    noteTextureRetired(target.texture);
+    if (this.scene.environment === target.texture) setEnvironment(this.scene, null);
     target.dispose();
   }
 
@@ -84,9 +104,49 @@ export class SkyEnvironmentCache {
     this.cached.delete(key);
     this.cached.set(key, target);
     this.releaseOthers(target, true);
-    if (this.cached.size <= RETAINED_ENVIRONMENTS) return;
-    const oldest = this.cached.values().next();
-    if (!oldest.done) this.release(oldest.value);
+    this.trim();
+  }
+
+  /** Release the least recently used keyed bakes past the capacity, never the installed one. */
+  private trim(): void {
+    const limit = Math.max(Math.max(1, Math.floor(this.retainedLimit())), this.capacity);
+    for (const target of [...this.cached.values()]) {
+      if (this.cached.size <= limit) return;
+      if (target !== this.active) this.release(target);
+    }
+  }
+
+  /**
+   * (garage-env-276) How many keyed bakes stay resident (at least the device's retained count, `retained`): the Garage
+   * holds one per pack it has baked, up to its device's cap, while it shows, and gives them back (0) when it leaves.
+   * Lowering it releases the least recently used at once, never the installed bake.
+   */
+  setCapacity(count: number): void {
+    this.capacity = Math.max(0, Math.floor(count));
+    this.trim();
+  }
+
+  /** (garage-env-276) Whether a bake under this key is resident (an install of it swaps maps without baking). */
+  has(key: string): boolean {
+    return this.cached.has(key);
+  }
+
+  /**
+   * (garage-env-276) Bake under this key and keep it resident without installing it (the Garage's idle pre-bake of a
+   * pack it may show next); an install of the key later is an exact hit, validated then. Returns whether it baked.
+   */
+  prebake(key: string, createTarget: () => THREE.WebGLRenderTarget): boolean {
+    if (!this.updateLifetime()) return false;
+    const held = this.cached.get(key);
+    if (held) { this.cached.delete(key); this.cached.set(key, held); return false; }
+    const target = createTarget();
+    if (!this.isCurrent()) { target.dispose(); return false; }
+    this.owned.add(target);
+    target.addEventListener('dispose', this.disposed);
+    target.texture.addEventListener('dispose', this.textureDisposed);
+    this.cached.set(key, target);
+    this.trim();
+    return this.cached.get(key) === target;
   }
 
   private rollback(
@@ -101,7 +161,7 @@ export class SkyEnvironmentCache {
     if (this.isCurrent()) {
       const previousDisposed = previousActive?.texture === previousEnvironment
         && !this.owned.has(previousActive);
-      this.scene.environment = previousDisposed ? null : previousEnvironment;
+      setEnvironment(this.scene, previousDisposed ? null : previousEnvironment);
       this.scene.environmentIntensity = previousIntensity;
       this.active = previousActive && this.owned.has(previousActive) ? previousActive : null;
     } else {
@@ -130,7 +190,7 @@ export class SkyEnvironmentCache {
         target.texture.addEventListener('dispose', this.textureDisposed);
       }
       if (!this.isCurrent()) throw new Error('Sky environment bake outlived its graphics context');
-      this.scene.environment = target.texture;
+      setEnvironment(this.scene, target.texture);
       this.scene.environmentIntensity = intensity;
       if (!validate()) {
         this.release(target);

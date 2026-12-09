@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { createTank } from '../tankFactory.ts';
 import { installNightEmissionMask, NIGHT_EMISSION_ATTRIBUTE } from '../../engine/nightEmissionMaterial.ts';
 import { vehicleNightLightEmittersFor } from '../vehicleNightLighting.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const make = (id) => createTank(id, null, {
   proceduralOnly: true,
@@ -90,6 +91,7 @@ function assertGunmetalFinish(part, material, label) {
 }
 
 for (const id of ['m551_sheridan', 'm46_patton', 'm47_patton', 'm60a1', 'm60a3']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = make(id);
   const guns = fittings(tank.root,
     (object) => object.userData.americanWeaponStandard === 'sheridan-m2hb-v2');
@@ -104,8 +106,17 @@ for (const id of ['m551_sheridan', 'm46_patton', 'm47_patton', 'm60a1', 'm60a3']
       `${id}: receiver, jacket, barrel and mount stay in gunmetal`);
     assert.equal(receiver?.userData.appearanceRole, 'machineGun');
     const ammoBox = gun.getObjectByName('sheridanCommanderM2AmmoBox');
-    assert.equal(ammoBox?.userData.fittingSlot, 'gunmetalAmmo',
-      `${id}: ammunition chest does not inherit green vehicle paint`);
+    // 2026-10-08 (tank-accessories round 5: the American M2 is the fleet's shared Browning construction at true scale;
+    // wave 255 on the M60A1 read its gunmetal chest as part of a "plain dark block"): the can takes the solid fitting
+    // paint every shared gun's can takes (browningMachineGunStandard), never the host camouflage.
+    // 263 (integrator): patton-family-262 rebuilt the M46 and M47 to their measured references, whose roof M2s carry
+    // no can (pattonCast roofM2 ammo: false, the fitting's hasConnectedFeed false); a gun with its can keeps the rule
+    if (gun.userData.hasConnectedFeed === false) assert.ok(ammoBox === undefined, `${id}: a gun without its feed draws no can`);
+    else {
+      assert.equal(ammoBox?.userData.fittingSlot, 'ammoCan',
+        `${id}: ammunition can is the shared construction's fitting-paint can`);
+      assert.ok((ammoBox?.material?.map ?? null) === null, `${id}: ammunition can does not inherit the camouflage`);
+    }
     assert.equal(gun.children.some((object) => object.userData.fittingSlot === 'detail'), false,
       `${id}: no M2 component is routed through camouflaged fitting paint`);
     gun.traverse((object) => {
@@ -113,7 +124,10 @@ for (const id of ['m551_sheridan', 'm46_patton', 'm47_patton', 'm60a1', 'm60a3']
         `${id}: standardized M2 cannot expand primary armor hitboxes`);
     });
   }
-  if (id !== 'm551_sheridan') {
+  // the post-war American fit (guarded light groups, two whips, the seated rack) is the M46's and M47's: the M60A1 and
+  // M60A3 were rebuilt on the owner's model (10-27/28, the M60 rounds through 9a73d33fa8; the A1 carries one roof mast),
+  // so they keep only the M2 standard above and the gun finish below (Main's ruling, 278)
+  if (!['m551_sheridan', 'm60a1', 'm60a3'].includes(id)) {
     const receipt = tank.root.getObjectByName('rig_turret')?.userData.americanModernizationReceipt;
     assert.equal(receipt?.standardMachineGun, 'sheridan-m2hb-v2',
       `${id}: publishes its American modernization receipt`);
@@ -125,51 +139,69 @@ for (const id of ['m551_sheridan', 'm46_patton', 'm47_patton', 'm60a1', 'm60a3']
   tank.dispose();
 }
 
+// The gun finish read off what the gun draws (278): the M60s' owner-model builds (10-27/28) publish no finish marker
+// (9a73d33fa8 deleted the retired builders that set it), so every id is held to its drawn gun. A near-black surface on
+// rig_gun is only the bore's own stock (muzzleBore*), the mount's dark bucket, a sight's glass or a mantlet cover's
+// cloth; the old decorative bands were near-black sleeve rings in their own bucket (gunDark, 4ccbb29bfa), so a band
+// drawn again lands outside that set. The drawn check is the one mechanism for all five ids (Main's ruling, 278): the
+// Sheridans' markers are no longer read.
+const DARK_GUN_STOCK = /^(muzzleBore\w*|gunMountDark|gunMountGlass|gunMountCloth)$/;
+const darkSurfaces = (gun) => {
+  const out = [];
+  gun.traverse((object) => {
+    if (!object.isMesh) return;
+    for (const material of [].concat(object.material)) {
+      const hsl = {};
+      material?.color?.getHSL(hsl);
+      if (hsl.l < 0.06) out.push(object.name);
+    }
+  });
+  return out;
+};
+function gunFinishFaults(gun) {
+  const dark = darkSurfaces(gun);
+  const faults = dark.filter((name) => !DARK_GUN_STOCK.test(name)).map((name) => `near-black ${name} on the gun`);
+  if (!dark.includes('muzzleBoreShadowDisc')) faults.push('no dark muzzle bore');
+  return faults;
+}
+{
+  // control: a near-black sleeve ring planted on a gun is caught
+  const tank = make('m60a1');
+  const gun = tank.root.getObjectByName('rig_gun');
+  assert.deepEqual(gunFinishFaults(gun), [], 'm60a1: the control starts clean');
+  const ring = gun.getObjectByName('muzzleBoreShadowDisc').clone();
+  ring.name = 'gunDark';
+  gun.add(ring);
+  assert.deepEqual(gunFinishFaults(gun), ['near-black gunDark on the gun'], 'a planted black band is caught');
+  tank.dispose();
+}
 for (const id of ['m551_sheridan', 'm551a1_tts', 'm60a1', 'm60a2', 'm60a3']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = make(id);
   const gun = tank.root.getObjectByName('rig_gun');
-  const receipt = gun?.userData.americanGunFinishReceipt;
-  assert.equal(receipt?.decorativeBlackBands, 0,
-    `${id}: gun sleeves use painted relief instead of decorative black bands`);
-  assert.equal(receipt?.muzzleBoresDark, true,
-    `${id}: true muzzle openings remain dark after the band cleanup`);
-  assert.equal(receipt?.exposedWeaponsGunmetal, true,
-    `${id}: exposed secondary weapons retain their gunmetal finish`);
+  assert.deepEqual(gunFinishFaults(gun), [],
+    `${id}: gun sleeves use painted relief instead of decorative black bands, and the true muzzle opening stays dark`);
+  const finishes = fittings(tank.root, (object) => object.userData.machineGunFinish !== undefined)
+    .map((object) => object.userData.machineGunFinish);
+  assert.ok(finishes.every((finish) => finish === 'gunmetal'),
+    `${id}: exposed secondary weapons retain their gunmetal finish (${finishes.join(', ')})`);
   tank.dispose();
 }
 
-{
-  const tank = make('m60a2');
-  const turret = tank.root.getObjectByName('rig_turret');
-  const station = fittings(tank.root,
-    (object) => object.userData.americanRwsFamily === 'm551a1-tts-derived-v1');
-  assert.equal(station.length, 1, 'M60A2 replaces the stowed MG with one visible TTS-derived RWS');
-  assert.equal(station[0].userData.stationVariant, 'hunter');
-  assert.equal(station[0].userData.finishStandard, 'continuous-fitting-paint');
-  assert.equal(station[0].userData.hasVisibleFeedBelt, true);
-  assert.equal(station[0].userData.hasWorkLights, true);
-  assert.equal(station[0].userData.hasSteelReceiverGuard, true);
-  assert.equal(station[0].userData.machineGunFinish, 'gunmetal');
-  assert.equal(station[0].getObjectByName('americanRwsMachineGun')?.userData.fittingSlot, 'dark',
-    'M60A2 RWS keeps the weapon mechanism gunmetal while its armor stays painted');
-  assert.equal(turret.userData.americanModernizationReceipt?.stationVariant, 'hunter');
-  assert.equal(turret.userData.americanModernizationReceipt?.guardedAuxiliaryLights, 2);
-  assert.equal(turret.userData.americanModernizationReceipt?.properMantletSearchlight, true,
-    'M60A2 replaces the old dark block with a complete mantlet searchlight');
-  assert.equal(turret.userData.americanModernizationReceipt?.rearBustle, true,
-    'M60A2 carries a turret-owned rear bustle');
-  assert.equal(turret.userData.americanArmorFinishReceipt?.outlineGeometry, 0,
-    'M60A2 applique has no decorative black outline geometry');
-  tank.dispose();
-}
+// The M60A2's station block (TTS-derived RWS, bustle, mantlet searchlight, modernization and armor-finish receipts)
+// left with the retired builder 9a73d33fa8 deleted: the owner-model M60A2 (10-27/28) is held by the drawn gun-finish
+// check above, like the M60A1 and A3 (Main's ruling, 278). Its current kit is not pinned here.
 
 const abramsStations = new Map();
 for (const [id, expectedVariant, expectedLoader, expectedShield, expectedOptic] of [
-  ['m1a2', 'standard', 'm1a2-split-loader', 'split', [0.80, 0.288, 0.224, 0.336]],
-  ['m1a2_tusk', 'tusk-urban', 'tusk-lags-loader', 'open', [1.00, 0.36, 0.28, 0.42]],
-  ['m1a2_sepv2', 'armored', 'sepv2-armored-loader', 'armored', [0.80, 0.288, 0.224, 0.336]],
-  ['m1a2_sepv3', 'sepv3-armored', 'sepv3-low-loader', 'low', [1.00, 0.46, 0.22, 0.46]],
+  // Re-pinned 2026-11-02 (release 268 round 3, abrams-bradley-268 builder A): the M1A1 HC carries no retained
+  // commander EO head under its remote station (blind A/B m1r2, research/m1a1_abrams_hc/photos): no optic row.
+  ['m1a1_abrams_hc', 'standard', 'm1a2-split-loader', 'split', null],
+  ['m1a1_abrams_sa', 'tusk-urban', 'tusk-lags-loader', 'open', [1.00, 0.36, 0.28, 0.42]],
+  ['m1a1_abrams_aim', 'armored', 'sepv2-armored-loader', 'armored', [0.80, 0.288, 0.224, 0.336]],
+  ['m1a1_abrams_fep', 'sepv3-armored', 'sepv3-low-loader', 'low', [1.00, 0.46, 0.22, 0.46]],
 ]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = make(id);
   const turret = tank.root.getObjectByName('rig_turret');
   assert.equal(turret.userData.americanArmorFinishReceipt?.eraSeparation,
@@ -183,7 +215,7 @@ for (const [id, expectedVariant, expectedLoader, expectedShield, expectedOptic] 
     `${id}: Abrams gun uses painted sleeve relief instead of black rings`);
   assert.equal(gunFinish?.muzzleBoresDark, true,
     `${id}: Abrams keeps only the true muzzle opening dark`);
-  const hasFullCommanderTower = id === 'm1a2_tusk' || id === 'm1a2_sepv3';
+  const hasFullCommanderTower = id === 'm1a1_abrams_sa' || id === 'm1a1_abrams_fep';
   const compactStation = fittings(tank.root,
     (object) => object.userData.americanRwsFamily === 'm551a1-tts-derived-v1');
   const fullStation = fittings(tank.root,
@@ -226,17 +258,24 @@ for (const [id, expectedVariant, expectedLoader, expectedShield, expectedOptic] 
     assert.equal(turret.userData.americanRwsReceipt?.buriedSeatM, 0.010,
       `${id}: command station is flush-seated into the existing roof carrier`);
   }
+  // VH.14 (coordinator ruling 2026-10-14: roof weapons calibre-true and working): the loader's crew gun is the 7.62 mm
+  // M240 on the American installation, a working station
   const loader = fittings(tank.root,
-    (object) => object.userData.americanWeaponStandard === 'sheridan-m2hb-v2');
-  assert.equal(loader.length, 1, `${id}: has one standardized crew-served Browning`);
+    (object) => object.userData.americanWeaponStandard === 'american-m240-v1');
+  assert.equal(loader.length, 1, `${id}: has one standardized crew-served loader's M240`);
   assert.equal(loader[0].userData.installationVariant, expectedLoader);
   assert.equal(loader[0].userData.shieldVariant, expectedShield);
+  assert.equal(loader[0].userData.caliberMm, 7.62, `${id}: the loader's gun is calibre-true`);
+  assert.ok(loader[0].userData.remoteControlled && loader[0].getObjectByName('auxiliaryWeaponPitch'), `${id}: the loader's gun works`);
   assert.ok(loader[0].position.x > 0,
     `${id}: Browning stays on the right in a head-on view`);
-  const paintedShield = loader[0].children.find(
-    (object) => object.userData.fittingSlot === 'hull');
+  // (264: the shield rides the station's pitch group since the riding cradle, 230 10288f4e6d: found by traversal)
+  const shields = [];
+  loader[0].traverse((object) => { if (object !== loader[0] && object.userData.fittingSlot === 'hull') shields.push(object); });
+  assert.ok(shields.length <= 1, `${id}: one painted Browning shield at most (${shields.length})`);
+  const paintedShield = shields[0];
   if (expectedShield === 'open') {
-    assert.equal(paintedShield, undefined, `${id}: open Browning does not invent an armor shield`);
+    assert.ok(paintedShield === undefined, `${id}: open Browning does not invent an armor shield`);
   } else {
     assert.equal(paintedShield?.userData.camoProjection, 'continuous-fitting-box-uv',
       `${id}: Browning shield receives one natural-scale camouflage projection`);
@@ -249,12 +288,21 @@ for (const [id, expectedVariant, expectedLoader, expectedShield, expectedOptic] 
       `${id}: Browning and shield remain equipment-owned`);
   });
   const optic = turret.userData.abramsRelocatedCommanderOpticReceipt;
+  if (expectedOptic === null) {
+    assert.equal(optic, undefined, `${id}: carries no retained commander optics assembly`);
+    abramsStations.set(id,
+      `${station[0].userData.designFamily || station[0].userData.americanRwsFamily}:${station[0].userData.stationVariant}`);
+    tank.dispose();
+    continue;
+  }
   assert.equal(optic?.retainedLegacyAssembly, true,
     `${id}: retains the established commander optics assembly`);
   assert.equal(optic?.clearsWeaponTower, true,
     `${id}: relocates the optic clear of the new gun tower`);
-  assert.equal(optic?.x, -0.84);
-  assert.equal(optic?.z, 0.70);
+  // Re-pinned 2026-11-03 (release 268 builder E): the commander's station stands at its measured position (its
+  // centre 0.275 m further inboard and 0.8815 m further aft, profiles/abrams.ts tejasRoofKit cdx/cdz), the optic with it.
+  assert.ok(Math.abs(optic?.x - (-0.84 + 0.275)) < 1e-9, `${id}: optic x ${optic?.x}`);
+  assert.ok(Math.abs(optic?.z - (0.70 - 0.8815)) < 1e-9, `${id}: optic z ${optic?.z}`);
   assert.ok(Math.abs(optic.seatDepthM - 0.008) < 1e-9,
     `${id}: relocated optic is flush-seated on the roof carrier`);
   const [opticScale, headWidthM, headHeightM, headDepthM] = expectedOptic;
@@ -290,10 +338,11 @@ for (const [id, expectedLoader, expectedShield] of [
   ['m1a1', 'm1a1-open-loader', 'open'],
   ['m1a1ha', 'm1a1ha-armored-loader', 'armored'],
 ]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = make(id);
   const loader = fittings(tank.root,
-    (object) => object.userData.americanWeaponStandard === 'sheridan-m2hb-v2');
-  assert.equal(loader.length, 1, `${id}: has one standardized crew-served Browning`);
+    (object) => object.userData.americanWeaponStandard === 'american-m240-v1');
+  assert.equal(loader.length, 1, `${id}: has one standardized crew-served loader's M240`);
   assert.equal(loader[0].userData.installationVariant, expectedLoader);
   assert.equal(loader[0].userData.shieldVariant, expectedShield);
   assert.equal(loader[0].userData.machineGunFinish, 'gunmetal');
@@ -301,8 +350,9 @@ for (const [id, expectedLoader, expectedShield] of [
 }
 
 for (const id of [
-  'm1a1', 'm1a1ha', 'm1a2', 'm1a2_tusk', 'm1a2_sepv2', 'm1a2_sepv3',
+  'm1a1', 'm1a1ha', 'm1a1_abrams_hc', 'm1a1_abrams_sa', 'm1a1_abrams_aim', 'm1a1_abrams_fep',
 ]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = make(id);
   const turret = tank.root.getObjectByName('rig_turret');
   assert.equal(turret?.userData.americanArmorFinishReceipt?.mechanicalGunmetalTone,
@@ -339,4 +389,4 @@ for (const id of [
   tank.dispose();
 }
 
-console.log('americanModernization.selftest: full commander towers and right-side M2HB loaders verified');
+console.log('americanModernization.selftest: full commander towers and right-side working M240 loaders verified');

@@ -1,52 +1,8 @@
 import type { MapCompositionConfig } from './contracts.ts';
 
-/** Lightweight battlefield identity used before a full world is requested. */
-export const MAP_IDS = Object.freeze([
-  'verdant', 'desert', 'winter', 'urban',
-  'coastal', 'autumn', 'steppe', 'railyard',
-  'frontier', 'fjord', 'delta', 'badlands',
-  'monsoon', 'alpine', 'caldera', 'foundry',
-  'ruinspires', 'blackglass', 'titan_gorge', 'skybridge',
-  'polders', 'copper_mesa', 'airfield', 'oasis', 'whiteout',
-  'orchard', 'longleaf', 'mangrove', 'saltwind', 'reservoir',
-] as const);
-
-export type MapId = (typeof MAP_IDS)[number];
-
-export const RANDOM_BATTLE_MAP_IDS = MAP_IDS;
-
-const MAP_NAMES = Object.freeze({
-  verdant: 'Verdant Fields',
-  desert: 'Sirocco Wadi',
-  winter: 'Frosthollow',
-  urban: 'Steinburg',
-  coastal: 'Saltmere Bay',
-  autumn: 'Amberford',
-  steppe: 'Tarkhan Steppe',
-  railyard: 'Cinder Junction',
-  frontier: 'Frontier Basin',
-  fjord: 'Nordhavn Fjord',
-  delta: 'Jade River Delta',
-  badlands: 'Redrock Divide',
-  monsoon: 'Monsoon Ridge',
-  alpine: 'Glacier Pass',
-  caldera: 'Obsidian Caldera',
-  foundry: 'Ironworks',
-  ruinspires: 'Ruinspires',
-  blackglass: 'Blackglass District',
-  titan_gorge: 'Titan Gorge',
-  skybridge: 'Skybridge Chasm',
-  polders: 'Tidegate Polders',
-  copper_mesa: 'Copper Mesa Mine',
-  airfield: 'Kestrel Airfield',
-  oasis: 'Sunscar Oasis',
-  whiteout: 'Whiteout Station',
-  orchard: 'Orchard Valley',
-  longleaf: 'Longleaf Crossing',
-  mangrove: 'Mangrove Reach',
-  saltwind: 'Saltwind Narrows',
-  reservoir: 'Highland Reservoir',
-} satisfies Record<MapId, string>);
+// The battlefield identity slice (ids, names, the random rotation, the resolvers) lives in mapIds.ts so the rooms
+// Worker and the dedicated server can import it without this file's contracts.ts type chain (2026-09-28).
+export { MAP_IDS, RANDOM_BATTLE_MAP_IDS, isMapId, getMapName, resolveMapId, type MapId } from './mapIds.ts';
 
 // The sealed motor-pool Garage uses Verdant's authored neutral light until a
 // requested outdoor Garage world is live. Verdant imports this same object,
@@ -70,31 +26,4 @@ export const DEFAULT_GARAGE_SKY: NonNullable<MapCompositionConfig['sky']> = {
   hemiIntensity: 0.32,
 };
 
-export function isMapId(mapId: string): mapId is MapId {
-  return Object.prototype.hasOwnProperty.call(MAP_NAMES, mapId);
-}
 
-export function getMapName(mapId: string): string {
-  return isMapId(mapId) ? MAP_NAMES[mapId] : MAP_NAMES.verdant;
-}
-
-/**
- * Localized map name. Falls back to the English MAP_NAMES when the active
- * locale is en-US. The Random option always returns the localized label.
- */
-import { t } from '../../ui/i18n.ts';
-
-export function getLocalizedMapName(mapId: string): string {
-  if (mapId === 'random') return t('map.random');
-  return isMapId(mapId) ? t(`map.${mapId}`) : t('map.verdant');
-}
-
-export function resolveMapId(mapId: string, rand: () => number = Math.random): MapId {
-  if (mapId === 'random' || !isMapId(mapId)) {
-    const sample = Number(rand());
-    const unit = Number.isFinite(sample)
-      ? Math.max(0, Math.min(1 - Number.EPSILON, sample)) : 0;
-    return RANDOM_BATTLE_MAP_IDS[Math.floor(unit * RANDOM_BATTLE_MAP_IDS.length)];
-  }
-  return mapId;
-}

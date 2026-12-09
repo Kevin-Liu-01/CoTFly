@@ -1,5 +1,52 @@
 # kf51b — KF51B Panther (owner-source rebuild, fleet-integrated) — photo-class packet
 
+## Gun assembly seating revision (2026-09-23)
+
+Owner target: the KF51-U `rig_gun > gunMount` side selected in the
+2026-09-23 17:14:14 UTC Gallery markup should sit farther inside the turret.
+The request is a translation; the export's generic `remove` field does not
+authorize deleting the housing.
+
+- Move the complete gun joint rearward by 0.40 m locally / 0.42 m installed.
+  Its local pivot is now `[0, 0.22, 1.18]`, with the authoritative installed
+  pivot `[0, 0.231, 1.239]`. The installed level muzzle is at z 7.4865 m.
+- Preserve the 5.30 m local barrel, mantlet shape, clamp, thermal jacket,
+  sights and recoil hierarchy. The housing occupies turret-local z 1.20–2.45;
+  its forward projection beyond the z 1.95 nose reduces from 0.90 to 0.50 m.
+- Follow-up owner direction requires an actual front cutout around the moving
+  installation. The original convex loft is now partitioned into closed cheeks
+  at x ±0.43 m and a closed rear bulkhead at z 0.88 m. This preserves the outer
+  armor facets while clearing the nose and roof through the elevation corridor.
+  The old dark cheek undercuts no longer cross that corridor. A transverse
+  gun-owned trunnion supports the assembly on the inner cheek walls.
+- HIGH/LOW now use 35,008/31,400 authored stored triangles (+228 each). The
+  generated interior backing is refreshed for the recess. KF51 EVO and KF51 X
+  retain their original transforms and geometry in both qualities.
+- `kf51bTurretCenter.selftest.mjs` checks the actual housing bounds, four yaw
+  positions, four pitch positions including both stops, firing-frame/muzzle
+  agreement in HIGH/LOW, and recoil with a stationary mantlet. It also probes
+  30 actual air columns through the recess with interior fills loaded, both
+  closed support walls and the rear bulkhead, and all moving housing vertices
+  against the fixed channel throughout the pose sweep. The rear bulkhead is
+  deep enough to clear the barrel's rear collar at full elevation and full
+  recoil, with a measured 55 mm local minimum and a 40 mm regression floor.
+- Native Gallery front/quarter/both sides/rear/top and pitch-stop captures,
+  plus real Garage selection, switch-away/cache-return and articulation,
+  are retained under `.qa-dev/kf51u-gun-seat/`. Both browser sessions completed
+  without browser errors. Starting main: `f5a7bf3ae`.
+
+This bounded owner-markup repair does not supply the missing comparison
+oracle described below. Full source qualification remains unavailable.
+
+Publication follow-up (2026-09-23): after the source-reference limitation and
+local-only status were disclosed, the owner requested "commit and push origin
+all our recent changes". The three saved repair commits through `082491ec8`
+are integrated with the Revolution Proto redesign on
+`codex/turret-publish-20260923`, based on `f5a7bf3ae`. This authorizes their
+publication with the known missing-reference limitation; it does not certify
+source fidelity or waive fresh integration/type/core checks. The integration
+record is [Revolution Proto's publication section](leo2_revolution_proto.md#publication-integration-2026-09-23).
+
 ## Class: FALSE-0 / photo-class — NEVER GATE
 No usable oracle: the owner FBX drop that seeded buildKF51OwnerExact is an
 external comparison source only (baked-shading demonstrator read); the id

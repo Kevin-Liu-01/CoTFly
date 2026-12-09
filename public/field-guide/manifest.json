@@ -1,0 +1,1444 @@
+{
+  "version": 1,
+  "width": 1600,
+  "height": 900,
+  "shots": [
+    {
+      "id": "ammunition",
+      "file": "ammunition.webp",
+      "sha256": "c6df351c6742bb226bf965de5b8cfdfcf29a03d20ed650c6f65d181af29d622d",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "b10d1b48dd7041592e87c8482df062de5ae18bc376e2538b164088fea25fd947",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [
+          {
+            "type": "fire",
+            "actor": "hero",
+            "tMs": 100,
+            "params": {
+              "slot": 0,
+              "tracer": true,
+              "recoil": true
+            }
+          }
+        ],
+        "fxTime": 155,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -46,
+          6.717962114729588,
+          -4
+        ],
+        "lookAt": [
+          -56,
+          3.0179621147295883,
+          -12
+        ],
+        "groundRel": false,
+        "fov": 45
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "armament",
+      "file": "armament.webp",
+      "sha256": "f3c83818d6c3e17086f8def472a26bc1e71ac9403f9ec50353da5321b78f3fad",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "7c855e5f2db3b23ff77d810934eea2a180fd590fa7f0f92e65f046fe48e47cbc",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": -5,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -45,
+          4.717962114729588,
+          -11
+        ],
+        "lookAt": [
+          -56,
+          3.317962114729588,
+          -13
+        ],
+        "groundRel": false,
+        "fov": 43
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "camo",
+      "file": "camo.webp",
+      "sha256": "0f0c6fd80575290df55ec3c93477b3324faaf25e3e422054b1b307fa6a91400f",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "244ceee78e560f7e800822fa27ee7ef12c5c8082c9c07ffe924d803d2b8c569b",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -330,
+              -150
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -313,
+          11.414480078118899,
+          -125
+        ],
+        "lookAt": [
+          -333,
+          1.4144800781188998,
+          -152
+        ],
+        "groundRel": false,
+        "fov": 44
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "crew",
+      "file": "crew.webp",
+      "sha256": "8c6f0260459008266f6dde86d1819e27712135173c7582dba44477d9add3491f",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "4934b53568b67930b1410433e71f6e7c3c6b9b7e688194bca62d5d4d02f472e7",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -48,
+          11.717962114729588,
+          -9
+        ],
+        "lookAt": [
+          -56,
+          2.9179621147295878,
+          -14
+        ],
+        "groundRel": false,
+        "fov": 36
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": "crew",
+      "overlayCount": 4,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "dossier",
+      "file": "dossier.webp",
+      "sha256": "1aacdeee7d3f1d8845a27432228b4fa7bf9cb81a50e96dd94f750535bdbd4621",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "fbc5a90144840d66af78772880558edb5a8be2393c4c93fe0ad42ce213a50ae0",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -48,
+          6.717962114729588,
+          -5
+        ],
+        "lookAt": [
+          -56,
+          2.9179621147295878,
+          -14
+        ],
+        "groundRel": false,
+        "fov": 38
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "equipment",
+      "file": "equipment.webp",
+      "sha256": "d1072792361ffecd28bd6223024ba08e834e6d60b4121bdc09f0731f560f521a",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "c66d48b2e2eaba50afa162691bf0aef2ea7d98d9fccd5f5478fc6da67698f79a",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -64,
+          7.717962114729588,
+          -4
+        ],
+        "lookAt": [
+          -56,
+          3.0179621147295883,
+          -14
+        ],
+        "groundRel": false,
+        "fov": 39
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "maps",
+      "file": "maps.webp",
+      "sha256": "6f2d5f73d17936112d59eef9a4086313871bc6ad69a4cfb520b8b58967e0d1db",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "7818531436484d71ff73750fadba582aa041e86d6bb1472a72ea6f6a2c96367d",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          180,
+          240,
+          220
+        ],
+        "lookAt": [
+          0,
+          0,
+          0
+        ],
+        "groundRel": false,
+        "fov": 48
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "modules",
+      "file": "modules.webp",
+      "sha256": "6d5f792bab462b03889e4da0a084c868e10c067c10ac5b7b6bf16cc3ba5f2691",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "648716d7420e39962fac29808eb3aa526df57d2b2d17a382d6fd2ce35c08a824",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -46,
+          9.717962114729588,
+          -13
+        ],
+        "lookAt": [
+          -56,
+          2.717962114729588,
+          -14
+        ],
+        "groundRel": false,
+        "fov": 40
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": "modules",
+      "overlayCount": 29,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "performance",
+      "file": "performance.webp",
+      "sha256": "1d35bad8f29559f607a3ce353cca12ade0cd92f16292115e4a0e823372b97486",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "4d52c593f88c8acd73c9543c443a5b74364e1cd16f6d5dfc5158085fffd1410b",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -45,
+          5.717962114729588,
+          -13
+        ],
+        "lookAt": [
+          -56,
+          2.817962114729588,
+          -14
+        ],
+        "groundRel": false,
+        "fov": 46
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "protection",
+      "file": "protection.webp",
+      "sha256": "29bcad9b519b045c49ca3df0cc51f53139ba64f1ebe8ff3bcf13438f7dafbb20",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "d381cab51d84bd0ac9803fd3cfe1d6775c7150c4960d816788ffd8802be93805",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -49,
+          6.717962114729588,
+          -4
+        ],
+        "lookAt": [
+          -56,
+          2.9179621147295878,
+          -14
+        ],
+        "groundRel": false,
+        "fov": 38
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": "armor",
+      "overlayCount": 2446,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "smoke",
+      "file": "smoke.webp",
+      "sha256": "43fc3b7e25c0b2884e0b93867366a6b0878aa607218e92ab3e63216018354c05",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "cb6252e66072b53e0b5182d62f2a0eca6b0eddaf878a510121d742764f7693f3",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -330,
+              -150
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -305,
+          18.4144800781189,
+          -129
+        ],
+        "lookAt": [
+          -331,
+          1.4144800781188998,
+          -140
+        ],
+        "groundRel": false,
+        "fov": 47
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": {
+        "x": -330.60303689215954,
+        "y": 0.16758922996408976,
+        "z": -130.25863823202332,
+        "yaw": -0.20943951023931956,
+        "born": 0,
+        "canisters": [
+          [
+            -331.29538373556426,
+            2.8809828869897047,
+            -149.44484711057598,
+            -8.349758627094957,
+            10.452255198423238,
+            4.126971303060849,
+            2.267659505208335
+          ],
+          [
+            -331.2030863415149,
+            2.862208878353226,
+            -149.42628026777987,
+            -6.449542371735889,
+            9.82620262716838,
+            7.605862549705502,
+            2.202180989583335
+          ],
+          [
+            -331.11078894746555,
+            2.8434348697167477,
+            -149.40771342498377,
+            -1.59140037972026,
+            8.660502616931797,
+            10.884077326698101,
+            2.0878580729166685
+          ],
+          [
+            -331.2606718971979,
+            2.9554562306122185,
+            -149.5420983798063,
+            -5.048018667102602,
+            9.454824371733254,
+            9.00687535365415,
+            2.207047526041668
+          ],
+          [
+            -331.1683745031485,
+            2.93668222197574,
+            -149.5235315370102,
+            -7.562932218298539,
+            10.16244844707168,
+            5.96042765429061,
+            2.229671223958335
+          ],
+          [
+            -331.0760771090992,
+            2.9179082133392615,
+            -149.5049646942141,
+            -3.4106244379951742,
+            9.061457326676932,
+            10.112251582103914,
+            2.171476236979169
+          ],
+          [
+            -328.3595574598444,
+            2.2838129622777164,
+            -148.85426678596954,
+            0.5596317733711824,
+            8.222965927673945,
+            11.316785923156221,
+            2.1652750651041694
+          ],
+          [
+            -328.267260065795,
+            2.2650389536412376,
+            -148.83569994317344,
+            8.023519935049013,
+            6.992042712945176,
+            9.095848863752154,
+            1.8896240234375026
+          ],
+          [
+            -328.1749626717457,
+            2.246264945004759,
+            -148.81713310037733,
+            4.490073426579091,
+            7.5147021701621615,
+            10.92558885908162,
+            2.065209960937503
+          ],
+          [
+            -328.324845621478,
+            2.35828630590023,
+            -148.95151805519987,
+            2.54141658742479,
+            7.850765835689045,
+            11.309583437171321,
+            2.1354817708333353
+          ],
+          [
+            -328.23254822742865,
+            2.3395122972637514,
+            -148.93295121240376,
+            9.482123224530492,
+            6.825111579307983,
+            7.714090424983069,
+            1.832112630208336
+          ],
+          [
+            -328.1402508333793,
+            2.3207382886272727,
+            -148.91438436960766,
+            6.340222741582051,
+            7.224664813786932,
+            10.17869313397132,
+            2.0191731770833354
+          ]
+        ],
+        "banks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "source": [
+          "m1a2_abrams",
+          -330,
+          0.5068008573706858,
+          -149.96333002576114,
+          0,
+          -0.20943951023931956,
+          -0.07720378986937707,
+          -0.18514193283827282,
+          -0.0003,
+          1.5133,
+          0.3927
+        ]
+      },
+      "arcs": [
+        [
+          [
+            65.6,
+            39.35
+          ],
+          [
+            63.78,
+            34.1
+          ],
+          [
+            61.92,
+            29.45
+          ],
+          [
+            60.04,
+            25.45
+          ],
+          [
+            58.17,
+            22.12
+          ],
+          [
+            56.31,
+            19.46
+          ],
+          [
+            54.49,
+            17.47
+          ],
+          [
+            52.71,
+            16.15
+          ],
+          [
+            50.98,
+            15.46
+          ],
+          [
+            49.32,
+            15.38
+          ],
+          [
+            47.74,
+            15.87
+          ],
+          [
+            46.23,
+            16.9
+          ],
+          [
+            44.82,
+            18.4
+          ],
+          [
+            43.49,
+            20.34
+          ],
+          [
+            42.25,
+            22.66
+          ],
+          [
+            41.1,
+            25.32
+          ],
+          [
+            40.05,
+            28.27
+          ]
+        ],
+        [
+          [
+            68.16,
+            45.81
+          ],
+          [
+            67.24,
+            45.34
+          ],
+          [
+            66.18,
+            45.34
+          ],
+          [
+            64.98,
+            45.89
+          ],
+          [
+            63.62,
+            47.06
+          ],
+          [
+            62.1,
+            48.92
+          ],
+          [
+            60.4,
+            51.55
+          ],
+          [
+            58.53,
+            55.03
+          ],
+          [
+            56.47,
+            59.43
+          ],
+          [
+            54.23,
+            64.83
+          ],
+          [
+            51.8,
+            71.26
+          ],
+          [
+            49.21,
+            78.78
+          ],
+          [
+            46.46,
+            87.4
+          ],
+          [
+            43.56,
+            97.12
+          ],
+          [
+            40.56,
+            107.9
+          ],
+          [
+            37.46,
+            119.69
+          ],
+          [
+            34.32,
+            132.38
+          ]
+        ]
+      ],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "smoke-launch",
+      "file": "smoke-launch.webp",
+      "sha256": "ddbe5aaa2c4668fc21d3929d0e14e081091aa4483d5b1f584e388cb0e7bb1d2f",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "cd367eeb1c0f4fcc63a43209559bdf34b2e611c647eac4b3b9f1b9b628224811",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -330,
+              -150
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -305,
+          18.4144800781189,
+          -129
+        ],
+        "lookAt": [
+          -331,
+          1.4144800781188998,
+          -140
+        ],
+        "groundRel": false,
+        "fov": 47
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": {
+        "x": -330.60303689215954,
+        "y": 0.16758922996408976,
+        "z": -130.25863823202332,
+        "yaw": -0.20943951023931956,
+        "born": 0,
+        "canisters": [
+          [
+            -331.29538373556426,
+            2.8809828869897047,
+            -149.44484711057598,
+            -8.349758627094957,
+            10.452255198423238,
+            4.126971303060849,
+            2.267659505208335
+          ],
+          [
+            -331.2030863415149,
+            2.862208878353226,
+            -149.42628026777987,
+            -6.449542371735889,
+            9.82620262716838,
+            7.605862549705502,
+            2.202180989583335
+          ],
+          [
+            -331.11078894746555,
+            2.8434348697167477,
+            -149.40771342498377,
+            -1.59140037972026,
+            8.660502616931797,
+            10.884077326698101,
+            2.0878580729166685
+          ],
+          [
+            -331.2606718971979,
+            2.9554562306122185,
+            -149.5420983798063,
+            -5.048018667102602,
+            9.454824371733254,
+            9.00687535365415,
+            2.207047526041668
+          ],
+          [
+            -331.1683745031485,
+            2.93668222197574,
+            -149.5235315370102,
+            -7.562932218298539,
+            10.16244844707168,
+            5.96042765429061,
+            2.229671223958335
+          ],
+          [
+            -331.0760771090992,
+            2.9179082133392615,
+            -149.5049646942141,
+            -3.4106244379951742,
+            9.061457326676932,
+            10.112251582103914,
+            2.171476236979169
+          ],
+          [
+            -328.3595574598444,
+            2.2838129622777164,
+            -148.85426678596954,
+            0.5596317733711824,
+            8.222965927673945,
+            11.316785923156221,
+            2.1652750651041694
+          ],
+          [
+            -328.267260065795,
+            2.2650389536412376,
+            -148.83569994317344,
+            8.023519935049013,
+            6.992042712945176,
+            9.095848863752154,
+            1.8896240234375026
+          ],
+          [
+            -328.1749626717457,
+            2.246264945004759,
+            -148.81713310037733,
+            4.490073426579091,
+            7.5147021701621615,
+            10.92558885908162,
+            2.065209960937503
+          ],
+          [
+            -328.324845621478,
+            2.35828630590023,
+            -148.95151805519987,
+            2.54141658742479,
+            7.850765835689045,
+            11.309583437171321,
+            2.1354817708333353
+          ],
+          [
+            -328.23254822742865,
+            2.3395122972637514,
+            -148.93295121240376,
+            9.482123224530492,
+            6.825111579307983,
+            7.714090424983069,
+            1.832112630208336
+          ],
+          [
+            -328.1402508333793,
+            2.3207382886272727,
+            -148.91438436960766,
+            6.340222741582051,
+            7.224664813786932,
+            10.17869313397132,
+            2.0191731770833354
+          ]
+        ],
+        "banks": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11
+        ],
+        "source": [
+          "m1a2_abrams",
+          -330,
+          0.5068008573706858,
+          -149.96333002576114,
+          0,
+          -0.20943951023931956,
+          -0.07720378986937707,
+          -0.18514193283827282,
+          -0.0003,
+          1.5133,
+          0.3927
+        ]
+      },
+      "arcs": [
+        [
+          [
+            65.6,
+            39.35
+          ],
+          [
+            63.78,
+            34.1
+          ],
+          [
+            61.92,
+            29.45
+          ],
+          [
+            60.04,
+            25.45
+          ],
+          [
+            58.17,
+            22.12
+          ],
+          [
+            56.31,
+            19.46
+          ],
+          [
+            54.49,
+            17.47
+          ],
+          [
+            52.71,
+            16.15
+          ],
+          [
+            50.98,
+            15.46
+          ],
+          [
+            49.32,
+            15.38
+          ],
+          [
+            47.74,
+            15.87
+          ],
+          [
+            46.23,
+            16.9
+          ],
+          [
+            44.82,
+            18.4
+          ],
+          [
+            43.49,
+            20.34
+          ],
+          [
+            42.25,
+            22.66
+          ],
+          [
+            41.1,
+            25.32
+          ],
+          [
+            40.05,
+            28.27
+          ]
+        ],
+        [
+          [
+            68.16,
+            45.81
+          ],
+          [
+            67.24,
+            45.34
+          ],
+          [
+            66.18,
+            45.34
+          ],
+          [
+            64.98,
+            45.89
+          ],
+          [
+            63.62,
+            47.06
+          ],
+          [
+            62.1,
+            48.92
+          ],
+          [
+            60.4,
+            51.55
+          ],
+          [
+            58.53,
+            55.03
+          ],
+          [
+            56.47,
+            59.43
+          ],
+          [
+            54.23,
+            64.83
+          ],
+          [
+            51.8,
+            71.26
+          ],
+          [
+            49.21,
+            78.78
+          ],
+          [
+            46.46,
+            87.4
+          ],
+          [
+            43.56,
+            97.12
+          ],
+          [
+            40.56,
+            107.9
+          ],
+          [
+            37.46,
+            119.69
+          ],
+          [
+            34.32,
+            132.38
+          ]
+        ]
+      ],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    },
+    {
+      "id": "special",
+      "file": "special.webp",
+      "sha256": "891e63f0bb4e7f4b7603d8bd7366a5105c753f48f4fb42672cef4b2eab1827a5",
+      "sourceCommit": "f4d350fb383a76891a9f075eb287260b545f95a0",
+      "recipeSha256": "08411e09ca04cbe4c2398dfc42e58977f8a54e4f6e43d60d0f872edffadbe9e9",
+      "sceneSha256": "d2ded643daedf8905906969208f61bba5db95a5baa19b2597a30c9186e905005",
+      "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M5 Max, Unspecified Version)",
+      "launch": {
+        "verified": true,
+        "argumentCount": 45,
+        "checkedBackgroundFlags": 3,
+        "backgroundOverridesPresent": 0
+      },
+      "scene": {
+        "map": "verdant",
+        "seed": 5126,
+        "timeOfDay": "day",
+        "actors": [
+          {
+            "id": "m1a2_abrams",
+            "name": "hero",
+            "pos": [
+              -56,
+              -14
+            ],
+            "facingDeg": 0,
+            "turretDeg": -12,
+            "gunDeg": 0,
+            "camo": "summer",
+            "camoSeed": 261
+          }
+        ],
+        "effects": [],
+        "fxTime": 0,
+        "timeScale": 0
+      },
+      "camera": {
+        "pos": [
+          -50,
+          9.717962114729588,
+          -8
+        ],
+        "lookAt": [
+          -56,
+          3.217962114729588,
+          -14
+        ],
+        "groundRel": false,
+        "fov": 38
+      },
+      "textures": {
+        "mapId": "verdant",
+        "requested": 5,
+        "applied": 5
+      },
+      "overlay": null,
+      "overlayCount": 0,
+      "smoke": null,
+      "arcs": [],
+      "vehicle": {
+        "id": "m1a2_abrams",
+        "name": "M1A2 Abrams"
+      },
+      "map": "Verdant Fields"
+    }
+  ]
+}

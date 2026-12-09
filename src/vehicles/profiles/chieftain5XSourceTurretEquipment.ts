@@ -2,7 +2,9 @@
 // Small warped latches and cloth relief are simplified; open basket cells and
 // recessed optical faces are geometric space, not dark-painted closed boxes.
 import * as THREE from 'three';
-import { KIT } from './kit.ts';
+import { markVehicleNightLens } from '../vehicleNightLighting.ts';
+import { antennaPart } from './antennaPart.ts';
+import { KIT, FITTINGS } from './kit.ts';
 import { sectionSolid } from './sectionSolid.ts';
 import { chieftain5SourceClothRoll } from './chieftain5XSourceClosure.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
@@ -10,7 +12,7 @@ import type { TankBuilderPort } from '../tankFactoryCore.ts';
 type Point = readonly [number, number, number];
 type Add = (bucket: string, geometry: THREE.BufferGeometry, x: number, y: number,
   z: number, rx?: number, ry?: number, rz?: number) => void;
-const { box, cylX, cylY, cylZ, torus } = KIT;
+const { box, cylX, cylY, cylZ } = KIT;
 
 function caseSolid(width: number, height: number, depth: number): THREE.BufferGeometry {
   return sectionSolid([-.5, .5].map(z => ({ z: z * depth,
@@ -20,14 +22,18 @@ function caseSolid(width: number, height: number, depth: number): THREE.BufferGe
   })));
 }
 
-function equipmentCases(add: Add): void {
-  for (const [x, y, z, w, h, d] of [
+/** The Mk 5's turret cases: its full-width NBC pack, the right side's stowage box, the searchlight box on the left and
+ * the two rear corner boxes. The early marks (`early`, the Mk 3: chieftainMk3X.ts) carry the searchlight box only: their
+ * own smaller NBC pack, an open rear basket and jerry cans stand where the others are. */
+function equipmentCases(add: Add, early: boolean): void {
+  for (const [i, [x, y, z, w, h, d]] of [
     [.000448, 2.0032815, -1.899756, 1.444872, .482221, .481326],
     [-1.2127245, 2.0503385, -.199880, .447265, .423961, .627426],
     [1.3480695, 2.0113485, -.0053775, .791453, .575439, .485807],
     [-1.1065, 2.014485, -1.843735, .3962, .42397, .28503],
     [1.14505, 2.014035, -1.8451, .4409, .42487, .3522],
-  ]) {
+  ].entries()) {
+    if (early && i !== 2) continue;
     add('turretDetail', caseSolid(w, h, d), x, y, z);
     add('turretDetail', box(w + .008, .013, d + .008), x, y + h / 2, z);
     for (const dx of [-w * .29, w * .29]) {
@@ -56,8 +62,9 @@ function basket(add: Add, side: number): void {
     add('turretOpenLattice', box(x1 - x0, .012, .026), (x0 + x1) / 2, bottom, z);
   }
   // Source inner legs meet the permanent casting, not an invented full floor.
-  for (const z of [-1.50, -.84]) add('turretDetail', box(.055, .16, .040),
-    side < 0 ? -.952 : .951, bottom - .060, z);
+  // (release 240: 5 cm shorter, their feet over the engine deck the bustle turns over)
+  for (const z of [-1.50, -.84]) add('turretDetail', box(.055, .11, .040),
+    side < 0 ? -.952 : .951, bottom - .035, z);
 }
 
 function stowage(add: Add): void {
@@ -114,7 +121,7 @@ function projector(add: Add): void {
     [.1098, .081117], [.096, .081117], [.096, -.067]]
     .map(([r, q]) => new THREE.Vector2(r, q)), 32).rotateX(Math.PI / 2);
   add('turretDetail', annulus, x, y, z);
-  add('turretGlass', cylZ(.0954, .003, 32), x, y, -.160149);
+  add('turretGlass', markVehicleNightLens(cylZ(.0954, .003, 32), 'headlight', { searchlight: true }), x, y, -.160149);
   for (const dx of [-.096, .096]) add('turretDetail', box(.016, .130, .036),
     x + dx, 2.509, -.243);
   add('turretDetail', box(.222, .022, .062), x, 2.455, -.243);
@@ -150,17 +157,38 @@ function antennae(add: Add): void {
     [.968477, 2.388700, .482222], [-1.152223, 2.203161, .366596]]) {
     add('turretDetail', box(.135, .065, .135), x, base - .140, z);
     add('turretDark', cylY(.035, .0596, .115, 16), x, base - .0575, z);
-    add('turretDark', cylY(.0035, .011652, 1.3480697, 12), x, base + .67403485, z);
+    add('turretDark', antennaPart(cylY(.0035, .011652, 1.3480697, 12)), x, base + .67403485, z);
   }
 }
 
-export function addChieftain5XSourceTurretEquipment(P: TankBuilderPort, pivot: Point): void {
+/** `early`: the Mk 3's turret (chieftain5X.ts): the Mk 5's NBC pack, side and corner boxes and its antenna tuning boxes
+ * give way to the Mk 3's own early fittings (chieftainMk3X.ts). */
+export function addChieftain5XSourceTurretEquipment(P: TankBuilderPort, pivot: Point, early = false): void {
   const add: Add = (bucket, g, x, y, z, rx = 0, ry = 0, rz = 0) =>
     P.addEquipment(bucket, g, x - pivot[0], y - pivot[1], z - pivot[2], rx, ry, rz);
-  equipmentCases(add);
+  equipmentCases(add, early);
   stowage(add);
   cupolaWindows(add);
   projector(add);
   sightsAndHatch(add);
-  antennae(add);
+  if (!early) antennae(add);
+  commanderMachineGun(P, pivot);
+}
+
+// 2026-09-12 fleet visual standard (owner decision): the supplied Chieftain
+// carries no roof weapon, and the photo draft's hand-authored L37 lived only
+// on the fallback build, so the source build read mg0 in the census. The
+// commander's L37 GPMG sits on the cupola ring as a fleet fitting.
+function commanderMachineGun(P: TankBuilderPort, pivot: Point): void {
+  // Receipt collectors stub the port with bucket adders only; the fitting
+  // needs the family materials and the turret group of a real build.
+  if (!P.mats || !P.turretG) return;
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): a working station (the commander's L37)
+  const mg = FITTINGS.pintleMG({ mats: P.mats, cls: 'mag', tone: 'dark', scale: .96, ammo: true, shield: false, ring: false, seed: 5179,
+    working: true, ridingCradle: true });
+  mg.name = 'chieftain5CommanderGpmg';
+  const x = -.476844 + .372, y = 2.4680245 + .052, z = -.45533 + .118;
+  mg.position.set(x - pivot[0], y - pivot[1], z - pivot[2]);
+  mg.rotation.y = -.42;
+  P.turretG.add(mg);
 }

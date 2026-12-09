@@ -25,9 +25,11 @@
 //
 // Evidence frames land in shots/gunnery-r1/. Exits non-zero on any failure.
 // Usage: node tools/aimflow-probe.mjs
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
 import { mkdirSync } from 'node:fs';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 const failures = [];
 let checks = 0;
@@ -71,7 +73,7 @@ await server.listen();
 const url = `http://localhost:${server.config.server.port}/`;
 console.log(`[aimflow-probe] vite up at ${url}`);
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -95,7 +97,7 @@ async function boot({ stubNoLock }) {
     }
   }, stubNoLock);
   await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+  await waitForBootLoaded(page, { timeout: 120000 });
   await sleep(1200);
   return { page, pageErrors };
 }
@@ -131,7 +133,7 @@ const view = (page) => page.evaluate(() => {
   console.log(`\n[aimflow-probe] === ${mode} mode ===`);
   const { page, pageErrors } = await boot({ stubNoLock: false });
 
-  await page.evaluate(() => window.__DEBUG.startBattle('m1a2'));
+  await page.evaluate(() => window.__DEBUG.startBattle('m1a1_abrams_hc'));
   await sleep(500);
   await page.evaluate(() => window.__DEBUG.fastForward(2));
   await page.mouse.click(800, 450);
@@ -405,7 +407,7 @@ const view = (page) => page.evaluate(() => {
   console.log(`\n[aimflow-probe] === ${mode} mode (cursor-aim fallback) ===`);
   const { page, pageErrors } = await boot({ stubNoLock: true });
 
-  await page.evaluate(() => window.__DEBUG.startBattle('m1a2'));
+  await page.evaluate(() => window.__DEBUG.startBattle('m1a1_abrams_hc'));
   await sleep(500);
   await page.evaluate(() => window.__DEBUG.fastForward(2));
   await page.mouse.click(800, 450); // latches the cursor-aim denial

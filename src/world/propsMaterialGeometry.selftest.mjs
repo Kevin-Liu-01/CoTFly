@@ -1,10 +1,18 @@
 import assert from 'node:assert/strict';
+import { bindClutterBatch } from './crushableClutter.ts';
 import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { mergePropsMaterialGeometrySteps, PROPS_CONVERSION_BATCH_LIMIT,
   PROPS_CONVERSION_BUDGET_MS } from './propsMaterialGeometry.ts';
+import { setShadowCasterProfile, shadowCasterProfileOf } from '../engine/renderLayers.ts';
+import { bindStructureSpans, tagStructureVertices } from './structureDamageSeam.ts';
+// floating-decor-259: the merge's fine-cell bucket sets are geometry.ts's own (props.ts imports them)
+import { DESKTOP_FINE_CELLED_BUCKETS, FINE_CELLED_BUCKETS } from './maps/regional/geometry.ts';
+import { assertNoBuildScopeOpen } from './maps/buildScopes.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
+import { PROPS_PHASE_LABELS, PROPS_PROGRESS_SCALE, propsPhaseOf, propsProgress, propsWreckLabel } from './propsProgress.ts';
 
 const owned = new Set();
 const own = geometry => { owned.add(geometry); return geometry; };
@@ -129,16 +137,36 @@ const mergeStart = propsSource.indexOf('  function* mergeMaterialBuckets(');
 const mergeEnd = propsSource.indexOf('\n  yield* mergeMaterialBuckets();', mergeStart);
 assert.ok(mergeStart > 0 && mergeEnd > mergeStart, 'execute the actual material publication boundary');
 const mergeCode = stripTypeScriptTypes(propsSource.slice(mergeStart, mergeEnd));
+// Round 79 (2026-09-28): the merge registers each bucket's caster profile (the pieces' cells, before the merge owns
+// them) — the production helper, sliced from props.ts, and the real registry.
+const profileStart = propsSource.indexOf('const PROPS_SHADOW_CELL_M = ');
+const profileEnd = propsSource.indexOf('/** The profile of a merged shadow-only mesh', profileStart);
+assert.ok(profileStart > 0 && profileEnd > profileStart, 'the production bucket profile helper is covered');
+const bucketShadowProfile = new Function('THREE',
+  `${stripTypeScriptTypes(propsSource.slice(profileStart, profileEnd))}\nreturn bucketShadowProfile;`)(THREE);
 function materialFixture(buckets, events = []) {
   const group = new THREE.Group(), material = new THREE.MeshBasicMaterial();
   const mats = Object.fromEntries(Object.keys(buckets).map(key => [key, material]));
+  // destruction (2026-10-07, docs/DESTRUCTION.md §16.4): the merge tags structures and records their spans, materials
+  // and depth materials through the seam's real helpers
+  const structureSpans = new Map(), structureMaterials = [], depthMaterials = new Map();
+  const structureDepthMaterial = (key) => {
+    if (!depthMaterials.has(key)) depthMaterials.set(key, new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }));
+    return depthMaterials.get(key);
+  };
   const prepare = new Function('buckets', 'mats', 'group', 'THREE', 'ensureWorldNightEmissionMask',
-    'prepareWorldStaticNightFixture', 'mergePropsMaterialGeometrySteps', `${mergeCode}\nreturn mergeMaterialBuckets;`)(
+    'prepareWorldStaticNightFixture', 'mergePropsMaterialGeometrySteps', 'bucketShadowProfile', 'setShadowCasterProfile', 'bindClutterBatch',
+    'tagStructureVertices', 'bindStructureSpans', 'structureSpans', 'structureMaterials', 'structureDepthMaterial',
+    'FINE_CELLED_BUCKETS', 'DESKTOP_FINE_CELLED_BUCKETS',
+    `${mergeCode}\nreturn mergeMaterialBuckets;`)(
     buckets, mats, group, THREE,
     geometry => { events.push(['curtain', geometry]); },
     geometries => { events.push(['glass', geometries]); },
-    (sources, key) => mergePropsMaterialGeometrySteps(sources, key, () => 0));
-  return { group, material, prepare };
+    (sources, key) => mergePropsMaterialGeometrySteps(sources, key, () => 0),
+    bucketShadowProfile, setShadowCasterProfile, bindClutterBatch,
+    tagStructureVertices, bindStructureSpans, structureSpans, structureMaterials, structureDepthMaterial,
+    FINE_CELLED_BUCKETS, DESKTOP_FINE_CELLED_BUCKETS);
+  return { group, material, prepare, structureSpans, structureMaterials };
 }
 const wrapperStart = propsSource.indexOf('export async function createPropsAsync(');
 const wrapperEnd = propsSource.indexOf('\nfunction* propsBuildSteps(', wrapperStart);
@@ -146,13 +174,62 @@ assert.ok(wrapperStart > 0 && wrapperEnd > wrapperStart);
 const wrapperCode = stripTypeScriptTypes(propsSource.slice(wrapperStart, wrapperEnd)).replace('export ', '');
 function composeAsync(materials) {
   function* build() { yield* materials.prepare(); return { group: materials.group }; }
-  return new Function('propsBuildSteps', 'ensureTankBuilder', 'Worker', 'createWreckBakeClient',
+  // (2026-11-02 audit R1) the wrapper asserts no kit build scope is open at a slice (maps/buildScopes.ts)
+  return new Function('propsBuildSteps', 'ensureTankBuilder', 'Worker', 'createWreckBakeClient', 'assertNoBuildScopeOpen',
+    'PROPS_PHASE_LABELS', 'PROPS_PROGRESS_SCALE', 'propsPhaseOf', 'propsProgress', 'propsWreckLabel',
     `${wrapperCode}\nreturn createPropsAsync;`)(build, () => assert.fail('no tank builder'), undefined,
-    () => assert.fail('no worker in the Node fixture'));
+    () => assert.fail('no worker in the Node fixture'), assertNoBuildScopeOpen, PROPS_PHASE_LABELS, PROPS_PROGRESS_SCALE, propsPhaseOf, propsProgress, propsWreckLabel);
 }
 
+// Round 79: every merged bucket registers a profile — one sphere per 96 m cell of piece centres bounding those
+// pieces, the tallest piece's height — computed from the pieces before the merge consumes them.
+function profileCase() {
+  const near = new THREE.BoxGeometry(2, 3, 2).translate(10, 1.5, 10), far = new THREE.BoxGeometry(2, 1, 2).translate(500, 0.5, -500);
+  const twin = new THREE.BoxGeometry(4, 6, 4).translate(14, 3, 14);
+  const buckets = { stone: [near, far, twin], wood: [far.clone()] };
+  const f = materialFixture(buckets);
+  const it = f.prepare(); while (!it.next().done) { /* drain */ }
+  const [stone, wood] = f.group.children;
+  assert.equal(stone.name, 'props-bucket-stone'); assert.equal(wood.name, 'props-bucket-wood');
+  const p = shadowCasterProfileOf(stone);
+  assert.ok(p && p.spheres instanceof Float32Array, 'the merged bucket carries a profile');
+  assert.equal(p.spheres.length, 2 * 4, 'near and twin share a cell, far has its own');
+  assert.equal(p.heightM, 6, 'the tallest piece');
+  const cells = [0, 1].map(i => Array.from(p.spheres.subarray(i * 4, i * 4 + 4)));
+  const nearCell = cells.find(c => Math.abs(c[0] - 12.5) < 1e-3 && Math.abs(c[2] - 12.5) < 1e-3), farCell = cells.find(c => Math.abs(c[0] - 500) < 1e-3);
+  assert.ok(nearCell && farCell, 'one sphere per occupied cell, centred on the pieces it holds');
+  assert.ok(nearCell[3] > 3 && nearCell[3] < 6, 'the near cell bounds both boxes');
+  const q = shadowCasterProfileOf(wood);
+  assert.equal(q.spheres.length, 4); assert.equal(q.heightM, 1);
+  for (const mesh of f.group.children) setShadowCasterProfile(mesh, null);
+  for (const g of [near, far, twin, ...buckets.wood]) g.dispose();
+  for (const mesh of f.group.children) mesh.geometry.dispose();
+  f.material.dispose();
+}
+// Destruction (2026-10-07): a bucket holding a structure part is tagged (aDamage), its part's span recorded, and it casts
+// through a depth material handed to the patch; a bucket without one is untouched.
+function structureCase() {
+  const wall = new THREE.BoxGeometry(4, 3, 0.4).translate(0, 1.5, 0);
+  wall.userData.structureIdx = 3;
+  const crate = new THREE.BoxGeometry(1, 1, 1).translate(9, 0.5, 9);
+  const buckets = { stone: [crate.clone(), wall], wood: [crate] };
+  const f = materialFixture(buckets);
+  const it = f.prepare(); while (!it.next().done) { /* drain */ }
+  const [stone, wood] = f.group.children;
+  const tag = stone.geometry.getAttribute('aDamage');
+  assert.ok(tag && tag.array instanceof Uint16Array, 'the structure bucket is tagged');
+  assert.equal(tag.getX(0), 0, 'the crate is no structure');
+  assert.equal(tag.getX(36), 4, 'the wall is structure 3 (+1)');
+  assert.deepEqual(graphLabels(f.structureSpans.get(3).map(s => [s.mesh, s.first, s.count, s.partClass])), graphLabels([[stone, 36, 36, 'wall']]));
+  assert.ok(stone.customDepthMaterial instanceof THREE.MeshDepthMaterial, 'it casts through a structure depth material');
+  assert.ok(wood.geometry.getAttribute('aDamage') === undefined, 'a bucket without a structure is untouched');
+  assert.ok(wood.customDepthMaterial === undefined);
+  assert.deepEqual(f.structureMaterials.map(e => [e.bucket, e.role]), [['stone', 'surface'], ['stone', 'depth'], ['wood', 'surface']]);
+  for (const mesh of f.group.children) { setShadowCasterProfile(mesh, null); mesh.geometry.dispose(); }
+  f.material.dispose();
+}
 try {
-  parityCase(); boundedCase(); cleanupCase();
+  parityCase(); boundedCase(); cleanupCase(); profileCase(); structureCase();
   for (const values of [[], [fixture(2, false)], [fixture(2), fixture(4)]]) {
     const before = values.map(receipt);
     if (!values.length) {
@@ -223,7 +300,7 @@ try {
     const error = console.error;
     try {
       console.error = () => {};
-      assert.equal(drain(mergePropsMaterialGeometrySteps(f.sources, 'invalid', () => 0)).geometry, null,
+      assert.ok(drain(mergePropsMaterialGeometrySteps(f.sources, 'invalid', () => 0)).geometry === null,
         'native incompatible-attribute result is unchanged');
     } finally { console.error = error; }
     assertReleased(f.converted); assertSourcesIntact(f.sources, f.sources.map(receipt));
@@ -252,7 +329,7 @@ try {
       assert.equal(iterator.next().done, true);
       assert.equal(m.group.children.length, 2);
       for (const mesh of m.group.children) {
-        own(mesh.geometry); assert.equal(mesh.material, m.material);
+        own(mesh.geometry); assert.ok(mesh.material === m.material);
         assert.equal(mesh.castShadow, true); assert.equal(mesh.receiveShadow, true);
         assert.equal(mesh.matrixAutoUpdate, false);
       }
@@ -264,7 +341,7 @@ try {
     const f = trackedSources(65), m = materialFixture({ brick: f.sources }), ticks = [];
     try {
       await composeAsync(m)({}, {}, 2002, null, done => ticks.push(done), fineSlices);
-      assert.deepEqual(ticks, fineSlices ? [0, 0, 1] : [], 'internal conversion batches do not advance placement progress');
+      assert.deepEqual(ticks, fineSlices ? [0, 0, propsProgress(1)] : [], 'internal conversion batches do not advance placement progress');
       assert.equal(m.group.children.length, 1); own(m.group.children[0].geometry);
       assertReleased(f.converted);
     } finally { m.material.dispose(); }

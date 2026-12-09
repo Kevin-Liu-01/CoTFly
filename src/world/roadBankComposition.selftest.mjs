@@ -3,8 +3,9 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import ts from 'typescript-compiler-api';
 import { usesBoundedRoadShoulders } from './maps/roadBorderCorridor.ts';
+import { terrainSourceText } from './terrainSourceText.mjs'; // (terrain.ts with roadSurfaceShader.ts's road chunks in place)
 
-const source = readFileSync(new URL('./terrain.ts', import.meta.url), 'utf8');
+const source = terrainSourceText();
 function declaration(text, name) {
   const ast = ts.createSourceFile('terrain.ts', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   const matches = [];
@@ -17,11 +18,17 @@ function declaration(text, name) {
   return matches[0];
 }
 const heightNode = declaration(source, 'heightAt');
+// The map-borders lane (2026-10-03): the rim lift is the border landform's (borderLandform.ts) — `rimLift`, evaluated
+// once per query; the fixture's `border` stub returns the classic rim (rimH · s(r)², s = smoothstep(430, 512)), so the
+// road-bank composition below is checked on the same rim it was written against.
 const rimStatements = heightNode.body.statements.filter(node => ts.isExpressionStatement(node)
-  && node.expression.getText().startsWith('h += rim * rim * T.rimH *'));
+  && node.expression.getText().startsWith('h += rimLift *'));
 assert.equal(rimStatements.length, 1, 'identify the actual heightAt rim operation');
 const rim = rimStatements[0], heightSource = heightNode.getText();
 const constraints = declaration(source, 'applyHeightConstraints').getText();
+// Keep the extracted function's construction-time closure in sync with terrain. Every map grades the same 14 m
+// road bank (2026-10-01: Sirocco Wadi's 104 m earthworks left with its old roads, docs/MAP-LAYOUT-BRIEF.md).
+assert.equal(source.includes('roadBankWidth'), false, 'no map-specific road-bank width remains');
 const helperSource = ['sampleRoadSupportDistance', 'roadCorridorDistanceWeight', 'roadRimWeight',
   'roadShoulderWeight', 'applyRoadShoulderDetail'].map(name => declaration(source, name).getText()).join('\n');
 const ownership = source.match(/let boundedRoadCorridor = [\s\S]*?;/)?.[0];
@@ -36,19 +43,51 @@ for (const id of ['verdant', 'fjord', 'copper_mesa', ...boundedMaps]) for (const
 // Exact local predecessor statement from 8367e8c4211d8732ef5a9d566a1a7bbe828acd8b.
 // No Git/history dependency or whole-terrain golden: only this changed operation
 // is replayed inside the current production heightAt and constraint functions.
-const oldRim = 'h += rim * rim * T.rimH * (borderCorridorStart === null ? 1 : 1 - cw * roadCorridorWeight);';
+const oldRim = 'h += rimLift * (borderCorridorStart === null ? 1 : 1 - cw * roadCorridorWeight);';
 function replacingRim(statement) {
   return heightSource.slice(0, rim.getStart() - heightNode.getStart()) + statement
     + heightSource.slice(rim.end - heightNode.getStart());
 }
 function compile(body, constraintBody = constraints, helpers = helperSource) {
   return new Function('fixture', `
-    const { HALF, CELL, GN, T, cfg, borderCorridorStart, boundedRoadCorridor, gCorridor, gRoadDist, gRoadElev,
+    const { HALF, CELL, GN, T, cfg, borderCorridorStart, boundedRoadCorridor, gCorridor, gRoadDist, gRoadElev, border,
       sampleHeightGridCell, clamp, smoothstep, villageMask, baseTerrainHeight,
       applyMacroTerrain, noi, liquidSurfaces, liquidIndex, liquidIndexWords,
       _MARSHES, _LAKES, lakeLevels, liquidLakeBanks, continuousLakeAprons,
       lakeHeightResult, composeLakeHeight, padPts, padYs, waterRampStart,
-      waterRampEnd, quarryFloorY } = fixture;
+      waterRampEnd, quarryFloorY,
+      // round 47 follow-up: the rim line fades near an authored bay shoreline (coastRimKeep); the standard fixture has no bay
+      coastRimKeep = () => 1,
+      // round 61: the road-plane blend yields under a bridge deck (bridgeTermsAt); the standard fixture authors none
+      bridgeDecks = [], bridgeTermsAt = () => ({ span: 0, approach: 0, deckY: 0 }),
+      // round 63: heightAt ends with the rail cutting (railCuttingHeight, on final queries); this fixture authors none
+      railCuttings = null, railCuttingPortalYs = null, railCuttingsOn = false, railCuttingsSuspended = false,
+      railCuttingHeight = (cuttings, portalYs, x, z, h) => h,
+      // the map-revival lane (2026-10-06): heightAt ends with the built mounds (final queries); this fixture authors none
+      moundCrestYs = null, mounds = [], raiseMounds = (x, z, h) => h,
+      // (2026-10-07) and the canals' carve before the mounds (final queries); this fixture authors none
+      compiledCanals = null, carveCanals = (canals, x, z, h) => h, liquidDepthM = 0,
+      // (the ground lane, 2026-10-12) and the paddies' levelled basins (terrain.paddies, paddies.ts levelPaddies); none here
+      compiledPaddies = null, levelPaddies = (paddies, x, z, h) => h,
+      // (the ground lane, 2026-10-17) and the level water's banks (waterBank.ts): a dry fixture reports no water
+      marshBank = { level: 0, coverage: 0, floor: -Infinity }, lakeBankLaw = null,
+      // (2026-10-07) and the lifted paths' crowned banks in the road plane's blend; this fixture lifts none
+      gRoadLift = null, gRoadCrest = null,
+      // the map-borders lane (2026-10-03): the foreground clearance past the playable edge (nil on this classic fixture),
+      // the classic rim the authoring queries keep (the stub's own rim) and the road grades' landform pass (off here)
+      clearanceReduction = () => 0, classicRimLift = (r) => border.liftAt(0, 0, r), authoringOnLandform = false,
+      // the map-revival lane (2026-10-05, Orchard Valley): the contour terraces' zones (terrain.terraces); the standard
+      // fixture authors none, so the micro-relief's terrace term reads nothing
+      terraceZones = [],
+      // the map-revival lane (2026-10-08, Skybridge round 6): the lakes a point can reach (lakeCandidateIndex.ts); the
+      // fixture authors no lakes, so every point reads the plain loop (null)
+      lakesNear = () => null } = fixture;
+    // Frontline Assault 2026-09-13: heightAt now ends with the assault-trenches carve; the
+    // standard field (this fixture) has no plan, so the carve contributes nothing here.
+    const trenchPlan = fixture.trenchPlan ?? (() => null);
+    // 2026-09-17 field trenches: the projected height function also reads the standard-map field plan (null here)
+    const fieldTrenchPlan = fixture.fieldTrenchPlan ?? (() => null);
+    const assaultTrenchCarveDepth = fixture.assaultTrenchCarveDepth ?? (() => 0);
     ${stripTypeScriptTypes(helpers)}
     ${stripTypeScriptTypes(constraintBody)}
     ${stripTypeScriptTypes(body)}
@@ -84,6 +123,7 @@ function fixture(options = {}) {
     },
     padPts: pad ? [{ x: 0, z: 512 }] : [], padYs: [22],
     waterRampStart: .2, waterRampEnd: .8, quarryFloorY: null,
+    border: { liftAt: (_x, _z, r) => { const s = smoothstep(430, 512, r); return s * s * rimHeight; } },
   } };
 }
 function sample(factory, options = {}, roadsOn = true, lakesOn = false, x = 0, z = 512) {

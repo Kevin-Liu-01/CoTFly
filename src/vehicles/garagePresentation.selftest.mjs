@@ -3,8 +3,9 @@ import * as THREE from 'three';
 import { createTank } from './tankFactory.ts';
 import { getSpec } from './specs.ts';
 import { createTankState } from '../sim/movement.ts';
+import { preloadWreckTurretDriver } from './wreckTurretDriverLoader.ts';
 
-const visual = createTank('m1a2', null, {
+const visual = createTank('m1a1_abrams_hc', null, {
   proceduralOnly: true,
   geometryReceipt: true,
   batchStatic: true,
@@ -27,8 +28,9 @@ assert.ok(turret && gun && recoil && wheelMesh && trackBand,
 assert.ok(detailGroups.length > 0, 'probe tank exposes distance-managed battle detail');
 
 const restWheels = Array.from(wheelMesh.instanceMatrix.array);
+const restTurretPosition = turret.position.clone();
 const restBand = Array.from(trackBand.geometry.getAttribute('position').array);
-const state = createTankState(getSpec('m1a2'), new THREE.Vector3(12, 0.7, -9), 0.83);
+const state = createTankState(getSpec('m1a1_abrams_hc'), new THREE.Vector3(12, 0.7, -9), 0.83);
 state.visualPitch = 0.13;
 state.visualRoll = -0.09;
 state.turretYaw = 0.61;
@@ -45,11 +47,16 @@ visual.recoilKick();
 visual.syncFromState(state, 0.12, 150);
 visual.hitFlinch(0.8, -0.2, 2.4, state.yaw);
 visual.setTrackState('trackL', true);
+// (physics lane, 2026-10-11) a battle loads the wreck turret's physics under its cover (wreckTurretDriverLoader.ts)
+await preloadWreckTurretDriver();
 visual.setDestroyed({ pop: true, ageS: 0.42 });
 
 assert.ok(Math.abs(root.rotation.x) > 0.05 && Math.abs(root.rotation.z) > 0.05,
   'battle pose rocks the hull away from its showroom rest pose');
-assert.ok(Math.abs(turret.rotation.y) > 0.4 && Math.abs(gun.rotation.x) > 0.1,
+// (physics lane, 2026-10-10) the popped turret is a rigid body: 0.42 s into a cook-off it is in flight, off its ring and
+// turned by its tumble, and the gun has dropped to the wreck's droop — whatever pose the physics gave it
+const turretTurn = 2 * Math.acos(Math.min(1, Math.abs(turret.quaternion.w)));
+assert.ok(turret.position.distanceTo(restTurretPosition) > 0.3 && turretTurn > 0.4 && Math.abs(gun.rotation.x) > 0.05,
   'battle pose articulates the turret and gun');
 assert.ok(Math.abs(recoil.position.z) > 0.05, 'battle recoil leaves the gun out of battery');
 assert.notDeepEqual(Array.from(wheelMesh.instanceMatrix.array), restWheels,
@@ -84,7 +91,8 @@ visual.dispose();
 
 // ERA is an explicitly owned external-armor layer, so exercise it on a vehicle
 // that owns real clusters instead of relying on the Abrams no-op path above.
-const eraVisual = createTank('m60a3', null, {
+// (release 265: the M60A3 lost its reactive armour; the M551A1 TTS's glacis cassettes are external-armour layers)
+const eraVisual = createTank('m551a1_tts', null, {
   proceduralOnly: true,
   geometryReceipt: true,
   batchStatic: false,
@@ -96,7 +104,7 @@ eraVisual.root.traverse((object) => {
   if (position) eraPositions.set(position, Array.from(position.array));
 });
 assert.ok(eraPositions.size > 0, 'probe tank exposes explicit external-armor geometry');
-eraVisual.stripEra('m60a3_turret_era_front_R');
+eraVisual.stripEra('m551a1_tts_glacis_era');
 assert.ok([...eraPositions].some(([position, rest]) =>
   !rest.every((value, index) => value === position.array[index])),
   'battle damage can remove an ERA cluster');

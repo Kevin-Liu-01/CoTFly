@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
+import {
+  ABRAMS_FLAMMABLE_BAY_OFFSET,
+  ABRAMS_WELDING_BAY_PLACEMENT,
+  getAbramsWeldingBayPlacement,
+  getGarageWorkshopBayPoses,
+} from './garageWorkshopLayout.ts';
+import { GARAGE_VARIANTS } from './garageVariants.ts';
 
 const dressing = await readFile(new URL('./garageDressing.ts', import.meta.url), 'utf8');
 const access = await readFile(new URL('./garageDressingAccess.ts', import.meta.url), 'utf8');
@@ -55,13 +62,13 @@ assert.doesNotMatch(worker, /fleetFactory|ensureFullFleet|ensureTankBuilder/,
 for (const owner of ['T90_PROFILES', 'ABRAMS_PROFILES', 'LEOPARD_PROFILES', 'MODERN3_BUILDERS']) {
   assert.match(worker, new RegExp(owner), `worker must register its bounded ${owner} family`);
 }
-for (const id of ['t90a_burlak', 'm1a2', 'leo2a5_a5nl', 't90m', 'k2']) {
+for (const id of ['t90a_burlak_proto', 'm1a1_abrams_hc', 'leo2a4m', 't90am', 'xk2_black_panther']) {
   assert.match(dressing, new RegExp(`createLegacyVisual\\('${id}'`));
 }
 assert.doesNotMatch(dressing, /visual\.root\.clone\(true\)/,
   'the Leopard teardown must be its real fleet graph rather than a cloned Abrams');
 assert.match(dressing,
-  /createLegacyVisual\('leo2a5_a5nl'[\s\S]*vehicleIdentity = 'Leopard 2A5\/A5NL'/,
+  /createLegacyVisual\('leo2a4m'[\s\S]*vehicleIdentity = 'Leopard 2A5\/A5NL'/,
   'the fifth exhibit must retain the exact A5NL fleet identity throughout its service bay');
 assert.doesNotMatch(dressing, /addFleetExhibit\(/,
   'alternate duplicate fleet displays must not be built');
@@ -81,13 +88,10 @@ for (const signature of [
   'verdant_gantry_connected_crosshead',
   'verdant_gantry_connected_side_rail',
   'verdant_gantry_ground_foot',
-  'k2_cradle_base_rail',
-  'k2_cradle_crossmember',
-  'k2_cradle_ground_foot',
-  'k2_cradle_a_frame_brace',
-  'k2_cradle_contact_saddle',
-  'k2_cradle_rubber_contact_pad',
-  'k2_cradle_connected_spine',
+  'k2_rotisserie_ring',
+  'k2_rotisserie_clamp_arm',
+  'k2_rotisserie_clamp_pad',
+  'k2_rotisserie_roller_stand',
   'road_wheel_service_dolly',
 ]) {
   assert.match(dressing, new RegExp(signature));
@@ -102,7 +106,7 @@ assert.match(dressing,
 assert.match(dressing, /foregroundOfVerdantScaffold = true/,
   'the Burlak assembly must remain in front of Verdant scaffold uprights');
 assert.match(dressing,
-  /addServiceRoadWheelDolly\([\s\S]*'t90a_burlak',[\s\S]*12\.4, -15\.0, -0\.55 \+ Math\.PI \/ 2/,
+  /addServiceRoadWheelDolly\([\s\S]*'t90a_burlak_proto',[\s\S]*12\.4, -15\.0, -0\.55 \+ Math\.PI \/ 2/,
   'Burlak must carry four exact fleet road wheels on a connected service dolly');
 assert.match(workshopLayout,
   /id: 'burlak_gantry', role: 'heavy-lift', x: 18\.8, z: -10\.3, yaw: -0\.55/,
@@ -111,51 +115,95 @@ assert.match(workshopLayout, /cameraAdvanceM: 4\.38/,
   'the Burlak foreground correction must remain large enough to clear the scaffold silhouette');
 assert.match(dressing, /tank\.position\.set\(16\.9, 0, 17\.7\)/,
   'Abrams welding bay retains its original transform');
+// 2026-10-09, the owner's order ("put the m1 abrams area back to where it was in verdant motor pool. fn it got flipped
+// for no reason"): Verdant's Abrams welding bay is back beside the east FLAMMABLE canisters, half-turned, offset
+// (-0.8, 7.7), pose (-17.7, -10.0, -2.03 + PI), the placement every production build carried from 2026-09-04 to deploy
+// 206. a08175e95 (2026-10-05, gauntlet wave 89, "a sand-coloured turret rises right behind the T-90's turret or gun")
+// had moved it un-turned beside the Garage camera (offset (-0.4, -14.5), pose (16.5, 3.2, -2.03)) in all ten Garages;
+// the nine outdoor packs keep that station and the terrain pads fitted to it, because each outdoor pack seats its
+// signature facility at the canister spot. The owner's order outranks the critic ruling: do not move or turn the
+// Verdant bay again without the owner.
 assert.match(workshopLayout,
-  /id: 'abrams_welding', role: 'welding', x: -17\.7, z: -10\.0/,
-  'all-environment structures must follow the Abrams service owner beside the canisters');
+  /ABRAMS_FLAMMABLE_BAY_OFFSET = Object\.freeze\(\{[\s\S]*x: -0\.8,[\s\S]*z: 7\.7,[\s\S]*rotationRad: Math\.PI,[\s\S]*canisterCenterSeparationM: 3\.83/,
+  'Verdant\'s complete Abrams bay stands half-turned beside the east FLAMMABLE canisters (the owner\'s placement)');
 assert.match(workshopLayout,
-  /ABRAMS_FLAMMABLE_BAY_OFFSET = Object\.freeze\(\{[\s\S]*x: -0\.8,[\s\S]*z: 7\.7,[\s\S]*canisterCenterSeparationM: 3\.83/,
-  'the complete Abrams bay must advance beside the east FLAMMABLE canisters');
+  /id: 'abrams_welding', role: 'welding', x: -17\.7, z: -10\.0,\s*yaw: -2\.03 \+ Math\.PI/,
+  'Verdant\'s published Abrams pose is the canister station');
+assert.match(workshopLayout,
+  /ABRAMS_WELDING_BAY_PLACEMENT = Object\.freeze\(\{[\s\S]*x: -0\.4,[\s\S]*z: -14\.5,[\s\S]*rotationRad: 0,[\s\S]*heroSilhouettePx: 0/,
+  'the outdoor packs\' Abrams bay stands out of the hero\'s sight line (gauntlet wave 89)');
+assert.match(workshopLayout,
+  /id: 'abrams_welding', role: 'welding', x: 16\.5, z: 3\.2, yaw: -2\.03/,
+  'outdoor structures must follow the Abrams service owner beside the Garage camera');
+for (const variant of GARAGE_VARIANTS) {
+  // the published pose is the authored tank transform (16.9, 17.7, yaw -2.03) carried by the destination's placement
+  // and the destination's whole-workshop layout pose
+  const verdant = variant.id === 'verdant_motor_pool';
+  const placement = getAbramsWeldingBayPlacement(variant);
+  assert.equal(placement, verdant ? ABRAMS_FLAMMABLE_BAY_OFFSET : ABRAMS_WELDING_BAY_PLACEMENT,
+    `${variant.id}: the Abrams bay takes its destination's placement`);
+  const { x, z, rotationRad } = placement;
+  const cos = Math.cos(rotationRad), sin = Math.sin(rotationRad);
+  const bayX = x + 16.9 * cos + 17.7 * sin, bayZ = z - 16.9 * sin + 17.7 * cos;
+  const layoutOnly = getGarageWorkshopBayPoses({ id: variant.id, layout: 0 }).find((bay) => bay.id === 'abrams_welding');
+  assert.ok(Math.abs(layoutOnly.x - bayX) < 1e-9 && Math.abs(layoutOnly.z - bayZ) < 1e-9
+    && Math.abs(layoutOnly.yaw - (-2.03 + rotationRad)) < 1e-9,
+  `${variant.id}: the Abrams bay pose and the placement that carries the authored tank agree`);
+  const abrams = getGarageWorkshopBayPoses(variant).find((bay) => bay.id === 'abrams_welding');
+  assert.ok(Math.hypot(abrams.x, abrams.z) > 14,
+    `${variant.id}: the Abrams exhibit stands in the dressing band, well outside the painted KEEP-CLEAR ring`);
+}
 assert.match(dressing, /tank\.position\.set\(-6\.6, 0, 20\.5\)/,
   'T-90M component bay retains its original transform');
 assert.match(dressing, /tank\.position\.set\(-16\.25, 0, -16\.85\)/,
   'K2 teardown retains its authored transform inside the swapped bay owner');
 assert.match(dressing,
-  /halfTurnAuthoredServiceBay\(firstBayChildIndex, 'abrams_welding', 'm1a2'\)/,
-  'the complete Abrams service section must move into the former K2 quadrant');
+  /placeAuthoredServiceBay\(firstBayChildIndex, 'abrams_welding', 'm1a1_abrams_hc'\)/,
+  'the complete Abrams service section must move as one owner');
 assert.match(dressing,
-  /halfTurnAuthoredServiceBay\(firstBayChildIndex, 'rolled_k2', 'k2'\)/,
-  'the complete K2 teardown section must move into the former Abrams quadrant');
+  /placeAuthoredServiceBay\(firstBayChildIndex, 'rolled_k2', 'xk2_black_panther'\)/,
+  'the complete K2 teardown section must move into the Abrams\'s authored quadrant');
 assert.match(dressing,
-  /const offset = bayId === 'abrams_welding'[\s\S]*ABRAMS_FLAMMABLE_BAY_OFFSET : \{ x: -0\.35, z: -0\.35 \}/,
-  'each swapped service owner must use its own explicit two-axis placement');
-assert.match(dressing, /serviceLandmark = 'east-flammable-canisters'/,
-  'the moved Abrams owner must receipt its intended workshop landmark');
+  /const placement = getAbramsWeldingBayPlacement\(variant\);[\s\S]*abramsBayRoot\.position\.set\(placement\.x, 0, placement\.z\);[\s\S]*abramsBayRoot\.rotation\.y = placement\.rotationRad;[\s\S]*abramsBayRoot\.updateMatrix\(\)/,
+  'the complete Abrams owner must take its destination placement as one transform');
+assert.match(dressing,
+  /bayRoot\.rotation\.y = Math\.PI;\s*const offset = \{ x: -0\.35, z: -0\.35 \};/,
+  'the K2 owner keeps its half-turn and explicit perimeter-crane placement');
+assert.match(dressing, /function setVariant[\s\S]*placeAbramsBay\(currentVariant\);[\s\S]*function prepareK2TeardownHull/,
+  'every Garage switch must carry the Abrams owner to the new destination placement');
+assert.match(dressing,
+  /serviceLandmark = verdant \? 'east-flammable-canisters' : 'west-center-hoist'/,
+  'the Abrams owner must receipt its destination landmark');
 assert.match(dressing,
   /garage_abrams_welding_service_floor[\s\S]*floorAssetsMoveWithBay = true/,
   'the Abrams painted square and floor assets must have one explicit movable owner');
 assert.doesNotMatch(dressing, /group\.add\(abramsServiceFloorRoot\)/,
   'the Abrams floor must remain off-scene until its final bay transform is ready');
 assert.match(dressing,
-  /legacyVerdantRoot\.add\(abramsServiceFloorRoot\);[\s\S]*halfTurnAuthoredServiceBay\(firstBayChildIndex, 'abrams_welding', 'm1a2'\)/,
-  'the complete Abrams floor station must enter the same half-turn owner as the vehicle');
+  /legacyVerdantRoot\.add\(abramsServiceFloorRoot\);[\s\S]*placeAuthoredServiceBay\(firstBayChildIndex, 'abrams_welding', 'm1a1_abrams_hc'\)/,
+  'the complete Abrams floor station must enter the same owner as the vehicle');
 assert.match(dressing,
-  /15\.9 - ABRAMS_FLAMMABLE_BAY_OFFSET\.x,[\s\S]*16\.6 - ABRAMS_FLAMMABLE_BAY_OFFSET\.z/,
-  'the indoor Abrams work lamp must follow the moved floor station');
+  /15\.9 - ABRAMS_FLAMMABLE_BAY_OFFSET\.x,[\s\S]*16\.6 - ABRAMS_FLAMMABLE_BAY_OFFSET\.z,[\s\S]*verdantInteriorRoot/,
+  'the indoor Abrams work lamp must follow Verdant\'s canister floor station');
 assert.match(dressing,
-  /addServiceRoadWheelDolly\([\s\S]*'m1a2',[\s\S]*12\.7, 17\.7, -2\.03 \+ Math\.PI \/ 2/,
+  /addServiceRoadWheelDolly\([\s\S]*'m1a1_abrams_hc',[\s\S]*14\.5, 19\.0, -2\.03 \+ Math\.PI \/ 2/,
   'Abrams must carry four exact fleet road wheels on a connected service dolly');
 assert.match(dressing, /perimeterCraneClearance = true/,
   'the complete bay owner must receipt its corrected crane clearance');
-assert.match(dressing, /supportMode = 'connected-steel-rollover-cradle'/,
-  'the rolled K2 hull must identify its connected load-bearing support');
-assert.match(dressing, /swappedServiceBayIds = \['abrams_welding', 'rolled_k2'\]/,
-  'Garage diagnostics must receipt the requested bay swap');
+assert.match(dressing, /supportMode = 'two-ring-hull-rotisserie'/,
+  'the rolled K2 hull must identify its one load-bearing support');
+// 2026-10-11, wave 398: "the K2 sits in rotisserie rings and on a scissor lift at once; the rings never clamp"
+assert.doesNotMatch(dressing, /k2_cradle_|connected-steel-rollover-cradle/, 'no second support under the rotisserie hull');
+assert.match(dressing, /const reach = Math\.min\(halfW \/ Math\.abs\(dx\), halfH \/ Math\.abs\(dy\)\)/,
+  'each clamp arm reaches the stripped hull\'s section');
+// 2026-10-09: Verdant's Abrams and K2 exchange quadrants again as two half-turned owners; outdoors only the K2 does.
+assert.match(dressing,
+  /swappedServiceBayIds = isVerdant \? \['abrams_welding', 'rolled_k2'\] : \['rolled_k2'\]/,
+  'Garage diagnostics must receipt each destination\'s bay swap');
 assert.match(dressing, /legacyVerdantRoot\.visible = true/,
   'the complete four-bay composition must surround every Garage environment');
 for (const signature of [
-  "mountMode = parent === legacyVerdantRoot",
+  "mountMode = freestanding",
   "'grounded-freestanding-frame'",
   'garage_service_sign_ground_post',
   'garage_service_sign_ground_foot',
@@ -164,7 +212,14 @@ for (const signature of [
   'supportConnections = 9',
 ]) {
   assert.ok(dressing.includes(signature),
-    `outdoor service labels must retain their grounded support: ${signature}`);
+    `freestanding service labels must retain their grounded support: ${signature}`);
+}
+// round 6 (waves 408, 419 and 424: "neon teardown signs repeat in every garage regardless of region"): the bay labels
+// stand only in Verdant, on its own kit owners
+for (const [text, owner] of [['T-90M / RELIKT', 't90m_service_sign'], ['K2 TEARDOWN', 'k2_service_sign'],
+  ['WEAPON SERVICE', 'weapon_service_sign']]) {
+  assert.ok(dressing.includes(`wallSign('${text}'`), `${text} label exists`);
+  assert.match(dressing, new RegExp(`verdantKit\\('${owner}'\\), true\\)`), `${text} stands only in Verdant`);
 }
 assert.match(dressing, /verdantInteriorRoot\.visible = isVerdant/,
   'indoor wall clutter must remain exclusive to Verdant');
@@ -172,27 +227,71 @@ assert.match(dressing, /verdantInteriorRoot\.rotation\.y = Math\.PI/,
   'Verdant wall-supported clutter must follow the indoor room half-turn');
 assert.doesNotMatch(dressing, /legacyVerdantRoot\.rotation\.y = Math\.PI/,
   'the shared bays and archive display must not rotate with the Verdant room');
-assert.match(dressing, /legacyVerdantRoot\.add\(screenRoot\)/,
-  'the rotating battle display must share the all-Garage workshop owner');
-assert.match(dressing, /legacyVerdantRoot\.add\(secondaryRoot\)/,
-  'the second battle display must live on the shared all-Garage workshop owner');
-assert.match(dressing, /secondaryRoot\.rotation\.y = Math\.PI \/ 2/,
-  'the west CRT must face inward so its live image is visible instead of its rear casing');
-assert.match(dressing, /battleScreenSecondaryFacing = 'inward-to-hero'/,
-  'Garage diagnostics must receipt the corrected second-display orientation');
-assert.match(dressing, /screenRoot\.position\.set\(0, 4\.15, -18\.25\)/,
-  'the tank rear must point toward the shared physical display');
-assert.match(dressing, /battleScreenVisible = true/,
-  'the rotating battle display must remain visible in every Garage');
-assert.match(dressing, /battleScreenDisplayCount = 2/,
-  'two physically separate battle displays must surround the Garage');
-assert.match(dressing, /battleScreenResidentImageLimit = 3/,
-  'dual displays must keep a bounded three-image transition peak');
+assert.match(dressing, /legacyVerdantRoot\.add\(battleScreenOwner\);\s*battleScreenOwner\.add\(screenRoot\)/,
+  'the slideshow panel lives on its own owner inside the unrotated workshop root');
+assert.match(dressing, /screenRoot\.rotation\.y = Math\.PI \/ 2/,
+  'the west panel must face inward so its live image is visible instead of its cabinet');
+assert.match(dressing, /battleScreenFacing = 'inward-to-hero'/,
+  'Garage diagnostics must receipt the panel orientation');
+assert.match(dressing, /screenRoot\.position\.set\(-18\.35, 4\.15, 2\.4\)/,
+  'the kept slideshow stands free on the west wall');
+// garage r9 (the owner, 2026-10-17: "remove that screen glitching through the floor ... we already have one"): the old
+// primary stood inside the back-wall mezzanine at (0, 4.15, -18.25); it is not built at all, so the static merge cannot
+// bake a copy of its frame into the deck either
+assert.doesNotMatch(dressing, /position\.set\(0, 4\.15, -18\.25\)/,
+  'no display stands inside the mezzanine deck');
+assert.doesNotMatch(dressing, /garage_battle_archive_monitor|garage_battle_archive_screen/,
+  'the two-display archive names are gone');
+assert.equal((dressing.match(/new THREE\.ShaderMaterial\(/g) || []).length, 1,
+  'one slideshow material, never a clone for a second screen');
+assert.doesNotMatch(dressing, /battleScreenMaterial\.clone\(\)/);
+// 2026-10-11, the redesign (waves 393 and 398: "a battle-footage monitor on stands in every yard"): the slideshow stands
+// in Verdant's hall only, on its own static owner, and sleeps elsewhere
+assert.match(dressing, /battleScreenOwner\.visible = isVerdant;[\s\S]{0,160}battleScreenShown = placeSlideshowScreen\(isVerdant\);\s*group\.userData\.battleScreenVisible = battleScreenShown;/,
+  'Verdant\'s panel shows in Verdant only; the screen shows where the Garage places a slideshow');
+assert.match(dressing, /if \(battleScreenShown && battleScreenCurrentTexture\) openSlideshowOnGarage\(\);/,
+  'the slideshow never runs where its screen is hidden');
+assert.match(dressing, /const pose = isVerdant \? null : garageSlideshowPose\(currentVariant\.architecture\);/,
+  'outdoor Garages hang the one screen on the pose their pack builds the frame at');
+assert.match(dressing, /battleScreenYardRoot\.updateMatrix\(\);\s*battleScreenMesh\.updateMatrix\(\);/,
+  'the optimizer freezes static matrices: a moved screen and its mount must write theirs (a boot outdoors then Verdant hid it)');
+assert.doesNotMatch(dressing, /new THREE\.PlaneGeometry\(BATTLE_SCREEN_PANEL_W[^\n]*\n[\s\S]*new THREE\.PlaneGeometry\(BATTLE_SCREEN_PANEL_W/,
+  'one screen mesh, moved between mounts, never a second slideshow');
+// 2026-10-11, waves 398 and 402 ("the same red box and drawer cabinet in every yard"): Verdant's chests are its own
+assert.match(dressing, /for \(const owner of verdantKitOwners\) owner\.visible = isVerdant;/, 'Verdant\'s workshop chests show in Verdant only');
+assert.match(dressing, /battleScreenDisplayCount = 1/,
+  'exactly one slideshow display');
+assert.match(dressing, /battleScreenResidentImageLimit = 2/,
+  'one current image at rest and the incoming one only for the crossfade');
+assert.match(dressing, /resizeWidth: BATTLE_SCREEN_DECODE_W,[\s\S]{0,60}resizeHeight: BATTLE_SCREEN_DECODE_H/,
+  'stills decode at the panel size, never at their 1920 x 1080 source');
+assert.match(dressing, /const BATTLE_SCREEN_DECODE_W = 1024;\nconst BATTLE_SCREEN_DECODE_H = 576;/);
+// garage 231 (the owner, 2026-10-21: "make it a crt screen like the one we removed"): the one material is a CRT's, its
+// picture barrel-warped into rounded corners of dark glass, raster lines and phosphor stripes that fade before they can
+// alias, a slow hum bar on a wrapped clock and darker corners; the glass is bulged geometry, 48 triangles; the housing
+// is the kit's (Verdant's kit builds it at the shared pose), so the dressing builds no bezel, cabinet or legs of its own
+assert.match(dressing, /c \*= 1\.0 \+ dot\(c, c\) \* 0\.04;/, 'the picture bows with the glass (a barrel warp)');
+assert.match(dressing, /float d = length\(max\(abs\(c\) \* vec2\(1\.778, 1\.0\) - vec2\(1\.658, 0\.88\), 0\.0\)\) - 0\.12;/,
+  'the picture rounds off at its corners into the dark glass');
+assert.match(dressing, /1\.0 - smoothstep\(0\.3, 0\.7, fwidth\(y\)\)\) \* cos\(6\.2832 \* y\)/,
+  'raster lines fade to their mean before they alias');
+assert.match(dressing, /fract\(uv\.y - uTime \* 0\.05\)/, 'a slow hum bar rolls up the picture');
+assert.match(dressing, /uTime\.value = \(performance\.now\(\) % 1e6\) \* 1e-3;/,
+  'the hum bar\'s clock wraps on a whole number of passes and allocates nothing');
+assert.match(dressing, /smoothstep\(0\.3, 2\.2, dot\(c, c\)\)/, 'the tube\'s corners are darker');
+assert.match(dressing, /new THREE\.PlaneGeometry\(BATTLE_SCREEN_PANEL_W, BATTLE_SCREEN_PANEL_W \* 9 \/ 16, 6, 4\)/,
+  'the glass is 48 triangles');
+assert.match(dressing, /\(1 - u \* u\) \* \(1 - v \* v\) \* GARAGE_SLIDESHOW_GLASS_BULGE \* BATTLE_SCREEN_PANEL_W/,
+  'the glass bulges at its centre and sits flush with the housing\'s face plane at its edges');
+assert.doesNotMatch(dressing, /statusLedMaterial|displayPostGeometry|gl_FragCoord/,
+  'the housing is the kit\'s CRT, and no raster line is a screen-space pattern');
+assert.match(dressing, /color = mix\(vec3\(luma\), color, 0\.55\) \* 0\.62;/,
+  'the slideshow stays dimmed and drained toward grey (the re-judge, 2026-10-15)');
 assert.doesNotMatch(dressing, /currentVariant\.id !== 'verdant_motor_pool'/,
   'the shared display must not stop rotating outside Verdant');
 assert.match(dressing,
-  /staticDisplayOwners:\s*\[legacyVerdantRoot, verdantInteriorRoot\]/,
-  'the shared bays and Verdant-only interior collapse static leaf draws independently');
+  /staticDisplayOwners:\s*\[legacyVerdantRoot, verdantInteriorRoot, \.\.\.\(abramsBayRoot \? \[abramsBayRoot\] : \[\]\),\s*battleScreenOwner, \.\.\.verdantKitOwners\]/,
+  'the shared bays, the movable Abrams bay, the Verdant-only interior and the Verdant-only monitors collapse static leaf draws independently');
 assert.match(dressing, /sharedMaintenanceBayCount = 4/);
 assert.match(dressing, /workshopOrbitCoverageDegrees = 360/);
 assert.match(dressing, /const craneRunwayX = 21\.0/,
@@ -225,8 +324,9 @@ assert.match(dressing, /verdantHeroHoistOffsetM = 12\.0/,
   'every lift must park well clear of the hero tank');
 assertWorkshopSignature("['east_front', 12.0, -9.2, 'final-drive']");
 assertWorkshopSignature("['east_center', 14.4, 0, 'powerpack']");
-assertWorkshopSignature("['east_rear', 13.2, 9.2, 'turret-basket']");
-assertWorkshopSignature("['west_front', -12.0, -9.2, 'turret-basket']");
+// 2026-10-10 (wave 377: the turret-basket rings read as empty hooks): those two stations carry a pack and a final drive
+assertWorkshopSignature("['east_rear', 13.2, 9.2, 'powerpack']");
+assertWorkshopSignature("['west_front', -17.0, -9.2, 'final-drive']");
 assertWorkshopSignature("['west_center', -14.4, 0, 'final-drive']");
 assertWorkshopSignature("['west_rear', -13.2, 9.2, 'powerpack']");
 assert.match(dressing, /verdantFlammableWallHoistGapM = 5\.91/,
@@ -304,9 +404,14 @@ assert.match(dressing, /workshopExhibitCount = 5/,
   'all Garage variants must expose the added teardown vehicle');
 assert.match(dressing, /verdantOriginalExhibitCount = 5/,
   'Verdant diagnostics must include the added teardown vehicle');
-for (const quadrant of ['north-east', 'south-east', 'south-west', 'north-west']) {
-  assert.match(dressing, new RegExp(quadrant));
-}
+// 2026-10-09: the Abrams bay's quadrant label follows its destination placement (the bays' own compass: +x north):
+// Verdant's canister station in the south-east, the outdoor station on the north floor.
+assert.match(dressing,
+  /verdant: Object\.freeze\(\['north-east', 'south-east', 'south-west', 'north-west'\] as const\)/,
+  'Verdant\'s four bays fill all four quadrants');
+assert.match(dressing,
+  /outdoor: Object\.freeze\(\['north-east', 'north', 'south-west', 'north-west'\] as const\)/,
+  'the outdoor Abrams bay stands on the north floor');
 assert.match(dressing, /getGarageWorkshopLayoutPose\(currentVariant\)/,
   'each environment must recompose the shared 360-degree service set');
 for (const bay of ['burlak_gantry', 'abrams_welding', 't90m_relikt', 'rolled_k2']) {
@@ -318,13 +423,19 @@ assert.doesNotMatch(dressing, /garage_map_location_preview/,
   'the old location-preview wall mesh must be removed');
 assert.match(dressing, /import \{ FEATURED_SHOTS \} from '\.\.\/ui\/featuredShots\.ts'/,
   'the wall monitor reuses the canonical checked-in battle archive');
-assert.match(dressing, /FEATURED_SHOTS\.filter\(\(shot\) => shot\.maps\?\.length\)\.slice\(0, 6\)/,
-  'the CRT rotation must include current battlefield captures while excluding editor/studio frames');
-assert.match(dressing, /garage_battle_archive_screen/);
-assert.match(dressing, /battleScreenMode = 'crt-scroll-slideshow'/);
-assert.match(dressing, /uTransition[\s\S]*scanline[\s\S]*rollingGlow/,
-  'the archive changes images with a shader scroll and visible CRT treatment');
-assert.match(dressing, /if \(!group\.parent \|\| !group\.visible \|\| document\.hidden\) return/,
+assert.match(dressing, /FEATURED_SHOTS\.filter\(\(shot\) => shot\.maps\?\.length\),/,
+  'the slideshow rotation must include current battlefield captures while excluding editor/studio frames');
+assert.match(dressing, /garage_slideshow_screen/);
+assert.match(dressing, /battleScreenMode = 'crt-crossfade-slideshow'/);
+assert.match(dressing, /mix\(exposed\(uImageA, uv\), exposed\(uImageB, uv\), uTransition\)/,
+  'the slideshow crossfades between its two resident images');
+// garage r9 (the blind critic: "a dark urban-street frame, much less legible than the bright tank still"): each still is
+// exposed by its own mean, read from its one-texel mip, lifting dark stills and leaving bright ones alone
+assert.match(dressing, /vec3 mean = texture2D\(image, vec2\(0\.5\), 16\.0\)\.rgb;[\s\S]{0,200}clamp\(log\(0\.2\) \/ log\([\s\S]{0,80}\), 0\.6, 1\.0\)/,
+  'a dark still is lifted (never past a 0.6 power), a bright one left as it is');
+assert.match(dressing, /shot\.maps\?\.includes\(mapId\)/,
+  'the slideshow opens on its Garage\'s own map still');
+assert.match(dressing, /if \(!group\.parent \|\| !group\.visible \|\| !battleScreenShown \|\| document\.hidden\) return/,
   'the screen timer must stop instead of polling during battle or background tabs');
 assert.match(access, /prepareGarageDressing\?\./,
   'the access boundary prepares fleet builders before the quiet chunk pump');

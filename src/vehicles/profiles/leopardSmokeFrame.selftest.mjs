@@ -5,11 +5,12 @@ import {createTank} from '../tankFactory.ts';
 import {registerProfiledBuilders,KIT} from '../tankFactoryCore.ts';
 import {buildLeopard2A7VX,buildLeopard2A6MX,buildLeopard2A4MX} from './leopardX.ts';
 import {buildLeopardRevolution} from './leopardRevolution.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const cases=[
-  ['leo2a7v_x',buildLeopard2A7VX,.043,.22,.034,12,-.48,1],
-  ['leo2a6m_x',buildLeopard2A6MX,.043,.22,.034,12,-.48,1],
-  ['leo2a4m_x',buildLeopard2A4MX,.043,.22,.034,12,-.48,1],
+  ['leo2a7v',buildLeopard2A7VX,.043,.22,.034,12,-.48,1],
+  ['leo2a6m',buildLeopard2A6MX,.043,.22,.034,12,-.48,1],
+  ['leo2a5m',buildLeopard2A4MX,.043,.22,.034,12,-.48,1],
   ['leo2_revolution',buildLeopardRevolution,.034,.17,.025,10,-.32,.4],
 ];
 const stats={builds:0,launchers:0,posedPairs:0,oldAxisFailures:0,negativeControls:0,
@@ -26,6 +27,16 @@ function capture(c,quality,legacy){
   const [id,build,r,length,cr,segments,rx,ry]=c,pairs=[],retained=[];let pending,darkMaterial;
   registerProfiledBuilders({[id]:P=>build(new Proxy(P,{get(target,key){
     darkMaterial??=target.mats.dark;
+    // 2026-10-21 (float-gaps 230): leopardX.ts authors each launcher (bracket, tube, cap) in one P.snapGroup, which the
+    // build-time seat pass moves as one unit onto the narrowing flank (fittingSnap.ts). The receipt's tube/cap model
+    // follows that one move (the port's onMove), so the caps are still found triangle by triangle in the merged mesh.
+    if(key==='snapGroup')return(label,groupBuild,options={})=>{
+      const start=pairs.length;let end=start;
+      return target.snapGroup(label,()=>{groupBuild();end=pairs.length;},{...options,onMove:move=>{
+        options.onMove?.(move);
+        for(const p of pairs.slice(start,end)){p.body.translate(...move);p.cap.translate(...move);p.origin.add(new T.Vector3(...move));}
+      }});
+    };
     if(!['add','addEquipment','addMudguard'].includes(key))return Reflect.get(target,key);
     return(...original)=>{
       let args=original;const at=key==='addMudguard'?1:0,slot=args[at],g=args[at+1],p=g.parameters;
@@ -105,7 +116,9 @@ function rows(g){
 function nativeRetained(c){
   const all=[];let capMeshes=0;
   c.tank.root.traverse(o=>{
-    if(!o.isMesh)return;
+    // 2026-10-10 (the netting lane): a field net is cut round the smoke banks' lines of fire, so it follows the caps by
+    // design (ghillieSuit.ts fieldClearanceM); it is no native retained geometry
+    if(!o.isMesh||/_ghillie_/.test(o.name))return;
     if(o.name==='turretDark'){
       const available=new Map();for(const row of rows(o.geometry))available.set(row,(available.get(row)??0)+1);
       for(const p of c.pairs)for(const row of rows(p.cap)){
@@ -113,7 +126,7 @@ function nativeRetained(c){
         available.set(row,count-1);
       }
       all.push([o.name,[...available].filter(([,count])=>count).sort()]);capMeshes++;
-      assert.equal(o.material,c.darkMaterial,'Exact existing dark-role material identity from the live builder');
+      assert.ok(o.material === c.darkMaterial,'Exact existing dark-role material identity from the live builder');
       let owner=o;while(owner&&owner.name!=='rig_turret')owner=owner.parent;
       assert.ok(owner,'Native merged caps remain owned by the rotating turret');
     }else all.push([o.name,hash(o.geometry)]);
@@ -125,6 +138,7 @@ function nativeRetained(c){
 }
 function dispose(c){c.tank.dispose();for(const p of c.pairs){p.body.dispose();p.cap.dispose();}}
 for(const c of cases)for(const quality of ['high','low']){
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const old=capture(c,quality,true),current=capture(c,quality,false),[id]=c;
   assert.deepEqual(current.retained,old.retained,'Every non-cap authored emission is byte-identical');
   assert.deepEqual(nativeRetained(current),nativeRetained(old),

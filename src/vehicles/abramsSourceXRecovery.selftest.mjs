@@ -8,16 +8,18 @@ import { createTankState } from '../sim/movement.ts';
 import { combatAnatomyCalibration } from './combatAnatomyCalibrationRegistry.ts';
 import { vehicleMarkingSeats } from './vehicleMarkingSeatRegistry.ts';
 import { decorManifestFor } from './decorations.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
-const untouched = ['m1a1','m1a1ha','m1a2','m1a2_tusk','m1a2_sepv2','m1a2_sepv3','ua_m1a1','abramsx','m1a3'];
+const untouched = ['m1a1','m1a1ha','m1a1_abrams_hc','m1a1_abrams_sa','m1a1_abrams_aim','m1a1_abrams_fep','ua_m1a1','abramsx','m1a3'];
 for (const id of [...ABRAMS_SOURCE_X_IDS, ...untouched]) assert.equal(isTankBuilderReady(id), false);
 const originalFetch = globalThis.fetch;
-globalThis.fetch = () => { throw new Error('Recovered procedural tanks must not fetch a source mesh'); };
+globalThis.fetch = () => { throw new Error('Recovered procedural tanks must not fetch a mesh file'); };
 const rows = [];
 try {
   await ensureTankBuilders(ABRAMS_SOURCE_X_IDS);
   for (const id of untouched) assert.equal(isTankBuilderReady(id), false, `${id}: no original/concept builder eagerly loaded`);
   for (const quality of ['high','low']) for (const id of ABRAMS_SOURCE_X_IDS) {
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
     assert.ok(isTankBuilderReady(id));
     assert.ok(combatAnatomyCalibration(id), `${id}: own archived anatomy available through typed loader`);
     assert.ok(vehicleMarkingSeats(id), `${id}: own marking seats available through typed loader`);
@@ -27,8 +29,8 @@ try {
       const hull = tank.root.getObjectByName('rig_hull');
       const turret = tank.root.getObjectByName('rig_turret');
       const gun = tank.root.getObjectByName('rig_gun');
-      assert.equal(gun.parent, turret);
-      assert.equal(hull.parent, tank.root);
+      assert.ok(gun.parent === turret);
+      assert.ok(hull.parent === tank.root);
       const gear = hull.userData.runningGearReceipts;
       assert.equal(gear.length, 1, 'one canonical suspension/track owner');
       for (const name of ['gearTrackBandL','gearTrackBandR','gearRoadWheelTires','gearEndWheelBody']) {
@@ -61,5 +63,5 @@ try {
     } finally { tank.dispose(); }
   }
 } finally { globalThis.fetch = originalFetch; }
-assert.equal(rows.length, 14);
+assert.equal(rows.length, 10); // five studies x high/low (owner 2026-09-15 retired the M1A1 X / M1A1 HA X)
 console.log(JSON.stringify({ pass:true, contract:'native lazy construction and articulation; not release qualification', rows }));

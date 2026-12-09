@@ -7,7 +7,9 @@ import {
   materialTextureDimensions,
   normalizeMaterialTextureQuality,
   prebakeSharedTextures,
+  STORED_CAMO_SELECTION,
 } from './materials.ts';
+import { networkCamoId } from './camoPolicy.ts';
 
 function referencePatchPixels(pixels, size, classes, classSize, offsets) {
   let state = 0x51ab7 ^ size;
@@ -55,14 +57,15 @@ assert.throws(
 
 const materialsSource = await readFile(new URL('./materials.ts', import.meta.url), 'utf8');
 assert.match(materialsSource,
-  /await run\(bakeSharedCanvasesSteps\(entry, quality\)\);[\s\S]{0,900}const acquiredDuringBake = TEX_CACHE\.get\(key\);[\s\S]{0,700}finalizeEntryResize\(acquiredDuringBake\);[\s\S]{0,200}return;/,
+  /await run\(bakeSharedCanvasesSteps\(entry, quality\)\);[\s\S]{0,900}const acquiredDuringBake = TEX_CACHE\.get\(key\);[\s\S]{0,700}await upgradeEntryChunked\(acquiredDuringBake, quality, run\);[\s\S]{0,200}return;/,
+  // (2026-11-02 audit R5) the live entry's promotion paints on private canvases under the paint owner (upgradeEntryChunked)
   'chunked pre-bake must preserve a live cache entry acquired during a yielded painter pass');
 assert.match(materialsSource,
   /const burnt = track\(setup\(new THREE\.MeshStandardMaterial\(\{[\s\S]{0,500}map: null,[\s\S]{0,500}emissiveMap: null,[\s\S]{0,500}const prepareBurnt = \(\) => \{[\s\S]{0,400}ensureBurntTextures\(shared, aniso\);/,
   'Garage material construction must defer destroyed-only atlases until prepareBurnt');
 const factorySource = await readFile(new URL('./tankFactoryCore.ts', import.meta.url), 'utf8');
 assert.match(factorySource,
-  /setDestroyed\(opts\) \{[\s\S]{0,350}mats\.prepareBurnt\?\.\(\);/,
+  /setDestroyed\(opts\) \{[\s\S]{0,500}mats\.prepareBurnt\?\.\(\);/,
   'destruction remains self-contained when a caller bypasses battle warming');
 
 {
@@ -114,5 +117,11 @@ assert.match(factorySource,
   );
 }
 
+// a solo sim seat's stored paint (custom paint included) takes the stored selection's textures, as a null selection does,
+// and never names a paint a network peer would draw
+assert.equal(networkCamoId(STORED_CAMO_SELECTION), 'factory', 'the stored paint marker is no built-in paint');
+assert.match(materialsSource,
+  /function sharedTextureIdentity\(specId: string, selection: string \| null = null\): SharedTextureIdentity \{\n  if \(selection == null \|\| selection === STORED_CAMO_SELECTION\) return \{ key: specId, patternId: resolveCamoPattern\(specId\), fixed: false \};/,
+  'the stored paint marker resolves to the stored selection\'s textures');
 
-console.log('materialQuality.selftest: low, AI, preview, and hero texture tiers passed');
+console.log('materialQuality.selftest: low, AI, preview, and hero texture tiers passed; the stored paint marker takes the stored selection');

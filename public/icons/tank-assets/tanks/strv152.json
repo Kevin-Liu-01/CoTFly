@@ -1,0 +1,495 @@
+{
+  "id": "strv152",
+  "name": "Stridsvagn 152",
+  "label": {
+    "id": "strv152",
+    "displayName": "Stridsvagn 152",
+    "shortName": "Strv 152",
+    "searchAliases": ["Stridsvagn 152","Strv 152","strv152","Strv 152 concept","S-Tank 152","152 mm S-Tank"],
+    "noteKey": null
+  },
+  "markings": {
+    "schemaVersion": 1,
+    "countryCode": "se",
+    "countryLabel": "Sweden",
+    "filterLabel": "SE",
+    "insignia": "se-crowns",
+    "tacticalNumber": "152",
+    "designation": "SE-152",
+    "markingCode": "SE:se-crowns:152"
+  },
+  "nation": "Sweden",
+  "countryCode": "se",
+  "era": "modern",
+  "tier": 10,
+  "tierNumeral": "X",
+  "dimensionsM": {
+    "hullLength": 7.8,
+    "overallLength": 10.42,
+    "width": 3.8,
+    "height": 2.14
+  },
+  "gun": {
+    "caliberMm": 152,
+    "shells": [
+      {
+        "name": "15,2 cm slpprj APFSDS",
+        "type": "APFSDS",
+        "pen100Mm": 1000,
+        "pen1000Mm": 920,
+        "pen2000Mm": 840
+      },
+      {
+        "name": "15,2 cm HEAT-MP",
+        "type": "HEAT",
+        "pen100Mm": 760,
+        "pen1000Mm": 760,
+        "pen2000Mm": null
+      },
+      {
+        "name": "15,2 cm HE",
+        "type": "HE",
+        "pen100Mm": 50,
+        "pen1000Mm": 50,
+        "pen2000Mm": null
+      }
+    ]
+  },
+  "armor": {
+    "schemaVersion": 3,
+    "turretPivot": [0,1.7,0.4],
+    "plates": [
+      {
+        "hitboxId": "H01",
+        "name": "upper_glacis",
+        "physicalMm": 160,
+        "keMm": 600,
+        "ceMm": 800,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.9,0.6277,3.68],
+          [1.9,0.6277,3.68],
+          [1.9,1.98,1.6374],
+          [-1.9,1.98,1.6374]
+        ]
+      },
+      {
+        "hitboxId": "H02",
+        "name": "lower_front",
+        "physicalMm": 130,
+        "keMm": 420,
+        "ceMm": 560,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.9,0.2,3.1593],
+          [1.9,0.2,3.1593],
+          [1.9,0.6277,3.68],
+          [-1.9,0.6277,3.68]
+        ]
+      },
+      {
+        "hitboxId": "H03",
+        "name": "hull_side_upper_R",
+        "physicalMm": 85,
+        "keMm": 130,
+        "ceMm": 210,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.9,0.7899,1.6374],
+          [1.9,0.7899,-4.13],
+          [1.824,1.98,-4.13],
+          [1.824,1.98,1.6374]
+        ]
+      },
+      {
+        "hitboxId": "H04",
+        "name": "hull_side_upper_L",
+        "physicalMm": 85,
+        "keMm": 130,
+        "ceMm": 210,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.9,0.7899,-4.13],
+          [-1.9,0.7899,1.6374],
+          [-1.824,1.98,1.6374],
+          [-1.824,1.98,-4.13]
+        ]
+      },
+      {
+        "hitboxId": "H05",
+        "name": "hull_side_lower_R",
+        "physicalMm": 85,
+        "keMm": 130,
+        "ceMm": 210,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.672,0.2,3.1593],
+          [1.672,0.2,-4.0499],
+          [1.9,0.7899,-4.0499],
+          [1.9,0.7899,3.1593]
+        ]
+      },
+      {
+        "hitboxId": "H06",
+        "name": "hull_side_lower_L",
+        "physicalMm": 85,
+        "keMm": 130,
+        "ceMm": 210,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.672,0.2,-4.0499],
+          [-1.672,0.2,3.1593],
+          [-1.9,0.7899,3.1593],
+          [-1.9,0.7899,-4.0499]
+        ]
+      },
+      {
+        "hitboxId": "H07",
+        "name": "track_R",
+        "physicalMm": 30,
+        "keMm": 30,
+        "ceMm": 30,
+        "kind": "external",
+        "turretLocal": false,
+        "verts": [
+          [1.615,0.1,2.573],
+          [1.615,0.1,-2.359],
+          [1.615,0.88,-2.359],
+          [1.615,0.88,2.573]
+        ]
+      },
+      {
+        "hitboxId": "H08",
+        "name": "track_L",
+        "physicalMm": 30,
+        "keMm": 30,
+        "ceMm": 30,
+        "kind": "external",
+        "turretLocal": false,
+        "verts": [
+          [-1.615,0.1,-2.359],
+          [-1.615,0.1,2.573],
+          [-1.615,0.88,2.573],
+          [-1.615,0.88,-2.359]
+        ]
+      },
+      {
+        "hitboxId": "H09",
+        "name": "hull_rear",
+        "physicalMm": 45,
+        "keMm": 45,
+        "ceMm": 45,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.9,0.2,-4.13],
+          [-1.9,0.2,-4.13],
+          [-1.9,1.98,-4.13],
+          [1.9,1.98,-4.13]
+        ]
+      },
+      {
+        "hitboxId": "H10",
+        "name": "hull_roof",
+        "physicalMm": 45,
+        "keMm": 45,
+        "ceMm": 45,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.824,1.98,1.6374],
+          [1.824,1.98,1.6374],
+          [1.824,1.98,-4.13],
+          [-1.824,1.98,-4.13]
+        ]
+      }
+    ],
+    "modules": [
+      {
+        "volumeId": "M01",
+        "name": "gun",
+        "min": [-0.3014,1.46,-0.6055],
+        "max": [0.3014,1.94,1.8777],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M02",
+        "name": "gunMount",
+        "min": [-0.3556,1.4408,-0.5062],
+        "max": [0.3556,1.9592,0.5368],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M03",
+        "name": "autoloader",
+        "min": [-0.6192,1.0396,-2.132],
+        "max": [0.6192,1.2604,-1.268],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M04",
+        "name": "engine",
+        "min": [-0.86,0.56,0.95],
+        "max": [0.86,1.3,1.67],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M05",
+        "name": "transmission",
+        "min": [-0.7396,0.6236,1.646],
+        "max": [0.7396,1.1564,2.054],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M06",
+        "name": "fuelTank",
+        "min": [-1.3784,1.4798,-2.2302],
+        "max": [1.3784,1.7802,-1.1698],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M07",
+        "name": "ammoRack",
+        "min": [-0.86,0.9,-2.3],
+        "max": [0.86,1.36,-1.1],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M08",
+        "name": "radio",
+        "min": [0.98,1.42,-1.05],
+        "max": [1.5,1.8,-0.45],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M09",
+        "name": "optics",
+        "min": [-0.86,1.92,-1.2],
+        "max": [0.81,2.47,-0.752],
+        "parts": [
+          {
+            "min": [-0.86,1.92,-1.2],
+            "max": [-0.46,2.22,-0.752]
+          },
+          {
+            "min": [0.51,2.25,-1.13],
+            "max": [0.81,2.47,-0.829]
+          }
+        ],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M10",
+        "name": "trackL",
+        "min": [-1.615,0.043,-2.2975],
+        "max": [-0.965,1.2399,2.5077],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M11",
+        "name": "trackR",
+        "min": [0.965,0.043,-2.2975],
+        "max": [1.615,1.2399,2.5077],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M12",
+        "name": "roofGun",
+        "min": [-0.3346,-0.1403,-0.1225],
+        "max": [0.0965,0.0911,0.9328],
+        "parts": [
+          {
+            "min": [-0.0854,-0.0595,-0.0455],
+            "max": [0.0854,0.028,0.2555]
+          },
+          {
+            "min": [-0.3346,-0.1281,-0.1225],
+            "max": [0.0965,0.0911,0.9328]
+          },
+          {
+            "min": [-0.3196,-0.1403,-0.098],
+            "max": [-0.1481,0.0542,0.119]
+          },
+          {
+            "min": [-0.2166,0.0158,0.0223],
+            "max": [-0.0464,0.0844,0.1352]
+          }
+        ],
+        "turretLocal": false
+      }
+    ],
+    "crew": [
+      {
+        "volumeId": "C01",
+        "name": "driver",
+        "min": [0.4347,1.3136,0.0677],
+        "max": [0.8941,1.6491,1.9273],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "C02",
+        "name": "gunner",
+        "min": [-0.8608,0.5725,0.111],
+        "max": [-0.4014,1.8218,0.9323],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "C03",
+        "name": "commander",
+        "min": [-0.8894,0.5535,-0.6345],
+        "max": [-0.43,1.8673,0.188],
+        "turretLocal": false
+      }
+    ]
+  },
+  "geometryHash": "a6062f4a",
+  "metadataHash": "1e373245",
+  "presentationAnchor": {
+    "xM": 0.0063,
+    "zM": -0.1209
+  },
+  "presentationHash": "7d65ac25",
+  "presentationProjection": {
+    "centerYM": 1.4967,
+    "topHalfM": 6.9087,
+    "sideHalfM": 3.4543
+  },
+  "appearance": {
+    "version": 1,
+    "issues": [],
+    "roles": {
+      "gunmetal": 12,
+      "gearShadow": 2,
+      "armorPaint": 9,
+      "machineGun": 11,
+      "opticGlass": 4,
+      "fittingPaint": 6,
+      "wheelTire": 2,
+      "wheelDish": 8,
+      "suspensionLink": 2,
+      "suspensionJoint": 1,
+      "suspensionRod": 1,
+      "trackHardware": 4,
+      "trackBand": 2,
+      "trackPad": 1,
+      "trackPadSimplified": 1,
+      "canvas": 3,
+      "wood": 2,
+      "hullRubber": 1,
+      "unclassified": 3
+    }
+  },
+  "muzzleBore": {
+    "tagged": 1,
+    "rims": 0,
+    "physicalRims": 1,
+    "physicalFloors": 1,
+    "discs": 0,
+    "authored": 0,
+    "fallback": 1
+  },
+  "vehicleMarkings": {
+    "total": 2,
+    "insignia": 1,
+    "designation": 1,
+    "verifiedInsignia": 1,
+    "verifiedDesignation": 1,
+    "minimumVisibilityRatio": 1,
+    "codes": ["SE:se-crowns:152"]
+  },
+  "assets": {
+    "angle": {
+      "file": "strv152_angle.webp",
+      "width": 512,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 28686,
+      "sha256": "8e67d773e69d0af5b645b902d1b50d78532bae3caceeba9beb2597515dfb54b7",
+      "thumbnail": {
+        "file": "thumbs/strv152_angle.webp",
+        "width": 256,
+        "height": 256,
+        "mime": "image/webp",
+        "bytes": 10818,
+        "sha256": "969e6eda78fd48ad22ec3a410593b26013ee219a29a1b09b18a21599ab11a115",
+        "frame": [18,120,225,249]
+      }
+    },
+    "top": {
+      "file": "strv152_top.webp",
+      "width": 512,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 16430,
+      "sha256": "3eeb6e5a0f6892016533ae36453b73c7682240ce6d3b8f7f8ea509d7ddd588bd"
+    },
+    "side": {
+      "file": "strv152_side.webp",
+      "width": 512,
+      "height": 256,
+      "mime": "image/webp",
+      "bytes": 10788,
+      "sha256": "331fd74e84743aa9f80699fc0043b220bcb16ccada240c66e151bb07c631b172"
+    },
+    "topSilhouette": {
+      "file": "strv152_top_silhouette.png",
+      "width": 128,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 1377,
+      "sha256": "b7bac5b6869eea997a17a47bd308b7b6ddd2e3e0dcfa12a3016ba39ebee05822"
+    },
+    "sideSilhouette": {
+      "file": "strv152_side_silhouette.png",
+      "width": 256,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 4137,
+      "sha256": "96661ceaee868dc52a3d4b738fb6b42216ec42a1d881a74cbd046a38473b2261"
+    },
+    "armorSide": {
+      "file": "strv152_armor_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 27950,
+      "sha256": "ac5e9f6f274b41ce6b215e3666a232f6ecee92e05bfe7a9f689a36df48812e04"
+    },
+    "modulesSide": {
+      "file": "strv152_modules_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 24812,
+      "sha256": "c4a1ec98633561bd7b0970cb09164cda817fe9afbc6f34980e8215a919ec87d8"
+    },
+    "crewSide": {
+      "file": "strv152_crew_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 23346,
+      "sha256": "a031d017a07af64a56283c675951f188e2f202201cb3db9686795492516db633"
+    },
+    "markings": {
+      "file": "strv152_markings.png",
+      "width": 256,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 32768,
+      "sha256": "538429446ad284ae4bde5f82d82b0f183c2268204ff64874a906550bad4b33fc"
+    },
+    "technicalLabels": {
+      "file": "strv152_technical.json",
+      "mime": "application/json",
+      "bytes": 3361,
+      "sha256": "fda65e13f233fe3b4b81d7ffe97156538d92dd932ce092ce8530f9d2650eb7b8"
+    }
+  }
+}

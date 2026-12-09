@@ -1,18 +1,19 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
-import { createLazyRuntimeOwner } from '../app/lazyRuntimeOwner.ts';
+import { createLazyRuntimeOwner } from '../lazy/lazyRuntimeOwner.ts';
 import type {
   GarageReturnOptions,
   GarageReturnRuntime,
   GarageReturnRuntimeOptions,
   GarageReturnTrace,
 } from './garageReturnRuntime.ts';
+import type { BattleAgainOutcome } from './battleEntryIntent.ts';
 
 type GarageReturnModule = Pick<
   typeof import('./garageReturnRuntime.ts'),
   'createGarageReturnRuntime'
 >;
 
-export interface GarageReturnAccess extends GarageReturnRuntime {
+interface GarageReturnAccess extends GarageReturnRuntime {
   preload(): Promise<GarageReturnRuntime>;
   readonly current: GarageReturnRuntime | null;
 }
@@ -38,7 +39,15 @@ export function createGarageReturnAccess<Visual = RuntimeValue>({
     preload: owner.preload,
     get current() { return owner.current; },
     get transitioning() { return owner.current?.transitioning ?? false; },
+    get operation() { return owner.current?.operation ?? null; },
+    // (2026-11-02 audit F3) a pristine Garage has had no return: idle, nothing suppressed, nothing to wait for
+    get state() { return owner.current?.state ?? 'idle'; },
+    get framesSuppressed() { return owner.current?.framesSuppressed ?? false; },
+    get owesGarage() { return owner.current?.owesGarage ?? false; },
+    get failure() { return owner.current?.failure ?? null; },
+    whenSettled() { return owner.current?.whenSettled() ?? null; },
     get lastTrace(): GarageReturnTrace | null { return owner.current?.lastTrace ?? null; },
+    get awaitingHandoff() { return owner.current?.awaitingHandoff ?? false; },
     async enter(returnOptions?: GarageReturnOptions) {
       return (await owner.preload()).enter(returnOptions);
     },
@@ -49,8 +58,11 @@ export function createGarageReturnAccess<Visual = RuntimeValue>({
     async leave() {
       return (await owner.preload()).leave();
     },
-    async battleAgain() {
-      return (await owner.preload()).battleAgain();
+    async battleAgain(trigger?: () => BattleAgainOutcome) {
+      return (await owner.preload()).battleAgain(trigger);
+    },
+    async prepare() {
+      return (await owner.preload()).prepare();
     },
   });
 }

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { createTank } from '../tankFactory.ts';
 import { getSpec } from '../specs.ts';
+import { authoringRigSpec } from '../combatGunRigSeat.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 function make(id) {
   return createTank(id, null, {
@@ -17,6 +19,7 @@ function close(actual, expected, label) {
 }
 
 for (const id of ['fv4034', 'challenger2', 'challenger2e', 'ua_challenger2']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = make(id);
   const spec = getSpec(id);
   await Promise.resolve();
@@ -31,18 +34,25 @@ for (const id of ['fv4034', 'challenger2', 'challenger2e', 'ua_challenger2']) {
   close(hull.scale.x, 1.10, `${id} hull width scale`);
   close(hull.scale.y, 1.10, `${id} hull height scale`);
   close(hull.scale.z, 1.10, `${id} hull length scale`);
-  close(turret.scale.x, 1.10, `${id} turret width scale`);
-  close(turret.scale.y, 1.54, `${id} enlarged turret height with authored shaping`);
-  close(turret.scale.z, 1.10, `${id} turret length scale`);
-  close(turret.position.x, spec.armor.turretPivot[0] * 1.10,
-    `${id} turret pivot x`);
-  close(turret.position.y, spec.armor.turretPivot[1] * 1.10,
-    `${id} turret pivot y`);
-  close(turret.position.z, spec.armor.turretPivot[2] * 1.10,
-    `${id} turret pivot z`);
+  // 235: the finished build carries the turret's squash on its children (turretRigScale.ts); rig_turret pitches its gun
+  // in metres
+  assert.deepEqual(turret.scale.toArray(), [1, 1, 1], `${id} turret rig is a metre frame`);
+  const squash = turret.userData.turretSectionScale ?? [];
+  close(squash[0], 1.10, `${id} turret width scale`);
+  close(squash[1], 1.54, `${id} enlarged turret height with authored shaping`);
+  close(squash[2], 1.10, `${id} turret length scale`);
+  // 230: the builder seats rig_turret at the profile's authored pivot times the family scale; the combat-rig table
+  // (the calibration's measured rig, 276) then seats the combat pivot where rig_turret is drawn, already in the 1.10 frame, so the
+  // spec's pivot is that seat with no second 1.10
+  const authored = authoringRigSpec(spec).armor.turretPivot;
+  for (const [axis, name] of [[0, 'x'], [1, 'y'], [2, 'z']]) {
+    close(turret.position.getComponent(axis), authored[axis] * 1.10, `${id} turret pivot ${name} (authored, scaled)`);
+    close(spec.armor.turretPivot[axis], turret.position.getComponent(axis), `${id} combat turret pivot ${name} (drawn seat)`);
+  }
 }
 
 for (const id of ['fv4034', 'challenger2e', 'ua_challenger2']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = make(id);
   await Promise.resolve();
   const hull = tank.root.getObjectByName('rig_hull');
@@ -67,19 +77,22 @@ for (const id of ['fv4034', 'challenger2e', 'ua_challenger2']) {
     `${id} machine-gun receipt must match exact fittings`);
 
   if (id === 'fv4034') {
-    assert.equal(receipt.mannedMachineGuns, 2,
-      'FV4034 carries two manually operated roof machine guns');
+    // VH.14 (coordinator ruling 2026-10-14): the loader's L37A2 is the Challenger 2's one roof gun; the commander's M2 is gone
+    assert.equal(receipt.mannedMachineGuns, 1,
+      'FV4034 carries the loader\'s manually operated roof machine gun');
     assert.equal(receipt.enhancedSkirtPanels, 0,
       'FV4034 remains the bare predecessor-style variant');
     assert.deepEqual(tank.root.userData.eraClusterNames, [],
       'FV4034 must not inherit Challenger 2E ERA');
-    assert.equal(receipt.roofAttachmentCount, 8,
-      'FV4034 cupolas, periscopes, and machine guns must all publish roof seats');
+    assert.equal(receipt.roofAttachmentCount, 7,
+      'FV4034 cupolas, periscopes, and the machine gun must all publish roof seats');
     assert.equal(receipt.bridgedMachineGunBarrels, 1,
       'FV4034 MAG barrel must bridge directly into its receiver');
   } else {
-    assert.equal(receipt.mannedMachineGuns, 4,
-      `${id} carries its three variant weapons plus the Challenger 2 tower`);
+    // 2026-10-08 (the owner's field standard, main 6763d7cc0): the loader's GPMG and the remote tower slaved to the
+    // commander's sight; the commander's crew M2 and the aft bustle MAG duplicated or had no real mount
+    assert.equal(receipt.mannedMachineGuns, 2,
+      `${id} carries the loader's GPMG plus the Challenger 2 tower`);
     const towerReceipt = turret.userData.challenger2WeaponTowerReceipt;
     assert.equal(towerReceipt?.exactChallenger2Assembly, true,
       `${id} must inherit the exact Challenger 2 remote weapon tower`);
@@ -122,12 +135,12 @@ for (const id of ['fv4034', 'challenger2e', 'ua_challenger2']) {
       `${id} cheek ERA face-normal alignment`);
     close(receipt.glacisEraNormalAlignmentDot, 1,
       `${id} glacis ERA face-normal alignment`);
-    assert.equal(receipt.roofAttachmentCount, 9,
+    assert.equal(receipt.roofAttachmentCount, 7,
       `${id} cupolas, machine guns, tower, and roof equipment must all publish seats`);
-    assert.equal(turret.userData.challenger2RoofSeatingReceipt.roofSeats.length, 9,
+    assert.equal(turret.userData.challenger2RoofSeatingReceipt.roofSeats.length, 7,
       `${id} roof-seat receipt must include the centered weapon tower`);
-    assert.equal(receipt.bridgedMachineGunBarrels, 2,
-      `${id} MAG barrels must bridge directly into their receivers`);
+    assert.equal(receipt.bridgedMachineGunBarrels, 1,
+      `${id} MAG barrel must bridge directly into its receiver`);
     assert.equal(receipt.smokeBanks, 2,
       `${id} must carry one reseated smoke bank on each turret cheek`);
     assert.equal(receipt.smokeCanisters, 8,

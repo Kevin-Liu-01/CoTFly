@@ -16,6 +16,7 @@ import {
 } from 'three';
 import {
   createCombatRareWarmSteps,
+  createCombatOpeningWarmSteps,
   invalidateBattleWarmRuntime,
   stageCombatFxProgramSubmission,
   primeOpeningTerrainPresentation,
@@ -25,9 +26,11 @@ import {
   warmStudioEffects,
 } from './battleWarmRuntime.ts';
 import { createFx } from '../fx/effects.ts';
+import { missileTailM } from '../fx/missileBodies.ts';
 import { registerWorldDestructibles } from '../world/destructibles.ts';
 import { createCameraRig } from '../engine/cameraRig.ts';
 import { createCombatWarmCoordinator } from './combatWarmCoordinator.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
 
 let warmedTerrainPoints = null;
 let terrainYieldCount = 0;
@@ -209,6 +212,20 @@ for (const [collision, observer] of [[false, false], [true, false], [false, true
   assert.equal(updates, 3);
   assert.deepEqual(camera.position.toArray(), expected.toArray(), 'warming never moves the rig camera');
 }
+// (battle-spikes-253) the prime also waits for the tall grass's near ring, whose cold fill is capped per update
+{
+  let updates = 0;
+  await primeOpeningTerrainPresentation({
+    game: { tanks: [{ state: { pos: new Vector3(0, 0, 0) } }], player: { state: { pos: new Vector3(0, 0, 0) } } },
+    camera: new PerspectiveCamera(),
+    world: {
+      update() { updates++; },
+      getGrassWorkState: () => ({ disposed: false, carpet: { cold: updates < 2, pending: updates < 2 }, swardNearPending: Math.max(0, 5 - updates) }),
+    },
+    yieldForBudget: async () => {},
+  });
+  assert.equal(updates, 5, 'the carpet done at 2, the near sward at 5: the prime waits for both');
+}
 const coverAbort = new AbortController();
 let abortedUpdates = 0;
 await assert.rejects(primeOpeningTerrainPresentation({
@@ -245,6 +262,7 @@ function createFxProbe() {
     clearVehicleDecals: () => calls.push('clear-scars'),
     propBreak: (kind) => calls.push(`prop:${kind}`),
     propCrush: () => calls.push('crush'),
+    warmStructures: () => { calls.push('structures'); return 1; },
     update: (_dt, shells) => calls.push(`update:${shells.length}`),
     resetAll: () => calls.push('reset'),
   };
@@ -322,8 +340,11 @@ assert.equal(submission.staged, true);
 assert.deepEqual(shellOrigin?.toArray(), [12, 4.4, -4],
   'deployment FX stages around the exact player field');
 assert.equal(combatFx.group.visible, true);
-assert.ok(combatFx.calls.includes('update:1'), 'the live tracer ribbon is allocated');
+assert.ok(combatFx.calls.includes('update:1'), 'the live projectile tracers are allocated');
 assert.ok(combatFx.calls.includes('prop:drumblast'), 'rare prop pools are included');
+// (EF.04) a solo battle's first missile launch compiled the missile body and smoke trail programs mid-battle
+assert.ok(combatFx.calls.indexOf('projectile-presentation') > combatFx.calls.indexOf('update:1'),
+  'the missile body and smoke trail join the covered render, after the update');
 submission.restore();
 assert.equal(combatFx.group.visible, false, 'FX root visibility is restored exactly');
 assert.equal(combatCamera.layers.mask, combatMask, 'combat staging restores camera layers');
@@ -373,6 +394,9 @@ await warmNetworkOpeningEffects({
   warmRender: () => noScarFx.calls.push('render'),
 });
 assert.deepEqual(noScarCompiles, [], 'entry without a scar needs no redundant FX subtree compile');
+// (fx-first-use-261) a room's guest linked a broken building's pieces, fracture face and room programs at its first break
+assert.ok(noScarFx.calls.includes('structures') && noScarFx.calls.indexOf('structures') < noScarFx.calls.indexOf('render'),
+  'the network warm stages a building\'s stage and fracture programs for its covered render');
 assert.equal(noScarFx.calls.filter((call) => call === 'render').length, 1,
   'the exact compositor warm draw is still required without a scar');
 assert.equal(noScarFx.calls.at(-1), 'reset');
@@ -471,9 +495,17 @@ try {
   const compiledWarmLights = [];
   assert.equal(fx.group.children.filter((object) => object.isPointLight).length, 2,
     'the real scene-attached FX graph owns its two default-layer lights');
-  const guidedPools = fx.group.children.filter((mesh) => mesh.isInstancedMesh
-    && (mesh.renderOrder === 25 || mesh.renderOrder === 26));
-  assert.equal(guidedPools.length, 2, 'the real missile body and flare pools are present');
+  // (FX lane 10-15) a missile's body is its family's airframe (fx/missileBodies.ts: one instanced pool per airframe,
+  // under one group) beside the one flare pool
+  const guidedPools = [];
+  fx.group.traverse((mesh) => {
+    if (mesh.isInstancedMesh && (mesh.renderOrder === 25 || mesh.renderOrder === 26)) guidedPools.push(mesh);
+  });
+  const flarePool = guidedPools.find((mesh) => mesh.renderOrder === 26);
+  const bodyPools = guidedPools.filter((mesh) => mesh.renderOrder === 25);
+  assert.ok(flarePool && bodyPools.length >= 10 && bodyPools.every((mesh) => /^fx-missile-body-/.test(mesh.name)),
+    'the real missile airframe and flare pools are present');
+  const konkursPool = bodyPools.find((mesh) => mesh.name === 'fx-missile-body-konkurs');
   const options = {
     fx,
     post: { prepareSoftParticles() {} },
@@ -512,15 +544,19 @@ try {
       const frustum = new Frustum().setFromProjectionMatrix(
         new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
       );
-      const rings = fx.group.children.filter((mesh) =>
+      // (round 2 U31) the runtime's visuals are made under its replay veil; the lights stay on the root
+      const visuals = fx.group.getObjectByName('fx-replay-veil').children;
+      const rings = visuals.filter((mesh) =>
         mesh.geometry?.type === 'PlaneGeometry' && mesh.renderOrder === 23);
       assert.ok(rings.some((mesh) => mesh.visible && frustum.intersectsObject(mesh)),
         'a real muzzle ring passes BOTH the angle gate and production camera frustum');
-      stagedTracer = fx.group.children.find((mesh) => mesh.geometry?.getAttribute('aA'));
+      // (ac130-fx-228) the composer's frozen round is the projectile tracers' static (the pre-October ribbon is retired)
+      stagedTracer = visuals.find((mesh) => mesh.name === 'Projectile tracers');
       assert.ok(stagedTracer.geometry.instanceCount > 0,
         'the real tracer issues a nonzero instanced draw, not compile-only zero instances');
+      assert.equal(flarePool.count, bodyPools.length, 'the warm stages one flare per airframe');
       for (const mesh of guidedPools) {
-        assert.equal(mesh.count, 1, 'guided body AND flare issue a nonzero native draw');
+        assert.ok(mesh.count >= 1, 'every airframe AND the flare issue a nonzero native draw');
         assert.equal(mesh.visible, true);
         assert.equal(mesh.frustumCulled, false);
         const matrix = new Matrix4();
@@ -537,7 +573,7 @@ try {
   await warmNetworkOpeningEffects(options);
   assert.ok(compiledWarmLights.every((lights) => new Set(lights).size === lights.length),
     'covered FX warming must not compile a duplicated-light variant from the scene-attached FX root');
-  assert.deepEqual(compiledWarmRoots, [scarRoot],
+  assert.deepEqual(graphLabels(compiledWarmRoots), graphLabels([scarRoot]),
     'retain only the lazy vehicle scar compile; the exact compositor draw warms existing FX pools');
   assert.equal(nativeSubmissionCalls, 1);
   assert.equal(submissionValidated, true, 'real staged resources satisfy submission assertions');
@@ -549,13 +585,41 @@ try {
   assert.equal(stagedTracer.geometry.instanceCount, 0, 'no warm tracer leaks into live battle');
   assert.ok(guidedPools.every((mesh) => mesh.count === 0), 'no warm missile survives reset');
   assert.equal(scarRoot.visible, false);
-  assert.equal(scarRoot.getObjectByName('fx_impactDecals'), undefined);
+  assert.ok(scarRoot.getObjectByName('fx_impactDecals') === undefined);
   assert.deepEqual([scarRoot.position.toArray(), scarRoot.quaternion.toArray(), scarRoot.scale.toArray()],
     scarTransform, 'scar staging preserves the exact authored vehicle transform');
   assert.equal(fx.impactDecalStats().pooled, 1, 'one submitted scar returns to the shared pool');
   fx.armorScar(scarVisual, new Vector3(12, 4, -24), new Vector3(0, 1, 0), 120);
-  assert.equal(scarRoot.getObjectByName('fx_impactDecals'), submittedScarMesh,
+  assert.ok(scarRoot.getObjectByName('fx_impactDecals') === submittedScarMesh,
     'the first real impact reuses the exact submitted mesh, geometry and shared atlas');
+  {
+    // Live scars cull with their own quads (P21): only the covered warm draw above lifts
+    // culling, so this off-camera hull stops submitting its decal draw.
+    assert.equal(submittedScarMesh.frustumCulled, true, 'a live scar culls with its hull');
+    scarRoot.updateMatrixWorld(true);
+    const sees = (eye, target) => {
+      const view = new PerspectiveCamera(55, 1.6, 0.5, 2000);
+      view.position.copy(eye);
+      view.lookAt(target);
+      view.updateMatrixWorld(true);
+      return new Frustum().setFromProjectionMatrix(
+        new Matrix4().multiplyMatrices(view.projectionMatrix, view.matrixWorldInverse),
+      ).intersectsObject(submittedScarMesh);
+    };
+    assert.equal(sees(camera.position, new Vector3(150, 32, -190)), false,
+      'the warm camera does not see the hull, so its live scar is culled');
+    assert.equal(sees(new Vector3(12, 8, -6), scarRoot.position), true, 'a camera on the hull keeps the scar');
+    const positions = submittedScarMesh.geometry.getAttribute('position');
+    const sphere = submittedScarMesh.geometry.boundingSphere;
+    const corner = new Vector3();
+    let written = 0;
+    for (let i = 0; i < positions.count; i += 1) {
+      if (corner.fromBufferAttribute(positions, i).lengthSq() === 0) continue;
+      written += 1;
+      assert.ok(sphere.distanceToPoint(corner) <= 1e-6, 'the scar bounds cover every written corner');
+    }
+    assert.ok(written >= 4, 'the live scar wrote at least one quad');
+  }
   fx.clearVehicleDecals(scarVisual);
   submissionValidated = false;
   await warmNetworkOpeningEffects(options);
@@ -589,7 +653,7 @@ try {
         assert.equal(injected, true, `${failureAt} failure fixture reached its intended boundary`);
         assert.equal(scarRoot.visible, initialVisibility, `${failureAt} failure restores exact visibility`);
         assert.equal(scarRoot.parent === fxScene, true, `${failureAt} failure preserves scene ownership`);
-        assert.equal(scarRoot.getObjectByName('fx_impactDecals'), undefined,
+        assert.ok(scarRoot.getObjectByName('fx_impactDecals') === undefined,
           `${failureAt} failure detaches the temporary scar`);
         assert.deepEqual([scarRoot.position.toArray(), scarRoot.quaternion.toArray(), scarRoot.scale.toArray()],
           scarTransform, `${failureAt} failure preserves the exact vehicle transform`);
@@ -623,7 +687,7 @@ try {
     await assert.rejects(warmNetworkOpeningEffects(options), /decal cleanup failed/);
     assert.equal(failedCleanupResets, 1, 'a throwing scar cleanup cannot skip final FX reset');
     assert.equal(scarRoot.visible, true, 'throwing cleanup restores an originally visible root');
-    assert.equal(scarRoot.getObjectByName('fx_impactDecals'), undefined, 'FX reset removes the scar anyway');
+    assert.ok(scarRoot.getObjectByName('fx_impactDecals') === undefined, 'FX reset removes the scar anyway');
     assert.equal(camera.layers.mask, initialMask);
     assert.equal(fx.group.visible, false);
   } finally {
@@ -642,27 +706,29 @@ try {
   const missileDirection = missile.vel.clone().normalize();
   for (let frame = 0; frame < 2; frame += 1) {
     fx.update(0.016, [missile], camera);
-    for (let index = 0; index < guidedPools.length; index += 1) {
-      const mesh = guidedPools[index];
+    // a round naming nothing flies the default airframe (a Konkurs at its 135 mm): the nose at the round, the flare at
+    // its tail
+    const tailM = missileTailM('konkurs', 0);
+    for (const [mesh, back] of [[konkursPool, 0], [flarePool, tailM + 0.04]]) {
       assert.equal(mesh.count, 1, 'live guided projection keeps one body/flare');
       const matrix = new Matrix4();
       mesh.getMatrixAt(0, matrix);
       const actualPosition = new Vector3().setFromMatrixPosition(matrix);
-      const expectedPosition = missile.pos.clone().addScaledVector(missileDirection,
-        index === 0 ? -0.65 : -1.35);
+      const expectedPosition = missile.pos.clone().addScaledVector(missileDirection, -back);
       assert.ok(actualPosition.distanceTo(expectedPosition) < 2e-6,
         'live body and flare retain the exact authored direction offsets');
     }
+    assert.ok(bodyPools.every((mesh) => mesh === konkursPool || mesh.count === 0), 'no other airframe draws');
     assert.ok(fx.getGuidedMissileDebug().trailSegments > 0, 'real missiles still retain trails');
     missile.prevPos.copy(missile.pos);
     missile.pos.addScaledVector(missileDirection, 2);
   }
-  const capacity = guidedPools[0].instanceMatrix.count;
+  const capacity = flarePool.instanceMatrix.count;
   const missiles = Array.from({ length: capacity + 2 }, (_, index) => ({
     ...missile, id: `capacity-${index}`, prevPos: missile.pos,
   }));
   fx.update(0.016, missiles, camera);
-  assert.ok(guidedPools.every((mesh) => mesh.count === capacity), 'live guided pool cap is unchanged');
+  assert.ok([konkursPool, flarePool].every((mesh) => mesh.count === capacity), 'live guided pool cap is unchanged');
   fx.resetAll();
   assert.ok(guidedPools.every((mesh) => mesh.count === 0));
   assert.deepEqual(fx.getGuidedMissileDebug(), { bodies: 0, trailSegments: 0 });
@@ -673,6 +739,74 @@ try {
   else globalThis.window = priorWindow;
   assert.equal(getEventListeners(paintDocument, 'visibilitychange').length, 0,
     'the real FX fixture retains no document listeners after cleanup and retry cases');
+}
+
+// Warm-only armour scars (2026-10-02): the rare warm stamps one real scar per fielded hull so the hidden-variant
+// compile prepares the impact-decal program inside every hull, then removes exactly those scars when it is done or
+// closed. Their only cleanup used to be the destruction warm's resetAll, which a cached destruction warm skips, and
+// the covered deployment always warms destruction first: every solo battle carried them onto hulls never hit.
+function rareWarmScarProbe({ close = false } = {}) {
+  const priorWarmDocument = globalThis.document, priorWarmWindow = globalThis.window;
+  globalThis.document = paintDocument;
+  globalThis.window = {};
+  const camera = new PerspectiveCamera(55, 1.6, 0.5, 2000), scene = new Scene();
+  const fx = createFx({ camera, scene }, { getHeightAt: () => 0 });
+  const geometry = new BoxGeometry(3.6, 2.2, 7), material = new MeshBasicMaterial();
+  const tanks = [-12, 0, 12].map((x) => {
+    const root = new Group(), hull = new Mesh(geometry, material);
+    hull.position.y = 1.1;
+    root.position.set(x, 0, 30);
+    root.add(hull);
+    scene.add(root);
+    return { visual: { root }, state: { pos: root.position.clone() }, spec: { dims: { heightM: 2.2 } } };
+  });
+  scene.updateMatrixWorld(true);
+  const compiledScars = [];
+  const context = {
+    game: { tanks }, fx, camera, scene, world: () => null, anisotropy: 1,
+    renderer: { info: { programs: [] }, getContext: () => ({ isContextLost: () => false }), initTexture() {} },
+    scratch1: new Vector3(), scratch2: new Vector3(), scratch3: new Vector3(),
+    isOpeningReady: () => true, isRareReady: () => false, markRareReady() {},
+    // The production order: the covered deployment already warmed destruction, so its resetAll never runs here.
+    isDestructionWarmed: () => true, setDestructionWarmed() {},
+    warmWreckTextures() {}, deploymentShadowWarm: { *warmDepthProgramSteps() {} },
+    forwardProgramWarm: {
+      compile(object) { if (object.name === 'fx_impactDecals') compiledScars.push(object); },
+      *linkerBreathingSlices() {},
+    },
+    lighting: { updateFrustums() {} }, warmRender() {},
+  };
+  const scarred = () => tanks.filter(({ visual }) => visual.root.getObjectByName('fx_impactDecals')).length;
+  const steps = createCombatRareWarmSteps(context);
+  try {
+    let stamped = 0;
+    for (let result = steps.next(); !result.done; result = steps.next()) {
+      stamped = Math.max(stamped, scarred());
+      if (close && stamped === tanks.length) break;
+    }
+    steps.return();
+    const { vehicles, decals, meshes } = fx.impactDecalStats();
+    return { stamped, compiled: compiledScars.length, after: scarred(), live: { vehicles, decals, meshes } };
+  } finally {
+    steps.return();
+    geometry.dispose();
+    material.dispose();
+    if (priorWarmDocument === undefined) delete globalThis.document;
+    else globalThis.document = priorWarmDocument;
+    if (priorWarmWindow === undefined) delete globalThis.window;
+    else globalThis.window = priorWarmWindow;
+  }
+}
+{
+  const drained = rareWarmScarProbe();
+  assert.equal(drained.stamped, 3, 'the rare warm stamps a real scar on every fielded hull');
+  assert.equal(drained.compiled, 3, 'the hidden-variant compile still prepares the decal program inside every hull');
+  assert.equal(drained.after, 0, 'no hull carries a warm scar out of a finished rare warm');
+  assert.deepEqual(drained.live, { vehicles: 0, decals: 0, meshes: 0 }, 'the decal runtime holds no warm record');
+  const closed = rareWarmScarProbe({ close: true });
+  assert.equal(closed.stamped, 3);
+  assert.equal(closed.after, 0, 'a rare warm closed after stamping removes its scars');
+  assert.deepEqual(closed.live, { vehicles: 0, decals: 0, meshes: 0 });
 }
 
 const scene = new Scene();
@@ -728,7 +862,7 @@ await warmNetworkWrecks({
     const probe = scene.getObjectByName('WreckFallbackWarmProbe:0');
     assert.ok(probe, 'one isolated fallback probe is mounted for the real draw');
     assert.equal(probe.frustumCulled, false);
-    assert.equal(probe.material, fallbackMaterial);
+    assert.ok(probe.material === fallbackMaterial);
     assert.equal(probe.castShadow, true);
     assert.equal(unrelatedSceneRoot.visible, false,
       'the fallback draw does not resubmit the complete battlefield');
@@ -737,12 +871,12 @@ await warmNetworkWrecks({
   },
 });
 assert.equal(realWarmFrames, 1);
-assert.equal(wreckRoot.parent, bridgeRoot, 'bridge ownership is restored after warming');
-assert.deepEqual(bridgeRoot.children, [siblingBefore, wreckRoot, siblingAfter],
+assert.ok(wreckRoot.parent === bridgeRoot, 'bridge ownership is restored after warming');
+assert.deepEqual(graphLabels(bridgeRoot.children), graphLabels([siblingBefore, wreckRoot, siblingAfter]),
   'temporary scene staging preserves exact sibling order');
 assert.equal(wreckRoot.visible, false);
 assert.equal(wreckMesh.frustumCulled, true);
-assert.equal(wreckMesh.material, intactMaterial);
+assert.ok(wreckMesh.material === intactMaterial);
 assert.equal(unrelatedSceneRoot.visible, true);
 assert.equal(shadowLight.shadow.autoUpdate, false);
 assert.equal(shadowLight.shadow.needsUpdate, false,
@@ -879,7 +1013,7 @@ assert.deepEqual(await wreckLifetimeProbe('abort', 3), { renders: 1, queries: 1,
 assert.deepEqual(await wreckLifetimeProbe('query-failure'), { renders: 1, queries: 1, uniforms: 0 },
   'failed readiness never permits speculative reflection, and the real fallback draw remains');
 
-function hiddenProgramFixture({ pendingQueries = 1, extension = true } = {}) {
+function hiddenProgramFixture({ pendingQueries = 1, extension = true, wreck = false } = {}) {
   const priorWindow = globalThis.window;
   globalThis.window = {};
   const root = new Group(), world = new Group();
@@ -893,6 +1027,7 @@ function hiddenProgramFixture({ pendingQueries = 1, extension = true } = {}) {
     getExtension: () => extension ? { COMPLETION_STATUS_KHR: 0x91B1 } : null,
     getProgramParameter() {
       state.queries++;
+      events.push('query');
       state.onQuery?.();
       return state.queries > pendingQueries;
     },
@@ -905,8 +1040,11 @@ function hiddenProgramFixture({ pendingQueries = 1, extension = true } = {}) {
     return {};
   }, getAttributes: () => ({}) };
   const renderer = { info: { programs: [retained] }, getContext: () => gl, initTexture() {} };
+  // wreck: a fielded hull with a destroyed state (the rare warm's wreck stage compiles it first)
+  const visual = wreck ? { root, setDestroyed() { events.push('destroyed'); }, resetDestroyed() { events.push('reset'); } } : { root };
   const context = {
-    game: { tanks: [{ visual: { root } }] }, renderer, camera: new PerspectiveCamera(),
+    game: { tanks: [{ specId: wreck ? 'wreck-fixture' : undefined, visual }] }, renderer, camera: new PerspectiveCamera(),
+    *prebakeBurntSteps() {}, anisotropy: 1,
     world: () => ({ group: world }), fx: { group: new Group() },
     isOpeningReady: () => true, isRareReady: () => owner.isRareReady(),
     markRareReady: () => owner.markRareReady(), isDestructionWarmed: () => true,
@@ -914,7 +1052,7 @@ function hiddenProgramFixture({ pendingQueries = 1, extension = true } = {}) {
     forwardProgramWarm: {
       compile(object) {
         assert.equal(object.visible, true);
-        events.push(object === actor ? 'actor' : 'terrain');
+        events.push(object === actor ? 'actor' : object === root ? 'wreck' : 'terrain');
         if (!renderer.info.programs.includes(program)) renderer.info.programs.push(program);
       },
       *linkerBreathingSlices() {},
@@ -948,7 +1086,7 @@ function hiddenProgramFixture({ pendingQueries = 1, extension = true } = {}) {
     assert.equal(fixture.state.reflections, 1, 'the second object reuses the already prepared program');
     assert.equal(fixture.state.renders, 3, 'base and both scope variants still render');
     assert.equal(fixture.owner.isRareReady(), true);
-    assert.deepEqual(fixture.events.filter(event => event !== 'uniform'), ['actor', 'terrain']);
+    assert.deepEqual(fixture.events.filter(event => event !== 'uniform' && event !== 'query'), ['actor', 'terrain']);
     const detail = globalThis.window.__COMBAT_RARE_WARM.hiddenDetail;
     assert.ok(Number.isFinite(detail.startedAt) && detail.finishedAt >= detail.startedAt,
       'exact stage timestamps support direct overlap with callback-gap receipts');
@@ -1005,6 +1143,30 @@ for (const change of ['later-program', 'removed', 'replaced', 'query-failure', '
       `${change}: reflect only current submitted pairs, preserving the unsupported-extension fallback`);
     assert.equal(fixture.state.renders, 3);
     fixture.assertRestored();
+  } finally { fixture.dispose(); }
+}
+
+// 2026-10-19 (the 229 perf pass): the wreck stage polls readiness in the deferred warm, as the hidden variants do (the
+// burnt fallback's synchronous LINK_STATUS wait held the main thread 0.5-0.6 s into every battle); its drain reflects at once
+{
+  const fixture = hiddenProgramFixture({ wreck: true });
+  try {
+    await fixture.owner.warmRareChunked(6, async () => { fixture.assertRestored(); });
+    assert.equal(fixture.state.cold, 0, 'the deferred wreck stage reflects only linked programs');
+    assert.equal(fixture.state.reflections, 1, 'the hidden variants reuse the wreck stage\'s prepared program');
+    const order = fixture.events.filter((event) => event !== 'uniform');
+    assert.deepEqual(order.slice(0, 3), ['destroyed', 'wreck', 'reset'], 'compiled in its wreck state, reset before any wait');
+    assert.ok(order.indexOf('query') > order.indexOf('reset'), 'the readiness polls follow the reset');
+    assert.equal(fixture.owner.isRareReady(), true);
+  } finally { fixture.dispose(); }
+}
+{
+  const fixture = hiddenProgramFixture({ wreck: true });
+  try {
+    fixture.owner.drain();
+    assert.equal(fixture.state.queries, 0, 'a drained wreck stage reflects directly');
+    assert.equal(fixture.state.reflections, 1);
+    assert.equal(fixture.owner.isRareReady(), true);
   } finally { fixture.dispose(); }
 }
 
@@ -1079,7 +1241,7 @@ for (const checkpoint of [1, 2]) {
     anisotropy: 1,
     prebakeBurntSteps: function* () {},
     forwardProgramWarm: { compile(candidate) {
-      assert.equal(candidate, root);
+      assert.ok(candidate === root);
       assert.equal(destroyed, true);
       assert.equal(root.visible, true);
       events.push('compile');
@@ -1174,8 +1336,8 @@ async function scarFirstUseProbe({ initialVisible = false, change = '', readyAft
       fx, post: { prepareSoftParticles() {} }, camera, shells: [],
       decalVisual: { root }, renderer, signal: controller.signal, timing,
       compilePrograms(candidate) {
-        assert.equal(candidate, root);
-        assert.equal(scar.parent, root);
+        assert.ok(candidate === root);
+        assert.ok(scar.parent === root);
         if (change === 'no-new-program') return;
         renderer.info.programs.push({ program: {}, getUniforms() {
           assert.equal(root.visible, expectedRootVisible);
@@ -1185,7 +1347,7 @@ async function scarFirstUseProbe({ initialVisible = false, change = '', readyAft
         } });
       },
       warmRender() {
-        assert.equal(scar.parent, root, 'the final compositor consumes the exact compiled pooled mesh');
+        assert.ok(scar.parent === root, 'the final compositor consumes the exact compiled pooled mesh');
         assert.equal(scar.visible, true);
         assert.equal(root.visible, true);
         if (!change) assert.equal(uniforms, 1, 'new scar uniforms must be ready before the first draw');
@@ -1195,14 +1357,14 @@ async function scarFirstUseProbe({ initialVisible = false, change = '', readyAft
     if (change === 'abort' || change === 'visibility-abort') await assert.rejects(promise, { name: 'AbortError' });
     else await promise;
     if (change === 'reuse-other' || change === 'reuse-same') {
-      assert.equal(scar.parent, change === 'reuse-other' ? nextRoot : root);
+      assert.ok(scar.parent === (change === 'reuse-other' ? nextRoot : root));
       assert.equal(scar.visible, false, 'stale cleanup cannot overwrite a newer scar owner');
       assert.equal(root.visible, true);
       assert.ok(!fx.calls.includes('clear') && !fx.calls.includes('reset'));
       scar.removeFromParent();
       assert.equal(scar.visible, false, 'terminal cleanup removes the temporary removal listener');
     } else {
-      assert.equal(scar.parent, null);
+      assert.ok(scar.parent === null);
       assert.equal(scar.visible, true, 'returned pooled scars retain their own original drawable visibility');
       assert.equal(root.visible, expectedRootVisible);
     }
@@ -1319,3 +1481,19 @@ for (const change of ['abort', 'epoch', 'info', 'context']) {
 }
 
 console.log('battleWarmRuntime.selftest: Studio invalidation and covered FX staging passed');
+
+{
+ const order=[];let staged=false;
+ const steps=createCombatOpeningWarmSteps({
+  isOpeningReady:()=>false,
+  game:{tanks:[{visual:{prewarmBurn(){order.push('burn');}}}]},
+  fx:{group:new Group(),warmTextures(){},muzzleFlash(){order.push('effects');}},
+  ensureStagedVisuals(){order.push('roster');const ready=staged;staged=true;return ready;},
+  prepareModeVisuals(){order.push('mode');},
+ });
+ steps.next();assert.deepEqual(order,['roster']);
+ steps.next();assert.deepEqual(order,['roster','roster']);
+ steps.next();assert.deepEqual(order,['roster','roster','mode','burn','effects'],
+  'mode materials and attachments exist before covered opening shader work');
+ steps.return();
+}

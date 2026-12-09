@@ -1,16 +1,11 @@
 /**
- * Canonical locale and public-route ownership for the vanilla Vite runtime.
- *
- * General Translation catalogs use BCP 47 locale codes. Public URLs use the
- * deliberately shorter `/cn` alias, while HTML `lang`, Open Graph locale, and
- * hreflang remain canonical `zh-CN` values.
+ * Public-route ownership for the vanilla Vite runtime: every public page's route, and links kept inside a locale. The
+ * locale table and its URL prefixes are localePrefix.ts's (274: the i18n runtime loads them without this table).
  */
 
-export const DEFAULT_LOCALE = 'en-US' as const;
-export const SUPPORTED_LOCALES = ['en-US', 'zh-CN'] as const;
-export type SupportedLocale = (typeof SUPPORTED_LOCALES)[number];
+import { DEFAULT_LOCALE, LOCALE_RECORDS, localePrefix, splitLocalePrefix, type SupportedLocale } from './localePrefix.ts';
 
-export type PublicRouteId =
+type PublicRouteId =
   | 'game'
   | 'home'
   | 'gallery'
@@ -19,15 +14,20 @@ export type PublicRouteId =
   | 'docsBuild'
   | 'docsModels'
   | 'docsSimulation'
-  | 'docsVehicles'
   | 'docsRendering'
-  | 'docsPerformance'
-  | 'docsWorlds'
   | 'docsAi'
   | 'docsMultiplayer'
   | 'docsAudio'
-  | 'docsInterface'
   | 'docsStudio'
+  | 'docsFilming'
+  | 'docsModes'
+  | 'docsBattlefields'
+  | 'docsCombat'
+  | 'docsTanks'
+  | 'docsStart'
+  | 'docsControls'
+  | 'docsFleet'
+  | 'brand'
   | 'notFound';
 
 export interface PublicRouteRecord {
@@ -38,53 +38,39 @@ export interface PublicRouteRecord {
   readonly indexable: boolean;
 }
 
+const DOCS_TOPICS = [
+  'build', 'models', 'simulation', 'rendering', 'ai', 'multiplayer', 'audio',
+  'studio', 'filming', 'modes', 'battlefields', 'combat', 'tanks', 'start', 'controls', 'fleet',
+] as const;
+
+const route = (id: PublicRouteId, pathname: string, sourceHtml: string, localizedHtml = sourceHtml, indexable = true):
+  PublicRouteRecord => ({ id, pathname, sourceHtml, localizedHtml, indexable });
+
+/** Every public route (the docs topics expand from DOCS_TOPICS: `/docs/<topic>` served by `docs-<topic>.html`). */
 export const PUBLIC_ROUTE_RECORDS: readonly PublicRouteRecord[] = Object.freeze([
-  { id: 'game', pathname: '/', sourceHtml: 'index.html', localizedHtml: 'index.html', indexable: true },
-  { id: 'home', pathname: '/home', sourceHtml: 'home.html', localizedHtml: 'home.html', indexable: true },
-  { id: 'gallery', pathname: '/gallery', sourceHtml: 'gallery.html', localizedHtml: 'gallery.html', indexable: true },
-  { id: 'studio', pathname: '/studio', sourceHtml: 'index.html', localizedHtml: 'studio.html', indexable: true },
-  { id: 'docs', pathname: '/docs', sourceHtml: 'docs.html', localizedHtml: 'docs.html', indexable: true },
-  { id: 'docsBuild', pathname: '/docs/build', sourceHtml: 'docs-build.html', localizedHtml: 'docs-build.html', indexable: true },
-  { id: 'docsModels', pathname: '/docs/models', sourceHtml: 'docs-models.html', localizedHtml: 'docs-models.html', indexable: true },
-  { id: 'docsSimulation', pathname: '/docs/simulation', sourceHtml: 'docs-simulation.html', localizedHtml: 'docs-simulation.html', indexable: true },
-  { id: 'docsVehicles', pathname: '/docs/vehicles', sourceHtml: 'docs-vehicles.html', localizedHtml: 'docs-vehicles.html', indexable: true },
-  { id: 'docsRendering', pathname: '/docs/rendering', sourceHtml: 'docs-rendering.html', localizedHtml: 'docs-rendering.html', indexable: true },
-  { id: 'docsPerformance', pathname: '/docs/performance', sourceHtml: 'docs-performance.html', localizedHtml: 'docs-performance.html', indexable: true },
-  { id: 'docsWorlds', pathname: '/docs/worlds', sourceHtml: 'docs-worlds.html', localizedHtml: 'docs-worlds.html', indexable: true },
-  { id: 'docsAi', pathname: '/docs/ai', sourceHtml: 'docs-ai.html', localizedHtml: 'docs-ai.html', indexable: true },
-  { id: 'docsMultiplayer', pathname: '/docs/multiplayer', sourceHtml: 'docs-multiplayer.html', localizedHtml: 'docs-multiplayer.html', indexable: true },
-  { id: 'docsAudio', pathname: '/docs/audio', sourceHtml: 'docs-audio.html', localizedHtml: 'docs-audio.html', indexable: true },
-  { id: 'docsInterface', pathname: '/docs/interface', sourceHtml: 'docs-interface.html', localizedHtml: 'docs-interface.html', indexable: true },
-  { id: 'docsStudio', pathname: '/docs/studio', sourceHtml: 'docs-studio.html', localizedHtml: 'docs-studio.html', indexable: true },
-  { id: 'notFound', pathname: '/404', sourceHtml: '404.html', localizedHtml: '404.html', indexable: false },
-] satisfies readonly PublicRouteRecord[]);
+  route('game', '/', 'index.html'),
+  route('home', '/home', 'home.html'),
+  route('gallery', '/gallery', 'gallery.html'),
+  route('studio', '/studio', 'index.html', 'studio.html'),
+  route('docs', '/docs', 'docs.html'),
+  ...DOCS_TOPICS.map((topic) => route(`docs${topic[0].toUpperCase()}${topic.slice(1)}` as PublicRouteId,
+    `/docs/${topic}`, `docs-${topic}.html`)),
+  route('brand', '/brand', 'brand.html'),
+  route('notFound', '/404', '404.html', '404.html', false),
+]);
 
 const ROUTE_BY_PATH = new Map(PUBLIC_ROUTE_RECORDS.map((route) => [route.pathname, route]));
 
-export interface LocalePathResolution {
+interface LocalePathResolution {
   readonly locale: SupportedLocale | null;
   readonly pathname: string;
   readonly route: PublicRouteRecord | null;
 }
 
-function normalizePathname(pathname: string): string {
-  const raw = String(pathname || '/').split(/[?#]/, 1)[0] || '/';
-  if (raw === '/') return raw;
-  return raw.replace(/\/+$/, '') || '/';
-}
-
 /** Resolve the locale prefix without treating the unprefixed default as explicit. */
 export function resolveLocalePath(pathname: string): LocalePathResolution {
-  const normalized = normalizePathname(pathname);
-  const isChinese = normalized === '/cn' || normalized.startsWith('/cn/');
-  const basePath = isChinese
-    ? normalizePathname(normalized.slice(3) || '/')
-    : normalized;
-  return {
-    locale: isChinese ? 'zh-CN' : null,
-    pathname: basePath,
-    route: ROUTE_BY_PATH.get(basePath) ?? null,
-  };
+  const { locale, pathname: basePath } = splitLocalePrefix(pathname);
+  return { locale, pathname: basePath, route: ROUTE_BY_PATH.get(basePath) ?? null };
 }
 
 export function publicRouteForEntry(sourceHtml: string): PublicRouteRecord | null {
@@ -94,8 +80,9 @@ export function publicRouteForEntry(sourceHtml: string): PublicRouteRecord | nul
 
 export function pathForLocale(pathname: string, locale: SupportedLocale): string {
   const basePath = resolveLocalePath(pathname).pathname;
-  if (locale === DEFAULT_LOCALE) return basePath;
-  return basePath === '/' ? '/cn/' : `/cn${basePath}`;
+  const prefix = localePrefix(locale);
+  if (!prefix) return basePath;
+  return basePath === '/' ? `${prefix}/` : `${prefix}${basePath}`;
 }
 
 export function hrefForLocale(href: string, locale: SupportedLocale): string {
@@ -126,10 +113,16 @@ export function synchronizeLocaleRoute(
   location: Pick<Location, 'pathname' | 'search' | 'hash' | 'replace'> = window.location,
 ): boolean {
   const routeLocale = resolveLocalePath(location.pathname).locale;
-  if ((locale === 'zh-CN' && routeLocale === 'zh-CN') ||
-      (locale === DEFAULT_LOCALE && routeLocale === null)) return false;
+  if ((routeLocale ?? DEFAULT_LOCALE) === locale) return false;
   location.replace(currentLocationHrefForLocale(location, locale));
   return true;
+}
+
+/** A route's alternate-language graph: every locale's path (hreflang order: the table's) and `x-default`, the English one. */
+export function localeAlternates(pathname: string): readonly (readonly [string, string])[] {
+  const base = resolveLocalePath(pathname).pathname;
+  return [...LOCALE_RECORDS.map(({ locale }) => [locale, pathForLocale(base, locale)] as const),
+    ['x-default', pathForLocale(base, DEFAULT_LOCALE)] as const];
 }
 
 /** Keep static and late-rendered public anchors inside the selected locale. */

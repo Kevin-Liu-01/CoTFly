@@ -1,10 +1,11 @@
+
 /**
  * spotting.ts — WoT-style concealment & spotting simulation (pure logic,
  * node-runnable; selftest: src/sim/spotting.selftest.mjs).
  *
  * Model (locked by the camo/spotting charter):
  *  - Per-tank base camo (stationary / moving), plausible per platform role per
- *    docs/research/tank-roster.md (heavies are billboards, mediums sneak,
+ *    docs/history/research/tank-roster.md (heavies are billboards, mediums sneak,
  *    modern MBTs sit between; smaller silhouettes rate higher).
  *  - Firing bloom: a shot costs most of the tank's OWN camo, decaying
  *    exponentially back over a few seconds. The loss fraction scales with
@@ -24,8 +25,9 @@
  *    (muzzle flash lights it up) — bushes further back keep concealing.
  *  - Per-tank view range; a camo paint pattern adds a flat bonus (+3–4%)
  *    only when it matches the battlefield biome (WoT season rule — AUTO
- *    always matches; the gate lives in materials.hasCamoPaint via the
- *    getCamoBonus dep, r3).
+ *    always matches; the gate lives in sim/camoPaint.ts camoSelectionBonus,
+ *    stamped per hull as camoBonus and read through the getCamoBonus dep;
+ *    r3, one rule for both drivers since 268).
  *  - spotRange = viewRange − (viewRange − 50) × targetCamo, clamped to
  *    [50 m, MAX_SPOT_RANGE_M]. Inside 50 m the spot is unconditional —
  *    WoT's proximity rule detects THROUGH houses/terrain (no LOS test).
@@ -44,22 +46,27 @@
  * injected `raycast(origin, dir, maxDist)` only ever READS those fields.
  */
 
+import { AERIAL_RULES } from './matchRuleset.ts';
+import {
+  BASE_CAMO, EQUIPMENT, VIEW_RANGE_M, baseCamoOf, equipCamoBonus, equipViewMult, viewRangeOf,
+  type SpottingTankSpec,
+} from './spottingStats.ts';
+
+import * as detMath from './detMath.ts';
+// The view ranges, base camo and equipment effects live in spottingStats.ts (the Garage reads them without this system).
+export { BASE_CAMO, EQUIPMENT, VIEW_RANGE_M, baseCamoOf, equipCamoBonus, equipViewMult, viewRangeOf };
+
 export interface SpottingVector3 {
   x: number;
   y: number;
   z: number;
 }
 
-export type SpottingModuleState = 'ok' | 'yellow' | 'red';
+type SpottingModuleState = 'ok' | 'yellow' | 'red';
 
-export interface SpottingTankSpec {
-  id: string;
-  role?: string;
-  dims?: { heightM: number };
-  gun?: { caliberMm?: number | null };
-}
 
 export interface SpottingTank {
+  aerial?: {kind: string;active: boolean;launching: boolean;x: number;y: number;z: number};
   id: string;
   team: string;
   spec: SpottingTankSpec;
@@ -71,6 +78,8 @@ export interface SpottingTank {
     destroyed?: boolean;
     modules?: Partial<Record<'optics' | 'radio', { state?: SpottingModuleState }>>;
   };
+  /** False while the mode keeps the hull off the field (sim/matchModes.ts ModeLife: benched, rescued). */
+  modeActive?: boolean;
 }
 
 export interface ConcealerDisc {
@@ -78,13 +87,38 @@ export interface ConcealerDisc {
   z: number;
   r: number;
   add: number;
+  /** The tree under this canopy was felled (destruction, 2026-10-07): it conceals nothing until the battle resets. */
+  dead?: boolean;
+}
+
+/**
+ * A felled tree stops concealing (docs/DESTRUCTION.md §6): every canopy disc centred on its trunk (x, z, within 1 cm)
+ * is marked dead; returns how many. The authority and the solo step call it when a tree falls.
+ */
+export function fellConcealersAt(concealers: readonly ConcealerDisc[] | null | undefined, x: number, z: number): number {
+  if (!concealers) return 0;
+  let felled = 0;
+  for (let i = 0; i < concealers.length; i++) {
+    const disc = concealers[i];
+    if (!disc.dead && Math.abs(disc.x - x) <= 0.01 && Math.abs(disc.z - z) <= 0.01) { disc.dead = true; felled++; }
+  }
+  return felled;
+}
+
+/** A cached world's next battle: every canopy conceals again. */
+export function restoreConcealers(concealers: readonly ConcealerDisc[] | null | undefined): void {
+  if (!concealers) return;
+  for (let i = 0; i < concealers.length; i++) if (concealers[i].dead) concealers[i].dead = false;
 }
 
 export interface SpottingRayHit {
   dist: number;
 }
 
-export interface SpottingDependencies {
+interface SpottingDependencies {
+  /** Explicit match rule: render/intel visibility no longer depends on detection. */
+  alwaysVisible?: boolean;
+  opticalBlocked?: (a: SpottingVector3, b: SpottingVector3) => boolean;
   getTanks: () => SpottingTank[];
   raycast?: (
     origin: SpottingVector3,
@@ -94,18 +128,22 @@ export interface SpottingDependencies {
   concealers?: ConcealerDisc[];
   getCamoBonus?: (tank: SpottingTank) => number;
   getEquipment?: (tank: SpottingTank) => readonly string[] | null | undefined;
-  rng?: () => number;
+  /** The match's seeded stream for check staggering (ARCHITECTURE §1.4): required, never Math.random (arch-3). */
+  rng: () => number;
   teams?: readonly string[];
+  /** Air Support's recon pass (sim/airSupport.ts): `team` holds tank `id` revealed now, whatever its eyes see. A reveal
+   *  answers isSpotted as a sighting does, so the snapshots, the markers and the bots read it through the one filter. */
+  revealed?: (id: string, team: string) => boolean;
 }
 
-export interface SpottingEvent {
+interface SpottingEvent {
   id: string;
   team: string;
   timeS: number;
   spotterId: string;
 }
 
-export interface ConcealmentSnapshot {
+interface ConcealmentSnapshot {
   camo: number;
   base: number;
   paint: number;
@@ -118,8 +156,28 @@ export interface ConcealmentSnapshot {
   spotted: boolean;
 }
 
+/**
+ * What a migration keyframe carries of a match's spotting (275; authoritativeMatch.ts NewModeCheckpoint.spotting): the
+ * rolls' stream and each hull's record, its times in seconds from the capture's clock. A migrated host's spotting began
+ * empty: every pair checked afresh on a new stagger, every sighting and its linger forgotten, so its bots saw (and their
+ * side's hunt led them) otherwise than the old host's (an Endless Horde wave fielded on the new host parted 51 m in 9 s).
+ */
+export interface SpottingCheckpoint {
+  /** The rolls' stream position (null: not a readable stream). */
+  stream: number | null;
+  /** id, life ended, fired at, next check, fire loss (null: none), then per team (the system's order): spotted, the last
+   *  pass, spotted at, the spotter [id, x, z, share range] or null. */
+  records: [id: string, lifeEnded: boolean, firedAtS: number, nextCheckS: number, fireLoss: number | null,
+    teams: [spotted: boolean, lastPassS: number, spottedAtS: number, spotter: [string, number, number, number] | null][]][];
+}
+
 export interface SpottingSystem {
   update(dt: number, timeS: number): SpottingEvent[];
+  /** The spotting for a migration keyframe (275), its times less `timeS` (0: as they stand, on the clock it runs on). */
+  capture(timeS: number): SpottingCheckpoint;
+  /** A migrated host's spotting as the old host's had it (275), its times plus `timeS`; a record that is not one is skipped,
+   *  a checkpoint that is not one changes nothing. */
+  restore(saved: SpottingCheckpoint, timeS: number): void;
   forceCheck(timeS: number): SpottingEvent[];
   isSpotted(id: string, team: string, receiver?: SpottingTank | null): boolean;
   notifyFired(id: string, timeS: number, caliberMm?: number | null): void;
@@ -130,18 +188,7 @@ export interface SpottingSystem {
   reset(): void;
 }
 
-interface CamoRow {
-  still: number;
-  moving: number;
-}
 
-interface EquipmentVisionEffect {
-  label: string;
-  camo?: number;
-  camoStill?: number;
-  view?: number;
-  viewStill?: number;
-}
 
 interface CamoParts {
   base: number;
@@ -167,6 +214,7 @@ interface TeamSpotState {
 }
 
 interface SpottingRecord {
+  lifeEnded: boolean;
   firedAtS: number;
   nextCheckS: number;
   fireLoss?: number;
@@ -206,7 +254,8 @@ const BUSH_FIRE_TRANSPARENT_M = 15; // 15 m rule radius
 // range draws return fire the moment it shoots.
 export const MUZZLE_FLASH_BLOOM_MIN = 0.45; // flash window ~1.4 s after the shot
 export const MUZZLE_FLASH_BUSH_MAX = 0.2;   // line foliage that defeats the flash
-export const CAMO_PAINT_BONUS = 0.035; // biome-MATCHED camo pattern (+3.5%, r3)
+// biome-MATCHED camo pattern (+3.5%, r3): its rule lives with the paint tables (sim/camoPaint.ts, 268)
+export { CAMO_PAINT_BONUS } from './camoPaint.ts';
 // r9 forest-camping balance: 0.6 let any tree clump stack to the cap (canopy
 // discs add 0.13 each) and, with the own-camo term bloom-stripped to ~0.05,
 // a firing tank in forest still carried ~0.65 total — at 250 m+ the WoT
@@ -224,37 +273,6 @@ const CHECK_MID_S = 1.0;
 const CHECK_FAR_S = 2.0;
 const LOS_TOLERANCE_M = 2.0;           // raycast slack when the hit is the target
 
-/** Per-tank view range in meters (modern optics/thermals out-spot WW2 glass). */
-export const VIEW_RANGE_M: Readonly<Record<string, number>> = {
-  m4a3e8: 370, tiger1: 370, t34_85: 360, is2: 350, panther_g: 380,
-  m1a2: 445, t90m: 430, leo2a7: 445,
-};
-
-/** Per-tank base camo { still, moving } in [0,1]. */
-export const BASE_CAMO: Readonly<Record<string, CamoRow>> = {
-  m4a3e8:    { still: 0.24, moving: 0.18 },
-  tiger1:    { still: 0.11, moving: 0.07 },
-  t34_85:    { still: 0.26, moving: 0.20 },
-  is2:       { still: 0.12, moving: 0.08 },
-  panther_g: { still: 0.20, moving: 0.15 },
-  m1a2:      { still: 0.17, moving: 0.12 },
-  t90m:      { still: 0.21, moving: 0.16 },
-  leo2a7:    { still: 0.18, moving: 0.13 },
-};
-
-/** Mechanical-role fallbacks for specs not in the tables. */
-const ROLE_CAMO: Readonly<Record<string, CamoRow>> = {
-  light:  { still: 0.34, moving: 0.34 },
-  medium: { still: 0.23, moving: 0.17 },
-  heavy:  { still: 0.12, moving: 0.08 },
-  mbt:    { still: 0.18, moving: 0.13 },
-  td:     { still: 0.30, moving: 0.18 },
-  spg:    { still: 0.08, moving: 0.05 },
-};
-const ROLE_VIEW_M: Readonly<Record<string, number>> = {
-  light: 390, medium: 370, heavy: 360, mbt: 440, td: 370, spg: 340,
-};
-const DEFAULT_CAMO: CamoRow = { still: 0.23, moving: 0.17 };
 
 // ---------------------------------------------------------------------------
 // Pure helpers
@@ -302,31 +320,6 @@ export function signalRangeM(ent: SpottingTank): number {
     : SIGNAL_RANGE_M;
 }
 
-/**
- * View range for a spec (table → mechanical-role fallback → medium default).
- * @param {object} spec TankSpec-like ({ id, role })
- * @returns {number} meters
- */
-export function viewRangeOf(spec: SpottingTankSpec | null | undefined): number {
-  const exact = spec ? VIEW_RANGE_M[spec.id] : undefined;
-  if (exact != null) return exact;
-  return (spec?.role ? ROLE_VIEW_M[spec.role] : undefined) || 370;
-}
-
-/**
- * Base camo for a spec.
- * @param {object} spec TankSpec-like
- * @param {boolean} moving hull is moving
- * @returns {number} camo in [0,1]
- */
-export function baseCamoOf(
-  spec: SpottingTankSpec | null | undefined,
-  moving: boolean,
-): number {
-  const row = (spec && (BASE_CAMO[spec.id] || (spec.role ? ROLE_CAMO[spec.role] : undefined)))
-    || DEFAULT_CAMO;
-  return moving ? row.moving : row.still;
-}
 
 /**
  * Firing bloom at `timeS` for a shot fired at `firedAtS` (1 → just fired).
@@ -335,7 +328,7 @@ export function baseCamoOf(
 export function fireBloomAt(firedAtS: number, timeS: number): number {
   const age = timeS - firedAtS;
   if (age < 0) return 0;
-  const b = Math.exp(-age / FIRE_BLOOM_TAU_S);
+  const b = detMath.exp(-age / FIRE_BLOOM_TAU_S);
   return b < FIRE_BLOOM_EPS ? 0 : b;
 }
 
@@ -353,67 +346,6 @@ function fireCamoLossFor(caliberMm: number | null | undefined): number {
   return 0.55 + 0.35 * clamp((caliberMm - 50) / 100, 0, 1);
 }
 
-// ---------------------------------------------------------------------------
-// Equipment layer (concealment/vision loadout builds — r7 depth item).
-// deps.getEquipment(ent) returns an array of ids from this table; effects:
-//   camo      — flat own-camo bonus, always active           (vents)
-//   camoStill — own-camo bonus while the TANK sits still     (camo net)
-//   view      — view-range multiplier bonus, always active   (vents/optics)
-//   viewStill — view-range bonus while the SPOTTER is still  (binoculars)
-// Wire-up lives in game/state.ts (getEquipment dep) + the garage loadout UI.
-// EQUIPMENT SYSTEM: this table owns only the VISION/CONCEALMENT effects; the
-// full catalog (reload/aim/repair/durability/fire gear + slot logic + AI
-// defaults) lives in game/equipment.ts and references these same ids.
-// ---------------------------------------------------------------------------
-export const EQUIPMENT: Readonly<Record<string, EquipmentVisionEffect>> = {
-  camo_net:   { label: 'Camouflage Net',       camoStill: 0.12 },
-  binoculars: { label: 'Binocular Telescope',  viewStill: 0.25 },
-  vents:      { label: 'Improved Ventilation', camo: 0.02, view: 0.025 },
-  optics:     { label: 'Coated Optics',        view: 0.10 },
-};
-
-/**
- * Own-camo bonus from equipment (additive with base + paint, so it is
- * stripped by fire bloom like the rest of the tank's own camo).
- * @param {?Array<string>} equipIds ids into EQUIPMENT
- * @param {boolean} moving hull is moving (disables *Still effects)
- * @returns {number} camo bonus in [0, ~0.14]
- */
-export function equipCamoBonus(
-  equipIds: readonly string[] | null | undefined,
-  moving: boolean,
-): number {
-  if (!equipIds) return 0;
-  let b = 0;
-  for (let i = 0; i < equipIds.length; i++) {
-    const e = EQUIPMENT[equipIds[i]];
-    if (!e) continue;
-    if (e.camo) b += e.camo;
-    if (e.camoStill && !moving) b += e.camoStill;
-  }
-  return b;
-}
-
-/**
- * View-range multiplier from equipment (applied to the spotter).
- * @param {?Array<string>} equipIds ids into EQUIPMENT
- * @param {boolean} moving spotter hull is moving (disables *Still effects)
- * @returns {number} multiplier >= 1
- */
-export function equipViewMult(
-  equipIds: readonly string[] | null | undefined,
-  moving: boolean,
-): number {
-  if (!equipIds) return 1;
-  let m = 1;
-  for (let i = 0; i < equipIds.length; i++) {
-    const e = EQUIPMENT[equipIds[i]];
-    if (!e) continue;
-    if (e.view) m *= 1 + e.view;
-    if (e.viewStill && !moving) m *= 1 + e.viewStill;
-  }
-  return m;
-}
 
 /**
  * The spotting formula (locked): spotRange = vr − (vr − 50) × camo,
@@ -466,29 +398,37 @@ export function bushBonusBetween(
   targetFired: boolean,
 ): number {
   if (!concealers || concealers.length === 0) return 0;
-  const dx = tx - sx, dz = tz - sz;
-  const len2 = dx * dx + dz * dz;
   let bonus = 0;
   for (let i = 0; i < concealers.length; i++) {
     const c = concealers[i];
-    // cheap reject: outside the segment's bounding box grown by r
-    const r = c.r;
-    if (c.x < Math.min(sx, tx) - r || c.x > Math.max(sx, tx) + r) continue;
-    if (c.z < Math.min(sz, tz) - r || c.z > Math.max(sz, tz) + r) continue;
-    // point-segment distance in 2D
-    let t = len2 > 1e-9 ? ((c.x - sx) * dx + (c.z - sz) * dz) / len2 : 0;
-    t = clamp(t, 0, 1);
-    const px = sx + dx * t, pz = sz + dz * t;
-    const ddx = c.x - px, ddz = c.z - pz;
-    if (ddx * ddx + ddz * ddz > r * r) continue;
-    if (targetFired) {
-      const fx = c.x - tx, fz = c.z - tz;
-      if (Math.hypot(fx, fz) - r < BUSH_FIRE_TRANSPARENT_M) continue; // lit up
-    }
+    if (!discOnSightline(c, sx, sz, tx, tz, targetFired)) continue;
     bonus += c.add;
     if (bonus >= MAX_BUSH_BONUS) return MAX_BUSH_BONUS;
   }
   return bonus;
+}
+
+/** One disc's test for the sightline (sx, sz) → (tx, tz): live, within its radius of the segment, and not lit up by
+ * the target's own muzzle flash. bushBonusBetween and the spotting system's indexed walk share it. */
+function discOnSightline(c: ConcealerDisc, sx: number, sz: number, tx: number, tz: number, targetFired: boolean): boolean {
+  if (c.dead) return false;
+  // cheap reject: outside the segment's bounding box grown by r
+  const r = c.r;
+  if (c.x < Math.min(sx, tx) - r || c.x > Math.max(sx, tx) + r) return false;
+  if (c.z < Math.min(sz, tz) - r || c.z > Math.max(sz, tz) + r) return false;
+  // point-segment distance in 2D
+  const dx = tx - sx, dz = tz - sz;
+  const len2 = dx * dx + dz * dz;
+  let t = len2 > 1e-9 ? ((c.x - sx) * dx + (c.z - sz) * dz) / len2 : 0;
+  t = clamp(t, 0, 1);
+  const px = sx + dx * t, pz = sz + dz * t;
+  const ddx = c.x - px, ddz = c.z - pz;
+  if (ddx * ddx + ddz * ddz > r * r) return false;
+  if (targetFired) {
+    const fx = c.x - tx, fz = c.z - tz;
+    if (detMath.hypot(fx, fz) - r < BUSH_FIRE_TRANSPARENT_M) return false; // lit up
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -511,7 +451,7 @@ const TEAMS: readonly string[] = ['player', 'enemy'];
  * @param {(ent:object) => number} [deps.getCamoBonus] equipped-pattern bonus.
  * @param {(ent:object) => ?Array<string>} [deps.getEquipment] equipped item
  *   ids (see EQUIPMENT). Omit = no equipment effects.
- * @param {() => number} [deps.rng] deterministic PRNG for check staggering.
+ * @param {() => number} deps.rng deterministic PRNG for check staggering (required).
  * @returns {object} SpottingSystem
  */
 export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem {
@@ -522,7 +462,8 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
   const concealers = deps.concealers || [];
   const getCamoBonus = typeof deps.getCamoBonus === 'function' ? deps.getCamoBonus : () => 0;
   const getEquipment = typeof deps.getEquipment === 'function' ? deps.getEquipment : () => null;
-  const rng = typeof deps.rng === 'function' ? deps.rng : Math.random;
+  if (typeof deps.rng !== 'function') throw new Error('createSpottingSystem: deps.rng (a seeded stream, ARCHITECTURE §1.4) is required');
+  const rng = deps.rng;
   const teams = Array.isArray(deps.teams) && deps.teams.length >= 2
     ? [...new Set(deps.teams.map(String))]
     : TEAMS;
@@ -548,37 +489,72 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
     let r = recs.get(ent.id);
     if (!r) {
       r = {
+        lifeEnded: false,
         firedAtS: -1e9,
         nextCheckS: rng() * CHECK_NEAR_S, // stagger initial checks
         byTeam: makeTeamState(),
       };
       recs.set(ent.id, r);
     }
+    if (alive(ent)) r.lifeEnded = false;
     return r;
   }
 
+  function retireContact(id: string): void {
+    const record = recs.get(id);
+    if (!record || record.lifeEnded) return;
+    // Retain the allocation: a dead player's concealment HUD still queries
+    // this record every frame, but none of its previous life can be inherited.
+    record.lifeEnded = true;
+    record.firedAtS = -1e9;
+    record.nextCheckS = 0;
+    record.fireLoss = undefined;
+    for (const team of teams) {
+      const state = record.byTeam[team];
+      state.spotted = false;
+      state.lastPassS = -1e9;
+      state.spottedAtS = -1e9;
+      state.spotter = null;
+    }
+  }
+
+  /** A live hull on the field: not destroyed, and not one the mode keeps off the field (audit M4, 2026-11-02: an
+   *  extracted or parked hull, inactive but not destroyed, was spotted where it stood, and spotted for its side). */
   function alive(e: SpottingTank | null | undefined): e is SpottingTank {
-    return Boolean(e && e.state && (!e.combat || !e.combat.destroyed));
+    return Boolean(e && e.state && (!e.combat || !e.combat.destroyed) && e.modeActive !== false);
+  }
+
+  /** A target's still-spotted window ends SPOT_LINGER_S after its last pass, checked every update (audit M4: only a
+   *  check ended it, up to one check interval, 2 s, late). No raycast, no allocation. */
+  function expireLinger(target: SpottingTank, record: SpottingRecord, timeS: number): void {
+    for (const team of teams) {
+      if (team === target.team) continue;
+      const state = record.byTeam[team];
+      if (state.spotted && timeS - state.lastPassS > SPOT_LINGER_S) state.spotted = false;
+    }
   }
 
   function eyeY(e: SpottingTank): number {
     return e.state.pos.y + (e.spec.dims ? e.spec.dims.heightM : 2.6) * 0.9;
   }
 
+  const _opticalTarget = {x:0,y:0,z:0};
   /** Hard-cover LOS: clear to either the turret top or the hull center. */
-  function hardLos(spotter: SpottingTank, target: SpottingTank): boolean {
-    if (!raycast) return true;
-    const sp = spotter.state.pos, tp = target.state.pos;
+  function hardLos(spotter: SpottingTank, target: SpottingTank, drone = false): boolean {
+    if (!raycast && !deps.opticalBlocked) return true;
+    const sp = drone && spotter.aerial ? spotter.aerial : spotter.state.pos, tp = target.state.pos;
     const h = target.spec.dims ? target.spec.dims.heightM : 2.6;
-    const sy = eyeY(spotter);
+    const sy = drone ? sp.y : eyeY(spotter);
     for (const frac of [0.85, 0.45]) {
       _o.x = sp.x; _o.y = sy; _o.z = sp.z;
       const dx = tp.x - sp.x, dy = tp.y + h * frac - sy, dz = tp.z - sp.z;
       const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
       if (dist < 1e-3) return true;
       _d.x = dx / dist; _d.y = dy / dist; _d.z = dz / dist;
+      _opticalTarget.x=tp.x;_opticalTarget.y=tp.y+h*frac;_opticalTarget.z=tp.z;
+      if(deps.opticalBlocked?.(_o,_opticalTarget))continue;
       raycastCalls++;
-      const hit = raycast(_o, _d, dist);
+      const hit = raycast?.(_o, _d, dist);
       if (!hit || hit.dist > dist - LOS_TOLERANCE_M) return true;
     }
     return false;
@@ -595,24 +571,25 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
   ) as Record<string, SpotterContact | null>;
 
   /** Full spot test: does `spotter` see `target` right now? */
-  function canSpot(
+  function canSpotFrom(
     spotter: SpottingTank,
     target: SpottingTank,
     timeS: number,
+    drone = false,
   ): boolean {
-    const sp = spotter.state.pos, tp = target.state.pos;
+    const sp = drone && spotter.aerial ? spotter.aerial : spotter.state.pos, tp = target.state.pos;
     const dx = tp.x - sp.x, dy = tp.y - sp.y, dz = tp.z - sp.z;
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
     // Proximity rule: inside 50 m the spot is UNCONDITIONAL — WoT's proximity
     // detection works through obstacles (a tank idling 30 m away behind a
     // house lights up; r8: the old hardLos gate here read as a spotting bug
     // when brawling around the Steinburg blocks).
-    if (dist <= MIN_SPOT_RANGE_M) return true;
+    if (!drone && dist <= MIN_SPOT_RANGE_M) return true;
     if (dist > MAX_SPOT_RANGE_M) return false;
     const rec = recOf(target);
     const bloom = fireBloomAt(rec.firedAtS, timeS);
     const moving = Math.abs(target.state.speed || 0) > MOVING_SPEED_MPS;
-    const bush = bushBonusBetween(concealers, sp.x, sp.z, tp.x, tp.z, bloom > 0);
+    const bush = sightlineBushBonus(sp.x, sp.z, tp.x, tp.z, bloom > 0);
     _camoArgs.base = baseCamoOf(target.spec, moving);
     _camoArgs.paint = getCamoBonus(target);
     _camoArgs.equip = equipCamoBonus(getEquipment(target), moving);
@@ -622,7 +599,7 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
     const camo = combineCamo(_camoArgs);
     // spotter view range: module damage (optics) x equipment (binocs/vents)
     const spotterMoving = Math.abs(spotter.state.speed || 0) > MOVING_SPEED_MPS;
-    const vr = effectiveViewRangeM(spotter) *
+    const vr = drone ? AERIAL_RULES.drone.spotRangeM : effectiveViewRangeM(spotter) *
       equipViewMult(getEquipment(spotter), spotterMoving);
     if (dist > spotRangeM(vr, camo)) {
       // Muzzle-flash reveal (see the constants block): the formula hides the
@@ -639,7 +616,14 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
         return false;
       }
     }
-    return hardLos(spotter, target);
+    return hardLos(spotter, target, drone);
+  }
+
+  function canSpot(spotter: SpottingTank, target: SpottingTank, timeS: number): boolean {
+    if (!alive(spotter) || (target.aerial?.kind === 'gunship' && target.team !== spotter.team)) return false;
+    if (canSpotFrom(spotter,target,timeS)) return true;
+    const view=spotter.aerial;
+    return !!(view?.kind==='drone' && view.active && !view.launching && canSpotFrom(spotter,target,timeS,true));
   }
 
   function resetSeenVia(): void {
@@ -652,7 +636,7 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
     timeS: number,
   ): number {
     if (spotter === target || !alive(spotter) || spotter.team === target.team) return Infinity;
-    const distance = Math.hypot(spotter.state.pos.x - target.state.pos.x,
+    const distance = detMath.hypot(spotter.state.pos.x - target.state.pos.x,
       spotter.state.pos.z - target.state.pos.z);
     const current = _seenVia[spotter.team];
     if (current?.shareM === SIGNAL_RANGE_M) return distance;
@@ -717,21 +701,152 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
     moving: false, fired: false, inBush: false, spotted: false,
   };
 
-  function hullBushBonus(position: SpottingVector3, bloom: number): number {
-    let bush = 0;
+  // PERF (2026-10-13, the perf stream): the hull's own bush bonus is asked for every frame (the HUD's concealment
+  // snapshot) and walked every concealer of the map (~0.7 % of the battle's main thread on Verdant). The discs' places
+  // never move, so a 16 m grid of them (indexed once, again if the list's length changes) yields every disc that can
+  // reach the hull — the box of the largest disc's reach — and they are visited in ascending index order with the walk's
+  // own tests, so the sum, its order and the cap's early return are the walk's.
+  const CONCEALER_CELL_M = 16;
+  const concealerCells = new Map<number, number[]>();
+  let concealerCellsN = -1;
+  let concealerMaxR = 0;
+  const hullCandidates: number[] = [];
+  const ascending = (a: number, b: number): number => a - b;
+  const concealerCellKey = (ix: number, iz: number): number => (ix + 32768) * 65536 + (iz + 32768);
+  function indexConcealers(): void {
+    concealerCells.clear();
+    concealerMaxR = 0;
     for (let i = 0; i < concealers.length; i++) {
-      const concealer = concealers[i];
+      const c = concealers[i];
+      const key = concealerCellKey(Math.floor(c.x / CONCEALER_CELL_M), Math.floor(c.z / CONCEALER_CELL_M));
+      let list = concealerCells.get(key);
+      if (!list) concealerCells.set(key, list = []);
+      list.push(i);
+      if (c.r > concealerMaxR) concealerMaxR = c.r;
+    }
+    concealerCellsN = concealers.length;
+  }
+
+  function hullBushBonus(position: SpottingVector3, bloom: number): number {
+    if (concealerCellsN !== concealers.length) indexConcealers();
+    const reach = concealerMaxR + 1.2;
+    hullCandidates.length = 0;
+    if (!Number.isFinite(position.x) || !Number.isFinite(position.z)) {
+      for (let i = 0; i < concealers.length; i++) hullCandidates.push(i); // (a non-finite place: the walk's own verdict)
+    } else {
+      const x0 = Math.floor((position.x - reach) / CONCEALER_CELL_M), x1 = Math.floor((position.x + reach) / CONCEALER_CELL_M);
+      const z0 = Math.floor((position.z - reach) / CONCEALER_CELL_M), z1 = Math.floor((position.z + reach) / CONCEALER_CELL_M);
+      for (let ix = x0; ix <= x1; ix++) {
+        for (let iz = z0; iz <= z1; iz++) {
+          const list = concealerCells.get(concealerCellKey(ix, iz));
+          if (list) for (let k = 0; k < list.length; k++) hullCandidates.push(list[k]);
+        }
+      }
+    }
+    if (hullCandidates.length > 1) hullCandidates.sort(ascending);
+    let bush = 0;
+    for (let k = 0; k < hullCandidates.length; k++) {
+      const concealer = concealers[hullCandidates[k]];
+      if (concealer.dead) continue;
       const dx = concealer.x - position.x;
       const dz = concealer.z - position.z;
       const radius = concealer.r + 1.2;
       if (dx * dx + dz * dz > radius * radius) continue;
       const flashExposesBush = bloom > 0
-        && Math.hypot(dx, dz) - concealer.r < BUSH_FIRE_TRANSPARENT_M;
+        && detMath.hypot(dx, dz) - concealer.r < BUSH_FIRE_TRANSPARENT_M;
       if (flashExposesBush) continue;
       bush += concealer.add;
       if (bush >= MAX_BUSH_BONUS) return MAX_BUSH_BONUS;
     }
     return bush;
+  }
+
+  // (2026-10-13, the MP stream: the authority's tick) every spot check's sightline walked every disc of the map too
+  // (+0.2 ms of a 28-bot tick on Monsoon). A second grid lists each disc in every 16 m cell its own box (centre ± r)
+  // overlaps, so a disc that can count lies in a cell the segment crosses: the line reads those cells (row by row, the
+  // segment's x-span over the row's z-band, a metre of slack), marks the discs in a bitset over their indices — no
+  // duplicates, ascending index order without a sort — and runs bushBonusBetween's own test on them, so the sum, its
+  // order and the cap's early return are the walk's. A disc with a non-finite place or an outsize radius is marked for
+  // every line.
+  const LINE_SLACK_M = 1;
+  const LINE_DISC_MAX_R_M = 128;
+  const lineCells = new Map<number, number[]>();
+  const lineEveryDisc: number[] = [];
+  let lineCellsN = -1;
+  let lineMarks = new Uint32Array(0);
+  let lineLowWord = 0, lineHighWord = -1;
+  function markLineDisc(index: number): void {
+    const word = index >>> 5;
+    lineMarks[word] |= 1 << (index & 31);
+    if (word < lineLowWord) lineLowWord = word;
+    if (word > lineHighWord) lineHighWord = word;
+  }
+  function indexSightlineCells(): void {
+    lineCells.clear();
+    lineEveryDisc.length = 0;
+    for (let i = 0; i < concealers.length; i++) {
+      const c = concealers[i];
+      if (!Number.isFinite(c.x) || !Number.isFinite(c.z) || !(c.r >= 0 && c.r <= LINE_DISC_MAX_R_M)) { lineEveryDisc.push(i); continue; }
+      const reach = c.r + LINE_SLACK_M;
+      const x0 = Math.floor((c.x - reach) / CONCEALER_CELL_M), x1 = Math.floor((c.x + reach) / CONCEALER_CELL_M);
+      const z0 = Math.floor((c.z - reach) / CONCEALER_CELL_M), z1 = Math.floor((c.z + reach) / CONCEALER_CELL_M);
+      for (let ix = x0; ix <= x1; ix++) {
+        for (let iz = z0; iz <= z1; iz++) {
+          const key = concealerCellKey(ix, iz);
+          let list = lineCells.get(key);
+          if (!list) lineCells.set(key, list = []);
+          list.push(i);
+        }
+      }
+    }
+    lineMarks = new Uint32Array((concealers.length >>> 5) + 1);
+    lineCellsN = concealers.length;
+  }
+  function sightlineBushBonus(sx: number, sz: number, tx: number, tz: number, targetFired: boolean): number {
+    if (concealers.length === 0) return 0;
+    if (!Number.isFinite(sx) || !Number.isFinite(sz) || !Number.isFinite(tx) || !Number.isFinite(tz)) {
+      return bushBonusBetween(concealers, sx, sz, tx, tz, targetFired); // (a non-finite line: the walk's own verdict)
+    }
+    if (lineCellsN !== concealers.length) indexSightlineCells();
+    lineLowWord = lineMarks.length; lineHighWord = -1;
+    for (let k = 0; k < lineEveryDisc.length; k++) markLineDisc(lineEveryDisc[k]);
+    const dx = tx - sx, dz = tz - sz;
+    const z0 = Math.floor((Math.min(sz, tz) - LINE_SLACK_M) / CONCEALER_CELL_M);
+    const z1 = Math.floor((Math.max(sz, tz) + LINE_SLACK_M) / CONCEALER_CELL_M);
+    for (let iz = z0; iz <= z1; iz++) {
+      let lo = 0, hi = 1;
+      if (dz !== 0) {
+        const ta = (iz * CONCEALER_CELL_M - LINE_SLACK_M - sz) / dz, tb = ((iz + 1) * CONCEALER_CELL_M + LINE_SLACK_M - sz) / dz;
+        lo = Math.max(0, Math.min(ta, tb)); hi = Math.min(1, Math.max(ta, tb));
+        if (lo > hi) continue;
+      }
+      const xa = sx + dx * lo, xb = sx + dx * hi;
+      const x0 = Math.floor((Math.min(xa, xb) - LINE_SLACK_M) / CONCEALER_CELL_M);
+      const x1 = Math.floor((Math.max(xa, xb) + LINE_SLACK_M) / CONCEALER_CELL_M);
+      for (let ix = x0; ix <= x1; ix++) {
+        const list = lineCells.get(concealerCellKey(ix, iz));
+        if (list) for (let k = 0; k < list.length; k++) markLineDisc(list[k]);
+      }
+    }
+    let bonus = 0;
+    const highWord = lineHighWord;
+    for (let word = lineLowWord; word <= highWord; word++) {
+      let bits = lineMarks[word];
+      if (bits === 0) continue;
+      lineMarks[word] = 0;
+      while (bits !== 0) {
+        const low = bits & -bits;
+        const c = concealers[word * 32 + 31 - Math.clz32(low)];
+        bits ^= low;
+        if (!discOnSightline(c, sx, sz, tx, tz, targetFired)) continue;
+        bonus += c.add;
+        if (bonus >= MAX_BUSH_BONUS) {
+          for (let rest = word + 1; rest <= highWord; rest++) lineMarks[rest] = 0;
+          return MAX_BUSH_BONUS;
+        }
+      }
+    }
+    return bonus;
   }
 
   function spottedSightlineBushBonus(
@@ -755,7 +870,7 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
       nearestZ = enemy.state.pos.z;
     }
     return nearestDistanceSq < Infinity
-      ? bushBonusBetween(concealers, nearestX, nearestZ, position.x, position.z, true)
+      ? sightlineBushBonus(nearestX, nearestZ, position.x, position.z, true)
       : 0;
   }
 
@@ -821,9 +936,16 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
       const tanks = deps.getTanks();
       for (let i = 0; i < tanks.length; i++) {
         const t = tanks[i];
-        if (!alive(t)) continue;
+        const id = t.id;
+        if (!alive(t)) {
+          // Contacts and firing bloom belong to this life. Keeping a wreck's
+          // record would reveal its next spawn during the old spotting linger.
+          retireContact(id);
+          continue;
+        }
         const rec = recOf(t);
         if (timeS >= rec.nextCheckS) checkTarget(t, tanks, timeS);
+        else expireLinger(t, rec, timeS);
       }
       return events;
     },
@@ -833,7 +955,9 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
       events.length = 0;
       const tanks = deps.getTanks();
       for (const t of tanks) {
+        const id = t.id;
         if (alive(t)) checkTarget(t, tanks, timeS);
+        else retireContact(id);
       }
       return events;
     },
@@ -851,6 +975,8 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
      * @param {object} [receiver] TankEntity-like teammate asking for the intel
      */
     isSpotted(id: string, team: string, receiver?: SpottingTank | null): boolean {
+      if (deps.alwaysVisible) return deps.getTanks().some(tank => tank.id === id && (tank.aerial?.kind !== 'gunship' || tank.team === team));
+      if (deps.revealed?.(id, team)) return true;
       const r = recs.get(id);
       const st = r ? r.byTeam[team] : null;
       if (!st || !st.spotted) return false;
@@ -859,7 +985,7 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
       const p = receiver.state && receiver.state.pos;
       if (!p) return true;
       const shareM = Math.min(st.spotter.shareM, signalRangeM(receiver));
-      return Math.hypot(p.x - st.spotter.x, p.z - st.spotter.z) <= shareM;
+      return detMath.hypot(p.x - st.spotter.x, p.z - st.spotter.z) <= shareM;
     },
 
     /**
@@ -873,6 +999,7 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
       let r = recs.get(id);
       if (!r) {
         r = {
+          lifeEnded: false,
           firedAtS: -1e9, nextCheckS: 0,
           byTeam: makeTeamState(),
         };
@@ -920,7 +1047,9 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
       // (minimap-known contacts only, so no hidden enemy's bearing leaks
       // into a HUD number) and keep the larger term.
       const bush = concealmentBushBonus(ent, p, bloom);
-      return fillConcealmentSnapshot(ent, rec, timeS, moving, bloom, bush);
+      const snapshot = fillConcealmentSnapshot(ent, rec, timeS, moving, bloom, bush);
+      if (deps.alwaysVisible) { snapshot.spotted = false; snapshot.camo = 0; snapshot.inBush = false; }
+      return snapshot;
     },
 
     /** Bush bonus along the observer→target LOS (debug/tests). */
@@ -930,7 +1059,7 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
       timeS: number,
     ): number {
       const rec = recOf(target);
-      return bushBonusBetween(concealers,
+      return sightlineBushBonus(
         spotter.state.pos.x, spotter.state.pos.z,
         target.state.pos.x, target.state.pos.z,
         fireBloomAt(rec.firedAtS, timeS) > 0);
@@ -945,11 +1074,53 @@ export function createSpottingSystem(deps: SpottingDependencies): SpottingSystem
     get raycastCalls() { return raycastCalls; },
 
     reset(): void { recs.clear(); },
+
+    capture(timeS: number): SpottingCheckpoint {
+      const rel = (value: number): number => value - timeS;
+      const records: SpottingCheckpoint['records'] = [];
+      for (const [id, record] of recs) {
+        records.push([id, record.lifeEnded, rel(record.firedAtS), rel(record.nextCheckS), record.fireLoss ?? null,
+          teams.map((team) => {
+            const state = record.byTeam[team]!;
+            const spotter = state.spotter;
+            return [state.spotted, rel(state.lastPassS), rel(state.spottedAtS), spotter ? [spotter.id, spotter.x, spotter.z, spotter.shareM] : null];
+          })]);
+      }
+      const stream = (rng as unknown as { state?: unknown }).state;
+      return { stream: typeof stream === 'number' ? stream : null, records };
+    },
+
+    restore(saved: SpottingCheckpoint, timeS: number): void {
+      if (!saved || !Array.isArray(saved.records)) return;
+      recs.clear();
+      const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+      for (const entry of saved.records) {
+        if (!Array.isArray(entry) || typeof entry[0] !== 'string' || !finite(entry[2]) || !finite(entry[3])
+          || !(entry[4] === null || finite(entry[4])) || !Array.isArray(entry[5]) || entry[5].length !== teams.length) continue;
+        const byTeam = makeTeamState();
+        let fits = true;
+        teams.forEach((team, i) => {
+          const carried = entry[5][i];
+          const spotter = carried?.[3];
+          if (!Array.isArray(carried) || !finite(carried[1]) || !finite(carried[2])
+            || !(spotter === null || (Array.isArray(spotter) && typeof spotter[0] === 'string' && finite(spotter[1]) && finite(spotter[2]) && finite(spotter[3])))) { fits = false; return; }
+          const state = byTeam[team]!;
+          state.spotted = carried[0] === true; state.lastPassS = timeS + carried[1]; state.spottedAtS = timeS + carried[2];
+          state.spotter = spotter ? { id: spotter[0], x: spotter[1], z: spotter[2], shareM: spotter[3] } : null;
+        });
+        if (!fits) continue;
+        recs.set(entry[0], { lifeEnded: entry[1] === true, firedAtS: timeS + entry[2], nextCheckS: timeS + entry[3],
+          ...(entry[4] !== null ? { fireLoss: entry[4] } : {}), byTeam });
+      }
+      const stream = rng as unknown as { state?: unknown };
+      if (Number.isInteger(saved.stream) && typeof stream.state === 'number') stream.state = saved.stream;
+    },
   };
 
   function bushNearby(p: SpottingVector3): boolean {
     for (let i = 0; i < concealers.length; i++) {
       const c = concealers[i];
+      if (c.dead) continue;
       const dx = c.x - p.x, dz = c.z - p.z;
       if (dx * dx + dz * dz <= (c.r + 1.2) * (c.r + 1.2)) return true;
     }

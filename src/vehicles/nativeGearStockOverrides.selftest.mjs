@@ -3,11 +3,10 @@ import {createHash} from 'node:crypto';
 import * as T from 'three';
 import {KIT} from './tankFactoryCore.ts';
 
-// Authenticated against published 5b3224204: twelve exact default native
-// assemblies and 96 motion snapshots. The original core was independently
-// loaded for recovery qualification; this immutable fingerprint is not a
-// refreshed source-shape or current-vs-current golden.
-const DEFAULT_FINGERPRINT='f8e4efed91c2ed9063b3ae21b9220782d4a4509d410610b46f7f16dac2860b56';
+// 2026-10-01 (owner: retire frozen pins): the pinned fingerprint of the twelve default fixture assemblies
+// and their 96 motion snapshots (authenticated against 5b3224204) is gone. Live contract: two independent
+// default assemblies stay identical (geometry, materials, ownership, motion) through the same conformance
+// and spin, and every pose stays finite; the override API keeps its ownership and rejection contracts.
 const bytes=a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength);
 const hash=value=>createHash('sha256').update(value).digest('hex');
 function geom(g){const h=createHash('sha256');for(const name of Object.keys(g.attributes).sort()){
@@ -34,16 +33,22 @@ function snapshot(c){c.P.hullG.updateMatrixWorld(true);const rows=[];c.P.hullG.t
  batch:o.isBatchedMesh?Array.from({length:o.instanceCount},(_,i)=>{const x=new T.Matrix4();o.getMatrixAt(i,x);return[o.getGeometryIdAt(i),x.toArray()];}):null,
  count:o.count,visible:o.visible,role:o.userData.appearanceRole,material:Array.isArray(m)?m.map(v=>v.color?.getHex()):m.color?.getHex()});
  });return{rows,receipt:c.P.hullG.userData.runningGearReceipts};}
+function assertFinitePose(c){c.P.hullG.traverse(o=>{if(!o.geometry)return;
+ assert.ok(o.matrix.elements.every(Number.isFinite),`${o.name}: finite pose`);
+ if(o.instanceMatrix)assert.ok(o.instanceMatrix.array.every(Number.isFinite),`${o.name}: finite instance poses`);
+ if(o.isBatchedMesh)for(let i=0;i<o.instanceCount;i++){const x=new T.Matrix4();o.getMatrixAt(i,x);
+  assert.ok(x.elements.every(Number.isFinite),`${o.name}: finite batched pose`);}
+});}
 let defaults=0,poses=0,negativeControls=0;
-const baselineRows=[];
-for(const id of['m1a2','t90sm','tiger1'])for(const high of[true,false])for(const batch of[false,true]){
- const b=fixture(KIT,id,high,batch);
+for(const id of['m1a1_abrams_hc','t90sm_2013','jpz_e100'])for(const high of[true,false])for(const batch of[false,true]){
+ const a=fixture(KIT,id,high,batch),b=fixture(KIT,id,high,batch);
  try{for(let phase=0;phase<8;phase++){
-  for(const c of[b]){c.gear.conform({pos:new T.Vector3(),yaw:.2,visualPitch:0,visualRoll:0},(_x,z)=>.02*Math.sin(z),0,0,1/60);
+  for(const c of[a,b]){c.gear.conform({pos:new T.Vector3(),yaw:.2,visualPitch:0,visualRoll:0},(_x,z)=>.02*Math.sin(z),0,0,1/60);
    c.gear.update(.073*phase,-.117*phase,1/60);}
-  const old=snapshot(b);
-  baselineRows.push([id,high,batch,phase,hash(JSON.stringify(old))]);poses++;
- }defaults++;}finally{b.dispose();}
+  assertFinitePose(a);
+  assert.deepEqual(snapshot(b),snapshot(a),`${id}/${high?'high':'low'}/${batch?'batched':'unbatched'}/${phase}: deterministic default geometry, materials, ownership and motion`);
+  poses++;
+ }defaults++;}finally{a.dispose();b.dispose();}
 }
 for(const high of[true,false])for(const batch of[false,true]){
  const road={tire:KIT.cylX(.4,.2,12),disc:KIT.cylX(.2,.25,12),dark:null};
@@ -53,13 +58,13 @@ for(const high of[true,false])for(const batch of[false,true]){
  const supplied=[...Object.values(road),...Object.values(idler),...Object.values(stock),...Object.values(roller)].filter(Boolean);
  const disposeCount=new Map(supplied.map(g=>[g,0]));for(const g of supplied)g.addEventListener('dispose',()=>disposeCount.set(g,disposeCount.get(g)+1));
  const calls=[],shoes=[];
- const c=fixture(KIT,'m1a2',high,batch,{roadWheelGeometry:road,idlerGeometry:idler,sprocketStockGeometry:stock,
+ const c=fixture(KIT,'m1a1_abrams_hc',high,batch,{roadWheelGeometry:road,idlerGeometry:idler,sprocketStockGeometry:stock,
   returnRollerStockGeometry:roller,returnRollerHullHalfWidthM:.9,
   trackOutsoleDimensions:{padHeight:.08,grouserHeight:.08},
   trackShoeBuilder:p=>{calls.push(p);const g=new T.BoxGeometry(p.trackW,.08,p.pitch*.8);shoes.push(g);return g;}});
  try{assert.deepEqual(calls.map(p=>[p.far,p.high]),[[false,high],[true,high]]);
-  assert.equal(c.P.hullG.getObjectByName('gearRoadWheelTires').geometry,road.tire);
-  assert.equal(c.P.hullG.getObjectByName('gearRoadWheelDiscs').geometry,road.disc);
+  assert.ok(c.P.hullG.getObjectByName('gearRoadWheelTires').geometry === road.tire);
+  assert.ok(c.P.hullG.getObjectByName('gearRoadWheelDiscs').geometry === road.disc);
   assert.equal(c.P.disposables.filter(g=>g===road.tire).length,1);
   assert.ok(shoes.every(g=>c.P.disposables.includes(g)));
   const spindles=[];c.P.hullG.traverse(o=>{if(o.name==='gearReturnRollerSpindles')spindles.push(o);});
@@ -74,9 +79,7 @@ for(const high of[true,false])for(const batch of[false,true]){
 }
 for(const options of[{roadWheelGeometry:{}},{idlerGeometry:{}},{sprocketStockGeometry:{}},
  {returnRollerStockGeometry:{}},{trackShoeBuilder:42},{trackOutsoleDimensions:{padHeight:.06,grouserHeight:.02}}]){
- assert.throws(()=>fixture(KIT,'m1a2',false,false,options));negativeControls++;
+ assert.throws(()=>fixture(KIT,'m1a1_abrams_hc',false,false,options));negativeControls++;
 }
-assert.equal(hash(JSON.stringify(baselineRows)),DEFAULT_FINGERPRINT,'Published default geometry, materials, ownership and motion remain exact');
-console.log(JSON.stringify({pass:true,baseline:'5b3224204',defaultCases:defaults,defaultPoses:poses,
- defaultFingerprint:hash(JSON.stringify(baselineRows)),overrideCases:4,negativeControls}));
+console.log(JSON.stringify({pass:true,defaultCases:defaults,defaultPoses:poses,overrideCases:4,negativeControls}));
 

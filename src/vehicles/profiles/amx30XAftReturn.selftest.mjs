@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { registerProfiledBuilders } from '../tankFactoryCore.ts';
 import { buildAmx30X } from './amx30X.ts';
 import { addAmx30XAftReturn } from './amx30XAftReturn.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const close = (a, b, label, eps = 5e-6) => assert.ok(Number.isFinite(a) && Math.abs(a - b) <= eps, `${label}: ${a}, expected ${b}`);
 const cast = (objects, origin, direction, far = 4) => new THREE.Raycaster(new THREE.Vector3(...origin), new THREE.Vector3(...direction), 0, far).intersectObjects(objects, false)[0];
 // Held-out complete canonical Object_66 measurements. Source SHA-256:
 // 55f4ec8837caa90c4ad976fdfd974bd9761497b27d963e3af84f040b9126bae5.
 // These fixed witnesses include the actual continuity-cell point, not its
-// rounded display label; no source mesh is needed by this runtime test.
+// rounded display label; no external geometry is needed by this runtime test.
 const TOP = [
   [.9272321138211659, -3.226646555662154, 1.1208732466549582, [.01421402637647, .87915741147029, -.47631943830903]],
   [.94, -3.22, 1.1242678612596153],
@@ -51,18 +51,11 @@ function air(objects) {
   ]) assert.equal(cast(objects, o, d, far), undefined, `complete-source real air ${o}`);
   close(cast(objects, [1.5, 1.4, -3.3], [0, -1, 0])?.point.y, 1.044423074458011, 'different right terminal remains solid');
 }
-function hashGeometry(h, g) {
-  for (const key of Object.keys(g.attributes).sort()) {
-    const a = g.attributes[key].array; h.update(key).update(Buffer.from(a.buffer, a.byteOffset, a.byteLength));
-  }
-  if (g.index) { const a = g.index.array; h.update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)); }
-}
-const BEFORE = {
-  high: '92884447477fe05db22c8f592303976ed6e47e29ead4315fc62a6d67e90c3850',
-  low: '5a0c52e7405efca965f4f377091b9a89da25a015a7ebb8cdb5bca180e97905cc',
-};
+// The frozen pre-edit digest of every other primitive is retired: whole-tank change detection of amx30b is the
+// fleet geometry ledger's.
 for (const quality of ['high', 'low']) {
-  const helper = [], guards = [], h = createHash('sha256'); let targets = 0;
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const helper = [], guards = []; let targets = 0;
   for (const side of [-1, 1]) addAmx30XAftReturn({ addMudguard: (label, bucket, g) => {
     assert.equal(label, 'amx30-x-aft-return'); assert.equal(bucket, 'hull');
     helper.push(new THREE.Mesh(g, new THREE.MeshBasicMaterial()));
@@ -70,23 +63,20 @@ for (const quality of ['high', 'low']) {
   const triangles = helper.reduce((n, m) => n + m.geometry.attributes.position.count / 3, 0);
   assert.ok(triangles > 0 && triangles < 1500, `bounded closed-stock geometry: ${triangles}`);
   surfaces(helper, TOP, false); surfaces(helper, BOTTOM, true); air(helper);
-  registerProfiledBuilders({ amx30_x: p => buildAmx30X(new Proxy(p, { get(o, key) {
+  registerProfiledBuilders({ amx30b: p => buildAmx30X(new Proxy(p, { get(o, key) {
     if (['add', 'addEquipment', 'addCupola', 'addMudguard'].includes(key)) return (...args) => {
-      const guard = key === 'addMudguard', gi = guard ? 2 : 1;
+      const guard = key === 'addMudguard';
       if (guard && ['amx30-x-side-fender', 'amx30-x-aft-flap', 'amx30-x-aft-return'].includes(args[0])) {
         targets++;
         if (args[0] === 'amx30-x-side-fender') guards.push(new THREE.Mesh(args[2].clone(), new THREE.MeshBasicMaterial()));
-      } else {
-        h.update(key).update(JSON.stringify(args.slice(0, gi))).update(JSON.stringify(args.slice(gi + 1))); hashGeometry(h, args[gi]);
       }
       return o[key](...args);
     };
     return Reflect.get(o, key);
   } })) });
-  const tank = createTank('amx30_x', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
+  const tank = createTank('amx30b', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
   try {
-    assert.equal(targets, 4, 'only the two exact side-fender and two aft-return primitives differ');
-    assert.equal(h.digest('hex'), BEFORE[quality], 'all other primitive buffers, transforms and ownership byte-identical to pre-edit');
+    assert.equal(targets, 4, 'exactly the two side-fender and two aft-return primitives');
     tank.root.updateMatrixWorld(true);
     const meshes = []; tank.root.traverse(m => { if (m.isMesh && !m.userData.vehicleMarking && !m.name.includes('ShadowProxy')) meshes.push(m); });
     surfaces(meshes, TOP, false); air(meshes);
@@ -109,8 +99,8 @@ for (const quality of ['high', 'low']) {
     for (const m of meshes) m.geometry.addEventListener('dispose', () => disposed++);
     tank.dispose(); assert.ok(disposed > 0, 'ordinary tank disposal releases geometry');
   } finally {
-    registerProfiledBuilders({ amx30_x: buildAmx30X });
+    registerProfiledBuilders({ amx30b: buildAmx30X });
     for (const m of [...helper, ...guards]) { m.geometry.dispose(); m.material.dispose(); }
   }
 }
-console.log('amx30XAftReturn: high/low source crown/underside planes, asymmetric true air, positive receiving lap, unchanged forward fenders and exact non-target primitives pass');
+console.log('amx30XAftReturn: high/low source crown/underside planes, asymmetric true air, positive receiving lap, unchanged forward fenders pass');

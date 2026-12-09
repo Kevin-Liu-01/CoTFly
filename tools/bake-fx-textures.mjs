@@ -1,7 +1,10 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import puppeteer from 'puppeteer';
 import { createServer } from 'vite';
+import { filterPublishedImage } from './media-r5/master-filter.mjs';
 
 const server = await createServer({
   root: process.cwd(),
@@ -11,7 +14,7 @@ const server = await createServer({
 await server.listen();
 const address = server.httpServer.address();
 const port = typeof address === 'object' && address ? address.port : 5173;
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -31,11 +34,17 @@ try {
   }));
   const outDir = join(process.cwd(), 'public', 'fx');
   await mkdir(outDir, { recursive: true });
+  // The committed atlases' checksums live in a generated ledger, checked by src/fx/particleTextureAssets.selftest.mjs.
+  const ledgerPath = join(process.cwd(), 'src', 'fx', 'particleAtlases.ledger.json');
+  const ledger = JSON.parse(await readFile(ledgerPath, 'utf8'));
   for (const [name, atlas] of Object.entries(atlases)) {
-    const bytes = Buffer.from(atlas.png.slice(atlas.png.indexOf(',') + 1), 'base64');
+    const raw = Buffer.from(atlas.png.slice(atlas.png.indexOf(',') + 1), 'base64');
+    const bytes = await filterPublishedImage(raw, `fxatlas-${name}`, { type: 'image/png' });
     await writeFile(join(outDir, `particles-${name}.png`), bytes);
+    ledger.atlases[name] = [bytes.readUInt32BE(16), bytes.readUInt32BE(20), createHash('sha256').update(bytes).digest('hex')];
     console.log(`${name.padEnd(5)} ${atlas.width}x${atlas.height} ${bytes.length} bytes`);
   }
+  await writeFile(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`);
   console.log(JSON.stringify(metrics, null, 2));
 } finally {
   await browser.close();

@@ -29,7 +29,7 @@ export {
   specialActionKind,
 } from './specialActionPolicy.ts';
 
-export interface SpecialActionResult {
+interface SpecialActionResult {
   ok: boolean;
   kind: SpecialActionKind;
   reason?: string;
@@ -37,7 +37,7 @@ export interface SpecialActionResult {
   slot?: number;
 }
 
-export interface SpecialActionEntity {
+interface SpecialActionEntity {
   spec?: (SpecialActionSpec & DamageTankSpec) | null;
   state?: { suspensionAim?: boolean } | null;
   combat?: CombatState | null;
@@ -47,6 +47,8 @@ export interface SpecialActionEntity {
 
 interface GuidedShellLike {
   spec?: { guided?: boolean };
+  /** An Air Support round (sim/airSupportFire.ts): its aircraft laid it, never its caller's sight. */
+  strikeId?: number;
 }
 
 const RESULT_NONE: Readonly<SpecialActionResult> = Object.freeze({
@@ -137,6 +139,15 @@ function activateGuidedMissile(
  * Missile requests are ordinary ammunition selection. The normal fire input
  * launches the selected round after its own authored reload.
  */
+/** The canonical hull state mirrors the action's engaged flag; every entity creator calls this once at spawn so a
+ * fixed hydraulic gun that starts engaged (createSpecialActionState) also lays its hull from the first tick. */
+export function bindSpecialActionState(entity: SpecialActionEntity): void {
+  if (!entity.specialAction || !entity.state) return;
+  if (entity.specialAction.kind === SPECIAL_ACTION_KINDS.HYDROPNEUMATIC_AIM) {
+    entity.state.suspensionAim = entity.specialAction.active === true;
+  }
+}
+
 export function activateSpecialAction(
   entity: SpecialActionEntity | null | undefined,
 ): Readonly<SpecialActionResult> {
@@ -167,5 +178,7 @@ export function specialActionGuidesShell(
   entity: SpecialActionEntity | null | undefined,
   shell: GuidedShellLike | null | undefined,
 ): boolean {
-  return !!(entity?.combat && !entity.combat.destroyed && shell?.spec?.guided === true);
+  // (air-support-275) a Maverick is credited to its caller but flies the line its jet launched it on: the caller's sight
+  // never steers it
+  return !!(entity?.combat && !entity.combat.destroyed && shell?.spec?.guided === true && typeof shell.strikeId !== 'number');
 }

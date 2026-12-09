@@ -13,18 +13,28 @@ import {
 import type { AimControllerDependencies } from '../game/aimController.ts';
 import type { ShellCard } from '../game/playerBattleActions.ts';
 import type { MainEntity, MainGameState } from './mainContracts.ts';
+import { battleBands, setBattleSightShift } from '../ui/battleSight.ts';
+
+/** (battle-camera-264) `?chaseFraming=0`: the chase camera as it stood before the framing (13 m back, 1.0 m over the
+ *  turret, no lens shift), for an A/B on one build; the camera settings still apply. */
+const CHASE_FRAMING = typeof location === 'undefined' || !/[?&]chaseFraming=0(&|$)/.test(location.search ?? '');
 
 type CombatRaycast = CameraRaycast & AimControllerDependencies['worldRaycast'];
 
-export interface CombatAimCompositionOptions {
+interface CombatAimCompositionOptions {
   camera: PerspectiveCamera;
   heightField: CameraRigDeps['heightField'];
   getGame(): MainGameState;
   worldRaycast: CombatRaycast;
   getShellCards(): ShellCard[];
+  getIsometricView?(): boolean;
+  /** The player's chase camera settings (input.ts: height, distance, shoulder, framing, field of view). */
+  getCameraSettings?: CameraRigDeps['getCameraSettings'];
+  /** (perf-245) a spectate handover's destination, warmed on the way (engine/cameraDestinationWarm.ts). */
+  prepareDestination?: CameraRigDeps['prepareDestination'];
 }
 
-export interface CombatAimComposition {
+interface CombatAimComposition {
   battleClient: BattleClientAccess;
   rig: CameraRig;
   targetVisible: AimControllerDependencies['targetVisible'];
@@ -43,11 +53,15 @@ export function createCombatAimComposition({
   getGame,
   worldRaycast,
   getShellCards,
+  getIsometricView,
+  getCameraSettings,
+  prepareDestination,
 }: CombatAimCompositionOptions): CombatAimComposition {
   let rig!: CameraRig;
   const targetVisible: AimControllerDependencies['targetVisible'] = (target) => {
     const game = getGame();
-    return !game.spotting || game.spotting.isSpotted(target.id, 'player', game.player);
+    // the local view's side: the player's (a watcher's taken seat may be on either), the allied side otherwise
+    return !game.spotting || game.spotting.isSpotted(target.id, game.player?.team ?? 'player', game.player);
   };
   const battleClient = createBattleClientAccess(() => {
     const game = getGame();
@@ -70,6 +84,12 @@ export function createCombatAimComposition({
     raycast: worldRaycast,
     aimRaycast: battleClient.aimController.raycast,
     getPlayer: activeCameraPlayer,
+    getIsometricView,
+    prepareDestination,
+    // (battle-camera-264) the chase framing clears the HUD's bands, and the HUD's sight bands follow its lens shift
+    getChaseBands: CHASE_FRAMING ? battleBands : () => null,
+    getCameraSettings,
+    publishSightShift: setBattleSightShift,
   });
 
   return { battleClient, rig, targetVisible };

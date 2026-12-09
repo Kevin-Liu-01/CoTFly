@@ -1,3 +1,15 @@
+import { isTypingTarget } from '../ui/keyboardOwnership.ts';
+import { minimumMechanicalGunPitch } from '../sim/gunPitchLimits.ts';
+import { usesLauncherMuzzles, isUnguidedRocket } from '../sim/launcherPolicy.ts';
+import { hullPointsRemoved } from './hullPointsRemoved.ts';
+import { selectResultReplay, type DestroyedRecord, type ReplayResult } from './killcamSelection.ts';
+import { replayInCurrentTankIds } from './tankIdBoundaries.ts';
+import { killcamCameraFloor } from './killcamGround.ts';
+import { publishKillcamScreen } from './killcamScreen.ts';
+import { recordKillcamWreck, restoreKillcamWreck, type KillcamWreckReceipt } from './killcamWreckReceipt.ts';
+import {
+  captureEntityFrame, copyEntityFrame, copyModules, tracePoints, type EntityFrame,
+} from './killcamCapture.ts';
 /**
  * killcam.ts — War Thunder-class kill camera (integration-owned module).
  *
@@ -37,7 +49,7 @@
  *      brief ~0.55x dilation through the launch (fx clock scaled via
  *      main.ts), the camera pushed out and eased back onto the x-ray
  *      vantage. Ammo-rack kills toss the turret (pop 1.0), plain kills jolt
- *      it (pop 0.22) — same setDestroyed grammar as live play, GLB and
+ *      it (pop 0.22) — same setDestroyed grammar as live play, swapped and
  *      procedural alike. Emits 'killcam:impact' {cause,pos,timeScale} on the
  *      bus as the additive audio seam for the replayed cinematic blast.
  *   2. X-RAY  — the victim rendered ghost-translucent (view-dependent fresnel
@@ -71,16 +83,22 @@
  * external-pose API) — the rig is used, never modified.
  */
 import * as THREE from 'three';
+import { createWheelNotcher } from './wheelNotches.ts';
 import { FONT_STACK, FONT_COND, ensureFonts } from '../ui/fonts.ts';
-import { createElement as el, ensureStyle } from '../ui/dom.ts';
+import { createElement as el, markDatum } from '../ui/dom.ts';
+import { ensureStyle } from '../ui/styleLayers.ts';
+import { A11Y } from '../ui/accessibilityPreferences.ts';
 import { uiIconSVG } from '../ui/uiIcons.ts';
-import {
-  hitOutcomeFor, nominalPenFor, shellDisplayName, zoneLabel,
-} from '../ui/hitEventFormat.ts';
-import { MODULE_LABEL, CREW_LABEL } from '../ui/moduleRegistry.ts';
+import { keycap } from '../ui/components/components.ts';
+import { hitOutcomeFor, zoneLabel } from '../ui/hitEventFormat.ts';
+import { crewName, moduleName } from '../ui/moduleRegistry.ts';
 import { getSpec } from '../vehicles/specs.ts';
 import { iconUrl } from '../ui/icons.ts';
-import { tierNumeral } from '../ui/battleLoad.ts';
+import { tierNumeral } from '../techTree/tiers.ts';
+import { PLAYER_CALLSIGN, rosterCallsigns } from '../ui/botCallsigns.ts';
+import {
+  buildShotCard, renderShotCard, shotCardModel, SHOT_CARD_CSS, type ShotCardDom, type ShotCardLookups, type ShotCardView,
+} from './killcamShotCard.ts';
 import { isKillcamGhostSurface } from './killcamGhostPolicy.ts';
 import {
   addInternalCrewModel,
@@ -99,13 +117,21 @@ import type { ArmorEnvelope, CrewBox, ModuleBox } from '../vehicles/specHelpers.
 import type { FleetTankSpec } from '../vehicles/specContracts.ts';
 import type { WorldRayHit } from '../world/map.ts';
 import { t } from '../ui/i18n.ts';
+import { attackerLabel } from '../ui/killSourceIdentity.ts';
+import { scratchCanvas } from '../ui/uiCanvas.ts';
+import { STRIKE_SHOT_FRAMING, strikeFlightPath, strikeRunCamera, strikeRunSpan, type StrikeShotRecord } from './killcamStrikeShot.ts';
+import { killcamStage } from './killcamStage.ts';
+import type { AirStrikeKind } from '../sim/matchRuleset.ts';
+import type { RunPose, RunRecord } from '../sim/strikeRuns.ts';
 
 type Vec3Tuple = [number, number, number];
 type ModuleStateName = 'ok' | 'yellow' | 'red';
 type ModuleStates = Partial<Record<string, ModuleStateName>>;
 export type ReplayKind = 'projectile' | 'collision';
-type PlaybackKind = 'death' | 'victory';
-export type PlaybackPhase = 'wreck' | 'approach' | 'firing' | 'flight' | 'contact'
+// 'final' (battle endings, 2026-09-25): the battle-deciding kill whoever fired it — an ally's shell, a bot's
+// ram — replayed from the shooter's side with a neutral title.
+type PlaybackKind = 'death' | 'victory' | 'final';
+export type PlaybackPhase = 'wreck' | 'approach' | 'firing' | 'strike' | 'flight' | 'contact'
   | 'collision' | 'impact' | 'xray' | 'exit';
 type Disposable = { dispose(): void };
 
@@ -121,6 +147,7 @@ type KillcamBox = {
   min: readonly [number, number, number];
   max: readonly [number, number, number];
   turretLocal: boolean;
+  gunFollow?: boolean;
 };
 
 interface NearMissRecord {
@@ -140,6 +167,7 @@ interface KillcamArmor extends Omit<ArmorEnvelope, 'modules' | 'crew'> {
   modules: KillcamModuleBox[];
   crew: KillcamCrewBox[];
   trackShapes?: TrackShape[];
+  collisionShells?: { hull?: readonly { min: Vec3Tuple; max: Vec3Tuple }[] };
 }
 
 interface KillcamSpec extends FleetTankSpec {
@@ -163,15 +191,23 @@ interface KillcamVisual {
   root: THREE.Object3D;
   syncFromState(state: ReplayPoseState, dt?: number): void;
   setDestroyed(options?: { pop?: boolean; ageS?: number }): void;
+  /** Physics lane: the wreck's turret pose this frame (world turret frame), and the promise that it will come. */
+  setWreckTurretPose?(pose: ArrayLike<number> | null): void;
+  awaitWreckTurretPose?(): void;
+  /** (2026-11-02 audit F10) where the wreck's authority (a host, the solo step) last had its turret, when one holds it */
+  wreckTurretHeldPose?(out: Float64Array): boolean;
+  wreckTurretAuthority?(): boolean;
+  /** (2026-11-02 audit F10) the visual's declared wreck state (cook-off or plain), for its killcam receipt */
+  wreckState?(): string;
   isDestroyed?(): boolean;
   resetDestroyed?(): void;
   setVisible?(visible: boolean): void;
   setTrackState?(module: string, destroyed: boolean): void;
   resetEra?(): void;
   stripEra?(plate: string): void;
-  gunDirWorld?(out: THREE.Vector3): THREE.Vector3;
-  gunMuzzleWorld?(out: THREE.Vector3): THREE.Vector3;
-  recoilKick?(amount?: number, scale?: number, muzzleIndex?: number): void;
+  gunDirWorld?(out: THREE.Vector3, muzzleIndex?: number, launcher?: boolean): THREE.Vector3;
+  gunMuzzleWorld?(out: THREE.Vector3, muzzleIndex?: number, guided?: boolean): THREE.Vector3;
+  recoilKick?(amount?: number, scale?: number, muzzleIndex?: number, guided?: boolean): void;
   hitFlinch?(normalX: number, normalZ: number, scale: number, yaw: number): void;
   turretTopWorld(out: THREE.Vector3): void;
   gunPivotWorld(out: THREE.Vector3): void;
@@ -196,7 +232,7 @@ export interface KillcamEntity {
   modeActive?: boolean;
 }
 
-export interface KillcamShell {
+interface KillcamShell {
   id: number;
   dead?: boolean;
   pos: THREE.Vector3;
@@ -205,10 +241,26 @@ export interface KillcamShell {
 export interface KillcamGame {
   phase: string;
   result: string | null;
+  timeS?: number;
   tanks: KillcamEntity[];
   shells: KillcamShell[];
   tankById: Map<string, KillcamEntity>;
+  /** Physics lane: the step's turret bodies (sim/wreckTurrets.ts), recorded for the replay. */
+  _wreckTurrets?: { framePose(id: string, out: Float64Array): boolean; settled(id: string): boolean } | null;
+  /** (killcam-strike-shot-276) Air Support's public records (sim/airSupport.ts AirSupportView): a strike kill's run. */
+  matchModeState?: { air?: { strikes?: readonly RunRecord[] } | null } | null;
 }
+
+/** (killcam-strike-shot-276) An airstrike's round as every viewer is told it (sim/airSupportFire.ts strikeRoundPayload). */
+interface StrikeRoundPayload {
+  strikeId?: number; kind?: string; shellId?: number; velocityMps?: number; freeFall?: number;
+  x?: number; y?: number; z?: number; dx?: number; dy?: number; dz?: number;
+}
+
+/** A dead hull's turret as the step moved it, one pose a fixed step from its launch (the impact beat replays it). */
+interface TurretTrack { data: Float32Array; count: number; done: boolean }
+/** Steps of a turret's flight a track keeps (10 s: every flight has settled by then). */
+const TURRET_TRACK_STEPS = 600;
 
 interface ModuleHit {
   module: string;
@@ -226,6 +278,8 @@ export interface KillcamHitEvent {
   attackerId?: string;
   attackerName?: string;
   attackerSpecId?: string;
+  /** (ac130-fx-228) the attacker's platform when not its vehicle (the authority's sim/aerialCombat.ts killSourceOf): 'ac130', 'drone' */
+  attackerSource?: string;
   targetId?: string;
   targetName?: string;
   targetSpecId?: string;
@@ -237,6 +291,8 @@ export interface KillcamHitEvent {
   modulesHit: ModuleHit[];
   crewHit: string[];
   damage?: number;
+  /** The hull points the target lost (sim/damage.ts settleHullPoints): the figure every damage readout shows. */
+  hpRemoved?: number;
   destroyed?: boolean;
   ammoRacked?: boolean;
   flightDistM?: number;
@@ -271,7 +327,9 @@ interface ShellFiredPayload {
 }
 
 interface TrajectoryRecord {
-  pts: number[];
+  /** x y z a fixed step from the muzzle: a pooled buffer of TRAJ_MAX_PTS numbers, `count` of them written */
+  pts: Float64Array;
+  count: number;
   muzzle: Vec3Tuple;
   dir: Vec3Tuple;
   velocityMps: number;
@@ -286,15 +344,9 @@ interface TrajectoryRecord {
   recoilScale: number;
 }
 
-interface EntityFrame {
-  pose: ReplayPose;
-  crewAlive: Record<string, boolean> | null;
-  moduleStates: ModuleStates | null;
-  eraSpent: string[];
-  destroyed: boolean;
-}
-
 export interface ReplaySnapshot {
+  /** The tank id schema a staged payload was written under (missing = 1; tankIdAliases.ts). */
+  tankIdSchema?: number;
   replayKind: ReplayKind;
   ev: KillcamHitEvent;
   timeS: number;
@@ -329,6 +381,8 @@ export interface ReplaySnapshot {
   armor: KillcamArmor;
   heightM: number;
   boundingRadiusM: number;
+  /** (killcam-strike-shot-276) An Air Support kill: its round's launch and its strike's run (killcamStrikeShot.ts). */
+  strike?: StrikeShotRecord | null;
 }
 
 type CombatFrameSnapshot = Pick<ReplaySnapshot,
@@ -389,23 +443,16 @@ interface KillcamDom {
   title: HTMLDivElement;
   titleT: HTMLDivElement;
   titleS: HTMLDivElement;
-  skip: HTMLDivElement;
-  hdMeta: HTMLDivElement;
-  hdK: HTMLDivElement;
-  hdW: HTMLDivElement;
-  rows: HTMLDivElement;
-  banner: HTMLDivElement;
-  annot: HTMLDivElement;
+  skip: HTMLButtonElement;
+  /** The step-on key's prompt beside the skip ("Space Next"): the full cam only, never on a touch layout. */
+  next: HTMLElement;
+  skipText: HTMLElement;
+  nextText: HTMLElement;
+  /** The one shot card (killcamShotCard.ts). */
+  card: ShotCardDom;
   labelHost: HTMLDivElement;
   leader: SVGSVGElement;
   flash: HTMLDivElement;
-  killer: {
-    root: HTMLDivElement;
-    sil: HTMLElement;
-    name: HTMLElement;
-    veh: HTMLElement;
-    rows: HTMLElement;
-  };
 }
 
 interface XrayCamera {
@@ -418,6 +465,7 @@ interface XrayCamera {
 interface XrayPoseGroups {
   pose: THREE.Group;
   turret: THREE.Group;
+  gun: THREE.Group;
 }
 
 interface XrayBuildContext extends XrayPoseGroups {
@@ -527,7 +575,6 @@ interface PlaybackBundle {
   shotFxLive: boolean;
   collision: CollisionPlayback | null;
   isDeathView: boolean;
-  killerShown: boolean;
   core: THREE.Object3D;
   streak: THREE.Object3D;
   trailGeo: THREE.BufferGeometry;
@@ -541,12 +588,13 @@ interface PlaybackBundle {
   vegGroup: THREE.Object3D | null;
   vegWasVisible: boolean;
   dimmedLights: Array<[THREE.DirectionalLight | THREE.HemisphereLight, number]> | null;
-  rewreck: { pop: boolean; brokenTracks: string[]; eraSpent: string[] } | null;
+  rewreck: (KillcamWreckReceipt & { brokenTracks: string[]; eraSpent: string[] }) | null;
   restageModuleStates: ModuleStates | null;
   restageEraSpent: string[];
   snapPoseState: ReturnType<typeof replayStateFromPose>;
   attackerPoseState: ReturnType<typeof replayStateFromPose> | null;
-  attackerRestore: { wasDestroyed: boolean; wasVisible: boolean } | null;
+  /** (2026-11-02 audit F10) an attacker wrecked before the replay lifted it keeps its wreck receipt, as the victim does */
+  attackerRestore: { wasDestroyed: boolean; wasVisible: boolean; wreck: KillcamWreckReceipt | null } | null;
   replayMuzzle: THREE.Vector3 | null;
   barrelDot: number | null;
   wreck: {
@@ -557,6 +605,8 @@ interface PlaybackBundle {
   it: number;
   itWall: number;
   impactVis: KillcamVisual;
+  /** Physics lane: the live turret track the impact beat replays (null: the visual simulates its own). */
+  impactTrack: TurretTrack | null;
   xrayAng0: number;
   xrayHoldS: number;
   cameraBlend: {
@@ -564,6 +614,16 @@ interface PlaybackBundle {
   } | null;
   finalePending: boolean;
   isFinale: boolean;
+  /** (death-flow-275) the quick cam inside a respawn wait: the shot and its impact, no x-ray, out by `quickEndWallMs`. */
+  quick: boolean;
+  quickEndWallMs: number;
+  /** (killcam-first-frame-276) No frame has been presented yet: the first update shows begin()'s pose, advancing nothing. */
+  unpresented: boolean;
+  /** (killcam-strike-shot-276) An Air Support kill's run shot: its span on the strike's clock and how far it has run. */
+  strikeRun: { t: number; startS: number; durS: number } | null;
+  /** The strike's clock at the flight's first point and at the hit, and the time run since the hit (the aircraft's). */
+  strikeFlightStartS: number;
+  strikeAfterHitS: number;
   impactAng0: number;
   exitWallMs?: number;
 }
@@ -591,6 +651,17 @@ interface KillcamDeps {
   getEntity?(id: string): KillcamEntity | null;
   getWorld?(): KillcamWorld | null;
   getFx?(): FxRuntime | null;
+  /**
+   * The replay is about to show `position` (the attacker's muzzle), looking at `lookAt` (the victim), within
+   * `durationS` (2026-10-24, perf-245; engine/cameraDestinationWarm.ts): the attacker's surroundings are warmed while
+   * the replay opens on the victim.
+   */
+  prepareDestination?(position: THREE.Vector3, lookAt: THREE.Vector3, durationS: number): void;
+  /** False while the Garage's own light set is up (main.ts setGarageSpots): the replay lights then leave the count. */
+  battleLightsActive?(): boolean;
+  /** Whether the settings panel is open: the ally chase never orbits behind it (2026-11-02 audit, 02-game-2 #5: this
+   *  read window.__DEBUG.settings, which only diagnostics builds install, so production orbited behind the panel). */
+  isSettingsOpen?(): boolean;
 }
 
 interface KillcamDebugSurface {
@@ -639,7 +710,22 @@ function selectRamReplay(
   return null;
 }
 
-const XRAY_HOLD_S = 7.0;
+/** A lethal ram between any two tanks (battle endings): the wreck is the target, the other hull the attacker. */
+function selectAnyRamReplay(
+  ev: KillcamHitEvent,
+  a: KillcamEntity,
+  b: KillcamEntity,
+): RamReplaySelection | null {
+  const normal = cloneVec3Tuple(ev.normal);
+  const reverseNormal: Vec3Tuple = [-normal[0], -normal[1], -normal[2]];
+  if (b.combat.destroyed) return { target: b, attacker: a, modules: ev.bModulesHit || [], direction: normal };
+  if (a.combat.destroyed) return { target: a, attacker: b, modules: ev.aModulesHit || [], direction: reverseNormal };
+  return null;
+}
+
+// death-flow-275 (Kevin approved 2026-11-21, "full cam 11 s"): the x-ray hold is at most 5 s (was 7) and the whole replay
+// 11 s (was 15), so death to the ally chase is about 13 s with the 2.15 s death beat (was 17-18 s)
+const XRAY_HOLD_S = 5.0;
 const FLIGHT_MIN_S = 1.9;
 const FLIGHT_MAX_S = 3.4;
 // killcam_endscreen r1 — death-sequence cinematography constants:
@@ -649,7 +735,7 @@ const FLIGHT_MAX_S = 3.4;
 // speed and ramps to ~0.25x through the final meters into the penetration
 // (WT death-cam retime). EXIT: letterbox close + fade-through-black into
 // whatever follows (spectate / end screen).
-const APPROACH_S = 1.6;        // push-in orbit duration
+const APPROACH_S = 1.2;        // push-in orbit duration (death-flow-275: was 1.6)
 const FIRING_CAPTURE_S = 0.78; // deterministic still-frame staging only
 const COLLISION_HOLD_S = 1.45; // rewind -> metal contact -> module failure
 const CAMERA_HANDOFF_S = 0.62; // phase-to-phase pose/fov continuity
@@ -662,7 +748,6 @@ const SLOWMO_START_M = 44;     // ramp begins this far from impact
 const SLOWMO_FULL_M = 13;      // fully slow by here
 const CONTACT_HOLD_S = 0.12;   // one readable armor-contact beat before impact
 const EXIT_HOLD_MS = 430;      // letterbox close + fade-to-black duration
-const KILLER_CARD_AT_S = 0.85; // killer card reveal into the x-ray hold
 // killcam r2 — live-action destruction beats:
 // WRECK: battle-deciding own death — hold on the real exploding wreck before
 // the replay (covers fireball 1.1 s + the turret arc ~1.3 s).
@@ -676,7 +761,7 @@ const WRECK_HOLD_S = 2.15;
 const IMPACT_HOLD_S = 2.05;
 const IMPACT_SLOWMO = 0.55;     // fx-clock rate through the turret launch
 const IMPACT_DRIFT_RAD_S = 0.06; // impact-beat orbital drift (parallax)
-const REPLAY_BUDGET_S = 15.0;   // begin() -> exit start, wall clock
+const REPLAY_BUDGET_S = 11.0;   // begin() -> exit start, wall clock (death-flow-275: was 15)
 // killcam r3 — OWN-DEATH FINALE (owner: "our tank blows up turret pops sure.
 // but then it shows kill cam, and shows the tank as it was before it blew up
 // with the turret still attached, then the skeleton with shell going through,
@@ -687,22 +772,28 @@ const REPLAY_BUDGET_S = 15.0;   // begin() -> exit start, wall clock
 const FINALE_HOLD_S = 2.45;      // finale window in ANIM seconds (beat + settle)
 const FINALE_RESERVE_S = 3.2;    // wall seconds reserved out of REPLAY_BUDGET_S
 const FINALE_XRAY_FLOOR_S = 3.6; // x-ray floor while a finale still has to play
+// death-flow-275 QUICK CAM (a death inside a respawn wait): the shot from the killer's firing pose, its flight, the hit and
+// the victim's destruction, out before the revive. The flight runs QUICK_FLIGHT_MIN_S..MAX_S, the impact QUICK_IMPACT_S
+// (anim seconds); the caller's budget is a hard wall-clock cap on top (the revive never waits on a replay).
+const QUICK_FLIGHT_MIN_S = 1.2;
+const QUICK_FLIGHT_MAX_S = 2.0;
+const QUICK_IMPACT_S = 1.1;
+const QUICK_AIM_S = 0.45;      // the quick cam's look at the killer on its firing pose before the shot leaves
+const PAD_POLL_MS = 50;        // (death-flow-275) a pad's spectate steps, read while spectating
 const TRAJ_KEEP = 32;          // shell traces retained (oldest evicted)
 const TRAJ_MAX_PTS = 400 * 3;  // ≥ SHELL_MAX_LIFETIME_S at 60 Hz
 const ORBIT_RAD_S = 0.05;      // x-ray camera drift
-const VICTORY_WINDOW_S = 1.0;  // final blow must be this fresh at battle end
+// the victory / final-kill freshness windows live with the selection policy (killcamSelection.ts)
 
 const KC_MODULE_ICON: Readonly<Record<string, string>> = Object.freeze({
   trackL: 'track', trackR: 'track', engine: 'engine', transmission: 'transmission',
   fuelTank: 'fuelTank', ammoRack: 'ammoRack', gun: 'gun', gunMount: 'gunMount',
   radio: 'radio', optics: 'optics', turretRing: 'turretRing', autoloader: 'autoloader',
-  feedSystem: 'feedSystem', missileRack: 'missileRack',
+  roofGun: 'roofGun', feedSystem: 'feedSystem', missileRack: 'missileRack',
 });
 const KC_CREW_ICON: Readonly<Record<string, string>> = Object.freeze({
   commander: 'crewCommander', gunner: 'crewGunner', driver: 'crewDriver', loader: 'crewLoader',
 });
-const KC_MODULE_LABELS = MODULE_LABEL as Readonly<Record<string, string>>;
-const KC_CREW_LABELS = CREW_LABEL as Readonly<Record<string, string>>;
 
 function killcamLabelIcon(key: string | null | undefined, fallback = 'penetration'): string {
   if (!key) return fallback;
@@ -726,6 +817,7 @@ const _s = new THREE.Vector3();
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _camPos = new THREE.Vector3();
+const _floorPos = new THREE.Vector3(); // poseCamera's floored copy (engine-cs, 2026-10-15)
 const _camLook = new THREE.Vector3();
 const _proj = new THREE.Vector3();
 const _q = new THREE.Quaternion();
@@ -736,7 +828,7 @@ const FIRING_CAMERA_SIDES = [1, -1] as const;
 // scratch camera for the x-ray framing solve (fov/aspect set per solve)
 const _fitCam = new THREE.PerspectiveCamera(42, 16 / 9, 0.5, 4000);
 
-// MODULE_LABEL / CREW_LABEL come from ui/moduleRegistry.ts (single source).
+// Module and crew names come from ui/moduleRegistry.ts moduleName() / crewName() (glossary-bound catalog keys).
 
 // ---------------------------------------------------------------------------
 // Shared x-ray material set (lazy singleton; depth-tested)
@@ -798,8 +890,7 @@ function sharedMats(): SharedMaterials {
   // orange stick — no bloom halo, no motion stretch. A sprite with this
   // gradient fakes a bloomed tracer core at any exposure without pushing
   // the HDR buffer over the bloom threshold (the r2 screen-wide-beam trap).
-  const glowCanvas = document.createElement('canvas');
-  glowCanvas.width = glowCanvas.height = 64;
+  const glowCanvas = scratchCanvas(64, 64);
   const gctx = glowCanvas.getContext('2d');
   if (!gctx) throw new Error('killcam glow canvas requires a 2D context');
   const grad = gctx.createRadialGradient(32, 32, 0, 32, 32, 32);
@@ -843,7 +934,7 @@ function sharedMats(): SharedMaterials {
       {
         vec3 kcV = normalize(cameraPosition - vKcW);
         // Degenerate-normal guard FIRST (r3): the performance-budget kit
-        // merge ships GLB hull meshes WITHOUT a normal attribute (m1a2/t90m
+        // merge ships hull meshes WITHOUT a normal attribute (m1a1_abrams_hc/t90m
         // audit: 4 merged meshes each) — the attribute defaults to (0,0,0),
         // normalize() NaNs, and NaN alpha painted the whole live-Abrams
         // ghost as a solid black silhouette. Zero-length normals fall back
@@ -862,8 +953,8 @@ function sharedMats(): SharedMaterials {
         float kcNear = distance(cameraPosition, kcCenter) - kcRad;
         float kcT = clamp((distance(cameraPosition, vKcW) - kcNear)
           / max(kcRad * 2.0, 0.001), 0.0, 1.0);
-        // r3 fidelity rework (the live GLB Abrams read as a near-turretless
-        // slab): GLB victims are ONE smooth-normal mesh, so the old single
+        // r3 fidelity rework (the live Abrams read as a near-turretless
+        // slab): single-mesh victims are ONE smooth-normal mesh, so the old single
         // pow(kcF,2.6) term lit only a hair-thin band while every face-on
         // panel sat at the 0.06 floor — invisible over sunlit grass. The
         // multi-part procedural Tiger only read because 8-12 hull layers
@@ -1000,10 +1091,13 @@ function proxMatForState(state: ModuleStateName): THREE.MeshLambertMaterial {
 // DOM overlay (letterbox + title + annotation block + projected labels)
 // ---------------------------------------------------------------------------
 const KC_CSS = `
-.cot-kc{position:fixed;inset:0;z-index:60;pointer-events:none;display:none;isolation:isolate;
-  --kc-panel:rgba(7,12,16,.95);--kc-panel-hi:rgba(17,25,31,.96);
-  --kc-line:rgba(139,158,173,.3);--kc-line-soft:rgba(139,158,173,.16);
-  --kc-muted:#8b9aa6;--kc-text:#e7eef4;--kc-amber:#f2a536;--kc-red:#f05b50;
+.cot-kc{position:fixed;inset:0;z-index:var(--z-screen);pointer-events:none;display:none;isolation:isolate;
+  /* (death-flow-275) the letterbox bands' height and the side gutter: the shot card, the respawn dial (respawnDial.ts,
+     outside this root) and the keys sit in and over the lower band */
+  --kc-band:8vh;--kc-gutter:28px;
+  --kc-panel:var(--hud-plate-strong);--kc-panel-hi:var(--hud-plate-strong);
+  --kc-line:var(--line-3);--kc-line-soft:var(--line-2);
+  --kc-muted:var(--ink-3);--kc-text:var(--ink-1);--kc-amber:var(--accent);--kc-red:var(--team-enemy);
   font-family:${FONT_STACK};color:var(--kc-text);}
 .cot-kc.on{display:block;}
 .cot-kc *{box-sizing:border-box;margin:0;padding:0;}
@@ -1047,17 +1141,17 @@ body.cot-kc-live .cot-si-stats{visibility:hidden !important;}
 line.cot-kc-anim{animation-name:cotKcInLine;}
 @keyframes cotKcInLine{from{opacity:0;}to{opacity:.85;}}
 .cot-kc-micro{position:absolute;z-index:8;display:flex;align-items:center;gap:5px;white-space:nowrap;
-  background:linear-gradient(135deg,rgba(17,25,31,.92),rgba(6,10,14,.94));
-  border:1px solid var(--kc-line);border-left:2px solid #86a9bf;color:#b8d3e4;padding:2px 6px 3px;
-  font-family:${FONT_COND};font-weight:700;font-size:9px;
-  letter-spacing:.14em;text-transform:uppercase;line-height:1.2;
-  box-shadow:0 4px 12px rgba(0,0,0,.38);}
-.cot-kc-bart,.cot-kc-barb{position:absolute;left:0;right:0;height:9vh;}
-.cot-kc-bart{top:0;border-bottom:1px solid rgba(242,165,54,.18);
-  background:repeating-linear-gradient(90deg,transparent 0 63px,rgba(139,158,173,.035) 64px),
+  background:linear-gradient(135deg,var(--hud-plate),var(--hud-plate-strong));
+  border:1px solid var(--kc-line);border-left:2px solid var(--ink-3);color:var(--ink-2);padding:2px 6px 3px;
+  font-family:${FONT_COND};font-weight:700;font-size:var(--battle-fs-11);
+  letter-spacing:var(--battle-track-status);text-transform:uppercase;line-height:1.2;
+  box-shadow:0 4px 12px oklch(from var(--surface-scene) l c h / .38);}
+.cot-kc-bart,.cot-kc-barb{position:absolute;left:0;right:0;height:var(--kc-band);}
+.cot-kc-bart{top:0;border-bottom:1px solid oklch(from var(--accent) l c h / .18);
+  background:repeating-linear-gradient(90deg,transparent 0 63px,oklch(from var(--ink-3) l c h / .035) 64px),
     linear-gradient(180deg,rgba(1,4,6,.98),rgba(3,7,10,.78) 70%,transparent);}
-.cot-kc-barb{bottom:0;border-top:1px solid rgba(242,165,54,.16);
-  background:repeating-linear-gradient(90deg,transparent 0 63px,rgba(139,158,173,.03) 64px),
+.cot-kc-barb{bottom:0;border-top:1px solid oklch(from var(--accent) l c h / .16);
+  background:repeating-linear-gradient(90deg,transparent 0 63px,oklch(from var(--ink-3) l c h / .03) 64px),
     linear-gradient(0deg,#010304 38%,rgba(3,7,10,.82) 68%,transparent);}
 /* ENTRY / EXIT TRANSITIONS (killcam_endscreen r1): the replay never pops in a
    single frame. Entry: the letterbox bars SLIDE shut while title/annot/skip
@@ -1079,27 +1173,24 @@ line.cot-kc-anim{animation-name:cotKcInLine;}
   transition:opacity var(--cot-motion-slow) var(--cot-ease-out) var(--cot-motion-instant),
     transform var(--cot-motion-slow) var(--cot-ease-out) var(--cot-motion-instant);}
 .cot-kc.in .cot-kc-title{opacity:1;transform:translate(-50%,0);}
-.cot-kc .cot-kc-skip{opacity:0;
+.cot-kc .cot-kc-keys{opacity:0;
   transition:opacity var(--cot-motion-base) var(--cot-ease-out) var(--cot-motion-slow);}
-.cot-kc.in .cot-kc-skip{opacity:1;}
-.cot-kc .cot-kc-annot{
-  transition:opacity var(--cot-motion-slow) var(--cot-ease-out) var(--cot-motion-fast),
-    transform var(--cot-motion-slow) var(--cot-ease-out) var(--cot-motion-fast);
-  opacity:0;transform:translateY(10px);}
-.cot-kc.in .cot-kc-annot{opacity:1;transform:none;}
-.cot-kc.out .cot-kc-title,.cot-kc.out .cot-kc-annot,.cot-kc.out .cot-kc-skip,
-.cot-kc.out .cot-kc-killer,.cot-kc.out .cot-kc-label,.cot-kc.out .cot-kc-micro,
+.cot-kc.in .cot-kc-keys{opacity:1;}
+.cot-kc.out .cot-kc-title,.cot-kc.out .cot-kc-card,.cot-kc.out .cot-kc-keys,
+.cot-kc.out .cot-kc-label,.cot-kc.out .cot-kc-micro,
 .cot-kc.out .cot-kc-dot,.cot-kc.out .cot-kc-dmg,.cot-kc.out .cot-kc-leader{
   opacity:0 !important;transition:opacity var(--cot-motion-fast) var(--cot-ease-out) !important;}
 .cot-kc.now *{transition:none !important;animation:none !important;}
 .cot-kc.now .cot-kc-title{opacity:1;transform:translate(-50%,0);}
-.cot-kc.now .cot-kc-skip{opacity:1;}
-.cot-kc.now .cot-kc-annot{opacity:1;transform:none;}
+.cot-kc.now .cot-kc-keys{opacity:1;}
+/* (death-flow-275) the card alone, over the live view of the wreck (a respawn under 5 s, or nothing to fly): no bands, no
+   title, no keys, only the shot card and the respawn dial */
+.cot-kc.card :is(.cot-kc-bart,.cot-kc-barb,.cot-kc-title,.cot-kc-keys,.cot-kc-grade,.cot-kc-veil){display:none;}
 .cot-kc-flash{position:absolute;inset:0;
-  background:radial-gradient(circle at 50% 52%,rgba(255,244,218,.78),rgba(242,165,54,.2) 34%,transparent 72%);
+  background:radial-gradient(circle at 50% 52%,oklch(from var(--ink-1) l c h / .78),oklch(from var(--accent) l c h / .2) 34%,transparent 72%);
   opacity:0;pointer-events:none;}
 .cot-kc-flash.go{animation:cotKcFlash var(--cot-motion-scene) var(--cot-ease-out) forwards;}
-@keyframes cotKcFlash{0%{opacity:.62;}33%{opacity:.28;}100%{opacity:0;}}
+@keyframes cotKcFlash{0%{opacity:calc(.62*var(--cot-flash-scale,1));}33%{opacity:calc(.28*var(--cot-flash-scale,1));}100%{opacity:0;}}
 /* DEATH-VIEW GRADE (killcam_endscreen r1): subtle desaturation + vignette
    ramp over the whole death replay — screen-space only (the post chain is
    not this module's), ramped by CSS opacity so cancel() cleanly restores. */
@@ -1107,150 +1198,89 @@ line.cot-kc-anim{animation-name:cotKcInLine;}
   transition:opacity var(--cot-motion-scene) var(--cot-ease-out);
   -webkit-backdrop-filter:saturate(.62) contrast(1.05);
   backdrop-filter:saturate(.62) contrast(1.05);
-  background:radial-gradient(ellipse 80% 70% at 50% 50%,rgba(0,0,0,0) 50%,
+  background:radial-gradient(ellipse 80% 70% at 50% 50%,transparent 50%,
     rgba(6,8,11,.34) 84%,rgba(4,6,9,.5) 100%);}
 .cot-kc.grade .cot-kc-grade{opacity:1;}
-.cot-kc-fadeblk{position:fixed;inset:0;z-index:80;background:#000;opacity:0;
+.cot-kc-fadeblk{position:fixed;inset:0;z-index:calc(var(--z-report) + 8);background:var(--surface-scene);opacity:0;
   pointer-events:none;transition:opacity var(--cot-motion-slow) var(--cot-ease-out);}
 .cot-kc-fadeblk.in{opacity:1;}
 .cot-kc-fadeblk.lift{transition:opacity var(--cot-motion-base) var(--cot-ease-out);}
-/* KILLER CARD (killcam_endscreen r1): who killed you — name, vehicle, shell,
-   damage, distance — revealed during the x-ray hold in the Inter/amber HUD
-   language. Right side; the armor annotation block owns the left. */
-.cot-kc-killer{position:absolute;z-index:9;right:28px;bottom:11.5vh;width:282px;
-  background:linear-gradient(145deg,var(--kc-panel-hi),var(--kc-panel) 62%,rgba(5,8,11,.97));
-  border:1px solid var(--kc-line);border-right:3px solid var(--kc-red);
-  box-shadow:0 16px 38px rgba(0,0,0,.58),inset 0 1px rgba(255,255,255,.035);
-  padding:0 12px 10px;opacity:0;
-  transform:translateY(10px);
-  transition:opacity var(--cot-motion-slow) var(--cot-ease-out),
-    transform var(--cot-motion-slow) var(--cot-ease-out);
-  display:none;}
-.cot-kc-killer.on{display:block;}
-.cot-kc-killer.rv{opacity:1;transform:none;}
-.cot-kc-killer .kk{display:flex;align-items:center;gap:7px;padding:8px 0 6px;
-  border-bottom:1px solid var(--kc-line-soft);font-family:${FONT_COND};font-weight:800;font-size:8px;
-  letter-spacing:.26em;color:#ff8d83;text-transform:uppercase;}
-.cot-kc-killer .kk svg{color:var(--kc-red);filter:drop-shadow(0 0 5px rgba(240,91,80,.48));}
-.cot-kc-killer .nm{margin-top:7px;font-weight:800;font-size:14.5px;
-  letter-spacing:.01em;color:#f4f8fc;display:flex;align-items:center;gap:8px;}
-.cot-kc-killer .nm .sil{width:50px;height:24px;flex:0 0 auto;padding:2px;
-  background-repeat:no-repeat;background-position:center;background-size:contain;
-  filter:drop-shadow(0 1px 2px rgba(0,0,0,.7));
-  border:1px solid var(--kc-line-soft);background-color:rgba(139,158,173,.045);}
-.cot-kc-killer .nm .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;
-  white-space:nowrap;}
-.cot-kc-killer .nm .t i{display:block;font-style:normal;font-family:${FONT_COND};
-  font-weight:700;font-size:9px;letter-spacing:.16em;color:#9fb0bf;
-  text-transform:uppercase;margin-top:1px;}
-.cot-kc-killer .rows{margin-top:7px;display:grid;grid-template-columns:1fr 1fr;
-  gap:3px 12px;border-top:1px solid var(--kc-line-soft);padding-top:6px;}
-.cot-kc-killer .kv{display:flex;justify-content:space-between;font-size:10.5px;
-  color:var(--kc-muted);font-variant-numeric:tabular-nums;letter-spacing:.03em;}
-.cot-kc-killer .kv>span,.cot-kc-kv>span{display:flex;align-items:center;gap:5px;}
-.cot-kc-killer .kv>span svg,.cot-kc-kv>span svg{color:#71818d;}
-.cot-kc-killer .kv b{color:#ffd9a0;font-weight:700;font-family:${FONT_COND};
-  letter-spacing:-.01em;}
-.cot-kc-killer .kv.dmg b{color:#ffd166;font-size:12px;}
-.cot-kc-killer .kv.w{grid-column:1/-1;}
 .cot-kc-title{position:absolute;z-index:10;top:1.3vh;left:50%;min-width:330px;
-  transform:translateX(-50%);text-align:center;padding:7px 28px 8px;
-  background:linear-gradient(90deg,transparent,rgba(6,11,15,.88) 18%,rgba(12,18,23,.94) 50%,rgba(6,11,15,.88) 82%,transparent);
-  border-bottom:1px solid rgba(242,165,54,.28);}
+  transform:translateX(-50%);text-align:center;padding:7px 28px var(--s2);
+  background:linear-gradient(90deg,transparent,var(--hud-plate) 18%,var(--hud-plate-strong) 50%,var(--hud-plate) 82%,transparent);
+  border-bottom:1px solid oklch(from var(--accent) l c h / .28);}
 .cot-kc-title::before,.cot-kc-title::after{content:"";position:absolute;bottom:-1px;width:48px;height:1px;
   background:var(--kc-amber);opacity:.78;}
 .cot-kc-title::before{left:16px;}.cot-kc-title::after{right:16px;}
-.cot-kc-title .tl{display:flex;align-items:center;justify-content:center;gap:8px;}
-.cot-kc-title .tl svg{color:var(--kc-amber);filter:drop-shadow(0 0 7px rgba(242,165,54,.26));}
-.cot-kc-title .t{font-family:${FONT_COND};font-weight:800;
-  font-size:15px;letter-spacing:.42em;color:#ffd59b;text-shadow:0 1px 10px rgba(0,0,0,.9);}
-.cot-kc-title .s{font-family:${FONT_COND};font-size:9.5px;font-weight:700;
-  letter-spacing:.16em;color:#9fadb8;margin-top:3px;text-transform:uppercase;
-  font-variant-numeric:tabular-nums;}
-.cot-kc-skip{position:absolute;z-index:10;bottom:1.4vh;right:28px;display:flex;align-items:center;
-  gap:8px;font-family:${FONT_COND};font-weight:700;font-size:8px;letter-spacing:.18em;
-  color:#83919c;text-transform:uppercase;}
-.cot-kc-skip .ico{color:#a7b3bd;}
-.cot-kc-skip kbd{min-width:58px;padding:3px 6px 4px;border:1px solid var(--kc-line);
-  border-bottom-color:rgba(242,165,54,.5);background:rgba(13,20,25,.85);color:#c9d3db;
-  font:800 8px/1 ${FONT_COND};letter-spacing:.13em;text-align:center;}
-.cot-kc-annot{position:absolute;z-index:9;left:28px;bottom:11.5vh;width:300px;
-  background:linear-gradient(145deg,var(--kc-panel-hi),var(--kc-panel) 62%,rgba(5,8,11,.97));
-  border:1px solid var(--kc-line);border-left:3px solid var(--kc-amber);
-  box-shadow:0 16px 38px rgba(0,0,0,.58),inset 0 1px rgba(255,255,255,.035);padding:0 0 9px;}
-.cot-kc-annot .hd{padding:7px 11px 6px;border-bottom:1px solid var(--kc-line-soft);}
-.cot-kc-annot .hd .m{display:flex;align-items:center;gap:6px;margin-bottom:3px;
-  font-family:${FONT_COND};font-size:7px;font-weight:800;letter-spacing:.2em;color:#8796a1;text-transform:uppercase;}
-.cot-kc-annot .hd .m svg{color:var(--kc-amber);}
-.cot-kc-annot .shellrow{display:flex;align-items:center;gap:7px;}
-.cot-kc-annot .shellrow>svg{color:#ffd49a;}
-.cot-kc-annot .hd .k{font-family:${FONT_COND};font-weight:800;
-  font-size:12.5px;letter-spacing:.08em;color:#ffd49a;}
-.cot-kc-annot .hd .w{font-size:9.5px;color:#bcc8d1;margin-top:2px;letter-spacing:.03em;}
-.cot-kc-rows{padding:6px 11px 0;display:grid;grid-template-columns:1fr 1fr;gap:3px 13px;}
-.cot-kc-kv{display:flex;justify-content:space-between;gap:8px;font-size:10px;color:var(--kc-muted);
-  font-variant-numeric:tabular-nums;letter-spacing:.03em;}
-.cot-kc-kv b{color:#e4edf4;font-weight:700;font-family:${FONT_COND};letter-spacing:-.01em;}
-/* r8: the pen row spans the card on ONE line (it wrapped into a mangled
-   two-line label/value jumble); the ERA/screens qualifier is a suffix chip
-   and a dim caption legends the number format once. */
-.cot-kc-kv.w{grid-column:1/-1;}
-.cot-kc-kv.pen b{white-space:nowrap;}
-.cot-kc-kv b .q{display:inline-block;margin-left:6px;padding:0 3px 1px;
-  border:1px solid currentColor;font-size:8px;letter-spacing:.12em;
-  vertical-align:1.5px;line-height:1.25;font-weight:800;}
-.cot-kc-pencap{grid-column:1/-1;font-size:8.5px;color:#5f6d7a;letter-spacing:.05em;
-  text-align:right;margin-top:-2px;}
-.cot-kc-banner{margin:7px 11px 0;padding:4px 8px;text-align:center;display:none;
-  font-family:${FONT_COND};font-weight:800;font-size:11px;
-  letter-spacing:.18em;color:#ff8a7d;border:1px solid rgba(240,91,80,.55);
-  border-left:3px solid var(--kc-red);background:linear-gradient(90deg,rgba(111,24,18,.42),rgba(62,15,12,.26));}
-.cot-kc-banner.on{display:flex;align-items:center;justify-content:center;gap:7px;}
+.cot-kc-title .tl{display:flex;align-items:center;justify-content:center;gap:var(--s2);}
+.cot-kc-title .tl svg{color:var(--kc-amber);filter:drop-shadow(0 0 7px oklch(from var(--accent) l c h / .26));}
+.cot-kc-title .t{font-family:${FONT_COND};font-weight:700;
+  font-size:var(--battle-fs-15);letter-spacing:.42em;color:var(--accent-hi);text-shadow:0 1px 10px oklch(from var(--surface-scene) l c h / .9);}
+.cot-kc-title .s{font-family:${FONT_COND};font-size:var(--battle-fs-11);font-weight:700;
+  letter-spacing:var(--track-label-s);color:var(--ink-3);margin-top:3px;text-transform:uppercase;
+  }
+/* the keys (death-flow-275): the kit's caps in the lower band's right seat, "Space Next" beside the Skip button; a touch
+   layout keeps one 44 px Skip with no cap (a phone has no key) */
+.cot-kc-keys{position:absolute;z-index:10;right:var(--kc-gutter);bottom:max(var(--s2),calc((var(--kc-band) - 32px) / 2));
+  display:flex;align-items:center;gap:var(--s3);}
+.cot-kc-keys .cap{display:inline-flex;}
+.cot-kc-next,.cot-kc-skip{display:inline-flex;align-items:center;gap:var(--s2);min-height:32px;
+  font:700 var(--battle-fs-11)/1 var(--font-ui);letter-spacing:.07em;text-transform:uppercase;color:var(--ink-2);}
+.cot-kc-next[hidden]{display:none;}
+.cot-kc-skip{padding:0 var(--s2);border:0;border-radius:var(--r1);background:var(--hud-plate);box-shadow:var(--ring-1);
+  cursor:pointer;pointer-events:auto;}
+.cot-kc-skip:hover{color:var(--ink-1);box-shadow:var(--ring-3);}
+.cot-kc-skip:focus-visible{outline:2px solid var(--focus-ink);outline-offset:2px;}
+.cot-kc-keys .cot-c-kbd{min-width:22px;height:20px;padding:0 var(--s1);box-sizing:border-box;border:0;border-radius:var(--control-radius);
+  background:none;box-shadow:var(--ring-3);font:500 var(--battle-fs-fig-11)/1 var(--font-data);letter-spacing:0;color:var(--ink-2);
+  display:inline-flex;align-items:center;justify-content:center;}
+body.cot-touch-layout .cot-kc-skip{min-height:44px;padding:0 var(--s3);}
+body.cot-touch-layout .cot-kc-keys .cap,body.cot-touch-layout .cot-kc-next{display:none;}
 .cot-kc-labelhost{position:absolute;z-index:8;inset:0;overflow:hidden;}
 .cot-kc-label{position:absolute;white-space:nowrap;display:flex;align-items:center;gap:7px;
-  background:linear-gradient(135deg,rgba(18,26,32,.94),rgba(5,9,12,.96));
-  border:1px solid var(--kc-line);border-left:2px solid currentColor;padding:4px 8px 5px;
-  font-family:${FONT_COND};font-weight:800;font-size:11.5px;
+  background:linear-gradient(135deg,var(--hud-plate-strong),var(--hud-plate-strong));
+  border:1px solid var(--kc-line);border-left:2px solid currentColor;padding:var(--s1) var(--s2) 5px;
+  font-family:${FONT_COND};font-weight:700;font-size:var(--battle-fs-12);
   letter-spacing:.09em;text-transform:uppercase;line-height:1.25;
-  box-shadow:0 7px 18px rgba(0,0,0,.5),inset 0 1px rgba(255,255,255,.025);}
+  box-shadow:0 7px 18px oklch(from var(--surface-scene) l c h / .5),inset 0 1px oklch(from var(--ink-1) l c h / .025);}
 .cot-kc-label .ico,.cot-kc-micro .ico{display:flex;align-items:center;color:currentColor;}
 .cot-kc-label .copy{display:block;min-width:0;}
 .cot-kc-label .main{display:block;}
-.cot-kc-label .s{display:block;font-size:9.5px;font-weight:700;letter-spacing:.06em;
-  color:#e8f0f6;font-variant-numeric:tabular-nums;}
-.cot-kc-label.ok{color:#8a97a3;border-color:var(--kc-line);border-left-color:currentColor;
-  background:linear-gradient(135deg,rgba(16,22,27,.82),rgba(5,8,11,.86));
-  box-shadow:0 4px 12px rgba(0,0,0,.34);font-weight:700;}
-.cot-kc-label.ok .s{color:#7d8a96;font-weight:600;}
+.cot-kc-label .s{display:block;font-size:var(--battle-fs-11);font-weight:700;letter-spacing:.01em;
+  color:var(--ink-1);}
+.cot-kc-label.ok{color:var(--ink-3);border-color:var(--kc-line);border-left-color:currentColor;
+  background:linear-gradient(135deg,var(--battle-tip-plate),var(--hud-plate));
+  box-shadow:0 4px 12px oklch(from var(--surface-scene) l c h / .34);font-weight:700;}
+.cot-kc-label.ok .s{color:var(--ink-3);font-weight:600;}
 /* r8 near-miss tier (critic: the gray chip language read as a damaged-module
    callout): dashed border, smaller caps, one line, no leader dot — sits ON
    its organ like the micro identity tags, so it can never straddle the hull
    silhouette edge. Informational, never a casualty. */
-.cot-kc-label.nm{color:#9fb0bf;border:1px dashed rgba(150,166,180,.48);border-left:2px solid #758896;
-  background:rgba(7,12,16,.82);box-shadow:0 4px 12px rgba(0,0,0,.3);font-weight:700;font-size:9.5px;
-  letter-spacing:.11em;padding:2px 6px 3px;opacity:.85;}
+.cot-kc-label.nm{color:oklch(from var(--ink-3) .75 c h);border:1px dashed var(--line-control);border-left:2px solid oklch(from var(--ink-3) .62 c h);
+  background:var(--battle-tip-plate);box-shadow:0 4px 12px oklch(from var(--surface-scene) l c h / .3);font-weight:700;font-size:var(--battle-fs-11);
+  letter-spacing:.05em;padding:2px 6px 3px;opacity:.85;}
 .cot-kc-label.nm .copy{display:flex;align-items:center;}
-.cot-kc-label.nm .s{display:inline;font-size:9.5px;font-weight:600;color:#788695;}
+.cot-kc-label.nm .s{display:inline;font-size:var(--battle-fs-11);font-weight:600;color:oklch(from var(--ink-3) .61 c h);}
 .cot-kc-dot{position:absolute;z-index:8;width:8px;height:8px;border-radius:1px;
   transform:translate(-50%,-50%) rotate(45deg);background:currentColor;box-shadow:0 0 10px currentColor;}
-.cot-kc-dot.ok{background:rgba(7,12,16,.8);border:1.5px solid currentColor;box-shadow:none;}
+.cot-kc-dot.ok{background:var(--battle-tip-plate);border:1.5px solid currentColor;box-shadow:none;}
 .cot-kc-dmg{position:absolute;z-index:8;display:flex;align-items:center;gap:7px;font-family:${FONT_COND};
-  font-weight:800;font-size:25px;color:#ffd166;
-  letter-spacing:.045em;text-shadow:0 2px 12px rgba(0,0,0,.9);font-variant-numeric:tabular-nums;
-  background:linear-gradient(135deg,rgba(22,27,28,.96),rgba(7,11,14,.96));
+  font-weight:700;font-size:25px;color:var(--accent-hi);
+  letter-spacing:.045em;text-shadow:0 2px 12px oklch(from var(--surface-scene) l c h / .9);
+  background:linear-gradient(135deg,var(--hud-plate-strong),var(--hud-plate-strong));
   border:1px solid var(--kc-line);border-right:3px solid var(--kc-amber);
-  box-shadow:0 9px 22px rgba(0,0,0,.52);padding:10px 10px 5px;line-height:1.1;}
-.cot-kc-dmg::before{content:"DAMAGE";position:absolute;top:3px;right:9px;font:800 6.5px/1 ${FONT_COND};
-  letter-spacing:.2em;color:#8f9ca6;text-align:right;}
+  box-shadow:0 9px 22px oklch(from var(--surface-scene) l c h / .52);padding:10px 10px 5px;line-height:1.1;}
+.cot-kc-dmg::before{content:attr(data-label);position:absolute;top:3px;right:9px;font:700 var(--battle-fs-11)/1 ${FONT_COND};
+  letter-spacing:.07em;color:var(--ink-3);text-align:right;}
 .cot-kc-dmg .ico{color:var(--kc-amber);}
 .cot-kc-leader{position:absolute;z-index:7;inset:0;width:100%;height:100%;overflow:visible;}
 .cot-kc-flash{z-index:12;}
 @media (prefers-reduced-motion:reduce){
   .cot-kc .cot-kc-bart,.cot-kc .cot-kc-barb{transform:none!important;}
   .cot-kc .cot-kc-title{transform:translate(-50%,0)!important;}
-  .cot-kc .cot-kc-annot,.cot-kc .cot-kc-killer{transform:none!important;}
+  .cot-kc .cot-kc-card{transform:none!important;}
   .cot-kc .cot-kc-anim{animation:none!important;opacity:1;}
-  .cot-kc-flash.go{animation:none!important;opacity:.12;}
+  .cot-kc-flash.go{animation:none!important;opacity:calc(.12*var(--cot-flash-scale,1));}
 }
 `;
 
@@ -1306,6 +1336,8 @@ export function createKillCam(deps: KillcamDeps) {
   // particle side of the beat (the turret pop still plays off the visual).
   const getFx = deps.getFx
     || (() => debugSurface()?.fx || null);
+  const isSettingsOpen = deps.isSettingsOpen
+    || (() => !!debugSurface()?.settings?.isOpen?.());
 
   // ---- LIGHT-COUNT / PROGRAM STABILITY --------------------------------------
   // three.js recompiles EVERY lit material program when the renderer's light
@@ -1327,6 +1359,16 @@ export function createKillCam(deps: KillcamDeps) {
     scene.add(L);
     kcLights.push(L);
   }
+  // (2026-10-24, transitions-249) the pool belongs to the battle's light set, not the Garage's: three keys every lit
+  // program on the count of visible lights, so the three left in the scene after a first battle re-keyed every lit
+  // Garage program and the first Return to Garage relinked them all (48 programs: 8 s desktop, 19 s on a 4x phone; the
+  // second return reused them). The Garage's light switch hides them (setBattleLights, from main.ts setGarageSpots: on
+  // before a Garage restore compiles, off before a battle's covered entry does), so the Garage keeps the set its boot
+  // linked and every battle keeps one count; a replay staged outside a battle (shot tooling) shows them.
+  const showLightPool = (shown: boolean): void => {
+    for (const light of kcLights) light.visible = shown;
+  };
+  showLightPool(deps.battleLightsActive?.() ?? true);
   let warmRig: THREE.Group | null = null;
   let warmSteps = 0;
   function buildWarmRig() {
@@ -1366,11 +1408,51 @@ export function createKillCam(deps: KillcamDeps) {
 
   // ---- capture state ----
   let busRef: EventBus | null = null;      // bound in bindBus — replay lifecycle announcements
-  const traj = new Map<number, TrajectoryRecord>(); // shellId -> { pts:number[], muzzle:[3] }
-  const poseHistory = new Map<string, EntityFrame>(); // entity id -> prior fixed-step presentation state
+  const traj = new Map<number, TrajectoryRecord>(); // shellId -> { pts, count, muzzle:[3] }
+  // a leaving record's trace buffer, kept for the next shot (at most TRAJ_KEEP buffers): the step's appends allocate nothing
+  const trajPool: Float64Array[] = [];
+  const dropTraj = (shellId: number): void => {
+    const rec = traj.get(shellId);
+    if (!rec) return;
+    traj.delete(shellId);
+    trajPool.push(rec.pts);
+  };
+  const clearTraj = (): void => {
+    for (const rec of traj.values()) trajPool.push(rec.pts);
+    traj.clear();
+  };
+  // (killcam-strike-shot-276) each airstrike round's launch and its strike's record, by shell id (at most TRAJ_KEEP)
+  const strikeShots = new Map<number, StrikeShotRecord>();
+  const poseHistory = new Map<string, EntityFrame>(); // entity id -> its frame at the last fixed step (one a hull, refreshed in place)
+  // physics lane (2026-10-10): each dead hull's turret flight as the step moved it, replayed by the impact beat exactly
+  const turretTracks = new Map<string, TurretTrack>();
+  const _turretPose = new Float64Array(7);
   let pendingDeath: ReplaySnapshot | null = null;    // lethal shell snapshot, target = player
   let pendingVictory: ReplaySnapshot | null = null;  // lethal shell snapshot, attacker = player
   let lastHitOnPlayer: ReplaySnapshot | null = null; // fallback for fire deaths (x-ray only)
+  // battle endings (2026-09-25): the last lethal chain on ANY tank (attacker any, target any) for the
+  // final-kill replay, the last hit every tank took (a burn-out's x-ray shows the shell that lit it) and the
+  // last destruction the bus announced (fire / ram deaths carry no lethal shell of their own).
+  let lastLethal: ReplaySnapshot | null = null;
+  const lastHitByTarget = new Map<string, ReplaySnapshot>();
+  let lastDestroyed: DestroyedRecord | null = null;
+  // (2026-11-02 audit, 02-game-2 #5) the one reset of the capture memory every battle entry runs: the two entry paths
+  // (ui:battleStart and phase:change battle) kept two hand-written copies that could drift
+  const resetCaptureMemory = (): void => {
+    clearTraj();
+    strikeShots.clear();
+    poseHistory.clear();
+    turretTracks.clear();
+    pendingDeath = pendingVictory = lastHitOnPlayer = null;
+    lastLethal = lastDestroyed = null;
+    lastHitByTarget.clear();
+  };
+  // the no-replay death's deferred spectate handover: cancel() revokes it with the rest of the replay
+  let spectateHandoffTimer: ReturnType<typeof setTimeout> | null = null;
+  const cancelSpectateHandoff = (): void => {
+    if (spectateHandoffTimer !== null) clearTimeout(spectateHandoffTimer);
+    spectateHandoffTimer = null;
+  };
 
   // ---- playback state ----
   let active = false;
@@ -1382,34 +1464,56 @@ export function createKillCam(deps: KillcamDeps) {
   let dom: KillcamDom | null = null;
   let lastBeginWallMs = 0; // onset instrumentation (dead-air audit, r6)
 
-  function copyModules(ent: KillcamEntity | null): ModuleStates | null {
-    if (!ent?.combat?.modules) return null;
-    const states: ModuleStates = {};
-    for (const [key, value] of Object.entries(ent.combat.modules)) {
-      if (value) states[key] = value.state;
-    }
-    return states;
-  }
-
-  function captureEntityFrame(ent: KillcamEntity | null): EntityFrame | null {
-    if (!ent || !ent.state) return null;
-    return {
-      pose: captureReplayPose(ent.state),
-      crewAlive: ent.combat && ent.combat.crew ? { ...ent.combat.crew } : null,
-      moduleStates: copyModules(ent),
-      eraSpent: ent.combat && ent.combat.eraSpent ? [...ent.combat.eraSpent] : [],
-      destroyed: !!(ent.combat && ent.combat.destroyed),
-    };
-  }
-
   function clonePose(pose: ReplayPose | null | undefined): ReplayPose | null {
     return pose ? { ...pose, pos: cloneVec3Tuple(pose.pos) } : null;
+  }
+
+  /** The player's own death, as the defeat replay picks it (killcamSelection.ts), for the quick cam and the card. */
+  function selectDeathReplay(timeS: number) {
+    const player = getPlayer();
+    return selectResultReplay<ReplaySnapshot>({
+      result: 'defeat', timeS, finalKill: false, allowOwnDeath: true, playerId: player ? player.id : null,
+      pendingDeath, pendingVictory, lastHitOnPlayer, lastLethal, lastDestroyed,
+      lastHitOn: (id) => lastHitByTarget.get(id) ?? null,
+      timeOf: (candidate) => candidate.timeS,
+    });
+  }
+
+  // ---- the shot card's lookups (death-flow-275, killcamShotCard.ts) ----------------------------------------------
+  const specOrNull = (specId: string): FleetTankSpec | null => { try { return getSpec(specId); } catch (_) { return null; } };
+  const SHOT_CARD_LOOKUPS: ShotCardLookups = {
+    specName: (specId) => specOrNull(specId)?.name ?? null,
+    specNation: (specId) => specOrNull(specId)?.nation ?? null,
+    tier: (specId) => { try { return tierNumeral(specId); } catch (_) { return ''; } },
+  };
+  // the flag art loads beside the replay (flags.ts bundles its SVG files by URL, which a Node receipt cannot import): a
+  // card drawn before it arrives, or where it cannot, shows the callsign without a flag
+  let flagHtml: ((nation: string, width?: number, height?: number) => string) | null = null;
+  void import('../ui/flags.ts').then((module) => { flagHtml = module.flagIconHTML; }, () => {});
+  const SHOT_CARD_ART = {
+    flagHtml: (nation: string) => flagHtml?.(nation, 22, 16) ?? '',
+    iconHtml: (icon: string) => uiIconSVG(icon, 18),
+    vehicleUrl: (specId: string) => iconUrl(specId, 'angle'),
+  };
+  /** A hull's name as the rosters, the feed and the plates show it: a named hull's own (a room player, a couch seat), the
+   *  player's callsign, a bot's (botCallsigns.ts, the same walk over the battle's tanks in their order). */
+  function callsignOf(id: string | null | undefined): string | null {
+    if (!id) return null;
+    const game = getGame();
+    const tanks = (game?.tanks ?? []) as Array<{ id: string; specId?: string | null; displayName?: string | null; isPlayer?: boolean }>;
+    const tank = tanks.find((entry) => entry.id === id);
+    if (!tank) return null;
+    if (tank.displayName) return tank.displayName;
+    if (tank.isPlayer) return PLAYER_CALLSIGN;
+    return rosterCallsigns(tanks.map((entry) => ({
+      id: String(entry.id), specId: entry.specId ?? null, displayName: entry.displayName ?? null, isPlayer: !!entry.isPlayer,
+    }))).get(String(id)) ?? null;
   }
 
   function ensureDom(): KillcamDom {
     if (dom) return dom;
     ensureFonts();
-    ensureStyle('cot-kc-style', KC_CSS);
+    ensureStyle('cot-kc-style', KC_CSS + SHOT_CARD_CSS, 'surfaces');
     const root = el('div', 'cot-kc');
     document.body.appendChild(root);
     el('div', 'cot-kc-grade', root); // death-view desat + vignette (class 'grade')
@@ -1422,44 +1526,21 @@ export function createKillCam(deps: KillcamDeps) {
     titleIcon.innerHTML = uiIconSVG('autoAim', 13);
     const titleT = el('div', 't', titleLine);
     const titleS = el('div', 's', title);
-    const skip = el('div', 'cot-kc-skip', root);
-    const skipIcon = el('span', 'ico', skip);
-    skipIcon.innerHTML = uiIconSVG('chevronRight', 10);
-    const skipKey = el('kbd', '', skip);
-    skipKey.textContent = t('killcam.anyKey');
+    // (INTERACTION-REDESIGN C: the skip is a named control, Esc its key, one press out; Space, Enter or a click on the
+    // scene steps a beat on, to the analysis, then out. death-flow-275: the keys are the kit's caps in the band's right
+    // seat, "Space Next" beside "Esc Skip"; a touch layout keeps the one 44 px Skip.)
+    const keys = el('div', 'cot-kc-keys', root);
+    const next = el('span', 'cot-kc-next', keys);
+    el('span', 'cap', next).innerHTML = keycap('Space');
+    const nextText = el('span', '', next);
+    const skip = el('button', 'cot-kc-skip', keys);
+    skip.type = 'button';
+    // (the key's own cap, as input.ts labels Escape: importing input.ts here split a boot chunk into a request of its own)
+    el('span', 'cap', skip).innerHTML = keycap('Esc');
     const skipText = el('span', '', skip);
-    skipText.textContent = t('killcam.skipReplay');
-    const annot = el('div', 'cot-kc-annot', root);
-    const hd = el('div', 'hd', annot);
-    const hdMeta = el('div', 'm', hd);
-    hdMeta.innerHTML = `${uiIconSVG('battleRecord', 10)}<span>${t('killcam.ballisticAnalysis')}</span>`;
-    const shellRow = el('div', 'shellrow', hd);
-    const shellIcon = el('span', 'ico', shellRow);
-    shellIcon.innerHTML = uiIconSVG('shell', 12);
-    const hdK = el('div', 'k', shellRow);
-    const hdW = el('div', 'w', hd);
-    const rows = el('div', 'cot-kc-rows', annot);
-    const banner = el('div', 'cot-kc-banner', annot);
-    banner.innerHTML = `${uiIconSVG('ammoRack', 11)}<span>${t('killcam.ammoRackDetonation')}</span>`;
-    // killer card (death view only — populated per replay in beginXray)
-    const killer = el('div', 'cot-kc-killer', root);
-    killer.innerHTML = `<div class="kk">${uiIconSVG('skull', 10)}<span>${t('killcam.destroyedByHeading')}</span></div>` +
-      '<div class="nm"><span class="sil"></span><span class="t"><span class="n"></span><i class="v"></i></span></div>' +
-      '<div class="rows"></div>';
-    const sil = killer.querySelector<HTMLElement>('.sil');
-    const killerName = killer.querySelector<HTMLElement>('.n');
-    const killerVehicle = killer.querySelector<HTMLElement>('.v');
-    const killerRows = killer.querySelector<HTMLElement>('.rows');
-    if (!sil || !killerName || !killerVehicle || !killerRows) {
-      throw new Error('killcam killer card markup is incomplete');
-    }
-    const killerRefs = {
-      root: killer,
-      sil,
-      name: killerName,
-      veh: killerVehicle,
-      rows: killerRows,
-    };
+    // the shot card: who fired, with what, what it did and where (death-flow-275, killcamShotCard.ts)
+    const card = buildShotCard(root, (tag, className, host) => el(tag as keyof HTMLElementTagNameMap, className, host));
+    markDatum(card.root, 'killer');
     // shock flash last — it must paint over every overlay child
     const flash = el('div', 'cot-kc-flash', root);
     // leader-line layer sits under the label chips
@@ -1467,10 +1548,7 @@ export function createKillCam(deps: KillcamDeps) {
     leader.setAttribute('class', 'cot-kc-leader');
     root.appendChild(leader);
     const labelHost = el('div', 'cot-kc-labelhost', root);
-    dom = {
-      root, title, titleT, titleS, skip, hdMeta, hdK, hdW, rows, banner, annot,
-      labelHost, leader, flash, killer: killerRefs,
-    };
+    dom = { root, title, titleT, titleS, skip, skipText, next, nextText, card, labelHost, leader, flash };
     return dom;
   }
 
@@ -1494,9 +1572,9 @@ export function createKillCam(deps: KillcamDeps) {
 
   function resetDomPresentation() {
     if (dom) {
-      dom.root.classList.remove('on', 'xr', 'in', 'out', 'grade', 'now');
+      dom.root.classList.remove('on', 'xr', 'in', 'out', 'grade', 'now', 'card');
       dom.flash.classList.remove('go');
-      dom.killer.root.classList.remove('on', 'rv');
+      dom.card.root.hidden = true;
       dom.labelHost.textContent = '';
       dom.leader.textContent = '';
     }
@@ -1585,16 +1663,6 @@ export function createKillCam(deps: KillcamDeps) {
     };
   }
 
-  function projectileTrajectoryPoints(
-    record: TrajectoryRecord | undefined,
-    impactPosition: Vec3Tuple,
-  ): number[] | null {
-    if (!record || record.pts.length < 3) return null;
-    const points = record.pts.slice();
-    points.push(impactPosition[0], impactPosition[1], impactPosition[2]);
-    return points;
-  }
-
   function projectileAttackerSnapshot(
     record: TrajectoryRecord | undefined,
     ev: KillcamHitEvent,
@@ -1619,12 +1687,21 @@ export function createKillCam(deps: KillcamDeps) {
   function makeSnapshot(ev: KillcamHitEvent, target: KillcamEntity): ReplaySnapshot {
     const rec = ev.shellId === null ? undefined : traj.get(ev.shellId);
     const now = captureEntityFrame(target);
-    const before = poseHistory.get(target.id) || now;
+    const held = poseHistory.get(target.id);
+    const before = held ? copyEntityFrame(held) : now;
+    // (killcam-strike-shot-276) an airstrike's round: its shot is the run, then its own path (killcamStrikeShot.ts)
+    const launch = ev.shellId == null ? undefined : strikeShots.get(ev.shellId);
+    const strike = launch ? { ...launch, from: cloneVec3Tuple(launch.from), vel: cloneVec3Tuple(launch.vel),
+      run: launch.run ? { ...launch.run } : null } : null;
+    const hitS = ev.timeS || 0;
+    const path = strike ? strikeFlightPath(strike, tracePoints(rec, ev.pos), cloneVec3Tuple(ev.pos), hitS) : null;
+    if (strike && path) strike.firedS = Math.min(strike.firedS, hitS);
     return {
       replayKind: 'projectile',
       ev: projectileHitEvent(ev),
-      timeS: ev.timeS || 0,
-      trajPts: projectileTrajectoryPoints(rec, ev.pos),
+      timeS: hitS,
+      trajPts: path ? path.points : tracePoints(rec, ev.pos),
+      strike: strike && path ? { ...strike, flightStartS: path.startS } : null,
       // post-hit crew roster ({name:alive} from the sim's combat state, taken
       // AFTER damage resolved): the x-ray colors casualties from EARLIER hits
       // red too, not just the ones this shell caused.
@@ -1652,8 +1729,10 @@ export function createKillCam(deps: KillcamDeps) {
   ): ReplaySnapshot {
     const targetNow = captureEntityFrame(target);
     const attackerNow = captureEntityFrame(attacker);
-    const targetBefore = poseHistory.get(target.id) || targetNow;
-    const attackerBefore = poseHistory.get(attacker.id) || attackerNow;
+    const targetHeld = poseHistory.get(target.id);
+    const attackerHeld = poseHistory.get(attacker.id);
+    const targetBefore = targetHeld ? copyEntityFrame(targetHeld) : targetNow;
+    const attackerBefore = attackerHeld ? copyEntityFrame(attackerHeld) : attackerNow;
     return {
       replayKind: 'collision',
       ev: collisionHitEvent(ev, target, attacker, targetModulesHit),
@@ -1675,24 +1754,45 @@ export function createKillCam(deps: KillcamDeps) {
   }
 
   const api = {
+    /** The Garage's light set went up (false) or down (true): the replay lights follow, outside a replay. */
+    setBattleLights(shown: boolean) {
+      if (!active) showLightPool(shown);
+    },
     /**
      * Subscribe to capture-side bus events (shell muzzles, cleanup).
      * @param {{on:Function}} bus the game event bus
      */
     bindBus(bus: EventBus) {
       busRef = bus;
+      // (IR15) `active` is the one "a replay owns the screen" fact: the input owner, the audio overlay and the phase
+      // policy read it (killcamScreen.ts), so a lost or repeated begin/done edge cannot make them disagree
+      publishKillcamScreen(bus, () => active);
+      // a paired phone's Skip (docs/PHONE-CONTROLLER.md, pad-controls-274): the replay leaves in one press, as Esc does
+      bus.on('killcam:skip', () => {
+        if (!active || !pb || staged) return;
+        pb.finalePending = false;
+        beginExit();
+      });
       bus.on('shell:fired', (payload) => {
         const p = payload as ShellFiredPayload;
+        // (replay-fixes-277) a replay's shot is not a live round the kill cam may replay
+        if ((payload as { replay?: boolean } | null)?.replay) return;
         if (traj.size >= TRAJ_KEEP) {
           const oldest = traj.keys().next().value;
-          if (oldest !== undefined) traj.delete(oldest);
+          if (oldest !== undefined) dropTraj(oldest);
         }
         const attackerEnt = getEntity ? getEntity(p.shooterId) : null;
         const attackerPose = attackerEnt && attackerEnt.state
           ? alignReplayPoseToShot(captureReplayPose(attackerEnt.state), p.dir, attackerEnt.spec)
           : null;
+        dropTraj(p.shellId);
+        const pts = trajPool.pop() ?? new Float64Array(TRAJ_MAX_PTS);
+        pts[0] = p.muzzlePos[0];
+        pts[1] = p.muzzlePos[1];
+        pts[2] = p.muzzlePos[2];
         traj.set(p.shellId, {
-          pts: [p.muzzlePos[0], p.muzzlePos[1], p.muzzlePos[2]],
+          pts,
+          count: 3,
           muzzle: cloneVec3Tuple(p.muzzlePos),
           dir: cloneVec3Tuple(p.dir),
           velocityMps: Number(p.velocityMps) || 0,
@@ -1708,20 +1808,87 @@ export function createKillCam(deps: KillcamDeps) {
           recoilScale: Number.isFinite(p.recoilScale) ? Number(p.recoilScale) : 1,
         });
       });
+      // (killcam-strike-shot-276) an airstrike's round: its launch and its strike's public record, for a kill's own shot
+      // (the strafe's, the Maverick's and the AC-130's rounds also arrive as shooterless shell:fired traces through
+      // airSupportBridge.ts; the bomb's and the battery's do not)
+      bus.on('mode:strike_round', (payload) => {
+        const p = payload as StrikeRoundPayload | null;
+        if (!p || p.shellId == null || !Number.isFinite(p.x) || !Number.isFinite(p.strikeId)) return;
+        const kind = String(p.kind) as AirStrikeKind;
+        if (!(kind in STRIKE_SHOT_FRAMING)) return;
+        if (strikeShots.size >= TRAJ_KEEP) strikeShots.delete(strikeShots.keys().next().value!);
+        const game = getGame ? getGame() : null;
+        const record = game?.matchModeState?.air?.strikes?.find((strike) => strike.id === p.strikeId) ?? null;
+        const speed = Number(p.velocityMps) || 0;
+        strikeShots.set(p.shellId, {
+          strikeId: Number(p.strikeId), kind,
+          run: record ? { id: record.id, kind: record.kind, x: record.x, y: record.y, z: record.z, heading: record.heading,
+            calledS: record.calledS, landsS: record.landsS } : null,
+          firedS: Number(game?.timeS) || 0,
+          from: [p.x!, p.y!, p.z!],
+          vel: [(p.dx ?? 0) * speed, (p.dy ?? 0) * speed, (p.dz ?? 0) * speed],
+          freeFall: p.freeFall === 1,
+        });
+      });
       bus.on('shell:expired', (payload) => {
         const p = payload as { shellId: number };
-        traj.delete(p.shellId);
+        dropTraj(p.shellId);
       });
       bus.on('ui:battleStart', () => {
-        traj.clear();
-        poseHistory.clear();
-        pendingDeath = pendingVictory = lastHitOnPlayer = null;
+        resetCaptureMemory();
         api.cancel();
         spectate.stop(false); // fresh battle never inherits an ally chase
       });
       // SPECTATE lifecycle: the chase ends the moment the battle is decided
       // (the end flow takes the camera) or the phase leaves battle (garage).
       bus.on('battle:ended', () => spectate.stop(true));
+      // battle endings: every destruction is remembered, whatever its cause — a burn-out or a ram that decides
+      // the battle has no lethal shell of its own, so the final-kill selection reads this record instead
+      bus.on('tank:destroyed', (payload) => {
+        const p = payload as { id?: string; cause?: string; killerId?: string | null; replay?: boolean } | null;
+        if (!p || typeof p.id !== 'string' || p.replay) return;
+        const game = getGame ? getGame() : null;
+        lastDestroyed = {
+          id: p.id,
+          cause: typeof p.cause === 'string' ? p.cause : 'shot',
+          timeS: Number(game?.timeS) || 0,
+          killerId: typeof p.killerId === 'string' ? p.killerId : null,
+        };
+      });
+      // RESPAWN (2026-09-15): in a mode that revives the player, the revive takes the camera back —
+      // the ally chase ends, a pending death view is cancelled, and the HUD leaves its spectating state.
+      bus.on('mode:respawn', (payload) => {
+        const p = payload as { id?: string } | null;
+        const player = getPlayer();
+        if (!p || !player || p.id !== player.id) return;
+        api.cancel();
+        spectate.stop(true);
+        // owner 2026-09-21 ("your first death si always categorized as that death"): the revived life starts
+        // with no lethal chain, so the end-of-battle death replay can only be the death that left the player
+        // dead at the verdict — never an earlier life's shell, and never an earlier life's last hit standing
+        // in for a burn-out.
+        pendingDeath = lastHitOnPlayer = null;
+      });
+      // (round 3 merge review r1) The battle restarted under this seat (battlePresentation.ts resetSettledWorld tells
+      // 'battle:restarted' on MatchFrame.battleRestarts): every hull stands at its spawn again, this seat's own too. For a
+      // seat with a hull that is its revive and a battle's entry at once: a pending death view ends, the ally chase ends and
+      // the HUD leaves its spectating state (the own revive above), and the abandoned battle's capture memory goes (as at
+      // 'ui:battleStart'), so no end replay shows a shell of a battle no longer played. An observer seat's chase is its
+      // camera (activation's startObserver) and stays. Before, a seat dead at the restart kept chasing an ally while its
+      // own hull sat alive at its spawn, until the battle ended.
+      // (review r2) The listener contains its own failure: the restart is told from the frame pump (applyFrame), and
+      // cancel() rethrows the first release error of a replay after every step ran (round 3 A9). Rethrown here, it left
+      // the frame unapplied, its events dropped and the listeners after this one deaf to the restart. It is reported,
+      // and the chase still ends.
+      bus.on('battle:restarted', () => {
+        resetCaptureMemory();
+        try {
+          api.cancel();
+        } catch (error) {
+          console.error('[killcam] releasing the replay at a battle restart threw; the restart goes on', error);
+        }
+        if (!spectate.observing) spectate.stop(true);
+      });
       // Pointer/touch controls in the HUD use the same controller as A/D and
       // arrow keys, so the on-screen keycaps are real controls instead of
       // decorative hints. cycle() is a no-op outside spectator mode.
@@ -1729,11 +1896,19 @@ export function createKillCam(deps: KillcamDeps) {
         const p = payload as { direction?: number } | null;
         spectate.cycle(p?.direction !== undefined && p.direction < 0 ? -1 : 1);
       });
+      bus.on('spectate:select', (payload) => {
+        const p = payload as { id?: unknown } | null;
+        if (p?.id != null) spectate.select(String(p.id));
+      });
       bus.on('phase:change', (payload) => {
         const p = payload as { phase?: string } | null;
         if (!p || p.phase !== 'battle') {
           spectate.stop(true);
           api.cancel();
+          // (roster-growth-280) the capture memory (the last battle's hulls in its snapshots, traces and frames) ends with
+          // the battle: cancel() has ended any replay that read it, and every battle entry starts it empty. Kept to the
+          // next entry, it held the left battle's hulls through the Garage
+          resetCaptureMemory();
           return;
         }
         // killcam r2: entering battle clears stale lethal chains through
@@ -1742,9 +1917,7 @@ export function createKillCam(deps: KillcamDeps) {
         // skip it — a previous battle's pendingDeath then seeded a replay
         // whose targetEnt belonged to a retired roster (stale visual, wrong
         // map pose).
-        traj.clear();
-        poseHistory.clear();
-        pendingDeath = pendingVictory = lastHitOnPlayer = null;
+        resetCaptureMemory();
       });
     },
 
@@ -1764,14 +1937,32 @@ export function createKillCam(deps: KillcamDeps) {
       for (const shell of game.shells) {
         if (shell.dead) continue;
         const rec = traj.get(shell.id);
-        if (rec && rec.pts.length < TRAJ_MAX_PTS) {
-          rec.pts.push(shell.pos.x, shell.pos.y, shell.pos.z);
+        if (rec && rec.count < TRAJ_MAX_PTS) {
+          rec.pts[rec.count] = shell.pos.x;
+          rec.pts[rec.count + 1] = shell.pos.y;
+          rec.pts[rec.count + 2] = shell.pos.z;
+          rec.count += 3;
         }
       }
       for (const ent of game.tanks || []) {
         if (!ent || !ent.state || ent.modeActive === false) continue;
-        const frame = captureEntityFrame(ent);
-        if (frame) poseHistory.set(ent.id, frame);
+        const held = poseHistory.get(ent.id);
+        if (held) captureEntityFrame(ent, held);
+        else {
+          const frame = captureEntityFrame(ent);
+          if (frame) poseHistory.set(ent.id, frame);
+        }
+        // a dead hull's turret: its pose this step, until it settles (one track a hull, from its launch)
+        const turrets = game._wreckTurrets;
+        if (!turrets || !ent.combat?.destroyed) continue;
+        let track = turretTracks.get(ent.id);
+        if (track?.done) continue;
+        if (!turrets.framePose(ent.id, _turretPose)) continue;
+        if (!track) { track = { data: new Float32Array(TURRET_TRACK_STEPS * 7), count: 0, done: false }; turretTracks.set(ent.id, track); }
+        const o = track.count * 7;
+        for (let k = 0; k < 7; k++) track.data[o + k] = _turretPose[k];
+        track.count++;
+        if (track.count >= TURRET_TRACK_STEPS || turrets.settled(ent.id)) track.done = true;
       }
     },
 
@@ -1783,12 +1974,17 @@ export function createKillCam(deps: KillcamDeps) {
     onShellHit(ev: KillcamHitEvent, target: KillcamEntity | null) {
       if (!target || !target.state || !ev.localPos) return;
       const player = getPlayer();
-      if (!player) return;
-      if (ev.targetId === player.id) {
-        lastHitOnPlayer = makeSnapshot(ev, target);
-        if (ev.destroyed) pendingDeath = lastHitOnPlayer;
-      } else if (ev.attackerId === player.id && ev.destroyed) {
-        pendingVictory = makeSnapshot(ev, target);
+      const snap = makeSnapshot(ev, target);
+      if (player && ev.targetId === player.id) {
+        lastHitOnPlayer = snap;
+        if (ev.destroyed) pendingDeath = snap;
+      } else if (player && ev.attackerId === player.id && ev.destroyed) {
+        pendingVictory = snap;
+      }
+      // battle endings: every tank's last hit and the last lethal chain, whoever fired (a spectator's view too)
+      if (target.visual) {
+        lastHitByTarget.set(target.id, snap);
+        if (ev.destroyed) lastLethal = snap;
       }
     },
 
@@ -1796,8 +1992,9 @@ export function createKillCam(deps: KillcamDeps) {
     onRam(ev: KillcamHitEvent, a: KillcamEntity | null, b: KillcamEntity | null) {
       if (!ev || !a || !b) return;
       const player = getPlayer();
-      if (!player) return;
-      const selection = selectRamReplay(ev, a, b, player);
+      // the player's own ram (either side) keeps its death / victory chain; any other lethal ram is still the
+      // battle's last blow when it decides the ending (battle endings)
+      const selection = (player && selectRamReplay(ev, a, b, player)) || selectAnyRamReplay(ev, a, b);
       if (!selection?.target.visual || !selection.attacker.visual) return;
       const snap = makeCollisionSnapshot(
         { ...ev, normal: selection.direction },
@@ -1805,53 +2002,122 @@ export function createKillCam(deps: KillcamDeps) {
         selection.attacker,
         selection.modules,
       );
-      if (selection.target === player) pendingDeath = snap;
-      else pendingVictory = snap;
+      if (player && selection.target === player) pendingDeath = snap;
+      else if (player && selection.attacker === player) pendingVictory = snap;
+      lastLethal = snap;
     },
 
     /**
      * Start the end-of-battle cinematic if a matching snapshot exists.
-     * @param {'victory'|'defeat'} result battle result
+     * @param {'victory'|'defeat'|'draw'} result battle result
      * @param {number} timeS current sim time (freshness gate for victory)
      * @param {Function} onDone called when the replay finishes or is skipped
-     * @param {{freshKill?:boolean}} [opts] killcam r2: freshKill marks a
+     * @param {{freshKill?:boolean, finalKill?:boolean}} [opts] killcam r2: freshKill marks a
      *   battle-deciding death that happened THIS tick — the replay opens
      *   with the live WRECK hold (the real destruction plays on screen
      *   before the cinematic). Mid-battle deaths get their live beat from
-     *   main.ts instead and never set it.
+     *   main.ts instead and never set it. finalKill (battle endings,
+     *   2026-09-25) asks for the battle-deciding kill whoever fired it when
+     *   the player's own chain is not the story (killcamSelection.ts); ownDeath
+     *   false means the player's own death already replayed mid-battle.
      * @returns {boolean} true if a replay started (caller defers the overlay)
      */
-    playForResult(
-      result: 'victory' | 'defeat',
-      timeS: number,
-      onDone: () => void,
-      opts?: { freshKill?: boolean },
-    ): boolean {
-      let snap: ReplaySnapshot | null = null;
-      let kind: PlaybackKind = 'death';
-      let xrayOnly = false;
-      if (result === 'defeat') {
-        snap = pendingDeath || lastHitOnPlayer;
-        xrayOnly = !pendingDeath; // died to fire: show the shell that lit it
-      } else if (result === 'victory') {
-        kind = 'victory';
-        if (pendingVictory && timeS - pendingVictory.timeS <= VICTORY_WINDOW_S) {
-          snap = pendingVictory;
-        }
-      }
-      if (!snap || !snap.targetEnt || !snap.targetEnt.visual) {
-        // NO-REPLAY DEATH (killcam_endscreen r1): the player died without a
-        // captured lethal chain (no hit ever recorded — pure ram/edge cases).
-        // The caller falls back to its death cam immediately; the spectate
-        // handover still applies when the battle continues. Deferred a tick
-        // so the caller's fallback (rig.startDeathCam) runs first — the
-        // controller's rig.startSpectate then supersedes it exactly like the
-        // replay exit path. maybeStart() self-gates on result/phase/allies.
-        if (result === 'defeat') setTimeout(() => spectate.maybeStart(), 80);
+    /**
+     * (death-flow-275) The quick cam: a death inside a respawn wait replays its shot from the killer's firing pose, the
+     * flight and the hit, under the shot card, and leaves within `budgetS` (wall clock) whatever it shows, so the revive
+     * never waits on it. A death with nothing to fly (a burn-out, no captured shell) plays none: the caller shows the
+     * card alone (showDeathCard). True when a replay started.
+     */
+    playQuick(timeS: number, budgetS: number, onDone: () => void): boolean {
+      const selection = selectDeathReplay(timeS);
+      if (!selection || !selection.snap.targetEnt?.visual) return false;
+      const snap = selection.snap;
+      const flies = snap.replayKind === 'collision' || (!selection.xrayOnly && (snap.trajPts?.length ?? 0) >= 6);
+      if (!flies || budgetS < 1.5) return false;
+      try {
+        begin(snap, selection.kind, onDone, false, false, budgetS);
+        return true;
+      } catch (error) {
+        console.error('[killcam] the quick replay failed to start; the card alone shows', error);
         return false;
       }
-      begin(snap, kind, onDone, xrayOnly, !!(opts && opts.freshKill));
+    },
+
+    /**
+     * (death-flow-275) The card alone: a death whose respawn comes too soon for a replay (under 5 s), or one with nothing
+     * to fly, shows who and what killed the player over the live view of the wreck, the HUD veiled, until the revive
+     * (the 'mode:respawn' listener's cancel) or the verdict takes the screen. No camera, no input taken.
+     */
+    showDeathCard(timeS: number): boolean {
+      if (active) return false;
+      const selection = selectDeathReplay(timeS);
+      if (!selection) return false;
+      const d = ensureDom();
+      const event = selection.snap.ev;
+      renderShotCard(d.card, shotCardModel({
+        ev: event, view: 'death', replayKind: selection.snap.replayKind || 'projectile', cause: event.cause ?? null,
+        killerCallsign: callsignOf(event.attackerId), victimCallsign: null,
+      }, SHOT_CARD_LOOKUPS), SHOT_CARD_ART);
+      d.card.root.hidden = false;
+      d.labelHost.textContent = '';
+      d.leader.textContent = '';
+      d.root.classList.remove('in', 'out', 'now', 'xr', 'grade');
+      d.root.classList.add('on', 'card');
+      document.body.classList.add('cot-kc-live');
       return true;
+    },
+
+    /** (death-flow-275) The card alone leaves (a verdict's flow takes the screen); a running replay is its owner's. */
+    hideDeathCard(): void {
+      if (!active) resetDomPresentation();
+    },
+
+    playForResult(
+      result: ReplayResult,
+      timeS: number,
+      onDone: () => void,
+      opts?: { freshKill?: boolean; finalKill?: boolean; ownDeath?: boolean },
+    ): boolean {
+      const player = getPlayer();
+      const selection = selectResultReplay<ReplaySnapshot>({
+        result,
+        timeS,
+        finalKill: !!(opts && opts.finalKill),
+        allowOwnDeath: !opts || opts.ownDeath !== false,
+        playerId: player ? player.id : null,
+        pendingDeath,
+        pendingVictory,
+        lastHitOnPlayer,
+        lastLethal,
+        lastDestroyed,
+        lastHitOn: (id) => lastHitByTarget.get(id) ?? null,
+        timeOf: (candidate) => candidate.timeS,
+      });
+      const snap = selection ? selection.snap : null;
+      const kind: PlaybackKind = selection ? selection.kind : 'death';
+      const xrayOnly = !!selection && selection.xrayOnly;
+      if (snap && snap.targetEnt && snap.targetEnt.visual) {
+        try {
+          begin(snap, kind, onDone, xrayOnly, !!(opts && opts.freshKill));
+          return true;
+        } catch (error) {
+          // (round 3 A9) a replay that failed to build has already left the screen (begin's teardown); the battle
+          // flow takes the no-replay path below, never the throw
+          console.error('[killcam] the replay failed to start; the no-replay path runs', error);
+        }
+      }
+      // NO-REPLAY DEATH (killcam_endscreen r1): the player died without a
+      // captured lethal chain (no hit ever recorded — pure ram/edge cases).
+      // The caller falls back to its death cam immediately; the spectate
+      // handover still applies when the battle continues. Deferred a tick
+      // so the caller's fallback (rig.startDeathCam) runs first — the
+      // controller's rig.startSpectate then supersedes it exactly like the
+      // replay exit path. maybeStart() self-gates on result/phase/allies.
+      if (result === 'defeat') {
+        cancelSpectateHandoff();
+        spectateHandoffTimer = setTimeout(() => { spectateHandoffTimer = null; spectate.maybeStart(); }, 80);
+      }
+      return false;
     },
 
     /**
@@ -1862,6 +2128,8 @@ export function createKillCam(deps: KillcamDeps) {
      * @param {'xray'|'firing'|'collision'} [phase]
      */
     stageReplayShot(snap: ReplaySnapshot, phase: 'xray' | 'firing' | 'collision' = 'xray') {
+      // A staged payload names its vehicles under its own id schema (missing = 1, SSOT 2.19).
+      snap = replayInCurrentTankIds(snap);
       api.cancel();
       begin(snap, 'death', null, phase === 'xray');
       if (phase === 'firing') {
@@ -1879,7 +2147,6 @@ export function createKillCam(deps: KillcamDeps) {
       if (dom) {
         dom.root.classList.add('now');
         dom.flash.classList.remove('go');
-        if (pb && pb.isDeathView) dom.killer.root.classList.add('rv');
       }
       // Deterministic capture: strip the label reveal animation — the shot
       // harness grabs the frame ~1.2 s after set(), and heavy first-frame
@@ -1916,6 +2183,7 @@ export function createKillCam(deps: KillcamDeps) {
      */
     cancel() {
       clearExit();
+      cancelSpectateHandoff();
       if (active) finish(false);
       else resetDomPresentation();
     },
@@ -1929,9 +2197,18 @@ export function createKillCam(deps: KillcamDeps) {
      */
     update(dt: number) {
       if (!active || !pb || staged) return;
+      // (killcam-first-frame-276) the replay's first presented frame is its first shot exactly as begin() posed it: the
+      // frame that started it advances nothing (its dt was the live frame's)
+      if (pb.unpresented) { pb.unpresented = false; dt = 0; }
+      // the quick cam's wall-clock cap (death-flow-275): out before the revive, wherever the replay stands
+      if (pb.quick && pb.phase !== 'exit' && performance.now() >= pb.quickEndWallMs) {
+        beginExit();
+        return;
+      }
       if (pb.phase === 'wreck') updateWreck(dt);
       else if (pb.phase === 'approach') updateApproach(dt);
       else if (pb.phase === 'firing') updateFiring(dt);
+      else if (pb.phase === 'strike') updateStrikeShot(dt);
       else if (pb.phase === 'flight') updateFlight(dt);
       else if (pb.phase === 'contact') updateContact(dt);
       else if (pb.phase === 'collision') updateCollision(dt);
@@ -1947,6 +2224,7 @@ export function createKillCam(deps: KillcamDeps) {
       }
       // 'exit': the closing letterbox + fade own the screen — camera holds
       // its last x-ray pose; wall-clock timers drive the handover (beginExit)
+      if (active && pb) { holdShotHulls(); stageStrikeAircraft(dt); }
     },
 
     /** Debug/testing introspection. */
@@ -1964,6 +2242,8 @@ export function createKillCam(deps: KillcamDeps) {
         barrelDot: pb.barrelDot,
         muzzle: pb.replayMuzzle ? pb.replayMuzzle.toArray() : null,
         pathStart: pb.pts && pb.pts.length ? pb.pts[0].toArray() : null,
+        // the replay's path: a captured trace has the muzzle, a point a fixed step and the impact; an uncaptured one two
+        pathPoints: pb.pts ? pb.pts.length : 0,
         projectile: pb.core ? pb.core.position.toArray() : null,
         impact: pb.pts && pb.pts.length ? pb.pts[pb.pts.length - 1].toArray() : null,
         flightElapsedS: pb.t,
@@ -2003,8 +2283,38 @@ export function createKillCam(deps: KillcamDeps) {
   // Playback
   // -------------------------------------------------------------------------
 
+  /** Esc leaves the replay in one press (the finale too); Space and Enter step a beat on (onSkipKey); other keys are the
+   *  battle's again. */
+  function onReplayKey(event: KeyboardEvent) {
+    if (!active || !pb || staged || isTypingTarget(event)) return;
+    if (event.code === 'Escape') {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      pb.finalePending = false;
+      beginExit();
+    } else if (event.code === 'Space' || event.code === 'Enter' || event.code === 'NumpadEnter') {
+      event.preventDefault();
+      onSkipKey();
+    }
+  }
+
+  /** A press on the skip control leaves; a press, click or tap anywhere else steps a beat on (a pointer event, so a tap on
+   *  the touch pads, whose pointerdown prevents the mouse events, skips too). */
+  function onReplayPointer(event: PointerEvent) {
+    if (!active || !pb || staged || event.button > 0) return;
+    if (event.target instanceof Element && event.target.closest('.cot-kc-skip')) {
+      pb.finalePending = false;
+      beginExit();
+    } else onSkipKey();
+  }
+
   function onSkipKey() {
     if (!active || !pb || staged) return;
+    // the quick cam has one beat: any skip leaves it (back to the wreck, the dial counting)
+    if (pb.quick) {
+      if (pb.phase !== 'exit') beginExit();
+      return;
+    }
     // click-to-skip stays at every stage: wreck/approach/flight jump to the
     // x-ray payoff (beginXray restages + re-hides fx from any live beat),
     // x-ray starts the exit. A second skip DURING the exit is ignored — the
@@ -2066,7 +2376,9 @@ export function createKillCam(deps: KillcamDeps) {
       pb.cum[index] = total;
     }
     pb.total = total;
-    pb.dur = THREE.MathUtils.clamp(1.2 + total * 0.005, FLIGHT_MIN_S, FLIGHT_MAX_S);
+    pb.dur = pb.quick
+      ? THREE.MathUtils.clamp(0.9 + total * 0.003, QUICK_FLIGHT_MIN_S, QUICK_FLIGHT_MAX_S)
+      : THREE.MathUtils.clamp(1.2 + total * 0.005, FLIGHT_MIN_S, FLIGHT_MAX_S);
     pb.flightTimeline = createReplayFlightTimeline(total, pb.dur, {
       slowRate: SLOWMO_RATE,
       slowStartM: SLOWMO_START_M,
@@ -2182,7 +2494,6 @@ export function createKillCam(deps: KillcamDeps) {
       shotFxT: 0, shotFxLive: false,
       collision: null,
       isDeathView: false,
-      killerShown: false,
       core: null!, streak: null!, trailGeo: null!,
       halo: null!, tail: null!, shellLight: null!, muzzleLight: null!,
       xcam: null!,
@@ -2199,11 +2510,18 @@ export function createKillCam(deps: KillcamDeps) {
       wreck: null,
       it: 0, itWall: 0,
       impactVis: null!,
+      impactTrack: null,
       xrayAng0: 0,
       xrayHoldS: XRAY_HOLD_S,
       cameraBlend: null,
       finalePending: false,
       isFinale: false,
+      quick: false,
+      quickEndWallMs: 0,
+      unpresented: true,
+      strikeRun: null,
+      strikeFlightStartS: 0,
+      strikeAfterHitS: 0,
       impactAng0: 0,
     };
     bundle.group.name = 'killcam';
@@ -2231,16 +2549,14 @@ export function createKillCam(deps: KillcamDeps) {
     snap: ReplaySnapshot,
   ): PlaybackBundle['rewreck'] {
     const visual = snap.targetEnt?.visual;
-    if (!visual?.isDestroyed?.()) return null;
+    // (2026-11-02 audit F10) its look and its authority's held turret pose (killcamWreckReceipt.ts)
+    const wreck = visual ? recordKillcamWreck(visual, !!snap.ev.ammoRacked) : null;
+    if (!wreck) return null;
     const brokenTracks = ['trackL', 'trackR'].filter((module) =>
       (snap.moduleStates && snap.moduleStates[module] === 'red')
       || (snap.ev.modulesHit || []).some((hit) =>
         hit.module === module && hit.newState === 'red'));
-    return {
-      pop: !!snap.ev.ammoRacked,
-      brokenTracks,
-      eraSpent: snap.eraSpent || [],
-    };
+    return { ...wreck, brokenTracks, eraSpent: snap.eraSpent || [] };
   }
 
   function configureReplayActors(
@@ -2267,141 +2583,46 @@ export function createKillCam(deps: KillcamDeps) {
     return wreckHold;
   }
 
-  const replayStatIcons: Readonly<Record<string, string>> = {
-    [t('killcam.stat.distance')]: 'scope',
-    [t('killcam.stat.impactAngle')]: 'turretRing',
-    [t('killcam.stat.armor')]: 'shield',
-    [t('killcam.stat.damage')]: 'damage',
-    [t('killcam.stat.pen')]: 'penetration',
-    [t('killcam.stat.zone')]: 'autoAim',
-    [t('killcam.stat.closingSpeed')]: 'speed',
-    [t('killcam.stat.failedModules')]: 'repair',
-  };
-
-  function appendReplayStat(
-    d: KillcamDom,
-    key: string,
-    value: string,
-    wide = false,
-  ): HTMLDivElement {
-    const row = el('div', `cot-kc-kv${wide ? ' w' : ''}`, d.rows);
-    const label = el('span', '', row);
-    label.innerHTML = `${uiIconSVG(replayStatIcons[key] || 'battleRecord', 10)}<span>${key}</span>`;
-    const output = el('b', '', row);
-    output.textContent = value;
-    return row;
-  }
-
-  function replayArmorText(event: KillcamHitEvent): string {
-    const hasArmor = (event.nominalMm || 0) > 0 || (event.effectiveMm || 0) > 0;
-    if (hasArmor) {
-      return `${Math.round(event.nominalMm || 0)} → ${Math.round(event.effectiveMm || 0)} mm eff.`;
-    }
-    const external = !!event.zone
-      && ['optics', 'gun', 'gun_barrel', 'trackL', 'trackR'].includes(event.zone);
-    return external ? t('killcam.externalNoArmor') : '—';
-  }
-
-  function penetrationQualifier(
-    event: KillcamHitEvent,
-    fresh: number,
-    residual: number,
-    nominal: number,
-  ): string {
-    if (event.eraPlate) return t('killcam.era');
-    const belowRollFloor = nominal > 0 && residual < nominal * 0.75 - 2;
-    return residual > 0 && (fresh > residual + 1 || belowRollFloor)
-      ? t('killcam.screens')
-      : '';
-  }
-
-  function penetrationLegend(
-    cut: boolean,
-    qualifier: string,
-    residual: number,
-    nominal: number,
-  ): string {
-    if (cut) return t('killcam.legend.fresh', { tag: qualifier });
-    return residual > 0 && nominal > 0 ? t('killcam.legend.roll') : '';
-  }
-
-  function appendPenetrationQualifier(
-    row: HTMLDivElement,
-    qualifier: string,
-  ): void {
-    const output = row.querySelector('b');
-    if (!qualifier || !output) return;
-    const chip = el('span', 'q', output);
-    chip.textContent = qualifier;
-    const isEra = t('killcam.era') === qualifier;
-    chip.style.color = isEra ? '#ffb43c' : '#9fb0bf';
-  }
-
-  function appendPenetrationStat(d: KillcamDom, event: KillcamHitEvent): void {
-    const nominal = nominalPenFor(event);
-    const residual = Math.round(event.penRollMm || 0);
-    const fresh = Math.round(event.penRollFreshMm || 0);
-    const cut = fresh > residual + 1;
-    const qualifier = penetrationQualifier(event, fresh, residual, nominal);
-    const value = residual > 0
-      ? `${cut ? `${fresh} → ` : ''}${residual}${nominal > 0 ? ` / ${nominal}` : ''} mm`
-      : '—';
-    const row = appendReplayStat(d, t('killcam.stat.pen'), value, true);
-    row.classList.add('pen');
-    appendPenetrationQualifier(row, qualifier);
-    const legend = penetrationLegend(cut, qualifier, residual, nominal);
-    row.title = legend
-      ? t('killcam.penTitle', { legend })
-      : t('killcam.penTitleRoll');
-    if (legend) el('div', 'cot-kc-pencap', d.rows).textContent = legend;
-  }
-
-  function populateBallisticStats(d: KillcamDom, event: KillcamHitEvent): void {
-    const meta = d.hdMeta.querySelector('span');
-    if (meta) meta.textContent = t('killcam.ballisticAnalysis');
-    appendReplayStat(d, t('killcam.stat.distance'), `${Math.round(event.flightDistM || 0)} m`);
-    appendReplayStat(d, t('killcam.stat.impactAngle'), `${Math.round(event.impactAngleDeg || 0)}°`);
-    appendReplayStat(d, t('killcam.stat.armor'), replayArmorText(event));
-    appendReplayStat(d, t('killcam.stat.damage'), `${Math.round(event.damage || 0)}`);
-    appendPenetrationStat(d, event);
-    appendReplayStat(d, t('killcam.stat.zone'), zoneLabel(event.zone), true);
-  }
-
-  function populateCollisionStats(d: KillcamDom, event: KillcamHitEvent): void {
-    const meta = d.hdMeta.querySelector('span');
-    if (meta) meta.textContent = t('killcam.collisionAnalysis');
-    d.hdK.textContent = t('killcam.hullImpact');
-    appendReplayStat(d, t('killcam.stat.closingSpeed'), `${Math.round((event.closingMps || 0) * 3.6)} km/h`);
-    appendReplayStat(d, t('killcam.stat.damage'), `${Math.round(event.damage || 0)}`);
-    appendReplayStat(d, t('killcam.stat.failedModules'), `${(event.modulesHit || []).length}`, true);
-  }
-
   function populateReplayDom(d: KillcamDom, playerKill: boolean): void {
     const event = pb.snap.ev;
-    d.titleT.textContent = playerKill ? t('killcam.finalBlow') : t('killcam.killCam');
-    d.titleS.textContent = pb.replayKind === 'collision'
-      ? (playerKill
-        ? t('killcam.rammedTarget', { name: event.targetName || t('killcam.enemy') })
-        : t('killcam.rammedBy', { name: event.attackerName || t('killcam.enemy') }))
-      : (playerKill
-        ? t('killcam.destroyedTarget', { name: event.targetName || t('killcam.enemy') })
-        : t('killcam.destroyedByLine', { name: event.attackerName || t('killcam.enemyFire') }));
-    const shellName = shellDisplayName(event);
-    d.hdK.textContent = shellName
-      ? `${event.shellType || ''} · ${shellName}`
-      : (event.shellType || '');
-    d.hdW.textContent = `${event.attackerName || t('killcam.enemy')} → ${event.targetName || ''}`;
-    d.rows.textContent = '';
-    if (pb.replayKind === 'collision') populateCollisionStats(d, event);
-    else populateBallisticStats(d, event);
-    d.banner.classList.toggle('on', !!event.ammoRacked);
+    // battle endings: a final blow between two other tanks reads as a neutral "A destroyed B" line; the
+    // player's own kill and the player's own death keep their existing titles
+    const finalBlow = pb.kind === 'final' && !playerKill && !pb.isDeathView;
+    // (ac130-fx-228) an AC-130's or a drone's shot names its platform, not the pilot's garage tank
+    const attackerName = attackerLabel(event);
+    d.root.classList.toggle('ammo-racked', !!event.ammoRacked);
+    d.titleT.textContent = event.ammoRacked ? t('killcam.ammoRackDetonation') : playerKill || finalBlow ? t('killcam.finalBlow') : t('killcam.killCam');
+    // (in the death view the shot card names who and with what, the registry's place: the title's line leaves it, B15)
+    d.titleS.textContent = pb.isDeathView ? '' : finalBlow
+      ? t(pb.replayKind === 'collision' ? 'killcam.finalRamLine' : 'killcam.finalBlowLine', {
+        attacker: attackerName || t('killcam.enemy'), target: event.targetName || t('killcam.enemy'),
+      })
+      : pb.replayKind === 'collision'
+        ? (playerKill
+          ? t('killcam.rammedTarget', { name: event.targetName || t('killcam.enemy') })
+          : t('killcam.rammedBy', { name: attackerName || t('killcam.enemy') }))
+        : (playerKill
+          ? t('killcam.destroyedTarget', { name: event.targetName || t('killcam.enemy') })
+          : t('killcam.destroyedByLine', { name: attackerName || t('killcam.enemyFire') }));
+    // the shot card (death-flow-275): one card for every replay, written in the current locale each time
+    renderShotCard(d.card, shotCardModel({
+      ev: event,
+      view: (pb.isDeathView ? 'death' : playerKill ? 'kill' : 'final') as ShotCardView,
+      replayKind: pb.replayKind,
+      cause: event.cause ?? null,
+      killerCallsign: callsignOf(event.attackerId),
+      victimCallsign: callsignOf(event.targetId),
+    }, SHOT_CARD_LOOKUPS), SHOT_CARD_ART);
+    d.card.root.hidden = false;
+    d.skipText.textContent = t('killcam.key.skip');
+    d.nextText.textContent = t('killcam.key.next');
+    d.next.hidden = !!pb.quick;
     d.labelHost.textContent = '';
     d.leader.textContent = '';
-    d.killer.root.classList.remove('on', 'rv');
   }
 
   function openReplayOverlay(d: KillcamDom): void {
-    d.root.classList.remove('in', 'out', 'now', 'grade');
+    d.root.classList.remove('in', 'out', 'now', 'grade', 'card');
     d.root.classList.add('on');
     clearExit();
     void d.root.offsetWidth;
@@ -2413,8 +2634,8 @@ export function createKillCam(deps: KillcamDeps) {
       d.flash.classList.add('go');
     }
     document.body.classList.add('cot-kc-live');
-    window.addEventListener('keydown', onSkipKey, true);
-    window.addEventListener('mousedown', onSkipKey, true);
+    window.addEventListener('keydown', onReplayKey, true);
+    window.addEventListener('pointerdown', onReplayPointer, true);
   }
 
   function configureReplayFillLight(): void {
@@ -2432,6 +2653,16 @@ export function createKillCam(deps: KillcamDeps) {
   }
 
   function startReplayPhase(xrayOnly: boolean, wreckHold: boolean): void {
+    // the quick cam cuts straight to the killer's firing pose (a flash, no approach orbit) and never holds the wreck; an
+    // airstrike's quick cam cuts to its own first shot (beginStrikeShot)
+    if (pb.quick) {
+      if (pb.replayKind === 'collision') { beginCollision(); return; }
+      const trajectory = pb.snap.trajPts;
+      if (trajectory && trajectory.length >= 6 && prepareProjectileFlight(trajectory)) {
+        if (pb.snap.strike) beginStrikeShot(); else beginFiring(true);
+        return;
+      }
+    }
     if (pb.replayKind === 'collision') {
       if (wreckHold && beginWreck('collision')) return;
       beginCollision();
@@ -2441,8 +2672,7 @@ export function createKillCam(deps: KillcamDeps) {
     if (!xrayOnly && trajectory && trajectory.length >= 6
         && prepareProjectileFlight(trajectory)) {
       if (wreckHold && beginWreck('approach')) return;
-      if (beginApproach()) return;
-      beginFiring();
+      beginShotIntro();
       return;
     }
     if (wreckHold && beginWreck('xray')) return;
@@ -2455,21 +2685,56 @@ export function createKillCam(deps: KillcamDeps) {
     onDone: (() => void) | null,
     xrayOnly: boolean,
     freshKill = false,
+    quickBudgetS: number | null = null,
   ): void {
     const d = ensureDom();
     sharedMats();
+    showLightPool(true);
     active = true;
+    killcamStage.live = true; // the world hides its markers until teardown (killcamStage.ts)
     staged = false;
     lastBeginWallMs = performance.now();
-    if (busRef) busRef.emit('killcam:begin', { kind });
-    pb = createPlaybackBundle(snap, kind, onDone);
-    const playerKill = configureReplayActors(snap, kind, xrayOnly);
-    const wreckHold = prepareReplayVictim(freshKill);
-    populateReplayDom(d, playerKill);
-    openReplayOverlay(d);
-    pb.xcam = computeXrayCam(snap);
-    configureReplayFillLight();
-    startReplayPhase(xrayOnly, wreckHold);
+    // (round 3 A9) begin() is the one setter of `active` and teardown() its one clearer: a replay that throws while it
+    // is built (a disposed visual, a camera rig gone) leaves the screen at once. teardown restores what was staged,
+    // clears the flag, pairs the begin edge with its done and runs no onDone (playForResult takes its no-replay path).
+    try {
+      // (round 3 A9, review r1) the begin edge is part of the build: a listener that throws (an input owner's
+      // subscriber, the kill-cam mix) leaves the screen as any failed build does, never with `active` stuck true
+      if (busRef) busRef.emit('killcam:begin', { kind });
+      pb = createPlaybackBundle(snap, kind, onDone);
+      if (quickBudgetS != null) {
+        pb.quick = true;
+        pb.quickEndWallMs = performance.now() + Math.max(0, quickBudgetS) * 1000;
+      }
+      const playerKill = configureReplayActors(snap, kind, xrayOnly);
+      if (pb.quick) pb.finalePending = false; // the quick cam's impact is its last beat (no x-ray, no finale)
+      const wreckHold = prepareReplayVictim(freshKill);
+      populateReplayDom(d, playerKill);
+      openReplayOverlay(d);
+      pb.xcam = computeXrayCam(snap);
+      configureReplayFillLight();
+      announceAttacker(snap);
+      startReplayPhase(xrayOnly, wreckHold);
+    } catch (error) {
+      try {
+        teardown(false);
+      } catch (teardownError) {
+        console.error('[killcam] releasing a replay that failed to build also threw', teardownError);
+      }
+      throw error;
+    }
+  }
+
+  /** (perf-245) the replay's far end: the attacker's muzzle (or hull), looking at the victim. */
+  const _killDest = new THREE.Vector3(), _killLook = new THREE.Vector3();
+  function announceAttacker(snap: ReplaySnapshot): void {
+    if (!deps.prepareDestination) return;
+    const from = snap.muzzle ?? (snap.attackerEnt?.state?.pos ? [snap.attackerEnt.state.pos.x, snap.attackerEnt.state.pos.y, snap.attackerEnt.state.pos.z] : null);
+    const to = snap.targetEnt?.state?.pos;
+    if (!from || !to) return;
+    _killDest.set(from[0], from[1] + 3, from[2]);
+    _killLook.set(to.x, to.y, to.z);
+    deps.prepareDestination(_killDest, _killLook, 2);
   }
 
   /**
@@ -2480,7 +2745,10 @@ export function createKillCam(deps: KillcamDeps) {
    */
   function hideFx() {
     const fxs = (() => { try { return getFx(); } catch (_) { return null; } })();
-    if (fxs && fxs.setReplaySuppressed) fxs.setReplaySuppressed(true);
+    // (2026-11-02 audit F10) the fx runtime owns its group's visibility under the suppression (effects.ts
+    // holdReplayHidden: its subsystems' per-frame writes re-showed what this hid); the list below is the fallback for
+    // an fx group with no runtime to ask
+    if (fxs && fxs.setReplaySuppressed) { fxs.setReplaySuppressed(true); return; }
     if (!pb || !pb.fxGroup) return;
     if (!pb.fxHidden) pb.fxHidden = [];
     for (const child of pb.fxGroup.children) {
@@ -2519,7 +2787,7 @@ export function createKillCam(deps: KillcamDeps) {
   /**
    * Put the shooter back at the firing snapshot and solve the rendered bore
    * against the captured launch direction. The second, visual-space solve is
-   * important for imported tanks: their GLB barrel rig may carry a small
+   * important for swapped tanks: their barrel rig may carry a small
    * authored correction that logical turretYaw/gunPitch alone cannot see.
    */
   function rememberAttackerPresentation(
@@ -2530,6 +2798,8 @@ export function createKillCam(deps: KillcamDeps) {
     pb.attackerRestore = {
       wasDestroyed,
       wasVisible: visual.root?.visible ?? true,
+      // (2026-11-02 audit F10) read before the restage lifts it: a traded kill's cook-off and its authority's turret
+      wreck: wasDestroyed ? recordKillcamWreck(visual) : null,
     };
   }
 
@@ -2576,10 +2846,12 @@ export function createKillCam(deps: KillcamDeps) {
     desiredPitch: number,
     actualPitch: number,
   ): void {
-    const depression = Math.abs(entity.spec.gunDepressionDeg || 90) * Math.PI / 180;
+    const minimumPitch = entity.spec.gunPitchByYawDeg
+      ? minimumMechanicalGunPitch(entity.spec, state.turretYaw)
+      : -Math.abs(entity.spec.gunDepressionDeg || 90) * Math.PI / 180;
     const elevation = Math.abs(entity.spec.gunElevationDeg || 90) * Math.PI / 180;
     state.gunPitch = Math.max(
-      -depression,
+      minimumPitch,
       Math.min(elevation, state.gunPitch + desiredPitch - actualPitch),
     );
   }
@@ -2620,11 +2892,15 @@ export function createKillCam(deps: KillcamDeps) {
     shotDirection: THREE.Vector3 | null,
     actualDirection: THREE.Vector3,
   ): void {
+    const gun = pb.snap.attackerEnt?.spec.gun;
+    const round = gun?.shells?.find(shell => shell.name === pb.snap.ev.shellName);
+    const launcher = usesLauncherMuzzles(gun, round);
+    const index = pb.snap.muzzleIndex >= 0 ? pb.snap.muzzleIndex : undefined;
     if (visual.gunMuzzleWorld) {
-      pb.replayMuzzle = visual.gunMuzzleWorld(new THREE.Vector3()).clone();
+      pb.replayMuzzle = visual.gunMuzzleWorld(new THREE.Vector3(), index, launcher).clone();
     }
     if (shotDirection && visual.gunDirWorld) {
-      visual.gunDirWorld(actualDirection);
+      visual.gunDirWorld(actualDirection, index, launcher);
       actualDirection.normalize();
       pb.barrelDot = actualDirection.dot(shotDirection);
     }
@@ -2643,12 +2919,16 @@ export function createKillCam(deps: KillcamDeps) {
     if (vis.setVisible) vis.setVisible(true);
 
     const shot = attackerShotDirection(snap);
+    const round = ent.spec.gun.shells?.find(shell => shell.name === snap.ev.shellName);
+    // A fixed pod need not share the cannon's elevation or azimuth. Preserve
+    // its recorded firing pose instead of rotating the cannon toward it.
+    const cannonShot = usesLauncherMuzzles(ent.spec.gun, round) ? null : shot;
     const actual = new THREE.Vector3();
-    const state = attackerReplayState(snap, ent, shot);
+    const state = attackerReplayState(snap, ent, cannonShot);
     // Two iterations converge imported-rig offsets while keeping the hull at
     // the exact recorded world position. Casemates spill out-of-arc yaw into
     // the hull, just as alignReplayPoseToShot does for the initial solve.
-    refineAttackerBore(state, ent, vis, shot, actual);
+    refineAttackerBore(state, ent, vis, cannonShot, actual);
     vis.syncFromState(state, 0);
     applyReplaySurfaceState(vis, snap.attackerPreModuleStates, snap.attackerPreEraSpent);
     vis.root?.updateMatrixWorld(true);
@@ -2670,6 +2950,26 @@ export function createKillCam(deps: KillcamDeps) {
     if (vis.setVisible) vis.setVisible(true);
     vis.syncFromState(pb.attackerPoseState, Math.max(0, dt));
     if (vis.root) vis.root.updateMatrixWorld(true);
+  }
+
+  /**
+   * (killcam-first-frame-276) Every frame of a projectile replay's shot, from its first frame through its hit, shows both
+   * hulls at their recorded poses: the killer on its firing pose, the victim where it stood before the hit. The replay
+   * owns their presentation (battleFrameRuntime.ts gives it the frame that started it), so nothing live repaints them;
+   * this holds the rule on every frame rather than only at the beats that restage (the approach, the firing, the hit),
+   * so the hit has nothing to snap back. The live wreck hold ('wreck') shows the live wreck by design; a ram replays its
+   * own two poses (updateCollision).
+   */
+  function holdShotHulls(): void {
+    if (pb.replayKind !== 'projectile') return;
+    const phase = pb.phase;
+    if (phase !== 'approach' && phase !== 'firing' && phase !== 'strike' && phase !== 'flight' && phase !== 'contact') return;
+    pinAttackerAtFiringPose(0);
+    const victim = pb.snap.targetEnt?.visual;
+    if (victim && pb.snapPoseState) {
+      victim.syncFromState(pb.snapPoseState, 0);
+      victim.root?.updateMatrixWorld(true);
+    }
   }
 
   function applyReplaySurfaceState(
@@ -2787,7 +3087,7 @@ export function createKillCam(deps: KillcamDeps) {
       const minY = heightField.getHeightAt(_a.x, _a.z) + 0.9;
       if (_a.y < minY) _a.y = minY;
     }
-    rig.setExternalPose(_a, _b, w.fromFov + (50 - w.fromFov) * k);
+    poseCamera(_a, _b, w.fromFov + (50 - w.fromFov) * k);
     if (w.t >= WRECK_HOLD_S) endWreck();
   }
 
@@ -2798,8 +3098,7 @@ export function createKillCam(deps: KillcamDeps) {
     hideFx();       // deferred begin()-time suppression (see wreckHold)
     restageIntact();  // deferred pre-wreck restage — the replay shows the hit
     if (next === 'approach') {
-      if (beginApproach()) return;
-      beginFiring();
+      beginShotIntro();
       return;
     }
     if (next === 'collision') {
@@ -2880,6 +3179,19 @@ export function createKillCam(deps: KillcamDeps) {
     };
   }
 
+  /**
+   * Every replay camera write keeps above the ground (engine-cs, 2026-10-15): a handoff lerp between two clear poses
+   * can cross a hill and a steep slope can cut the near plane, so the written position never sits lower than
+   * killcamCameraFloor (the highest ground within 1.2 m, plus 0.9 m). The callers' vectors are left untouched.
+   */
+  function poseCamera(pos: THREE.Vector3, look: THREE.Vector3, fov: number): void {
+    if (heightField) {
+      const floor = killcamCameraFloor(heightField, pos.x, pos.z);
+      if (pos.y < floor) pos = _floorPos.set(pos.x, floor, pos.z);
+    }
+    rig.setExternalPose(pos, look, fov);
+  }
+
   /** Apply a replay camera target through the active continuous handoff. */
   function setReplayCamera(
     pos: THREE.Vector3,
@@ -2889,7 +3201,7 @@ export function createKillCam(deps: KillcamDeps) {
   ): void {
     const blend = pb && pb.cameraBlend;
     if (!blend) {
-      rig.setExternalPose(pos, look, fov);
+      poseCamera(pos, look, fov);
       return;
     }
     blend.t = Math.min(blend.dur, blend.t + Math.max(0, dt));
@@ -2897,7 +3209,7 @@ export function createKillCam(deps: KillcamDeps) {
     const k = u * u * u * (u * (u * 6 - 15) + 10);
     _camPos.lerpVectors(blend.fromPos, pos, k);
     _camLook.lerpVectors(blend.fromLook, look, k);
-    rig.setExternalPose(_camPos, _camLook, blend.fromFov + (fov - blend.fromFov) * k);
+    poseCamera(_camPos, _camLook, blend.fromFov + (fov - blend.fromFov) * k);
     if (u >= 1) pb.cameraBlend = null;
   }
 
@@ -2922,15 +3234,17 @@ export function createKillCam(deps: KillcamDeps) {
     const muzzle = pb.replayMuzzle;
     if (!muzzle) return;
     const visual = attacker.visual;
+    const round = attacker.spec.gun.shells?.find(shell => shell.name === pb.snap.ev.shellName);
     if (visual.recoilKick) {
       visual.recoilKick(
         0,
         pb.snap.recoilScale || 1,
         pb.snap.muzzleIndex >= 0 ? pb.snap.muzzleIndex : undefined,
+        usesLauncherMuzzles(attacker.spec.gun, round),
       );
     }
     const caliberMm = pb.snap.caliberMm || pb.snap.ev.caliberMm || 100;
-    replayFx()?.muzzleFlash?.(muzzle, shotDirection, caliberMm);
+    replayFx()?.muzzleFlash?.(muzzle, shotDirection, caliberMm, isUnguidedRocket(attacker.spec.gun, round));
     busRef?.emit('killcam:shot', {
       shooterId: attacker.id,
       isPlayer: !!attacker.isPlayer,
@@ -2953,14 +3267,18 @@ export function createKillCam(deps: KillcamDeps) {
     const pos = new THREE.Vector3();
     const look = new THREE.Vector3();
     firingCameraPose(pos, look);
-    pb.shot = { t: 0, fired: true, pos, look, side: _s.clone() };
+    // (death-flow-275) the quick cam cuts to the killer on its firing pose and holds QUICK_AIM_S before the shot leaves,
+    // so the killer reads before the tracer takes the frame
+    const aimFirst = pb.quick;
+    pb.shot = { t: 0, fired: !aimFirst, pos, look, side: _s.clone() };
     pb.phase = 'firing';
     pb.shotFxT = 0;
     pb.shotFxLive = true;
     prepareFiringPresentation();
     const attacker = pb.snap.attackerEnt;
     const shotDir = new THREE.Vector3().fromArray(pb.snap.shotDir || [0, 0, 1]).normalize();
-    triggerReplayShot(attacker, shotDir);
+    if (!aimFirst) triggerReplayShot(attacker, shotDir);
+    if (aimFirst) poseCamera(pos, look, 46);
     if (stagedHold) updateFiring(0);
     else beginShotFlight();
   }
@@ -2970,13 +3288,80 @@ export function createKillCam(deps: KillcamDeps) {
    * has already landed on the shared shooter/launch pose, so this handoff
    * accelerates toward the moving chase target without a cut or static hold.
    */
-  function beginShotFlight() {
+  function beginShotFlight(handoff = true) {
     if (!pb) return;
     restoreReplayVegetation();
-    for (const o of [pb.core, pb.streak, pb.halo, pb.tail]) if (o) o.visible = true;
-    beginCameraHandoff(SHOT_ACQUIRE_S);
+    // a free-falling store draws no tracer: the world draws the bomb itself on its arc (killcamStage.ts)
+    const tracer = !pb.snap.strike?.freeFall;
+    for (const o of [pb.core, pb.streak, pb.halo, pb.tail]) if (o) o.visible = tracer;
+    if (pb.shellLight && !tracer) pb.shellLight.intensity = 0;
+    if (handoff) beginCameraHandoff(SHOT_ACQUIRE_S);
+    else pb.cameraBlend = null;
     pb.phase = 'flight';
     updateFlight(0);
+  }
+
+  /** The shot's first beat: an airstrike's run (beginStrikeShot), else the approach onto the killer, else its firing. */
+  function beginShotIntro(): void {
+    if (pb.snap.strike) { beginStrikeShot(); return; }
+    if (beginApproach()) return;
+    beginFiring();
+  }
+
+  // ---------------------------------------------------------------------------
+  // STRIKE SHOT (killcam-strike-shot-276; Kevin 2026-11-24: "yes give air strike kills their own replay shot"): the
+  // aircraft's run up to the round's release, framed per kind (killcamStrikeShot.ts STRIKE_SHOT_FRAMING), then the
+  // round's own flight and the hit. The aircraft is staged from its run at the replay's clock (stageStrikeAircraft).
+  // ---------------------------------------------------------------------------
+  const _runPose: RunPose = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, bank: 0 };
+  function beginStrikeShot(): void {
+    const shot = pb.snap.strike!;
+    pb.segIdx = 0;
+    pb.strikeFlightStartS = shot.flightStartS ?? shot.firedS;
+    pb.strikeAfterHitS = 0;
+    for (const object of [pb.core, pb.streak, pb.halo, pb.tail]) if (object) object.visible = false;
+    if (pb.shellLight) pb.shellLight.intensity = 0;
+    if (pb.muzzleLight) pb.muzzleLight.intensity = 0;
+    restageIntact();
+    const span = strikeRunSpan(shot);
+    // no aircraft to fly (the battery off the map): the shot opens on the round's own plunge, cut from the live view
+    if (!span) { beginShotFlight(false); return; }
+    pb.strikeRun = { t: 0, startS: span.startS, durS: span.durS };
+    pb.cameraBlend = null;
+    pb.phase = 'strike';
+    updateStrikeShot(0);
+  }
+
+  function updateStrikeShot(dt: number): void {
+    const run = pb.strikeRun;
+    const shot = pb.snap.strike;
+    if (!run || !shot) return;
+    run.t = Math.min(run.durS, run.t + Math.max(0, dt));
+    const u = run.t / run.durS;
+    strikeRunCamera(shot, run.startS + run.t, u, _runPose, _a, _b);
+    setReplayCamera(_a, _b, STRIKE_SHOT_FRAMING[shot.kind].fov, dt);
+    if (u >= 1) beginShotFlight(true);
+  }
+
+  /**
+   * The replayed strike's aircraft and stores on the replay's clock (the world draws them from killcamStage.ts): the
+   * run shot's time, then the flight's (the round's share of its path flown, on the strike's timeline), then the time run
+   * since the hit. Every frame of a strike replay, after its phase's update.
+   */
+  function stageStrikeAircraft(dt: number): void {
+    const shot = pb.snap.strike;
+    if (!shot || !shot.run) return;
+    let timeS: number;
+    if (pb.phase === 'strike' && pb.strikeRun) timeS = pb.strikeRun.startS + pb.strikeRun.t;
+    else if (pb.phase === 'flight') {
+      const u = pb.total > 0 ? Math.min(1, pb.flightDist / pb.total) : 1;
+      timeS = pb.strikeFlightStartS + (pb.snap.timeS - pb.strikeFlightStartS) * u;
+    } else {
+      pb.strikeAfterHitS += Math.max(0, dt);
+      timeS = pb.snap.timeS + pb.strikeAfterHitS;
+    }
+    killcamStage.strike = shot.run;
+    killcamStage.strikeTimeS = timeS;
   }
 
   function updateFiring(dt: number): void {
@@ -2984,7 +3369,7 @@ export function createKillCam(deps: KillcamDeps) {
     if (!shot) return;
     shot.t += Math.max(0, dt);
     pinAttackerAtFiringPose(dt);
-    const u = Math.min(1, shot.t / FIRING_CAPTURE_S);
+    const u = Math.min(1, shot.t / (pb.quick ? QUICK_AIM_S : FIRING_CAPTURE_S));
     _a.copy(shot.pos).addScaledVector(shot.side, Math.sin(u * Math.PI) * 0.25);
     setReplayCamera(_a, shot.look, 46, dt);
     if (pb.muzzleLight) {
@@ -2992,8 +3377,14 @@ export function createKillCam(deps: KillcamDeps) {
       if (pb.replayMuzzle) pb.muzzleLight.position.copy(pb.replayMuzzle);
     }
     if (u >= 1) {
-      hideFx();
-      pb.shotFxLive = false;
+      // the quick cam's shot leaves at the end of its look at the killer
+      if (!shot.fired) {
+        shot.fired = true;
+        if (pb.snap.attackerEnt) triggerReplayShot(pb.snap.attackerEnt, new THREE.Vector3().fromArray(pb.snap.shotDir || [0, 0, 1]).normalize());
+      } else {
+        hideFx();
+        pb.shotFxLive = false;
+      }
       beginShotFlight();
     }
   }
@@ -3128,6 +3519,8 @@ export function createKillCam(deps: KillcamDeps) {
     _a.y += bump * 0.35;
     setReplayCamera(_a, c.cameraLook, 48 + bump * 3, dt);
     if (u >= 1) {
+      // the quick cam ends on the contact (death-flow-275): no analysis inside a respawn wait
+      if (pb.quick) { beginExit(); return; }
       prepareCollisionAnalysis();
       beginXray();
     }
@@ -3234,7 +3627,7 @@ export function createKillCam(deps: KillcamDeps) {
     }
     // muzzle glow swells as the camera arrives — the shot is about to re-fire
     if (pb.muzzleLight) pb.muzzleLight.intensity = 70 * THREE.MathUtils.smoothstep(u, 0.78, 1);
-    rig.setExternalPose(_a, _b, a.fromFov + (SHOT_TRACK_FOV - a.fromFov) * k);
+    poseCamera(_a, _b, a.fromFov + (SHOT_TRACK_FOV - a.fromFov) * k);
     if (u >= 1) {
       beginFiring();
     }
@@ -3536,7 +3929,7 @@ export function createKillCam(deps: KillcamDeps) {
       pb.tail.quaternion.setFromUnitVectors(_Y, _s.copy(pb.contactDir).negate());
     }
     if (pb.shellLight) pb.shellLight.position.set(_p.x, _p.y + 0.5, _p.z);
-    rig.setExternalPose(pb.xcam.pos, pb.xcam.look, 42);
+    poseCamera(pb.xcam.pos, pb.xcam.look, 42);
     if (f >= 1) {
       if (pb.finalePending) beginXray();
       else beginImpact();
@@ -3565,8 +3958,8 @@ export function createKillCam(deps: KillcamDeps) {
   // the tracer reaches the plate the destruction is RE-FIRED on the restaged
   // victim and plays live in front of the camera: detonation flash, fx
   // fireball/debris/smoke (fx children re-shown for the beat), the turret-pop
-  // arc tumbling off the setDestroyed grammar exactly as in live play (GLB
-  // and procedural parity — the GLB turret node is re-parented into turretG
+  // arc tumbling off the setDestroyed grammar exactly as in live play (swapped
+  // and procedural parity — a swapped turret node is re-parented into turretG
   // at swap time), with a brief fx-clock dilation through the launch. The
   // camera pushes out from the x-ray vantage for the fireball and eases back
   // onto it, so the x-ray hold that follows starts without a cut.
@@ -3630,8 +4023,10 @@ export function createKillCam(deps: KillcamDeps) {
     // orbit azimuth carries over from where the hold left it (no snap back to
     // the solved zero), and the beat exits to the results instead of looping
     // back into an x-ray it already played.
-    pb.isFinale = pb.phase === 'xray';
-    if (pb.isFinale) {
+    const fromXray = pb.phase === 'xray';
+    // the quick cam's impact is its own finale: the destruction, then out (death-flow-275)
+    pb.isFinale = fromXray || pb.quick;
+    if (fromXray) {
       pb.impactAng0 = pb.xrayAng0 + ORBIT_RAD_S * pb.xt;
       endXrayDressing();
     } else {
@@ -3668,11 +4063,21 @@ export function createKillCam(deps: KillcamDeps) {
       restageIntact();
       vis.setDestroyed({ pop: !!snap.ev.ammoRacked, ageS: 0 });
       pb.impactVis = vis;
+      // the turret flies as it flew: the step's recorded track (none: the visual's own body of the same engine)
+      pb.impactTrack = (snap.targetEnt && turretTracks.get(snap.targetEnt.id)) || null;
+      if (pb.impactTrack && vis.awaitWreckTurretPose) {
+        vis.awaitWreckTurretPose();
+        replayTurretAt(pb.impactTrack, 0);
+        vis.setWreckTurretPose?.(_turretPose);
+      } else pb.impactTrack = null;
     }
     const fxs = (() => { try { return getFx(); } catch (_) { return null; } })();
     if (fxs && fxs.destruction) {
       _p.set(snap.pose.pos[0], snap.pose.pos[1], snap.pose.pos[2]);
-      fxs.destruction(_p, null, cause);
+      // (fire-center-277) the replayed kill over the victim's measured hull centre, as the live one stood
+      fxs.destruction(_p, null, cause, null, {
+        hull: { spec: snap.targetEnt?.spec ?? null, root: vis?.root ?? null, pos: _p, yaw: snap.pose.yaw },
+      });
     }
     // AUDIO SEAM (killcam r2): the live blast/turret-pop samples fired at the
     // real kill (tank:destroyed) — re-emitting that event would double-count
@@ -3698,6 +4103,21 @@ export function createKillCam(deps: KillcamDeps) {
     updateImpact(0);
   }
 
+  /** A recorded turret track at `ageS` from its launch into _turretPose (linear, short-arc nlerp; held at its end). */
+  function replayTurretAt(track: TurretTrack, ageS: number): void {
+    const t = Math.max(0, ageS * 60);
+    const i = Math.min(track.count - 1, Math.floor(t));
+    const j = Math.min(track.count - 1, i + 1);
+    const u = j === i ? 0 : t - i;
+    const a = i * 7, b = j * 7, d = track.data;
+    for (let k = 0; k < 3; k++) _turretPose[k] = d[a + k] + (d[b + k] - d[a + k]) * u;
+    const sign = d[a + 3] * d[b + 3] + d[a + 4] * d[b + 4] + d[a + 5] * d[b + 5] + d[a + 6] * d[b + 6] < 0 ? -1 : 1;
+    let n = 0;
+    for (let k = 3; k < 7; k++) { _turretPose[k] = d[a + k] + (sign * d[b + k] - d[a + k]) * u; n += _turretPose[k] * _turretPose[k]; }
+    n = 1 / (Math.sqrt(n) || 1);
+    for (let k = 3; k < 7; k++) _turretPose[k] *= n;
+  }
+
   function updateImpact(dt: number): void {
     // anim time advances on the SAME dilated clock main.ts scales the fx dt
     // by (fxTimeScale getter reads impactRate(pb.it)) — window, particles
@@ -3708,6 +4128,10 @@ export function createKillCam(deps: KillcamDeps) {
     // the sim/visual sync loop is frozen during replays (main.ts step 5) —
     // the killcam drives the victim's destruction timelines itself; the
     // internal advance rides the shared fx clock, dt is just the fallback.
+    if (pb.impactVis && pb.impactTrack) {
+      replayTurretAt(pb.impactTrack, pb.it);
+      pb.impactVis.setWreckTurretPose?.(_turretPose);
+    }
     if (pb.impactVis) pb.impactVis.syncFromState(pb.snapPoseState, dt * rate);
     // camera: hold the solved x-ray vantage, pushed out for the fireball and
     // eased back onto it — u runs 0..1 over the beat, the push-out bump is 0
@@ -3732,7 +4156,8 @@ export function createKillCam(deps: KillcamDeps) {
     // peak displacement made the exact impact frame jump, while 47-61 Hz
     // oscillation read as camera jitter on low-refresh/mobile displays.
     const shakeIn = THREE.MathUtils.smoothstep(pb.itWall, 0, 0.08);
-    const shake = 0.055 * shakeIn * Math.exp(-pb.itWall / 0.3);
+    // scaled by the Accessibility camera-shake setting (0 holds the replay camera still)
+    const shake = 0.055 * shakeIn * Math.exp(-pb.itWall / 0.3) * A11Y.shake;
     if (shake > 0.004) {
       _a.x += Math.sin(pb.itWall * 19.0) * shake;
       _a.y += Math.sin(pb.itWall * 14.0) * shake * 0.55;
@@ -3757,7 +4182,7 @@ export function createKillCam(deps: KillcamDeps) {
     // slightly longer FINALE_HOLD_S (fireball + turret arc + a short settle)
     // and goes straight to the exit; the r2 player-kill beat still hands the
     // frame to the analytical x-ray.
-    const win = pb.isFinale ? FINALE_HOLD_S : IMPACT_HOLD_S;
+    const win = pb.quick ? QUICK_IMPACT_S : pb.isFinale ? FINALE_HOLD_S : IMPACT_HOLD_S;
     if (pb.it >= win || pb.itWall > win * 2.5) {
       if (pb.isFinale) {
         beginExit();
@@ -3963,6 +4388,7 @@ export function createKillCam(deps: KillcamDeps) {
     pb.phase = 'xray';
     pb.xt = 0;
     pb.impactVis = null!;
+    pb.impactTrack = null;
     pb.wreck = null;
     restageIntact();
     hideFx();
@@ -4117,6 +4543,21 @@ export function createKillCam(deps: KillcamDeps) {
     kcLights[0].distance = Math.max(10, snap.boundingRadiusM * 2.4);
   }
 
+  function createXrayGunFrame(
+    pose: ReplayPose,
+    armor: KillcamArmor,
+    turret: THREE.Group,
+  ): THREE.Group {
+    const pivot = new THREE.Group();
+    pivot.position.set(...armor.gunPivot);
+    pivot.rotation.x = -pose.gunPitch;
+    turret.add(pivot);
+    const restFrame = new THREE.Group();
+    restFrame.position.set(-armor.gunPivot[0], -armor.gunPivot[1], -armor.gunPivot[2]);
+    pivot.add(restFrame);
+    return restFrame;
+  }
+
   function createXrayPoseGroups(
     pose: ReplayPose,
     armor: KillcamArmor,
@@ -4136,7 +4577,8 @@ export function createKillCam(deps: KillcamDeps) {
     turretGroup.rotation.y = pose.turretYaw;
     poseGroup.add(turretGroup);
     pb.group.add(poseGroup);
-    return { pose: poseGroup, turret: turretGroup };
+    return { pose: poseGroup, turret: turretGroup,
+      gun: createXrayGunFrame(pose, armor, turretGroup) };
   }
 
   function createXrayBuildContext(radiusScale: number): XrayBuildContext {
@@ -4151,6 +4593,7 @@ export function createKillCam(deps: KillcamDeps) {
       vehiclePose: snap.pose,
       pose: groups.pose,
       turret: groups.turret,
+      gun: groups.gun,
       moduleHits,
       crewHits: new Set(snap.ev.crewHit),
       anchors: new Map<string, THREE.Object3D>(),
@@ -4218,7 +4661,7 @@ export function createKillCam(deps: KillcamDeps) {
       (box.min[1] + box.max[1]) / 2,
       (box.min[2] + box.max[2]) / 2,
     );
-    const parent = box.turretLocal ? context.turret : context.pose;
+    const parent = box.gunFollow ? context.gun : box.turretLocal ? context.turret : context.pose;
     parent.add(segment);
     if (material === S.edgeDim) segment.visible = false;
     if (fillMaterial && (key === 'm:trackL' || key === 'm:trackR')) {
@@ -4405,9 +4848,16 @@ export function createKillCam(deps: KillcamDeps) {
     box: T,
   ): T {
     const dimensions = context.snap.targetEnt?.spec?.dims;
-    if (!dimensions || box.turretLocal) return box;
-    const halfWidth = dimensions.widthM / 2 + 0.03;
-    const halfLength = (dimensions.hullLengthM || dimensions.overallLengthM * 0.8) / 2 + 0.08;
+    if (!dimensions || box.turretLocal || box.gunFollow) return box;
+    // 248: or the combat hull's own extent, where it outgrows the published dims (the CR2/CR3 families measure their
+    // hull in their 1.1-scaled vehicle frame, tools/rigid-hull-frame.mjs)
+    let hullHalfWidth = 0, hullHalfLength = 0;
+    for (const cell of context.armor.collisionShells?.hull ?? []) {
+      hullHalfWidth = Math.max(hullHalfWidth, -cell.min[0], cell.max[0]);
+      hullHalfLength = Math.max(hullHalfLength, -cell.min[2], cell.max[2]);
+    }
+    const halfWidth = Math.max(dimensions.widthM / 2, hullHalfWidth) + 0.03;
+    const halfLength = Math.max((dimensions.hullLengthM || dimensions.overallLengthM * 0.8) / 2, hullHalfLength) + 0.08;
     const min: Vec3Tuple = [
       Math.max(box.min[0], -halfWidth),
       Math.max(box.min[1], -0.05),
@@ -4448,6 +4898,7 @@ export function createKillCam(deps: KillcamDeps) {
           caliberMm,
           S.proxSteel,
           context.armor,
+          context.gun,
         );
       }
     }
@@ -4456,7 +4907,8 @@ export function createKillCam(deps: KillcamDeps) {
   function addXrayCrewInternals(context: XrayBuildContext): void {
     const corpse = !!context.event.destroyed
       || pb.kind === 'death'
-      || pb.kind === 'victory';
+      || pb.kind === 'victory'
+      || pb.kind === 'final';
     const crewAlive = context.snap.crewAlive;
     for (const crew of context.armor.crew || []) {
       const down = context.crewHits.has(crew.crew)
@@ -4492,10 +4944,18 @@ export function createKillCam(deps: KillcamDeps) {
     box: KillcamBox,
     output: THREE.Vector3,
   ): THREE.Vector3 {
-    const x = (box.min[0] + box.max[0]) / 2;
-    const y = (box.min[1] + box.max[1]) / 2;
-    const z = (box.min[2] + box.max[2]) / 2;
-    if (!box.turretLocal) return output.set(x, y, z);
+    output.set((box.min[0] + box.max[0]) / 2,
+      (box.min[1] + box.max[1]) / 2, (box.min[2] + box.max[2]) / 2);
+    if (box.gunFollow) {
+      const pivot = context.armor.gunPivot;
+      output.x -= pivot[0]; output.y -= pivot[1]; output.z -= pivot[2];
+      const pitch = context.vehiclePose.gunPitch;
+      const y = output.y * Math.cos(pitch) + output.z * Math.sin(pitch);
+      output.z = -output.y * Math.sin(pitch) + output.z * Math.cos(pitch) + pivot[2];
+      output.x += pivot[0]; output.y = y + pivot[1];
+    }
+    if (!box.turretLocal && !box.gunFollow) return output;
+    const { x, y, z } = output;
     const yaw = context.vehiclePose.turretYaw || 0;
     const cosine = Math.cos(yaw);
     const sine = Math.sin(yaw);
@@ -4564,7 +5024,7 @@ export function createKillCam(deps: KillcamDeps) {
         context,
         module,
         `m:${module.module}`,
-        KC_MODULE_LABELS[module.module] || module.module,
+        moduleName(module.module),
         entry,
         direction,
         innerLength,
@@ -4587,7 +5047,7 @@ export function createKillCam(deps: KillcamDeps) {
         context,
         crew,
         `c:${crew.crew}`,
-        KC_CREW_LABELS[crew.crew] || crew.crew,
+        crewName(crew.crew),
         entry,
         direction,
         innerLength,
@@ -4878,88 +5338,6 @@ export function createKillCam(deps: KillcamDeps) {
     }
   }
 
-  function appendKillerStat(
-    d: KillcamDom,
-    key: string,
-    value: string,
-    className: string,
-    iconId: string,
-  ): void {
-    const row = el('div', `kv${className ? ` ${className}` : ''}`, d.killer.rows);
-    const label = el('span', '', row);
-    label.innerHTML = `${uiIconSVG(iconId, 10)}<span>${key}</span>`;
-    const output = el('b', '', row);
-    output.textContent = value;
-  }
-
-  function populateCollisionKillerStats(d: KillcamDom, event: KillcamHitEvent): void {
-    appendKillerStat(d, t('killcam.stat.cause'), t('killcam.hullCollision'), 'w', 'damage');
-    appendKillerStat(
-      d,
-      t('killcam.stat.damage'),
-      (event.damage || 0) > 0 ? `−${Math.round(event.damage || 0)}` : '0',
-      'dmg',
-      'damage',
-    );
-    appendKillerStat(
-      d,
-      t('killcam.stat.closingSpeed'),
-      `${Math.round((event.closingMps || 0) * 3.6)} km/h`,
-      '',
-      'speed',
-    );
-  }
-
-  function populateProjectileKillerStats(d: KillcamDom, event: KillcamHitEvent): void {
-    const shellName = shellDisplayName(event);
-    const shell = `${event.shellType || ''}${shellName ? ` ${shellName}` : ''}`.trim() || '—';
-    appendKillerStat(d, t('killcam.stat.shell'), shell, 'w', 'shell');
-    appendKillerStat(
-      d,
-      t('killcam.stat.damage'),
-      (event.damage || 0) > 0 ? `−${Math.round(event.damage || 0)}` : '0',
-      'dmg',
-      'damage',
-    );
-    appendKillerStat(
-      d,
-      'Distance',
-      `${Math.round(event.flightDistM || 0)} m`,
-      '',
-      'scope',
-    );
-  }
-
-  function populateKillerCard(d: KillcamDom, event: KillcamHitEvent): void {
-    if (!pb.isDeathView) {
-      d.killer.root.classList.remove('on', 'rv');
-      return;
-    }
-    let vehicleSpec: FleetTankSpec | null = null;
-    try {
-      vehicleSpec = event.attackerSpecId ? getSpec(event.attackerSpecId) : null;
-    } catch (_) {
-      vehicleSpec = null;
-    }
-    const killerName = event.attackerName || vehicleSpec?.name || t('killcam.enemy');
-    d.killer.name.textContent = killerName;
-    const vehicleBits: string[] = [];
-    const tier = event.attackerSpecId ? tierNumeral(event.attackerSpecId) : '';
-    if (tier) vehicleBits.push(t('killcam.tier', { tier }));
-    if (vehicleSpec && !killerName.toLowerCase().includes(vehicleSpec.name.toLowerCase())) {
-      vehicleBits.push(vehicleSpec.name);
-    }
-    d.killer.veh.textContent = vehicleBits.join(' · ');
-    d.killer.sil.style.backgroundImage = event.attackerSpecId
-      ? `url(${iconUrl(event.attackerSpecId, 'side_silhouette')})`
-      : 'none';
-    d.killer.rows.textContent = '';
-    if (pb.replayKind === 'collision') populateCollisionKillerStats(d, event);
-    else populateProjectileKillerStats(d, event);
-    d.killer.root.classList.add('on');
-    if (staged) d.killer.root.classList.add('rv');
-  }
-
   function pushXrayLabel(
     label: HTMLElement,
     world: THREE.Vector3,
@@ -5007,6 +5385,7 @@ export function createKillCam(deps: KillcamDeps) {
       d.labelHost,
     );
     if (big) {
+      label.dataset.label = t('killcam.stat.damage');
       const icon = el('span', 'ico', label);
       icon.innerHTML = uiIconSVG('damage', 15);
       el('span', 'val', label).textContent = main;
@@ -5022,7 +5401,7 @@ export function createKillCam(deps: KillcamDeps) {
     const dot = el('div', `cot-kc-dot${ok ? ' ok' : ''}`, d.labelHost);
     dot.style.color = color;
     const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    line.setAttribute('stroke', color);
+    line.style.stroke = color; // (a style, so the token resolves: a stroke attribute takes no var())
     line.setAttribute('stroke-width', '1');
     line.setAttribute('opacity', ok ? '0.45' : '0.85');
     d.leader.appendChild(line);
@@ -5057,17 +5436,19 @@ export function createKillCam(deps: KillcamDeps) {
     pushXrayLabel(label, world, key, { micro: true });
   }
 
-  const xrayModuleStateWords: Readonly<Record<ModuleStateName, string>> = {
-    red: t('killcam.xray.destroyed'), yellow: t('killcam.xray.damaged'), ok: t('killcam.xray.hit'),
+  // (death-flow-275) the words read the locale at each replay, never once at the killcam's creation
+  const XRAY_STATE_WORD: Readonly<Record<ModuleStateName, string>> = {
+    red: 'killcam.xray.destroyed', yellow: 'killcam.xray.damaged', ok: 'killcam.xray.hit',
   };
+  // (death-flow-275) the HUD's tokens, never literals: a destroyed part reads as danger, a damaged one as a warning
   const xrayModuleStateColors: Readonly<Record<ModuleStateName, string>> = {
-    red: '#ff5a4a', yellow: '#ffb43c', ok: '#8a97a3',
+    red: 'var(--danger)', yellow: 'var(--warn)', ok: 'var(--ink-3)',
   };
   const xrayModuleStateRank: Readonly<Record<ModuleStateName, number>> = {
     ok: 0, yellow: 1, red: 2,
   };
-  const xrayMicroLabels: Readonly<Record<string, string>> = {
-    ammoRack: t('killcam.xray.ammo'), engine: t('killcam.xray.engine'), fuelTank: t('killcam.xray.fuel'),
+  const XRAY_MICRO_WORD: Readonly<Record<string, string>> = {
+    ammoRack: 'killcam.xray.ammo', engine: 'killcam.xray.engine', fuelTank: 'killcam.xray.fuel',
   };
 
   function mergeXrayModuleHits(event: KillcamHitEvent): Map<string, ModuleHit> {
@@ -5104,8 +5485,8 @@ export function createKillCam(deps: KillcamDeps) {
         d,
         _p,
         xrayModuleStateColors[hit.newState],
-        KC_MODULE_LABELS[hit.module] || hit.module,
-        `${xrayModuleStateWords[hit.newState]}${damage}`,
+        moduleName(hit.module),
+        `${t(XRAY_STATE_WORD[hit.newState])}${damage}`,
         false,
         ok,
         `m:${hit.module}`,
@@ -5119,7 +5500,7 @@ export function createKillCam(deps: KillcamDeps) {
       if (!anchor) continue;
       anchor.getWorldPosition(_p);
       addXrayLabel(
-        d, _p, '#ff7d8a', KC_CREW_LABELS[crewId] || crewId,
+        d, _p, 'var(--danger)', crewName(crewId),
         t('killcam.knockedOut'), false, false, `c:${crewId}`,
       );
     }
@@ -5152,9 +5533,11 @@ export function createKillCam(deps: KillcamDeps) {
   }
 
   function addXrayDamageLabel(d: KillcamDom, event: KillcamHitEvent): void {
-    if ((event.damage || 0) <= 0) return;
+    // (the death view's damage is the killer card's row: UI-LOCKDOWN B15)
+    if (hullPointsRemoved(event) <= 0 || pb.isDeathView) return;
     _p.set(...event.pos);
-    addXrayLabel(d, _p, '', `−${Math.round(event.damage || 0)} HP`, '', true);
+    // the one damage figure every readout shows (death-flow-275: was the raw event.damage)
+    addXrayLabel(d, _p, '', `−${Math.round(hullPointsRemoved(event))} HP`, '', true);
   }
 
   function addXrayMicroLabels(
@@ -5162,7 +5545,8 @@ export function createKillCam(deps: KillcamDeps) {
     context: XrayBuildContext,
     nearMisses: readonly NearMissRecord[],
   ): void {
-    for (const [key, text] of Object.entries(xrayMicroLabels)) {
+    for (const [key, word] of Object.entries(XRAY_MICRO_WORD)) {
+      const text = t(word);
       if (context.moduleHits.has(key)
           || nearMisses.some((record) => record.key === `m:${key}`)) continue;
       const anchor = context.anchors.get(`m:${key}`);
@@ -5196,7 +5580,6 @@ export function createKillCam(deps: KillcamDeps) {
     d.root.classList.add('xr');
     d.labelHost.textContent = '';
     d.leader.textContent = '';
-    populateKillerCard(d, context.event);
     pb.labels.length = 0;
     addXrayModuleLabels(d, context);
     addXrayCrewLabels(d, context);
@@ -5440,7 +5823,7 @@ export function createKillCam(deps: KillcamDeps) {
 
   function visibleXrayPanelRects(): DOMRect[] {
     if (!dom) return [];
-    const panelEls: HTMLElement[] = [dom.title, dom.skip, dom.annot, dom.killer.root];
+    const panelEls: HTMLElement[] = [dom.title, dom.skip, dom.card.root];
     return panelEls
       .filter((node) => getComputedStyle(node).display !== 'none')
       .map((node) => node.getBoundingClientRect())
@@ -5455,7 +5838,7 @@ export function createKillCam(deps: KillcamDeps) {
   }
 
   function repelXrayLabelsFromPanels(panelRects: readonly DOMRect[], height: number): void {
-    // pass 2c: keep projected callouts out of the fixed analysis/killer
+    // pass 2c: keep projected callouts out of the fixed title, keys and shot card
     // cards. This matters most in portrait, where the lower-hull labels and
     // the compact ballistic card share the bottom third of the frame. Move a
     // colliding callout toward the unobstructed center instead of letting its
@@ -5594,7 +5977,7 @@ export function createKillCam(deps: KillcamDeps) {
 
   function updateXray(dt: number): void {
     pb.xt += dt;
-    // late-attached meshes (async GLB kit deferral) join the ghost skin the
+    // late-attached meshes (async kit deferral) join the ghost skin the
     // frame they arrive — see the r3 note at pb.ghostSkin
     if (pb.ghostSkin) pb.ghostSkin();
     // xrayAng0: the impact beat's orbital drift carries straight into the
@@ -5611,12 +5994,6 @@ export function createKillCam(deps: KillcamDeps) {
     }
     setReplayCamera(_a, pb.xcam.look, 42, dt);
     projectLabels();
-    // killer card reveal: a beat into the hold, after the shot has landed
-    // and the label cascade started — death view only (populated in beginXray)
-    if (!pb.killerShown && pb.isDeathView && pb.xt >= KILLER_CARD_AT_S && dom) {
-      pb.killerShown = true;
-      dom.killer.root.classList.add('rv');
-    }
     // killcam r3: the own-death replay's last act is the destruction itself —
     // the analysis hands the frame to the FINALE, everything else exits.
     if (pb.xt >= pb.xrayHoldS) {
@@ -5649,7 +6026,16 @@ export function createKillCam(deps: KillcamDeps) {
 
   function completeExit() {
     if (!active || !pb || pb.phase !== 'exit') return;
-    teardown(true); // scene restored + onDone + killcam:done, behind black
+    // (round 3 A9) the fade lifts however the hand-back went: a throw in a restore or in onDone never strands the black
+    // frame over the battle (with the replay already inactive, update()'s second driver no longer reaches here)
+    try {
+      teardown(true); // scene restored + onDone + killcam:done, behind black
+    } finally {
+      liftExitFade();
+    }
+  }
+
+  function liftExitFade(): void {
     const f2 = fadeEl;
     if (!f2) return;
     exitTimers.push(setTimeout(() => {
@@ -5684,7 +6070,11 @@ export function createKillCam(deps: KillcamDeps) {
     const rewreck = replay.rewreck;
     const visual = replay.snap.targetEnt?.visual;
     if (!rewreck || !visual) return;
-    visual.setDestroyed({ pop: rewreck.pop, ageS: 12 });
+    // (2026-11-02 audit F10) a restaged victim whose turret its authority held is declared held again before the
+    // re-wreck, at the pose it had: no local body is thrown and settled where the authority's collision turret is not
+    // (a wreck the replay never lifted keeps its own turret); (round 2 U32) never once it respawned during the replay
+    // (a network battle keeps applying frames): its tracks and plates are the new life's too
+    if (!restoreKillcamWreck(visual, rewreck, replay.snap.targetEnt?.combat)) return;
     if (visual.setTrackState) {
       for (const module of rewreck.brokenTracks) visual.setTrackState(module, true);
     }
@@ -5698,9 +6088,11 @@ export function createKillCam(deps: KillcamDeps) {
     if (!replay.attackerPoseState || !attacker?.visual || !attacker.state) return;
     const visual = attacker.visual;
     visual.syncFromState(attacker.state, 0);
-    if (replay.attackerRestore?.wasDestroyed && visual.setDestroyed) {
-      visual.setDestroyed({ pop: false, ageS: 12 });
-    }
+    // (2026-11-02 audit F10) re-wrecked from its receipt, as the victim is: its cook-off look and its authority's turret
+    // pose (it was always a plain wreck whose turret a local body threw and settled by its seat)
+    const wreck = replay.attackerRestore?.wreck;
+    // (round 2 U32) an attacker that respawned during the replay stays alive (its presentation reset it then)
+    if (wreck) restoreKillcamWreck(visual, wreck, attacker.combat);
     if (replay.attackerRestore && !replay.attackerRestore.wasVisible && visual.setVisible) {
       visual.setVisible(false);
     }
@@ -5725,45 +6117,67 @@ export function createKillCam(deps: KillcamDeps) {
     done: (() => void) | null,
     wasDeathView: boolean,
   ): void {
-    if (runCallback && done) done();
-    if (runCallback && wasDeathView) spectate.maybeStart();
-    if (busRef) busRef.emit('killcam:done', {});
+    // (round 3 A9) the done edge is emitted whatever the callbacks do: the input owner tells its listeners (the report
+    // gate) only on an edge, and a throw in onDone or the spectate handover dropped it, so the gate waited for its 16 s
+    // watchdog. It still comes after them, so the integration end-overlay exists when the report renders. Every step
+    // runs and the first error is rethrown after the edge (review r1: nested finallys kept the last one instead).
+    let failure: unknown = null;
+    const step = (run: () => void): void => {
+      try { run(); } catch (error) { failure ??= error; }
+    };
+    step(() => { if (runCallback && done) done(); });
+    step(() => { if (runCallback && wasDeathView) spectate.maybeStart(); });
+    step(() => { if (busRef) busRef.emit('killcam:done', {}); });
+    if (failure !== null) throw failure;
   }
 
   function teardown(runCallback: boolean): void {
     if (!active) return;
-    window.removeEventListener('keydown', onSkipKey, true);
-    window.removeEventListener('mousedown', onSkipKey, true);
+    // the live aircraft and the world's markers are the world's again
+    killcamStage.strike = null;
+    killcamStage.live = false;
+    window.removeEventListener('keydown', onReplayKey, true);
+    window.removeEventListener('pointerdown', onReplayPointer, true);
     const replay = pb;
+    // (round 3 A9) every release step runs even when an earlier one throws (a disposed visual), and the transition below
+    // always happens: `active` clears and killcam:done is emitted. The first error is rethrown after it.
+    let failure: unknown = null;
+    const step = (run: () => void): void => {
+      try { run(); } catch (error) { failure ??= error; }
+    };
     if (replay) {
-      restoreReplayFx();
-      restoreGhostPresentation(replay);
-      // PRE-WRECK RESTAGE release: re-apply the wreck look the replay
-      // temporarily lifted (must run AFTER the ghost-material restore above —
-      // setDestroyed lazily captures current materials for the rematch
-      // restore, and it must capture the LIVE ones, never the ghost).
-      // Settled pose + cooled embers: by replay end the destruction is old.
-      // killcam r3: after an own-death FINALE the visual is ALREADY destroyed
-      // (the beat just wrecked it from t=0), so setDestroyed no-ops and the
-      // wreck hands back mid-arc with hot embers — which is the honest look
-      // for a tank the player watched detonate one second ago; the resumed
-      // live sync loop settles and cools it from there. The track/ERA
-      // re-application below runs on both paths.
-      restoreWreckPresentation(replay);
+      step(restoreReplayFx);
+      step(() => {
+        restoreGhostPresentation(replay);
+        // PRE-WRECK RESTAGE release: re-apply the wreck look the replay
+        // temporarily lifted (must run AFTER the ghost-material restore above —
+        // setDestroyed lazily captures current materials for the rematch
+        // restore, and it must capture the LIVE ones, never the ghost).
+        // Settled pose + cooled embers: by replay end the destruction is old.
+        // killcam r3: after an own-death FINALE the visual is ALREADY destroyed
+        // (the beat just wrecked it from t=0), so setDestroyed no-ops and the
+        // wreck hands back mid-arc with hot embers — which is the honest look
+        // for a tank the player watched detonate one second ago; the resumed
+        // live sync loop settles and cools it from there. The track/ERA
+        // re-application below runs on both paths.
+        restoreWreckPresentation(replay);
+      });
       // Release the temporary shot-time killer pose back to its authoritative
       // live state. Mid-battle death replays may hand control to spectate, so
       // leaving the shooter restaged would otherwise create a visual desync.
-      restoreAttackerPresentation(replay);
-      releaseReplayScene(replay);
+      step(() => restoreAttackerPresentation(replay));
+      step(() => releaseReplayScene(replay));
     }
     // Every transition class and the CSS HUD veil are stripped even if a
     // later cancel sees an already-inactive controller.
-    resetDomPresentation();
+    step(resetDomPresentation);
     const done = replay?.onDone ?? null;
     const wasDeathView = replay?.isDeathView ?? false;
     pb = null!;
     active = false;
     staged = false;
+    // a replay staged with the Garage's lights up (shot tooling) gives its lights back to the Garage's set
+    step(() => showLightPool(deps.battleLightsActive?.() ?? true));
     // ALLY SPECTATE (killcam_endscreen r1): after the DEATH replay hands the
     // screen back — battle still live, allies still standing — land in the
     // spectate chase instead of the static wreck orbit the integration
@@ -5773,7 +6187,12 @@ export function createKillCam(deps: KillcamDeps) {
     // so a buffered battle report can never be lost with the replay. Emitted
     // AFTER onDone so the integration end-overlay (.cot-end) already exists
     // when shotInfo's report renders and pins its footer to it.
-    publishReplayCompletion(runCallback, done, wasDeathView);
+    try {
+      publishReplayCompletion(runCallback, done, wasDeathView);
+    } catch (error) {
+      failure ??= error;
+    }
+    if (failure !== null) throw failure;
   }
 
   // ===========================================================================
@@ -5812,6 +6231,24 @@ export function createKillCam(deps: KillcamDeps) {
       const g = gameRef();
       return g && g.tankById ? g.tankById.get(id) || null : null;
     };
+    /**
+     * (death-flow-275; Kevin 2026-11-22: "be able to land on yoursel (your dead tank) lol") The player's own wreck is a
+     * stop of the cycle, its first: the view after the kill cam opens on it, and A / D or Q / E step on to the living
+     * allies and back round to it. Never an observer's (no tank of its own), never the gunship's (no hull on the ground).
+     */
+    const ownWreck = (): KillcamEntity | null => {
+      if (observerAllTeams) return null;
+      const player = getPlayer() as KillcamEntity | null;
+      if (!player || !player.combat?.destroyed || !player.state || !player.visual) return null;
+      return (player as { aerial?: { kind?: string } | null }).aerial?.kind === 'gunship' ? null : player;
+    };
+    /** Who may be watched, in the stepping order: the player's own wreck first, then the living allies. With no ally
+     *  alive there is nothing to step to: the death orbit holds the wreck (rig.startDeathCam), as it did. */
+    const targets = (): KillcamEntity[] => {
+      const allies = livingAllies();
+      const wreck = allies.length ? ownWreck() : null;
+      return wreck ? [wreck, ...allies] : allies;
+    };
     function announce(kind: 'begin' | 'change', ent: KillcamEntity, list: KillcamEntity[]): void {
       if (!busRef || !ent) return;
       busRef.emit(`spectate:${kind}`, {
@@ -5822,6 +6259,8 @@ export function createKillCam(deps: KillcamDeps) {
         count: list.length,
         index: Math.max(1, list.findIndex((candidate) => candidate.id === ent.id) + 1),
         allTeams: observerAllTeams,
+        // (who may be watched, in the stepping order: the bar's picker of allies, spectatorSwitcher.ts)
+        allies: list.map((candidate) => candidate.id),
       });
     }
     function retarget(ent: KillcamEntity, list: KillcamEntity[], first: boolean): void {
@@ -5832,17 +6271,45 @@ export function createKillCam(deps: KillcamDeps) {
     }
     function cycle(dir = 1): void {
       if (!on || isBattleEntryCovered()) return;
-      const list = livingAllies();
+      const list = targets();
       if (!list.length) { stop(true); return; }
       let i = list.findIndex((t) => t.id === curId);
       if (i < 0) i = 0; // current target died — dir picks the neighbour
       else i = ((i + dir) % list.length + list.length) % list.length;
       retarget(list[i], list, false);
     }
+    /** Watch the ally `id` (the bar's picker of allies); nothing when it has left the living list. */
+    function select(id: string): void {
+      if (!on || isBattleEntryCovered() || id === curId) return;
+      const list = targets();
+      const ent = list.find((t) => t.id === id);
+      if (ent) retarget(ent, list, false);
+    }
     function onKey(e: KeyboardEvent): void {
-      if (!on || e.repeat) return;
-      if (e.code === 'ArrowRight' || e.code === 'KeyD') cycle(1);
-      else if (e.code === 'ArrowLeft' || e.code === 'KeyA') cycle(-1);
+      if (!on || e.repeat || isTypingTarget(e)) return;
+      // (death-flow-275; Kevin 2026-11-22: "use a and d and q and e") A / Q step back and D / E on, through the one list
+      // (the own wreck, then the living allies), as Watch's Q / E step; the arrows too. A dead crew drives nothing, so the
+      // movement keys are free here.
+      if (e.code === 'ArrowRight' || e.code === 'KeyE' || e.code === 'KeyD') cycle(1);
+      else if (e.code === 'ArrowLeft' || e.code === 'KeyQ' || e.code === 'KeyA') cycle(-1);
+    }
+    /** A pad's shoulders and d-pad step the same list (LB / left back, RB / right on), on the press's edge: read every
+     *  PAD_POLL_MS while spectating (the killcam's frame runs only through a replay). */
+    let padHeld = 0;
+    let padPoll: ReturnType<typeof setInterval> | null = null;
+    function pollPad(): void {
+      if (!on) { padHeld = 0; return; }
+      const pads = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : null;
+      let held = 0;
+      if (pads) for (const pad of pads) {
+        if (!pad) continue;
+        if (pad.buttons[4]?.pressed || pad.buttons[14]?.pressed) held |= 1;
+        if (pad.buttons[5]?.pressed || pad.buttons[15]?.pressed) held |= 2;
+      }
+      const pressed = held & ~padHeld;
+      padHeld = held;
+      if (pressed & 1) cycle(-1);
+      else if (pressed & 2) cycle(1);
     }
     // FREE CURSOR ORBIT (killcam r2, owner: "when were spectating be able to
     // look around tanks using cursor"): moving the mouse orbits the camera
@@ -5860,11 +6327,9 @@ export function createKillCam(deps: KillcamDeps) {
         lastX = lastY = null;
         return;
       }
-      // never orbit behind an open settings panel (read-only introspection —
-      // the same seam this controller already reads battle state through)
+      // never orbit behind an open settings panel (the injected port; main.ts wires the live settings)
       try {
-        const dbg = debugSurface();
-        if (dbg && dbg.settings && dbg.settings.isOpen && dbg.settings.isOpen()) return;
+        if (isSettingsOpen()) return;
       } catch (_) { /* no settings surface — orbit freely */ }
       let dx;
       let dy;
@@ -5881,14 +6346,19 @@ export function createKillCam(deps: KillcamDeps) {
       if (dx || dy) rig.spectateLook(dx, dy);
     }
     // wheel zooms the orbit (chase-cam grammar; the rig clamps + eases)
+    const wheelNotcher = createWheelNotcher();
     function onWheel(e: WheelEvent): void {
       if (!on || isBattleEntryCovered() || !e.deltaY || !rig.spectateZoom) return;
-      rig.spectateZoom(e.deltaY > 0 ? 1 : -1);
+      // notches of travel, not events (wheelNotches.ts): a trackpad scroll or pinch eases the orbit
+      const notches = wheelNotcher.push(e);
+      for (let remaining = Math.min(Math.abs(notches), 3); remaining > 0; remaining--) rig.spectateZoom(notches > 0 ? 1 : -1);
     }
     function watchTarget(): void {
       if (!on) return;
       const cur = curId != null ? entById(curId) : null;
-      const dead = !cur || !cur.combat || cur.combat.destroyed;
+      // the player's own wreck is watched as a wreck: the view stays on it until a key steps on
+      const ownStop = !!cur && cur === ownWreck();
+      const dead = !ownStop && (!cur || !cur.combat || cur.combat.destroyed);
       if (dead && advanceTimer === null) {
         // let the ally's death read for a beat, then glide to the next
         advanceTimer = setTimeout(() => {
@@ -5898,7 +6368,7 @@ export function createKillCam(deps: KillcamDeps) {
       }
     }
     function start(): boolean {
-      const list = livingAllies();
+      const list = targets();
       if (!list.length) return false;
       on = true;
       lastX = lastY = null;
@@ -5907,6 +6377,7 @@ export function createKillCam(deps: KillcamDeps) {
       window.addEventListener('mousemove', onMove, true);
       window.addEventListener('wheel', onWheel, { passive: true, capture: true });
       pollId = setInterval(watchTarget, 400);
+      padPoll = setInterval(pollPad, PAD_POLL_MS);
       return true;
     }
     function stop(emitEnd = false): void {
@@ -5919,11 +6390,13 @@ export function createKillCam(deps: KillcamDeps) {
       window.removeEventListener('wheel', onWheel, { capture: true });
       if (pollId !== null) { clearInterval(pollId); pollId = null; }
       if (advanceTimer !== null) { clearTimeout(advanceTimer); advanceTimer = null; }
+      padHeld = 0;
+      if (padPoll !== null) { clearInterval(padPoll); padPoll = null; }
       if (rig.stopSpectate) rig.stopSpectate();
       if (emitEnd && busRef) busRef.emit('spectate:end', {});
     }
     return {
-      /** Enter spectate iff dead player + live battle + living allies. */
+      /** Enter spectate iff dead player + live battle (the own wreck is always a stop; the living allies after it). */
       maybeStart() {
         if (on) return false;
         observerAllTeams = false;
@@ -5931,6 +6404,9 @@ export function createKillCam(deps: KillcamDeps) {
         const p = getPlayer();
         if (!g || g.result || g.phase !== 'battle') return false;
         if (!p || !p.combat || !p.combat.destroyed) return false;
+        // RESPAWN (owner 2026-09-15): a mode that revives the player never hands the camera to the
+        // ally chase and its garage bar — the HUD counts the revive down and the player is back in.
+        if ((g as { ruleset?: { respawnS?: number | null } | null }).ruleset?.respawnS != null) return false;
         return start();
       },
       /** Enter lobby observer mode without requiring an owned/dead tank. */
@@ -5943,7 +6419,10 @@ export function createKillCam(deps: KillcamDeps) {
       },
       stop,
       cycle,
+      select,
       get active() { return on; },
+      /** The lobby observer's chase (startObserver): the seat's camera, never a dead seat's ally chase. */
+      get observing() { return on && observerAllTeams; },
       get targetId() { return on ? curId : null; },
     };
   })();

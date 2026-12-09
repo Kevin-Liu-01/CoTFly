@@ -704,6 +704,31 @@ function mkShell(shellSpec, distM = 100) {
   const ev3 = resolveShellHit(shell3, target3, hits3, rng3);
   assert(ev3.crewHit.length === 1 && ev3.crewHit[0] === 'gunner', '§8 gunner knocked out');
   assert(target3.combat.crew.gunner === false, '§8 crew state persisted');
+
+  // RULESETS (owner 2026-09-15, Turbo Ball): with criticalDamage off the same module ray costs hull
+  // points only — the module keeps its hit points, no fire roll, no module event; the chance draw is
+  // still consumed so the RNG order matches. Crew saving throws are skipped the same way.
+  const target4 = mkTarget();
+  target4.combat.modeCriticalDamage = false;
+  const shell4 = mkShell(AP100, 100);
+  const hits4 = [
+    mkPlateHit(0.4, mkPlate({ name: 'front50', physicalMm: 50, keMm: 50, ceMm: 50 }), 0, V(0, 1, 2)),
+    { t: 0.45, kind: 'module', module: 'engine', point: V(0, 1, 1.5) },
+  ];
+  const rng4 = seqRng([0.5, 0.5, 0.1, 0.5, 0.9]);
+  const ev4 = resolveShellHit(shell4, target4, hits4, rng4);
+  assert(ev4.kind === 'pen', 'no-critical-damage: the hit still penetrates');
+  assert(rng4.consumed() === 3, `no-critical-damage: pen, dmg and the consumed chance draw only (got ${rng4.consumed()})`);
+  near(target4.combat.modules.engine.hp, 160, 1e-9, 'no-critical-damage: the engine keeps its hit points');
+  assert(ev4.modulesHit.length === 0 && ev4.fireStarted === false, 'no-critical-damage: no module event, no fire');
+  near(target4.combat.hp, 750, 1e-9, 'no-critical-damage: hull damage still applies');
+  const target5 = mkTarget();
+  target5.combat.modeCriticalDamage = false;
+  const ev5 = resolveShellHit(mkShell(AP100, 100), target5, [
+    mkPlateHit(0.4, mkPlate({ name: 'front50', physicalMm: 50, keMm: 50, ceMm: 50 }), 0, V(0, 1, 2)),
+    { t: 0.45, kind: 'crew', crew: 'gunner', point: V(0, 1, 1.5) },
+  ], seqRng([0.5, 0.5, 0.2]));
+  assert(ev5.crewHit.length === 0 && target5.combat.crew.gunner !== false, 'no-critical-damage: the gunner stays at his post');
 }
 
 // -------------------------------------------- HE vs spaced armor (doc §7) --
@@ -902,7 +927,7 @@ function mkShell(shellSpec, distM = 100) {
   near(cs.reload.t, 9, 1e-9, 'dead loader ⇒ reload ×1.5');
   cs.reload.t = 0;
   selectShell(cs, 2);
-  assert(cs.shellSlot === 2 && cs.reload.t === cs.reload.totalS, 'shell switch restarts the load');
+  assert(cs.shellSlot === 2 && cs.reload.t === 0, 'shell selection preserves the loaded gun');
   selectShell(cs, 2);
   assert(cs.shellSlot === 2, 'same-slot select is a no-op');
 
@@ -2027,6 +2052,15 @@ function mkShell(shellSpec, distM = 100) {
   // Indicator agrees (estimatePenRatio prices tandem the same way).
   const q = { plate: hits[1].plate, impactAngleDeg: 0, point: V(0, 1, 2), distM: 100, layers: hits };
   near(estimatePenRatio(tandem, 100, q), 700 / 650, 0.01, 'pen indicator honors tandem bypass');
+
+  // An antiTandem block (owner 2026-10-21: Hetman II's Duplet) still strips the main charge: 700 - 600 < 650.
+  const duplet = mkPlate({ name: 'duplet_glacis', kind: 'era', physicalMm: 10, keMm: 10, ceMm: 10, era: { keReduction: 0.2, ceFlatMm: 600, antiTandem: true }, verts: [[-1, 0, 2.6], [1, 0, 2.6], [1, 2, 2.6], [-1, 2, 2.6]] });
+  const guarded = mkTarget({ era: 'modern', hp: 2000 });
+  const dupletHits = [mkPlateHit(0.2, duplet, 0, V(0, 1, 2.6)), mkPlateHit(0.3, mkPlate({ name: 'glacis', physicalMm: 220, keMm: 490, ceMm: 650 }), 0)];
+  const stopped = resolveShellHit(mkShell(tandem, 100), guarded, dupletHits, rngHalf);
+  assert(stopped.kind !== 'pen', `an antiTandem block defeats the tandem round (got ${stopped.kind})`);
+  const dq = { plate: dupletHits[1].plate, impactAngleDeg: 0, point: V(0, 1, 2), distM: 100, layers: dupletHits };
+  near(estimatePenRatio(tandem, 100, dq), 100 / 650, 0.01, 'the pen indicator prices the antiTandem cut');
 }
 
 // ------- fuel tanks burn ONLY when destroyed (armor doc §9/§10 authority) ----
@@ -4149,7 +4183,10 @@ function mkShell(shellSpec, distM = 100) {
   assert(bump.total === 0 && bump.toA === 0 && bump.toB === 0,
     'ram: sub-threshold parking bump is free');
   const cap = ramDamage(70, 70, 40);
-  near(cap.total, 900, 1e-9, 'ram: freight-train collisions cap at RAM_MAX_TOTAL');
+  near(cap.total, 4000, 1e-9, 'ram: freight-train collisions cap at RAM_MAX_TOTAL (owner 2026-09-17: ram damage scales a lot more with speed)');
+  near(ramDamage(45, 45, 12).total, 0.2 * 144 * 22.5 * Math.pow(1.5, 1.5), 1e-6, 'ram: above the 8 m/s anchor the pool grows by the progressive speed gain');
+  assert(ramDamage(45, 45, 16).total > ramDamage(45, 45, 8).total * 11, 'ram: doubling the closing speed multiplies the pool more than elevenfold below the cap');
+  assert(ramDamage(45, 45, 5).total < ramDamage(45, 45, 8).total * 0.2, 'ram: slow shoves fade faster than the old quadratic');
   const fb = ramDamage(0, -5, 8);
   assert(fb.total > 0 && isFinite(fb.toA) && isFinite(fb.toB),
     'ram: missing masses fall back sanely');
@@ -4173,6 +4210,15 @@ function mkShell(shellSpec, distM = 100) {
   assert(blastRadiusM(0) === 1, 'HE: zero caliber clamps to minimum blast radius');
   assert(blastRadiusM(NaN) === 1, 'HE: non-finite caliber clamps to minimum blast radius');
   near(blastRadiusM(122), 4.0884, 1e-3, 'HE: valid caliber blast radius is unchanged');
+}
+
+// Resolved metadata survives the JSON event boundary used by multiplayer.
+{
+  const hit = mkPlateHit(.4,mkPlate({name:'weapon_identity'}),0);
+  const guided = resolveShellHit(mkShell({...BR365K,guided:true}),mkTarget(),[hit],rngHalf);
+  const cannon = resolveShellHit(mkShell(BR365K),mkTarget(),[hit],rngHalf);
+  assert(JSON.parse(JSON.stringify(guided)).guided === true, 'missile identity is carried by resolved hits');
+  assert(cannon.guided === false, 'cannon hits do not inherit guided identity');
 }
 
 // ------------------------------------------------------------------ report --

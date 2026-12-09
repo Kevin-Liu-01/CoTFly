@@ -3,9 +3,9 @@ import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { createTank, KIT } from '../tankFactory.ts';
 import { addT90AWSideMounts } from './t90AwXSideMounts.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near = (a, b, tolerance, label) => assert.ok(Number.isFinite(a) && Math.abs(a - b) <= tolerance,
-  `${label}: ${a} vs ${b}`);
 const ray = (meshes, o, d, far = 12) => new THREE.Raycaster(new THREE.Vector3(...o),
   new THREE.Vector3(...d), 0, far).intersectObjects(meshes, false)[0];
 const physical = root => {
@@ -37,7 +37,7 @@ function build(quality, previous = false) {
     return original(p, cfg);
   };
   try {
-    const tank = createTank('t90_x', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
+    const tank = createTank('t90', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
     tank.root.updateMatrixWorld(true);
     return { tank, added, hash: hash.digest('hex') };
   } finally { KIT.buildRunningGear = original; }
@@ -92,6 +92,7 @@ addT90AWSideMounts({ addEquipment(bucket, geometry) {
 } });
 try {
   for (const quality of ['high', 'low']) {
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
     const before = build(quality, true), after = build(quality);
     try {
       assert.equal(after.hash, before.hash, 'all non-target primitive submissions are byte-identical');

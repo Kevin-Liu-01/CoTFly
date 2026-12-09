@@ -1,116 +1,51 @@
-import { historicalRoadHeightField } from './roadHistoryTestOracle.mjs';
-import { originalExitConfig } from '../../tools/road-authored-exit-fixture.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { createHeightField, mulberry32, selectTerrainLandformMask } from './terrain.ts';
-import { historicalMaskTexture as makeMaskTexture } from './roadRutHistoryTestOracle.mjs';
+import { createHeightField, makeMaskTexture, mulberry32, selectTerrainLandformMask } from './terrain.ts';
 import { SimplexNoise } from '../engine/simplexFast.ts';
 import { getDeviceTier, resolveDeviceTier } from '../engine/quality.ts';
 import { MAP_IDS, getMapConfig } from './maps/index.ts';
-import { historicalPaletteConfig, historicalFoundryServiceInput, historicalBadlandsInput,
-  historicalPlayableReliefInput } from './shorelineHistoryTestOracle.mjs';
+import { createHardstandPaintCover } from './hardstandSurface.ts';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const stringify = value => JSON.stringify(value, (_key, item) => typeof item === 'function' ? String(item) : item);
-const pilots = ['coastal', 'saltwind'];
-const activityMaps = ['coastal', 'foundry', 'saltwind'];
-const foundryPatches = [
-  { boundary: [[83,-116],[92,-129],[115,-128],[127,-115],[122,-98],[109,-90],[90,-93],[82,-104]], feather: 5, strength: 1 },
-  { boundary: [[94,-126],[105,-126],[108,-143],[110,-160],[99,-162],[95,-146]], feather: 4, strength: 1 },
-  { boundary: [[116,-96],[136,-98],[158,-111],[175,-110],[176,-100],[155,-100],[136,-88],[118,-87]], feather: 4, strength: 1 },
-];
-// Immutable full-output receipts from clean2c9d47d55; its src/world Git tree
-// is identical to this candidate's requested parent c97e20fd2. The external
-// frozen-mask-receipt records all60 individual mask hashes and source hashes.
-// No external worktree or Git history is needed to execute this committed gate.
-const FROZEN = {
-  other28: { desktop: '8a736042aace42ae3ae8392269e61f2bd767092fe883bf8f4951ad1a7a885a2d', mobile: '769d9ff90c901a177bf621437509bd3834be6f5a8b97453b4996a2a10efed473' },
-  pilotMasks: {
-    coastal: { 512: 'bb9240a06aa476e52d3b3076d0d6593831e3f17dd7b705597061432cf63658db', 256: 'fc52e42dc005b16377c6a97d25c5692e3cdb0fe09e5c0a26fd58c6302e392a8f' },
-    saltwind: { 512: 'f7bc39468c8e06f07a6d876f30d5f509313756aee895260df11dfec0590cd779', 256: '9ef3a3753953ca4308331126c7c2915a7e8b5e08f1a2771614db2258058209ae' },
-  },
-  configs: '1e2782ff93df30c67766053893fbef56fdd676912b43a0e386aad102eaa820f1',
-};
+const pilots = ['saltwind'];
+// map revival lane 2 (2026-10-05): Aegis Crossing takes the activity mode off the gorge its village rect spans
+// (the map-revival lane, Caldera round 4, 2026-10-10: Aso's farmsteads among their paddies — the yards and margins only)
+// (2026-10-18, Earthrise 228 rebuild: outpost tracks are activity wear) Taurus-Littrow Station's rover and tyre tracks around
+// the outpost and the excavation front's strips, the rest of the floor the gardened grey (moon.ts workedGround); (2026-10-06,
+// the map-revival lane: Saltmere Bay's bourg is authored and its ground lies in plots, out of the activity-patch scope)
+const activityMaps = ['caldera', 'foundry', 'saltwind', 'moon', 'cliffbridge'];
+// ground lane (the farmland, 2026-10-04): Verdant lays its village's ground out as plots (terrain.villageWear 'plots') —
+// the terrain material's mask alone, no CPU twin, grading, collision or grass input reads it; the map-revival lane:
+// Orchard Valley's walled yards and threshing floors (2026-10-05), Saltmere Bay's bourg (2026-10-06) and Frontier Basin's
+// Hofreiten (2026-10-05)
+const plotMaps = ['verdant', 'coastal', 'frontier', 'orchard'];
+// 2026-10-01 (frozen pins retired): the all28 parent mask digests (desktop/mobile, baked on historical road, shoreline,
+// exit, Badlands and Foundry inputs), the archived pilot masks, the parent config digest and the literal Alpine/Autumn/
+// Foundry config pins were change detectors of past outputs and authored data. Every comparison below is live: each
+// activity map is baked against the same CURRENT config with only its activity-wear inputs removed.
 const beforeConfigs = stringify(MAP_IDS.map(getMapConfig));
-
-// Authenticated Autumn blobs at 1beb0c780 / published 17d999a92:
-// f05d9e1bd16f4b1ccde15756189c5fc7ee2e3dc5 -> 4aacb9c5f4ab059da2662cde186bcaede19a99f2.
-// Only vegetation.palettes changed. This independent static fixture preserves
-// native Node TypeScript-stripped function spacing; its strings are never run.
-// Substitute it ONLY in the historical config digest, never in mask inputs.
-const historicalAutumnPalettes = {
-  oak: {
-    texTone: '(h        , s        , l        ) => [clamp01(0.055 + (h - 0.22) * 0.25), clamp01(s * 1.02 + 0.10), clamp01(l * 1.02)]',
-    cardHue: 0.058, cardSat: 0.52, cardL0: 0.3,
-    canopy: { hue: 0.06, sat: 0.42, l0: 0.27, l1: 0.39 },
-    jitterHue: 0.85,
-  },
-  birch: {
-    texTone: '(h        , s        , l        ) => [0.105, clamp01(s * 0.55 + 0.22), clamp01(l * 0.92 + 0.10)]',
-    cardHue: 0.105, cardSat: 0.55, cardL0: 0.42,
-    canopy: { hue: 0.11, sat: 0.5, l0: 0.36, l1: 0.52 },
-    jitterHue: 0.6,
-  },
-};
-assert.equal(hash(stringify(historicalAutumnPalettes)),
-  '31bdbf450402c2c0e54f8cbb8c45a14619c35bddb9d56acd10e2ef7d3e06973e',
-  'authenticated predecessor Autumn palette serialization remains exact');
-function verifyCurrentAutumnPalette(config) {
-  const palettes=config.vegetation?.palettes;
-  // Published 99ea0b24f adds only these two atlas selections to Autumn blob
-  // 4aacb9c5f -> 537e8c57d. Guard them separately, preserving every original
-  // color/function field and the immutable seasonal palette fingerprint.
-  assert.equal(palettes?.birch?.birchLeaves,true,'current Autumn palette keeps the published birch leaf atlas');
-  assert.equal(palettes?.aspen?.birchLeaves,true,'current Autumn palette keeps the published aspen leaf atlas');
-  const {birchLeaves:_birchAtlas,...birch}=palettes.birch;
-  const {birchLeaves:_aspenAtlas,...aspen}=palettes.aspen;
-  assert.equal(hash(stringify({...palettes,birch,aspen})),
-    'abb772abb6b3f67077b2a86d2cd7930a121b796fd6a6b2af9678f5dacdeb53b3',
-    'current Autumn palette remains the exact published seasonal selection');
-}
-function historicalAutumnPaletteInput(config) {
-  if (config.id !== 'autumn') return config;
-  return { ...config, vegetation: { ...config.vegetation, palettes: historicalAutumnPalettes } };
-}
-
-function originalConfig(cfg) {
-  if (cfg.id === 'badlands') return historicalBadlandsInput(cfg);
-  if (cfg.id === 'frontier' || cfg.id === 'alpine') return historicalPlayableReliefInput(cfg);
-  if (pilots.includes(cfg.id)) {
-    const { villageWear: _mode, workedGround: _patches, ...terrain } = cfg.terrain;
-    return { ...cfg, terrain };
-  }
-  // Published prop-only inputs postdate this immutable terrain receipt:
-  // 0823acd74 (Ironworks palette), 3bfd72f90 (two crop identities). Their
-  // exact current values are independently guarded below. Preserve the old
-  // digest and EVERY other field instead of refreshing it to today's output.
+function wearDisabled(cfg) {
+  // Pilots compare against the blanket village wear (no activity mode, no patches); Foundry compares against its
+  // accepted court, INCLUDING all three polygons, with only the activity mode and the soil strength removed.
   if (cfg.id === 'foundry') {
-    const prior = historicalFoundryServiceInput(cfg);
-    const { sourcedPalette: _laterPalette, ...props } = prior.props;
-    return { ...prior, props };
+    const { villageWear: _mode, ...terrain } = cfg.terrain;
+    const { townWear: _strength, ...splat } = cfg.splat;
+    return { ...cfg, terrain, splat };
   }
-  if (cfg.id === 'autumn' || cfg.id === 'delta') {
-    const { cropForm: _laterCrop, ...props } = cfg.props;
-    return { ...cfg, props };
-  }
-  return cfg;
+  const { villageWear: _mode, workedGround: _patches, ...terrain } = cfg.terrain;
+  return { ...cfg, terrain };
 }
 function checkScope(resolve) {
-  verifyCurrentAutumnPalette(resolve('autumn'));
-  assert.equal(resolve('foundry').props.sourcedPalette, 'ironworks');
-  assert.equal(resolve('autumn').props.cropForm, 'harvest');
-  assert.equal(resolve('delta').props.cropForm, 'wet-upright');
-  assert.deepEqual(MAP_IDS.filter(id => resolve(id).terrain.villageWear !== undefined), activityMaps);
-  for (const id of pilots) {
-    assert.equal(resolve(id).terrain.villageWear, 'activity-patches');
-    assert.equal(resolve(id).terrain.workedGround.length, 4);
+  assert.deepEqual(MAP_IDS.filter(id => resolve(id).terrain.villageWear === 'activity-patches'), activityMaps,
+    'activity wear stays opt-in: only the activity maps replace the blanket village apron');
+  assert.deepEqual(MAP_IDS.filter(id => ![undefined, 'activity-patches'].includes(resolve(id).terrain.villageWear)), plotMaps,
+    'the village plots stay opt-in: the plot maps alone, and no third mode');
+  for (const id of plotMaps) assert.equal(resolve(id).terrain.villageWear, 'plots', `${id}: the village in plots`);
+  for (const id of activityMaps) {
+    assert.equal(resolve(id).terrain.villageWear, 'activity-patches', `${id}: activity-patch wear mode`);
+    assert.ok(resolve(id).terrain.workedGround?.length > 0, `${id}: authored activity footprints`);
   }
-  const foundry = resolve('foundry');
-  assert.equal(foundry.terrain.villageWear, 'activity-patches', 'Foundry drops the broad village apron');
-  assert.equal(foundry.splat.townWear, 1.6, 'Foundry authored soil keeps its bounded material strength');
-  assert.deepEqual(foundry.terrain.workedGround, foundryPatches, 'the three accepted Foundry footprints remain exact');
-  assert.equal(hash(stringify(MAP_IDS.map(id => historicalAutumnPaletteInput(originalConfig(originalExitConfig(resolve(id))))))), FROZEN.configs,
-    'only the two visual terrain properties differ from the exact parent inputs');
 }
 
 function bake(cfg, seed, constructor = createHeightField) {
@@ -127,11 +62,19 @@ function bake(cfg, seed, constructor = createHeightField) {
 function at(size, x, z) {
   return (Math.floor((z + 512) * size / 1024) * size + Math.floor((x + 512) * size / 1024)) * 4;
 }
-function protectedChannels(before, after) {
+// 2026-10-03 (the Ironworks redesign): a zone-control apron is stamped onto the road channel AFTER the wear pass
+// (terrain.ts stampHardstandRoadMask), so an apron inside the village rectangle carries blanket wear in the comparison
+// bake and none in activity mode, exactly as the dry ground it paves did. Its pixels are not protected road; every
+// other road and water pixel keeps its exact alpha.
+function protectedChannels(before, after, paved = () => false) {
   assert.equal(after.length, before.length);
+  const size = Math.round(Math.sqrt(before.length / 4));
   for (let i = 0; i < before.length; i += 4) {
     for (let c = 0; c < 3; c++) assert.equal(after[i + c], before[i + c], 'road/rut/water channel is exact');
-    if (before[i] || before[i + 2]) assert.equal(after[i + 3], before[i + 3], 'protected road/water alpha is exact too');
+    if ((before[i] || before[i + 2]) && !paved(((i / 4) % size + .5) * 1024 / size - 512,
+      (Math.floor(i / 4 / size) + .5) * 1024 / size - 512)) {
+      assert.equal(after[i + 3], before[i + 3], 'protected road/water alpha is exact too');
+    }
   }
 }
 function extent(patch) {
@@ -159,13 +102,44 @@ function activityCoverage(before, after, size, patches) {
   return { oldArea, newArea, erased, meanAlpha: alphaSum / newArea, coreArea };
 }
 
-// Actual seed1337 scene-manifest stall centers, not points generated by the
-// new polygons. Current road crossings resolve to(163.766,95.656)/(-190,-36).
+// map revival lane 2 (2026-10-05, Aegis Crossing; gauntlet wave 108b): the activity mode there takes the blanket wear off
+// the gorge the village rect spans (the ground reads a steep face under worn soil as an earthwork, so its walls were turf
+// inside the rect), and the towns' and the gravel bed's worn ground comes back as three authored patches. The rule: no
+// off-road wear on the gorge walls under the rect, the most of the blanket's area kept, every bit of it inside the patches.
+function gorgeCoverage(before, after, size, patches) {
+  const bounds = patches.map(extent), texel = 1024 / size;
+  let oldArea = 0, newArea = 0, wallWear = 0;
+  for (let i = 0; i < before.length; i += 4) {
+    if (before[i] || before[i + 2]) continue;
+    if (before[i + 3]) oldArea += texel ** 2;
+    if (!after[i + 3]) continue;
+    newArea += texel ** 2;
+    const col = i / 4 % size, row = Math.floor(i / 4 / size);
+    const x = (col + .5) * texel - 512, z = (row + .5) * texel - 512;
+    if (Math.abs(x) < 130 && Math.abs(z) > 58 && Math.abs(z) < 86) wallWear += texel ** 2;
+    assert.ok(bounds.some(b => x >= b[0] && x <= b[1] && z >= b[2] && z <= b[3]),
+      'remaining off-road wear stays inside authored activity support');
+  }
+  assert.equal(wallWear, 0, 'the gorge walls under the village rect carry no worn soil');
+  assert.ok(newArea > oldArea * .5, 'the towns and the gravel bed keep their worn ground');
+  return { oldArea, newArea, wallWear };
+}
+
+// Retained seed1337 stall/landing centers plus explicitly authored turning
+// courts and the redesigned market street. Removed loop/croft yards must not
+// force obsolete bare soil back into the current layout.
 const activityPoints = {
-  coastal: [[154.163, 82.882], [153.264, 103.976], [155, -62], [97, -64]],
-  saltwind: [[-199.496, -42.573], [-184.043, -47.939], [-190, -80], [-130, -90], [-264.885, -21.707]],
+  coastal: [[154.163, 82.882], [153.264, 103.976], [155, -62], [262, -62], [266, 86]],
+  saltwind: [[-199.496, -42.573], [-184.043, -47.939], [-140, -58], [-65, -54], [-264.885, -21.707]],
   // Inside the accepted loading court, southern approach and container lane.
   foundry: [[101, -110], [102, -146], [160, -104]],
+  // (Caldera round 5) each farmstead's yard at its naya barn, both halves of the bowl
+  caldera: [[-96.5, 162.7], [-25.2, 110.3], [55.9, 166], [130.5, 152.9], [-54.9, -96.5], [39.5, -62.2], [144.7, -138.8]],
+  // the towns' ground beside each square and below them, both halves, and the gorge's gravel bed
+  cliffbridge: [[-70, -205], [75, -150], [-85, -235], [-70, 205], [75, 150], [-60, 30], [80, -25]],
+  // (Earthrise 228) the station plots' yards in both halves (earthriseStation.ts EARTHRISE_STATION) and the excavation
+  // front's two graded strips
+  moon: [[34, 48], [88, 62], [-34, -48], [-88, -62], [-74, 82], [48, -22], [100, -80], [-157.8, -236.6], [-142.2, -213.4]],
 };
 function checkActivityPoints(id, pixels, size) {
   for (const [x,z] of activityPoints[id]) assert.ok(pixels[at(size,x,z) + 3] > 30,
@@ -194,20 +168,28 @@ function compareTexture(before, after) {
     assert.equal(after[key], before[key], `same existing mask resource policy: ${key}`);
   }
 }
+/** A map's authored activity support: its worked-ground patches and its yard boxes as patches (the stamp's corners, its
+ * 5 m feather). */
+function authoredSupport(cfg) {
+  const yards = (cfg.terrain.yardWear ?? []).map(({ x, z, w, l, yawDeg }) => {
+    const a = (yawDeg ?? 0) * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), hw = w / 2, hl = l / 2;
+    const corner = (u, v) => [x + u * c + v * s, z - u * s + v * c];
+    return { boundary: [corner(-hw, -hl), corner(hw, -hl), corner(hw, hl), corner(-hw, hl)], feather: 5, strength: 0.9 };
+  });
+  return [...(cfg.terrain.workedGround ?? []), ...yards];
+}
 function checkPilot(id, seed) {
   const cfg = getMapConfig(id);
-  // Foundry compares against its accepted f84f court, INCLUDING all three
-  // polygons. Only the two new material inputs are removed from this control.
-  const { villageWear: _mode, ...terrain } = cfg.terrain;
-  const { townWear: _strength, ...splat } = cfg.splat;
-  const baseline = id === 'foundry' ? { ...cfg, terrain, splat } : originalConfig(cfg);
-  const original = bake(baseline, seed), current = bake(cfg, seed);
+  const original = bake(wearDisabled(cfg), seed), current = bake(cfg, seed);
   try {
     compareTexture(original.texture, current.texture);
     assert.equal(current.draws, original.draws, 'identical caller RNG draw count');
     assert.deepEqual(current.rngTail, original.rngTail, 'identical caller RNG tail');
-    protectedChannels(original.pixels, current.pixels);
-    const coverage = activityCoverage(original.pixels, current.pixels, current.size, cfg.terrain.workedGround);
+    protectedChannels(original.pixels, current.pixels, createHardstandPaintCover(cfg.terrain.hardstands) ?? undefined);
+    const coverageOf = id === 'cliffbridge' ? gorgeCoverage : activityCoverage;
+    // (the map-revival lane, Caldera round 5, 2026-10-11: a map's yard boxes — workedGroundMask.ts stampYardWearMask, each
+    // building's trodden yard — are authored activity support as its worked-ground patches are)
+    const coverage = coverageOf(original.pixels, current.pixels, current.size, authoredSupport(cfg));
     if (id === 'foundry') {
       assert.ok(coverage.newArea < 5000 && coverage.coreArea > 500,
         'Foundry retains substantial high-alpha soil inside a compact court, not a district apron');
@@ -219,39 +201,20 @@ function checkPilot(id, seed) {
     checkActivityPoints(id, current.pixels, current.size);
     compareFields(original.field, current.field);
     if (seed === 1337) {
-      if (pilots.includes(id)) {
-        // The archived mask predates authored road grading. Keep its exact
-        // constructor/config while all behavioral comparisons above stay live.
-        const historical = bake(originalExitConfig(baseline), seed, historicalRoadHeightField);
-        try { assert.equal(hash(historical.pixels), FROZEN.pilotMasks[id][current.size],
-          'original coverage reproduces the authenticated parent mask'); }
-        finally { historical.texture.dispose(); }
-      }
       const repeated = bake(cfg, seed);
       try { assert.deepEqual(repeated.pixels, current.pixels, 'same input produces byte-exact activity coverage'); }
       finally { repeated.texture.dispose(); }
-      assert.throws(() => activityCoverage(original.pixels, original.pixels, current.size, cfg.terrain.workedGround),
+      assert.throws(() => coverageOf(original.pixels, original.pixels, current.size, authoredSupport(cfg)),
         'restoring the rejected blanket rectangle must fail');
-      assert.throws(() => activityCoverage(original.pixels, new Uint8Array(current.pixels.length), current.size, cfg.terrain.workedGround),
+      assert.throws(() => coverageOf(original.pixels, new Uint8Array(current.pixels.length), current.size, cfg.terrain.workedGround),
         'removing all activity soil must fail');
       const shifted = cfg.terrain.workedGround.map(p => ({ ...p, boundary: p.boundary.map(([x,z]) => [x + 350,z]) }));
-      assert.throws(() => activityCoverage(original.pixels, current.pixels, current.size, shifted), 'unrelated relocated polygons fail the geographic check');
+      assert.throws(() => coverageOf(original.pixels, current.pixels, current.size, shifted), 'unrelated relocated polygons fail the geographic check');
       const corrupt = current.pixels.slice(); corrupt[0] ^= 1;
       assert.throws(() => protectedChannels(original.pixels, corrupt), /road\/rut\/water channel/);
     }
     return { id, seed, size: current.size, bytes: current.pixels.byteLength, ...coverage, hash: hash(current.pixels) };
   } finally { original.texture.dispose(); current.texture.dispose(); }
-}
-
-function checkOtherMaps(tier) {
-  const results = [];
-  for (const id of MAP_IDS) {
-    if (pilots.includes(id)) continue;
-    const built = bake(historicalBadlandsInput(historicalFoundryServiceInput(originalExitConfig(getMapConfig(id)))), 1337, historicalRoadHeightField);
-    assert.equal(built.size, tier === 'desktop' ? 512 : 256, 'actual tier-scaled raster, not a relabeled desktop bake');
-    results.push([id, hash(built.pixels)]); built.texture.dispose();
-  }
-  assert.equal(hash(JSON.stringify(results)), FROZEN.other28[tier], `all28 ${tier} full RGBA outputs retain the authenticated parent receipt`);
 }
 
 function checkCurrentBadlands(tier) {
@@ -272,71 +235,16 @@ function checkCurrentBadlands(tier) {
 }
 
 checkScope(getMapConfig);
-for (const id of ['frontier', 'alpine']) {
-  const canonical = getMapConfig(id);
-  for (const [fields, failure] of [[{ relief: undefined }, /current playable relief/],
-    [{ width: -1 }, /only the two visual terrain properties/]]) {
-    const changed = { ...canonical, terrain: { ...canonical.terrain,
-      landforms: canonical.terrain.landforms.map((form, index) => index === 0 ? { ...form, ...fields } : form) } };
-    assert.throws(() => checkScope(key => key === id ? changed : getMapConfig(key)), failure,
-      'live relief and original anchor fields have independent guards');
-  }
-}
-const badlands = getMapConfig('badlands');
-assert.throws(() => checkScope(id => id === 'badlands'
-  ? { ...badlands, terrain: { ...badlands.terrain, hillScale: -1 } } : getMapConfig(id)),
-  /current Badlands authoring/, 'historical input cannot hide a changed current canyon');
-assert.throws(() => checkScope(id => id === 'badlands'
-  ? { ...badlands, props: { ...badlands.props, wallRuns: badlands.props.wallRuns.map((row, index) =>
-    index === 0 ? [...row.slice(0, 4), row[4] + 1] : row) } } : getMapConfig(id)),
-  /only the two visual terrain properties/, 'unprojected wall policy still fails the original config digest');
-const autumn = getMapConfig('autumn');
-for(const species of ['birch','aspen'])for(const birchLeaves of [undefined,false,'enabled']){
-  const changed={...autumn,vegetation:{...autumn.vegetation,palettes:{...autumn.vegetation.palettes,
-    [species]:{...autumn.vegetation.palettes[species],birchLeaves}}}};
-  assert.throws(()=>checkScope(id=>id==='autumn'?changed:getMapConfig(id)),/current Autumn palette/,
-    'historical color projection cannot hide missing or corrupt current atlas selections');
-}
-const changedAutumnPalettes = { ...autumn.vegetation.palettes,
-  oak: { ...autumn.vegetation.palettes.oak, cardSat: 0.9 } };
-assert.equal(stringify(historicalAutumnPaletteInput({ ...autumn,
-  vegetation: { ...autumn.vegetation, palettes: changedAutumnPalettes } })),
-stringify(historicalAutumnPaletteInput(autumn)),
-'negative control proves historical projection alone would conceal current Autumn palette corruption');
-for (const palettes of [undefined, changedAutumnPalettes, {
-  ...autumn.vegetation.palettes,
-  oak: { ...autumn.vegetation.palettes.oak, texTone: () => [0, 0, 0] },
-}]) assert.throws(() => checkScope(id => id === 'autumn'
-  ? { ...autumn, vegetation: { ...autumn.vegetation, palettes } } : getMapConfig(id)),
-/current Autumn palette/, 'missing, numeric and functional palette changes remain independently guarded');
-for (const changed of [
-  { ...autumn, vegetation: { ...autumn.vegetation, grassTexTone: () => [0, 0, 0] } },
-  { ...autumn, terrain: { ...autumn.terrain, hillScale: -1 } },
-]) assert.throws(() => checkScope(id => id === 'autumn' ? changed : getMapConfig(id)),
-/only the two visual terrain properties/, 'unrelated Autumn siblings remain inside the immutable config digest');
-for (const [id, key] of [['foundry', 'sourcedPalette'], ['autumn', 'cropForm'], ['delta', 'cropForm']]) {
-  assert.throws(() => checkScope(current => current === id
-    ? { ...getMapConfig(current), props: { ...getMapConfig(current).props, [key]: 'invalid' } } : getMapConfig(current)),
-  'historical projection must not hide a changed current prop input');
-}
 assert.throws(() => checkScope(id => id === 'desert'
-  ? { ...getMapConfig(id), terrain: { ...getMapConfig(id).terrain, villageWear: 'activity-patches' } } : getMapConfig(id)));
-const coastal = getMapConfig('coastal');
-const mutated = { ...coastal, terrain: { ...coastal.terrain, villageWear: undefined } };
-assert.equal(stringify(historicalPaletteConfig(mutated)), stringify(historicalPaletteConfig(coastal)),
-  'historical projection intentionally hides the new setting; current scope must guard it independently');
-assert.throws(() => checkScope(id => id === 'coastal' ? mutated : getMapConfig(id)));
-const foundry = getMapConfig('foundry');
-for (const changed of [
-  { ...foundry, terrain: { ...foundry.terrain, villageWear: undefined } },
-  { ...foundry, splat: { ...foundry.splat, townWear: 1 } },
-  { ...foundry, splat: { ...foundry.splat, townWear: 3 } },
-  { ...foundry, terrain: { ...foundry.terrain, workedGround: [] } },
-]) {
-  assert.deepEqual(historicalFoundryServiceInput(changed), historicalFoundryServiceInput(foundry),
-    'historical projection alone intentionally cannot certify current Foundry coverage');
-  assert.throws(() => checkScope(id => id === 'foundry' ? changed : getMapConfig(id)),
-    'actual Foundry scope independently rejects absent/oversized wear and missing polygons');
+  ? { ...getMapConfig(id), terrain: { ...getMapConfig(id).terrain, villageWear: 'activity-patches' } } : getMapConfig(id)),
+  /opt-in/, 'a map outside the activity scope cannot silently opt in');
+assert.throws(() => checkScope(id => id === 'desert'
+  ? { ...getMapConfig(id), terrain: { ...getMapConfig(id).terrain, villageWear: 'plots' } } : getMapConfig(id)),
+  /opt-in/, 'a map outside the plots scope cannot silently take them');
+for (const id of activityMaps) {
+  const config = getMapConfig(id);
+  assert.throws(() => checkScope(key => key === id ? { ...config, terrain: { ...config.terrain, villageWear: undefined } }
+    : getMapConfig(key)), /opt-in/, `${id}: dropping the activity mode fails the scope`);
 }
 const savedWindow = globalThis.window, receipts = [];
 try {
@@ -344,7 +252,6 @@ try {
     globalThis.window = { location: { search: `?tier=${tier}` }, localStorage: { getItem: () => null } };
     if (tier === 'mobile') assert.equal(resolveDeviceTier(), 'mobile');
     assert.equal(getDeviceTier(), tier);
-    checkOtherMaps(tier);
     receipts.push(checkCurrentBadlands(tier));
     for (const id of activityMaps) for (const seed of [1337,2025,7719]) receipts.push(checkPilot(id,seed));
   }

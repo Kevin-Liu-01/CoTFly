@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { createTank } from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const close = (actual, expected, tolerance = 1e-9) =>
   Math.abs(actual - expected) <= tolerance;
@@ -9,6 +10,7 @@ for (const [id, expectedScale, expectedFamily] of [
   ['fv510', 1.10, 'cot-warrior-enlarged-r1'],
   ['fv510_milan', 1.10, 'cot-warrior-milan-enlarged-r1'],
 ]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = createTank(id, null, {
     proceduralOnly: true,
     geometryReceipt: true,
@@ -32,9 +34,11 @@ for (const [id, expectedScale, expectedFamily] of [
   assert(close(hullRig.scale.x, 1) && close(hullRig.scale.y, 1)
       && close(hullRig.scale.z, 1),
   `${id}: hull owner remains an identity-scale metre frame`);
-  assert(close(turretRig.scale.x, 1) && close(turretRig.scale.z, 1),
+  // 235: a turret-height squash rides on the turret's children once the build is finished (turretRigScale.ts)
+  const squash = turretRig.userData.turretSectionScale ?? turretRig.scale.toArray();
+  assert(close(turretRig.scale.x, 1) && close(turretRig.scale.y, 1) && close(turretRig.scale.z, 1),
   `${id}: turret owner does not carry a late uniform render scale`);
-  assert(close(turretRig.scale.y, id.startsWith('fv510') ? 0.84 : 1),
+  assert(close(squash[0], 1) && close(squash[2], 1) && close(squash[1], id.startsWith('fv510') ? 0.84 : 1),
     `${id}: pre-existing turret-height shaping remains intact`);
 
   tank.dispose();
@@ -42,8 +46,9 @@ for (const [id, expectedScale, expectedFamily] of [
 
 for (const [id, objectName, receiptName] of [
   ['vickers_mk1', 'vickers_mk1_loader_roof_machine_gun', 'vickersRoofMachineGunReceipt'],
-  ['centurion5', 'centurion5_loader_roof_machine_gun', 'centurionRoofMachineGunReceipt'],
+  ['centurion5_2', 'centurion5_cupola_machine_gun', 'centurionRoofMachineGunReceipt'],
 ]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = createTank(id, null, {
     proceduralOnly: true,
     geometryReceipt: true,

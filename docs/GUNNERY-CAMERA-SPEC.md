@@ -16,6 +16,24 @@ camera/aim source equals HEAD's `src/engine/cameraRig.ts` / `src/game/input.ts`.
 
 ## Derived coupling rules (the spec)
 
+These rules describe the default chase camera. The opt-in **Isometric view**
+setting uses `isometricCamera.ts` through the same camera rig: a fixed 45°
+world azimuth, roughly 56° downward pitch and 38° perspective lens. The hull
+anchor stays centered; distance eases with speed, manual zoom and portrait
+aspect. Collision probes raise the pitch immediately and ease it back when
+clear. Mouse/controller/touch deltas move a bounded screen-space reticle
+instead of rotating the camera. The existing visible-target aim raycast and
+physical gun solver remain authoritative for aiming. Sniper entry preserves
+that world aim point; exit restores the overhead framing and projects the
+scope's aim back into it. Death, spectator and external replay owners retain
+precedence. The default and saved preferences live in `InputSettings`.
+
+Regression coverage: `src/engine/cameraRig.selftest.mjs` and
+`nice -n 19 node tools/isometric-camera.browser.mjs`. The browser test uses the
+real settings and battle renderer, native mouse input, and desktop plus
+568×256, 320×568 and 844×390 touch layouts. Captures are written to the ignored
+`.qa-dev/isometric/` directory.
+
 1. **Mouse-look leads the camera; the gun chases the reticle.** +400 px of
    mouse-right under pointer lock yaws the camera ~-50 deg (BASE_SENS
    0.0022 rad/px); the turret then converges the gun onto the camera's
@@ -33,12 +51,24 @@ camera/aim source equals HEAD's `src/engine/cameraRig.ts` / `src/game/input.ts`.
    camera yaw drift and -0.02 deg of net gun-bearing change on BOTH builds.
 5. **Wheel zoom ladder:** arcade orbit steps [24,18,13,9,6,4] m, then sniper
    x2/x4/x8; FOV 60 in arcade, 60/zoom scoped. Mode boundary at the last
-   arcade step (wheel-in) / first sniper step (wheel-out).
+   arcade step (wheel-in) / first sniper step (wheel-out). The ladder steps
+   per **notch of travel**, not per wheel event (`src/game/wheelNotches.ts`,
+   2026-09-19): a mouse click is one notch, a trackpad two-finger scroll
+   accumulates its few-unit events into notches every 100 units, and a
+   trackpad pinch (ctrl+wheel) counts 2.5x so one pinch walks a few steps
+   instead of racing to the end of the ladder; the same model drives the
+   spectator orbit and the Garage showroom dolly.
 6. **Cursor-aim fallback (pointer lock denied — embedded panes):** the turret
    chases the terrain point under the real cursor; **the camera stays parked**
    behind the tank (no camera-follow scheme). Owner course-correction
    2026-07-31 confirmed the classic scheme; an experimental
    camera-follows-gun ease for this mode was built and then **reverted**.
+   The cursor is the last one seen over the game canvas: after a menu, a
+   click on any other element or focus loss the turret aims through the
+   screen centre until the mouse moves over the battle again. Only durable
+   denials engage the fallback; a refused Settings relock or a refusal in
+   Chrome's 1.25 s after an Esc shows the click-to-resume veil instead, and
+   touch layouts never use it (item 243, `src/game/input.ts`).
 
 ## Parity traces (identical scripted input, 2026-07-31)
 
@@ -108,3 +138,19 @@ summaries above are reproducible with the commands in the probe header).
    pitch/roll error on combined sidehills. Unguided shells drop physically
    after muzzle exit; bots visibly elevate their own guns using an explicit
    pre-fire ballistic lay. Gate: `node tools/reticle-shot-parity-probe.mjs`.
+   **Fixed mounts (round 32, owner 2026-09-21: "the double reticles is really
+   annoying").** Every `armor.turretless` vehicle — conventional casemates and
+   the hydraulic Swedish line alike — draws ONE sight at the gun-true point
+   (`AimFrame.singleReticle`); when the gun mark leaves the frame it rides the
+   frame edge on the gun's side (`hud.ts edgeAnchorFor`) instead of snapping to
+   screen centre. The hull traverse and the gun lay read one gun-origin request
+   with hysteresis (engage past the arc, release 3° inside it —
+   `movement.ts casemateSteerCommand`), and the red pin means a limit the hull
+   cannot fix (pitch stops, terrain clearance, steering against the sight,
+   immobilised tracks) — never the lag of a hull that is already closing.
+   Receipts: `src/sim/movement.selftest.mjs` §9e,
+   `src/game/aimController.selftest.mjs`, `src/ui/hudMagazine.selftest.mjs`;
+   probe `.qa-dev/casemate-aim-probe.mjs`.
+Round 34 (2026-09-21): a fixed hydraulic gun spawns with its suspension aim ENGAGED — it has no other way to
+lay the gun — and E disengages it; the turreted Japanese hydropneumatic hulls keep the mode as an opt-in extra
+(`hydropneumaticAimStartsEngaged`, bound into the hull state by every entity creator).

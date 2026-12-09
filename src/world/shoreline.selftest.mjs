@@ -6,9 +6,11 @@ import {
 } from './shoreline.ts';
 import { createHeightField } from './terrain.ts';
 import { MAP_IDS, getMapConfig } from './maps/index.ts';
+import * as detMath from '../sim/detMath.ts';
 
 // Frozen pre-authored-contour formula: every other map remains bit-identical,
 // including negative positions, varying radii and angular wrap boundaries.
+// Its sines are detMath's since the 2026-10-25 pinned-math ruling (the shoreline feeds the authority's terrain).
 function legacyRadiusAt(disc, angle) {
   const hash = value => {
     value = Math.imul(value ^ (value >>> 16), 0x45d9f3b);
@@ -19,21 +21,49 @@ function legacyRadiusAt(disc, angle) {
   const seed = hash(Math.imul(Math.round(disc.x * 16), 73856093)
     ^ Math.imul(Math.round(disc.z * 16), 19349663));
   const phaseA = (seed & 0xffff) / 65536 * tau, phaseB = (seed >>> 16) / 65536 * tau;
-  const broad = Math.sin(angle * 3 + phaseA) * 0.025;
-  const cove = Math.max(0, Math.sin(angle * 5 - phaseB));
-  const bank = Math.abs(Math.sin(angle * 11 + phaseA + phaseB)) * 0.04;
+  const broad = detMath.sin(angle * 3 + phaseA) * 0.025;
+  const cove = Math.max(0, detMath.sin(angle * 5 - phaseB));
+  const bank = Math.abs(detMath.sin(angle * 11 + phaseA + phaseB)) * 0.04;
   return disc.r * Math.min(1, Math.max(0.80, 0.99 + broad - cove * cove * 0.12 - bank));
 }
 let legacyChecks = 0;
 const originalOasisLakes = [
   { x: -138, z: -16, r: 52 }, { x: -182, z: 32, r: 57 }, { x: -134, z: 84, r: 48 },
 ];
+// Round 40 (2026-09-22, AAA map program): Saltwind's hooked bay became one authored contour open to the west edge
+// (three overlapping circles rasterised into straight-edged basins with sand strips between them). Like Oasis, the
+// historical formula comparisons run against the original three discs so no coverage is lost.
+const originalSaltwindLakes = [
+  { x: -434, z: -160, r: 126 }, { x: -410, z: 12, r: 138 }, { x: -424, z: 184, r: 122 },
+];
+// Round 47 follow-up (2026-09-23, owner: "evident right angle with shore and water at the border"): Saltmere's three
+// discs and their three shore rings became one authored crescent and one shaped ring; Nordhavn's three discs became
+// three authored fjord arms. Like Oasis and Saltwind, the legacy formula comparisons keep running on the original discs.
+const originalCoastalLakes = [
+  { x: 460, z: -60, r: 190 }, { x: 470, z: 160, r: 170 }, { x: 480, z: -270, r: 150 },
+];
+const originalCoastalMarshes = [
+  { x: 460, z: -60, r: 218 }, { x: 470, z: 160, r: 196 }, { x: 480, z: -270, r: 172 },
+];
+const originalFjordLakes = [
+  { x: 438, z: -142, r: 188 }, { x: 466, z: 70, r: 176 }, { x: 442, z: 262, r: 152 },
+];
 for (const id of MAP_IDS.filter(id => id !== 'polders')) {
   const terrain = getMapConfig(id).terrain;
   // Oasis explicitly migrated to one authored basin; preserve all of its
   // historical formula comparisons, not an exemption that deletes coverage.
-  const lakes = id === 'oasis' ? originalOasisLakes : terrain.lakes ?? [];
-  for (const disc of [...lakes, ...(terrain.marshes ?? [])]) {
+  // 2026-10-06 (the map-revival lane, Skybridge round 4): the canyon arm's discs are authored round (radii all 1) so the
+  // water meets the walls; like Amberford's cells, the plain-disc formula comparisons keep running on them as plain discs
+  const lakes = id === 'oasis' ? originalOasisLakes : id === 'saltwind' ? originalSaltwindLakes
+    : id === 'coastal' ? originalCoastalLakes : id === 'fjord' ? originalFjordLakes
+      : id === 'skybridge' ? (terrain.lakes ?? []).map(({ radii: _authored, ...disc }) => disc) : terrain.lakes ?? [];
+  // 2026-10-03 (maps lane B, gauntlet wave 28): Amberford's river cells became authored circles (radii 0.96) so its bank
+  // reads smooth; like the migrated bays, the plain-disc formula comparisons keep running on its cells as plain discs
+  // 2026-10-05 (the map-revival lane): Suzhou Creek's cells (blackglass) are authored the same way
+  // 2026-10-15 (the looks lane, goral): Frosthollow's frozen Biały Dunajec (winter) is a marsh chain of authored circles too
+  const marshes = id === 'coastal' ? originalCoastalMarshes
+    : id === 'autumn' || id === 'blackglass' || id === 'winter' ? (terrain.marshes ?? []).map(({ radii: _authored, ...disc }) => disc) : terrain.marshes ?? [];
+  for (const disc of [...lakes, ...marshes]) {
     assert.equal(disc.radii, undefined, `${id}: no implicit profile migration`);
     assert.equal(minimumShorelineRadius(disc), disc.r * 0.8);
     for (let i = -64; i <= 64; i++) {
@@ -44,16 +74,31 @@ for (const id of MAP_IDS.filter(id => id !== 'polders')) {
   }
 }
 assert.ok(legacyChecks > 10000);
-for (const disc of ['polders', 'oasis'].flatMap(id => getMapConfig(id).terrain.lakes)) {
+// Skybridge's arm (round 6): every disc an ellipse long along the arm's curve — its opposite bearings alike, never wider
+// than its radius nor narrower than 1.6 times less — or round (the tailwater pocket's); and like every authored shore it
+// keeps its contour smooth (below)
+for (const disc of getMapConfig('skybridge').terrain.lakes) {
+  assert.ok(disc.radii.length === 16 && disc.radii.every((r, i) => Math.abs(r - disc.radii[(i + 8) & 15]) < 1e-9 && r <= 1 && r >= 1 / 1.6 - 1e-3),
+    'skybridge: the arm\'s discs are ellipses along it, or round');
+}
+for (const disc of ['polders', 'oasis', 'saltwind', 'fjord', 'skybridge'].flatMap(id => getMapConfig(id).terrain.lakes)) {
   assert.equal(disc.radii.length, 16);
   for (let i = 0; i < 16; i++) {
     const a = i * Math.PI / 8;
     assert.ok(Math.abs(shorelineRadiusAt(disc, a) - disc.r * disc.radii[i]) < 1e-12);
-    assert.ok(Math.abs(shorelineRadiusAt(disc, a + Math.PI / 16)
-      - disc.r * (disc.radii[i] + disc.radii[(i + 1) & 15]) * 0.5) < 1e-12);
+    const lower=disc.r*Math.min(disc.radii[i],disc.radii[(i+1)&15]);
+    const upper=disc.r*Math.max(disc.radii[i],disc.radii[(i+1)&15]);
+    for(let part=0;part<=32;part++) {
+      const radius=shorelineRadiusAt(disc,a+part/32*Math.PI/8);
+      assert.ok(radius>=lower-1e-9 && radius<=upper+1e-9,'smooth curves cannot overshoot authored channel bounds');
+    }
+    const epsilon=1e-6, center=shorelineRadiusAt(disc,a);
+    const left=(center-shorelineRadiusAt(disc,a-epsilon))/epsilon;
+    const right=(shorelineRadiusAt(disc,a+epsilon)-center)/epsilon;
+    assert.ok(Math.abs(left-right)<disc.r*.0001,'bank tangent is continuous at every authored station');
   }
 }
-console.log(`shoreline: ${legacyChecks} exact legacy contour comparisons; authored knots and interpolation PASS`);
+console.log(`shoreline: ${legacyChecks} exact procedural contour comparisons; bounded smooth authored banks PASS`);
 
 const lake = { x: 195, z: -120, r: 88 };
 const beach = { x: 195, z: -120, r: 110 };

@@ -1,31 +1,23 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
-import {authenticateMerkavaEndReturnHistory} from './merkavaXEndReturnHistory.test-support.mjs';
 import * as T from 'three';
 import {createTank} from '../tankFactory.ts';
 import {registerProfiledBuilders,KIT} from '../tankFactoryCore.ts';
 import {buildMerkava3DX} from './merkavaX.ts';
 import {createTankState} from '../../sim/movement.ts';
 import {getSpec} from '../specs.ts';
+import { geometryHash } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const ID='merkava3d_x';
+const ID='merkava3d';
 const labels=new Set(['merkava3d-x-front-side-return','merkava3d-x-front-corner-return']);
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
-authenticateMerkavaEndReturnHistory(ID);
 const material=new T.MeshBasicMaterial({side:T.DoubleSide});
 const v=a=>new T.Vector3(...a);
 const hits=(meshes,p,d,far)=>new T.Raycaster(v(p),v(d),0,far).intersectObjects(meshes,false);
 const stats={builds:0,contacts:0,oldGapWitnesses:0,phases:0,instances:0,triangleTests:0,
   rejectedAabbs:0,containmentExclusions:0,capPlanePairs:0,gearMeshes:new Set(),stockTypes:new Set(),negativeControls:0};
 
-function geometryHash(g){
-  const h=crypto.createHash('sha256');
-  for(const name of Object.keys(g.attributes).sort()){
-    const a=g.attributes[name];h.update(name);h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));
-  }
-  if(g.index)h.update(Buffer.from(g.index.array.buffer,g.index.array.byteOffset,g.index.array.byteLength));
-  return h.digest('hex');
-}
 function capture(quality,omit=false){
   const old=[],added=[],retained=[];
   registerProfiledBuilders({[ID]:P=>buildMerkava3DX(new Proxy(P,{get(target,key){
@@ -206,7 +198,7 @@ function movingStock(tank,solids,check=true){
         stats.containmentExclusions++;
       }
       // Indexed and nonindexed, visible and hidden far shoes, complete open
-      // and closed finite surfaces: none is dropped by an oracle-name filter.
+      // and closed finite surfaces: none is dropped by a name filter.
       for(let i=0;i<n;i+=3){
         const tri=[0,1,2].map(j=>new T.Vector3().fromBufferAttribute(p,index?index.getX(i+j):i+j).applyMatrix4(matrix));
         triBox.setFromPoints(tri);
@@ -226,6 +218,7 @@ function nativeGearHash(tank){
 }
 
 for(const quality of ['high','low']){
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const before=capture(quality,true),c=capture(quality);
   try{
     assert.deepEqual(c.retained,before.retained,'All pre-existing profile-authored geometry and paint/rubber/equipment buckets stay exact');
@@ -257,7 +250,7 @@ for(const quality of ['high','low']){
       const m=c.tank.root.getObjectByName(name);
       assert.ok(m?.isMesh&&m.visible&&m.userData.trackGuard);
       assert.equal(m.userData.appearanceRole,'armorPaint');assert.equal(m.userData.combatHitboxRole,'nonArmor');
-      assert.equal(m.material,hullMesh.material,'Native body camo material, not black rubber or equipment cloth');
+      assert.ok(m.material === hullMesh.material,'Native body camo material, not black rubber or equipment cloth');
       assert.equal(m.parent.name,'rig_hull');
       const beforeCount=m.geometry.attributes.position.count;
       for(const era of c.tank.root.userData.eraClusterNames??[])c.tank.stripEra(era);
@@ -272,4 +265,4 @@ assert.ok(stats.gearMeshes.has('gearTrackPadsSimplified'),'Actual far shoes incl
 assert.equal(stats.stockTypes.size,2,'Merged and instanced physical stock both included');
 material.dispose();
 console.log(JSON.stringify({pass:true,...stats,gearMeshes:[...stats.gearMeshes],stockTypes:[...stats.stockTypes],
-  limits:'Finite triangle/occupied-fold intersections at sampled actual poses, including compression/droop requests. Not an all-terrain or continuous-time certificate; source comparison is separately hash-pinned.'}));
+  limits:'Finite triangle/occupied-fold intersections at sampled actual poses, including compression/droop requests. Not an all-terrain or continuous-time certificate; pre-existing emits and native gear are compared live against the omit-build.'}));

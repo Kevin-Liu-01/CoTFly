@@ -1,0 +1,80 @@
+/* The media library (mediaLibrary.ts): collection tabs, sets of thumbnails cut from their sheets, one viewer. */
+@layer reset,tokens,base,components,surfaces,utilities,overrides;
+@layer surfaces{
+.media-library{
+  --library-ink:var(--ink-1);
+  --library-muted:var(--ink-3);
+  --library-line:var(--line-2);
+  --library-line-strong:var(--line-3);
+  --library-amber:var(--accent);
+  --library-gold:var(--accent-hi);
+  --library-panel:var(--surface-page);
+  min-width:0;color:var(--library-ink)
+}
+.media-library-head{display:grid;gap:14px;margin:0 0 22px}
+.media-library-set{margin:0 0 26px;content-visibility:auto;contain-intrinsic-size:auto 420px}
+.media-library-set h4{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:0 0 9px;font-size:max(var(--fs-floor-11),var(--fs-11));letter-spacing:var(--track-label);text-transform:uppercase}
+.media-library-grid{display:flex;flex-wrap:wrap;gap:var(--s2)}
+/* the collections are one strip at every width, its rule on the column's edges; a strip longer than the column scrolls
+   sideways and fades its cut end */
+.media-library-head{position:relative}
+.media-library-tabs{flex-wrap:nowrap;max-width:100%;overflow-x:auto;scrollbar-width:none;padding-bottom:1px}
+/* a strip longer than the column fades its end under a more button (the kit picker's chips do the same), which steps the
+   strip on and turns back at its end */
+.media-library-tabs.is-over{padding-right:calc(var(--cot-control-floor,44px) + var(--s2));
+  mask-image:linear-gradient(90deg,var(--ink-1) calc(100% - var(--cot-control-floor,44px) - var(--s6)),transparent calc(100% - var(--cot-control-floor,44px)))}
+/* the more button stands on the strip's rule at every size, as tall as the tabs, so its chevron sits on their names' line */
+.media-library-more{--h:var(--cot-control-floor,44px);position:absolute;right:0;bottom:1px}
+.media-library-more[hidden]{display:none}
+.media-library-more.is-back svg{transform:scaleX(-1)}
+.media-library-tabs .cot-c-tabs__tab{flex:none}
+.media-library-tabs::-webkit-scrollbar{display:none}
+.media-library-thumb{flex:none;padding:0;border:0;background-color:var(--surface-scene);background-repeat:no-repeat;cursor:zoom-in;outline-offset:2px}
+.media-library-thumb:focus-visible{outline:2px solid var(--library-amber)}
+.media-library-wait{margin:0;padding:28px 0;color:var(--library-muted);font:500 var(--fs-11)/1.4 var(--font-mono);letter-spacing:var(--track-label-s);text-transform:uppercase}
+.media-library-viewer{width:min(calc(96vw - 2px),1680px,calc(82vh * var(--library-ar,1.7778)));max-width:none;max-height:96vh;padding:0;border:1px solid var(--library-line-strong);background:var(--surface-scene);color:var(--library-ink);box-shadow:var(--e4)}
+.media-library-viewer::backdrop{background:var(--scrim);backdrop-filter:blur(10px)}
+.media-library-viewer figure{margin:0;display:grid;grid-template-rows:minmax(0,1fr) auto;max-height:94vh}
+/* (inherited-reds-276; the owner's image-fit rule: a picture fills its box, no bars) the viewer is as wide as its
+   picture can stand inside 96vw x 1680 px x 82vh at the picture's own aspect (--library-ar, set from the manifest with
+   aspect-ratio), and the picture fills it: no letterbox inside the picture, no stage showing round it, the same size
+   before its bytes arrive; its clip lies in the same cell */
+.media-library-stage{position:relative;display:grid;grid-template-columns:minmax(0,1fr);background:var(--surface-scene)}
+.media-library-stage img{display:block;grid-area:1/1;width:100%;height:auto}
+.media-library-stage .media-library-wait{position:absolute;inset:auto 0 0;padding:14px 18px;text-align:center}
+/* a picture's clip plays over it, whole, once it plays; its control stands on the stage as the site's media toggles do */
+.media-library-stage video{grid-area:1/1;place-self:stretch;width:100%;height:100%;contain:size;object-fit:cover;object-position:center;background:var(--surface-scene)}
+.media-library-stage video[hidden]{display:none}
+.cot-c-btn.media-library-play{position:absolute;z-index:1;right:12px;bottom:12px;min-width:44px;min-height:44px;background:var(--surface-raised);color:var(--ink-1)}
+.cot-c-btn.media-library-play[hidden]{display:none}
+.cot-c-btn.media-library-play svg{display:block;width:16px;height:16px}
+/* a thumbnail whose picture has a clip carries a small play mark */
+.media-library-thumb{position:relative}
+.media-library-thumb[data-clip]::before{content:'';position:absolute;right:6px;bottom:6px;width:18px;height:18px;border-radius:50%;
+  background:var(--surface-raised);opacity:.92;pointer-events:none}
+.media-library-thumb[data-clip]::after{content:'';position:absolute;right:11px;bottom:10.5px;width:0;height:0;
+  border-block:4.5px solid transparent;border-left:7px solid var(--ink-1);pointer-events:none}
+.media-library-viewer figcaption{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:14px 18px;border-top:1px solid var(--library-line);background:var(--library-panel)}
+.media-library-viewer figcaption div:first-child{min-width:0}
+.media-library-viewer figcaption strong{display:block;overflow:hidden;font-size:var(--fs-14);text-overflow:ellipsis;text-transform:uppercase;white-space:nowrap}
+.media-library-viewer figcaption p{max-width:76ch;margin:5px 0 0;color:var(--library-ink);font-size:var(--fs-12);line-height:1.45;opacity:.82}
+.media-library-viewer figcaption p:empty{display:none}
+.media-library-controls{display:flex;align-items:center;gap:6px;flex:none}
+.media-library-controls output{min-width:76px;color:var(--library-muted);font:500 var(--fs-11)/1 var(--font-mono);text-align:center}
+.media-library-controls button{display:inline-grid;place-items:center;min-width:42px;min-height:42px;border:1px solid var(--library-line);background:transparent;color:var(--library-gold);cursor:pointer;transition:border-color var(--dur-fast) ease,background-color var(--dur-fast) ease}
+@media (width < 768px){
+:root body .media-library-tabs{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none}
+:root body .media-library-tabs::-webkit-scrollbar{display:none}
+:root body .media-library-tabs .cot-c-tabs__tab{flex:none}
+}
+@media (width < 520px){
+:root body .media-library-viewer figcaption{flex-wrap:wrap;padding:12px}
+}
+@media ((pointer: coarse) or (hover: none)){:root body .media-library-controls button{min-height:44px}}
+@media(hover:hover) and (pointer:fine){
+  .media-library-thumb:hover{filter:brightness(1.18)}
+  .cot-c-btn.media-library-play:hover{background:var(--surface-hover)}
+  .media-library-controls button:hover{border-color:var(--library-amber);background:var(--accent-wash)}
+}
+@media(prefers-reduced-motion:reduce){.media-library-thumb,.media-library-controls button{transition:none}}
+}

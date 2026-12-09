@@ -3,9 +3,10 @@ import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
 import {registerProfiledBuilders} from '../tankFactoryCore.ts';
 import {K1A1_X_PROFILES} from './k1a1X.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-registerProfiledBuilders({k1a1_x:K1A1_X_PROFILES.k1a1_x.build});
-const near=(a,b,e,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=e,`${label}: ${a} vs ${b} ±${e}`);
+registerProfiledBuilders({k1a1:K1A1_X_PROFILES.k1a1.build});
 const v=(x,y,z)=>new THREE.Vector3(x,y,z);
 const hit=(object,origin,direction,far=15)=>new THREE.Raycaster(origin,direction,0,far).intersectObject(object,true)[0];
 const top=(object,x,z)=>hit(object,v(x,7,z),v(0,-1,0))?.point.y;
@@ -36,7 +37,7 @@ function rigAndGearChecks(tank,label) {
   assert.equal(gear.length,1,`${label}: exactly one native gear unit`);
   assert.deepEqual(gear[0].wheelZs,[-2.157,-1.2769,-.4408,.5487,1.6046,2.5251]);
   near(gear[0].wheelR,.3313,1e-9,`${label}: source wheel radius`);
-  near(gear[0].wheelY,.3978,1e-9,`${label}: source wheel height`);
+  near(gear[0].wheelY,.3983,1e-9,`${label}: source wheel height`);
   assert.deepEqual(gear[0].idler,{z:3.2984,y:.8305,r:.3313});
   assert.deepEqual(gear[0].sprocket,{z:-2.8851,y:.81225,r:.39725});
   near(tank.contactGeom.bottomYM,0,.003,`${label}: native flat-run pad contact datum`);
@@ -108,8 +109,8 @@ function gunAndAirChecks(tank,label) {
     near(top(mount,0,z),y,.003,`${label}: actual pitched boot roof ${z}`);
   const cage=tank.root.getObjectByName('turretOpenLattice');
   assert.ok(cage?.isMesh,`${label}: actual semantic open lattice`);
-  // Complete source includes sagging cables from cage_turret_12_1. The old
-  // frame-only oracle falsely called (.11,1.86) and (.38,1.83) empty slots.
+  // The measured cage includes sagging cables. The old
+  // frame-only check falsely called (.11,1.86) and (.38,1.83) empty slots.
   for(const [x,y]of[[.02,1.84],[.11,1.90],[.38,1.88],[-.36,1.83]])
     assert.ok(!hit(cage,v(x,y,-2.6),v(0,0,1),.35),`${label}: held-out rear cage slot ${x}`);
   for(const [x,y,z]of[[.11,1.86,-2.470823],[.38,1.83,-2.471500]])
@@ -125,7 +126,7 @@ function gunAndAirChecks(tank,label) {
 }
 
 function roofFixtures(tank,label) {
-  near(top(tank.root.getObjectByName('turretDetail'),-.4436,.641),2.75246,.001,`${label}: retained source left yoke crown`);
+  near(top(tank.root.getObjectByName('k1a1XPhotoRoofMachineGun_yaw_turretDetail'),-.4436,.641),2.75246,.001,`${label}: retained source left yoke crown`);
   assert.ok(!hit(tank.root,v(-.3867,2.67,.90),v(0,0,-1),.40),
     `${label}: actual air between the retained tray and photo-led weapon cross-pin`);
   near(hit(tank.root,v(.842,2.6,.85),v(0,0,-1))?.point.z,.781092,.01,
@@ -159,11 +160,30 @@ function forwardFacetAndPouchChecks(tank,label) {
     near(top(shell,x,z),y,.008,`${label}: actual source cheek facet ${x}/${z}`);
   assert.equal(top(shell,1.25,1.5),undefined,`${label}: right nose tapers before left`);
   assert.ok(top(shell,-1.50,1.5)>1.6,`${label}: broad left chine remains real armor`);
-  for(const [x,z]of[[1.5,-1.784124],[1.55,-1.532253],[1.6,-1.469375]])
+  // korea-bustle-274: the diagonal pouch is the kit's strapped duffel (fabricBody) laid along the same cage diagonal;
+  // its aft flank steps forward as the cage widens, and the former axis-aligned overfill stays absent.
+  for(const [x,z]of[[1.2,-2.3896],[1.3,-2.2181],[1.4,-1.8867]])
     near(hit(cloth,v(x,2,-2.6),v(0,0,1))?.point.z,z,.012,
-      `${label}: diagonal source200 pouch fold ${x}`);
+      `${label}: diagonal duffel flank ${x}`);
   assert.ok(!hit(cloth,v(1.60,2,-2.20),v(0,0,1),.50),
     `${label}: former axis-aligned pouch overfill is genuinely absent`);
+  near(hit(cloth,v(1.228,0,-1.938),v(0,1,0))?.point.y,1.80,.004,`${label}: duffel rests on the 1.80 basket floor`);
+  // it stops short in the left rear bin (critic, 274: no deeper than the old pouch), so nothing of it reaches x 1.45
+  assert.ok(!hit(cloth,v(1.45,2,-2.6),v(0,0,1),1.6),`${label}: duffel ends inside the old pouch's reach`);
+  // the left flank channel between the left rear bin and the cage side keeps the old pouch's cloth (critic re-cert)
+  for(const z of [-1.7,-1.6,-1.5,-1.4])for(const y of [1.9,2.05])
+    assert.ok(hit(cloth,v(1.62,y,z),v(-1,0,0),.2)?.point.x>=1.5,`${label}: flank-channel bag at z${z} y${y}`);
+  // The five stowage bins are field chests (fieldChest.ts) at the measured crown; at full quality their hasp latches
+  // stand proud of the face that opens (outboard on the flank bins, aft on the centre bin).
+  const detail=tank.root.getObjectByName('turretDetail'),dark=tank.root.getObjectByName('turretDark');
+  for(const [x,w,z,d]of[[-1.068,.775,-1.281,1.146],[1.064,.8276,-1.283,1.156],
+    [-.167,.958,-1.463,.751],[-1.30,.67,-.56,.90],[1.35,.63,-.37,.61]]) {
+    near(top(detail,x,z),2.1455,.001,`${label}: stowage bin crown ${x}`);
+    if(label!=='high')continue;
+    const flank=Math.abs(x)>.5,s=Math.sign(x);
+    const latch=flank?hit(dark,v(x+s,2.0445,z-.3*d),v(-s,0,0),1):hit(dark,v(x-.3*w,2.0445,z-1),v(0,0,1),1);
+    assert.ok(latch&&(flank?s*(latch.point.x-x)>w/2:latch.point.z<z-d/2),`${label}: bin ${x} hasp latch on its opening face`);
+  }
   const cage=tank.root.getObjectByName('turretOpenLattice');
   near(top(cage,1.685,-1.85),2.010760,.002,`${label}: source upturned outer cable clip`);
   assert.ok(hit(cage,v(1.63,1.848,-1.9),v(0,0,1),.07),
@@ -182,7 +202,8 @@ function sourceWhipChecks(tank,label) {
 }
 
 for(const quality of ['high','low']) {
-  const tank=createTank('k1a1_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('k1a1',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
   try {
     tank.root.updateMatrixWorld(true);
     const b=new THREE.Box3().setFromObject(tank.root),size=b.getSize(v(0,0,0));

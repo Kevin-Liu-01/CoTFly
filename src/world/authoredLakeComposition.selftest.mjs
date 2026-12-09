@@ -60,7 +60,8 @@ const config = { ...polders, terrain: { ...polders.terrain, lakes } };
 let permutationSamples = 0, coreBoundarySamples = 0;
 for (const seed of [1337, 2049, 7719]) {
   const field = createHeightField(seed, config);
-  const permutations = [lakes.toReversed(), [lakes[2], lakes[4], lakes[0], lakes[3], lakes[1]]]
+  // (step 6, 2026-10-07: the oxbow basin is the old creek's arm, a canal; four basins remain)
+  const permutations = [lakes.toReversed(), [lakes[2], lakes[0], lakes[3], lakes[1]]]
     .map(order => createHeightField(seed, { ...config, terrain: { ...config.terrain, lakes: order } }));
   for (const candidate of [field, ...permutations]) {
     assert.equal(candidate.getWaterMaskAt(155.22, -257), 1);
@@ -82,11 +83,22 @@ for (const seed of [1337, 2049, 7719]) {
     if (field._roadDist(x, z) < 24) continue;
     const inside = field.getHeightAt(x - Math.cos(angle) * .0001, z - Math.sin(angle) * .0001);
     const outside = field.getHeightAt(x + Math.cos(angle) * .0001, z + Math.sin(angle) * .0001);
-    assert.ok(Math.abs(inside - lake.level) < 1e-10, 'exact-core side keeps the authored level');
-    assert.ok(Math.abs(outside - inside) < .000001,
+    // (the ground lane, 2026-10-17; waterBank.ts) the core's dry rim past the waterline (0.89 r) stands the lip over the
+    // water's top; under full water (0.80 r) the floor keeps the authored level
+    assert.ok(inside >= lake.level - 1e-10, 'exact-core side never falls under the authored level');
+    const under = field.getHeightAt(lake.x + Math.cos(angle) * radius * .80, lake.z + Math.sin(angle) * radius * .80);
+    if (field.getWaterMaskAt(lake.x + Math.cos(angle) * radius * .80, lake.z + Math.sin(angle) * radius * .80) === 1) {
+      assert.ok(Math.abs(under - lake.level) < 1e-10, 'under full water the floor keeps the authored level');
+    }
+    // (2026-10-21, waterBank.ts) the lip's fade past the waterline slopes the rim (at most 0.12 m x 1.5 / 4 m, 0.045 m a
+    // metre): the 0.0002 m between the two samples may carry that slope; a jump may not
+    assert.ok(Math.abs(outside - inside) < .000001 + .0002 * .05,
       `no apron/core discontinuity at ${x},${z}: ${outside - inside}`);
     coreBoundarySamples++;
   }
 }
-assert.ok(permutationSamples > 8000 && coreBoundarySamples >= 900);
+// (2026-10-07, the map-revival lane, Polders step 2: the oxbow lane crosses the oxbow's waist on the lift bridge, so its
+// 37 contour stations a seed within 24 m of the lane were skipped like every road's: 849 of the 960; step 6: the oxbow
+// basin is the old creek's arm, a canal, and the four basins left keep all their 768 stations clear of the roads)
+assert.ok(permutationSamples > 8000 && coreBoundarySamples >= 760, `${permutationSamples} permutation and ${coreBoundarySamples} core-boundary samples`);
 console.log(`authoredLakeComposition: ${legacySamples} exact legacy samples, actual cross-apron flat-core regression, ${permutationSamples} permutation samples and ${coreBoundarySamples} continuous core-boundary samples PASS`);

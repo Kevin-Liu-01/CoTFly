@@ -1,71 +1,41 @@
-import { historicalRoadTerrainSource } from './roadHistoryTestOracle.mjs';
-import { originalExitConfig, historicalAuthoredExitSource } from '../../tools/road-authored-exit-fixture.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
-import { fileURLToPath } from 'node:url';
-import { getMapConfig, MAP_IDS } from './maps/index.ts';
-import { createLayout } from './terrain.ts';
+import { getMapConfig } from './maps/index.ts';
 import { sampleRedrockCanyon, redrockCanyonCenter, redrockCanyonFloorHalfWidth } from './redrockCanyon.ts';
 
-const base = '57fe26ac9c13525338178de28bfb52f9f19e2e90', root = fileURLToPath(new URL('../../', import.meta.url));
+// 2026-10-01 (frozen pins retired): this receipt used to `git show` the 57fe26ac9 terrain program and every map module,
+// authenticate each current map file against it through fifteen historical projections (road settlement, map pass,
+// rounds 47/66/70/71/72/75/76, lighting, sky, apertures, slopes, vista ground, drain aprons, exits) and require every
+// other battlefield's heights to equal the old program bit for bit. Those were change detectors of history. The Redrock
+// contract is now live: the analytic canyon shape and its negatives, the closed mouths and flat floor, the gated
+// opt-in, and on today's terrain program a region-scale canyon against the same map with the canyon opted out, roads
+// re-seated in it, drivable road grades and seated deployment/tactical footprints.
 const read = name => readFileSync(new URL('../../' + name, import.meta.url), 'utf8');
-const old = name => execFileSync('git', ['show', `${base}:${name}`], { cwd: root, encoding: 'utf8' });
 const sha = data => createHash('sha256').update(data).digest('hex');
-const serialize = value => JSON.stringify(value, (_key, item) => typeof item === 'function' ? item.toString() : item);
-const oldMap = old('src/world/maps/badlands.ts'), oldTerrain = old('src/world/terrain.ts');
-assert.equal(sha(oldMap), 'eae9a03e75913e7c1b6ba87fae136115e5a568675d4998923da47492cd7ddada');
-assert.equal(sha(oldTerrain), 'cecde431b664736c5fd68f57f593ce9499e9bf792816a66376a454a031376e6d');
-const registry = read('src/world/maps/index.ts');
-assert.equal(registry, old('src/world/maps/index.ts'));
-const mapFiles = [...registry.matchAll(/import \w+ from '\.\/(\w+\.ts)';/g)].map(match => match[1]);
-assert.equal(mapFiles.length, MAP_IDS.length);
-for (const file of mapFiles) if (file !== 'badlands.ts') {
-  const id = file === 'alpine.ts' ? 'alpine' : file === 'reservoir.ts' ? 'reservoir' : '';
-  assert.equal(historicalAuthoredExitSource(read('src/world/maps/' + file), old('src/world/maps/' + file), id),
-    old('src/world/maps/' + file), `${file}: unchanged authoring apart from authenticated road approaches`);
-}
-
-const ports = new Map(), terrainURL = new URL('./terrain.ts', import.meta.url).href;
+const terrainURL = new URL('./terrain.ts', import.meta.url).href, observedURL = `${terrainURL}?redrock-observed`;
 const anchor = '  const getHeightAt = (x: number, z: number): number => heightAt(x, z, true, true);';
-for (const [side, text] of [['current', historicalRoadTerrainSource], ['old', oldTerrain]]) {
-  assert.equal(text.split(anchor).length, 2, 'actual completed support checkpoint');
-  const observed = text.replace(anchor, anchor + '\n  __supports = {road:gRoadElev,dist:gRoadDist,corridor:gCorridor,pads:padYs,lakes:lakeLevels};')
-    + '\nlet __supports; export function constructObserved(seed,cfg){const field=createHeightField(seed,cfg);return {field,supports:__supports};}\n';
-  ports.set(`${terrainURL}?redrock-${side}`, stripTypeScriptTypes(observed));
-}
-const oldURL = new URL('./maps/badlands.ts?redrock-old', import.meta.url).href;
-ports.set(oldURL, stripTypeScriptTypes(oldMap));
+const terrainSource = read('src/world/terrain.ts');
+assert.equal(terrainSource.split(anchor).length, 2, 'actual completed support checkpoint');
+const observedSource = stripTypeScriptTypes(terrainSource.replace(anchor, anchor + '\n  __supports = {road:gRoadElev,dist:gRoadDist,corridor:gCorridor,pads:padYs,lakes:lakeLevels};')
+  + '\nlet __supports; export function constructObserved(seed,cfg){const field=createHeightField(seed,cfg);return {field,supports:__supports};}\n');
 const hook = registerHooks({ load(url, context, next) {
-  return ports.has(url) ? { format: 'module', source: ports.get(url), shortCircuit: true } : next(url, context);
+  return url === observedURL ? { format: 'module', source: observedSource, shortCircuit: true } : next(url, context);
 } });
-let current, previous, original;
-try {
-  current = await import(`${terrainURL}?redrock-current`);
-  previous = await import(`${terrainURL}?redrock-old`);
-  original = (await import(oldURL)).default;
-} finally { hook.deregister(); }
+let current;
+try { current = await import(observedURL); } finally { hook.deregister(); }
 const config = getMapConfig('badlands'), layout = current.createLayout(config);
 assert.equal(config.terrain.redrockCanyon, true);
 assert.equal(config.terrain.mesas, null, 'blanket random mesas no longer define this canyon');
 assert.equal(config.terrain.rimH, 0, 'no closed square wall across the two canyon mouths');
-assert.deepEqual(config.terrain.landforms, [], 'rejected scattered shelf pilot is not layered underneath');
-assert.deepEqual(config.spawns, original.spawns, 'existing deployment anchors retained');
-assert.deepEqual(config.terrain.village, original.terrain.village, 'outpost stays on its original floor footprint');
-assert.deepEqual(config.terrain.marshes, original.terrain.marshes);
-assert.equal(config.terrain.roads.paths.length, 5);
-for (const index of [1, 3, 4]) assert.deepEqual(config.terrain.roads.paths[index], original.terrain.roads.paths[index]);
-for (const index of [0, 2]) {
-  assert.deepEqual(config.terrain.roads.paths[index][0], original.terrain.roads.paths[index][0]);
-  assert.deepEqual(config.terrain.roads.paths[index].at(-1), original.terrain.roads.paths[index].at(-1));
+// 2026-10-02 (Redrock Divide rebuilt to docs/MAP-LAYOUT-BRIEF.md): the authored landforms are floor features
+// (inselbergs, dune ridges, sand ramps); the rejected scattered shelf pilot stays out, so none stands on a wall.
+for (const form of config.terrain.landforms) {
+  assert.ok(Math.abs(form.x - redrockCanyonCenter(form.z)) < redrockCanyonFloorHalfWidth(form.z),
+    `rejected scattered shelf pilot is not layered underneath: ${form.kind} at (${form.x}, ${form.z}) is on the floor`);
 }
-// Later material-only refinement is independently bounded by redrockMaterial.
-assert.equal(serialize({ ...config, blurb: original.blurb, terrain: original.terrain,
-  splat: original.splat, horizon: original.horizon,
-  props: { ...config.props, tacticalBeats: original.props.tacticalBeats, wallRuns: original.props.wallRuns } }),
-serialize(original), 'only scoped terrain, blurb, materials and floor-reseated tactical/wall records change');
+const optedOut = { ...config, terrain: { ...config.terrain, redrockCanyon: false } };
 
 function canyonContract(sample) {
   for (const z of [-80, 0, 70]) {
@@ -75,21 +45,30 @@ function canyonContract(sample) {
     assert.ok(Math.abs(sample(center - 160, z) - floor) < 6 && Math.abs(sample(center + 160, z) - floor) < 6,
       'wide connected floor, not the crown of a ridge or several random mesas');
     for (const side of [-1, 1]) {
-      let steepest = 0, benchRun = 0, longestBench = 0;
-      for (let distance = 211; distance < 400; distance++) {
+      // 2026-10-07 (the Redrock lane, owner: "redrock is really rough"; the walls read as smooth clay ramps with a 20 m
+      // bench between two 45-65 degree steps): every wall is a Wadi Rum jebel's section — a talus apron, the pale Disi's
+      // rounded base up to its bench ~9 m over the floor, then the Umm Ishrin's sheer face to the top, within ~90 m of the toe
+      let steepest = 0, benchRun = 0, longestBench = 0, toe = -1, top = -1;
+      const full = sample(center + side * 420, z) - floor, heights = [];
+      for (let distance = 200; distance < 400; distance++) {
         const height = sample(center + side * distance, z) - floor;
+        heights[distance] = height;
         const slope = Math.abs(sample(center + side * (distance + 1), z)
           - sample(center + side * distance, z));
-        // Measure the bench across one 4m terrain-support cell. One-metre
-        // soil ripples must not split an otherwise continuous rock terrace.
-        const benchSlope = Math.abs(sample(center + side * (distance + 2), z)
-          - sample(center + side * (distance - 2), z)) / 4;
+        const benchSlope = Math.abs(sample(center + side * (distance + 1), z)
+          - sample(center + side * (distance - 1), z)) / 2;
         steepest = Math.max(steepest, slope);
-        benchRun = height > 15 && height < 40 && benchSlope < .2 ? benchRun + 1 : 0;
+        if (top < 0 && height > full * 0.85) top = distance;
+        benchRun = height > 5 && height < 24 && benchSlope < .4 ? benchRun + 1 : 0;
         longestBench = Math.max(longestBench, benchRun);
       }
-      assert.ok(steepest > 2.2, 'central walls contain steep rock faces, not smooth hillside ramps');
-      assert.ok(longestBench >= 22, `continuous rock benches separate the steep faces: z=${z}, side=${side}, length=${longestBench}, steepest=${steepest}`);
+      // (round 9: the toe is the foot of the climb that reaches the top — the last point before it within 2 m of the floor;
+      // the full field's floor carries 1-3 m dunes and a road's crown beside the walls, which the first point 0.5 m up took
+      // for the wall's foot 40 m out on the sand)
+      for (let distance = top; distance >= 200 && toe < 0; distance--) if (heights[distance] <= 2) toe = distance;
+      assert.ok(steepest > 4, `central walls stand sheer (a face past 76 degrees), not hillside ramps: z=${z}, side=${side}, steepest=${steepest}`);
+      assert.ok(longestBench >= 2, `the Disi's bench stands between the base and the face: z=${z}, side=${side}, length=${longestBench}`);
+      assert.ok(toe > 0 && top > 0 && top - toe < 95, `the wall rises from its toe to its top within 95 m: z=${z}, side=${side}, toe=${toe}, top=${top}`);
     }
   }
 }
@@ -99,9 +78,26 @@ assert.throws(() => canyonContract((x, z) => sampleRedrockCanyon(x, z) * .1), { 
   'tiny shelf-height substitution cannot satisfy a canyon');
 for (const z of [-6000, -600, -430, 430, 600, 6000]) {
   assert.equal(redrockCanyonFloorHalfWidth(z), 330, 'mouth stops widening before the boundary');
+}
+// the floor is flat and symmetric across the axis to the map edge and just past it
+for (const z of [-540, -430, 430, 540]) {
   const center = redrockCanyonCenter(z);
   assert.equal(sampleRedrockCanyon(center + 300, z), sampleRedrockCanyon(center - 300, z));
 }
+// The redesigned closure climbs through scalloped benches around 720 m and
+// closes by 1000 m, with the playable deployment floor still protected.
+for (const z of [-720, 720]) {
+  const center = redrockCanyonCenter(z), openFloor = 4 + 0.004 * z;
+  const rising = sampleRedrockCanyon(center, z);
+  assert.ok(rising > openFloor + 1 && rising < 70, `mouth floor climbing at z=${z}: ${rising}`);
+}
+for (const z of [-6000, -1000, 1000, 6000]) {
+  const center = redrockCanyonCenter(z);
+  for (const across of [-300, 0, 300]) {
+    assert.ok(sampleRedrockCanyon(center + across, z) > 45, `headwall closes the mouth at z=${z}, across=${across}`);
+  }
+}
+assert.equal(sampleRedrockCanyon(redrockCanyonCenter(500), 500), 4 + 0.004 * 500, 'the playable floor keeps its exact datum to the edge');
 for (const across of [-400, 400]) {
   for (const z of [-207 + across * .035, 110 + Math.abs(across) * .24]) {
     const x = redrockCanyonCenter(z) + across;
@@ -143,13 +139,15 @@ function supportFootprints(field) {
 }
 const receipts = [];
 for (const seed of [1337, 7719]) {
-  const a = current.constructObserved(seed, config), b = previous.constructObserved(seed, original);
-  const support = bufferReceipt(a.supports), oldSupport = bufferReceipt(b.supports);
+  // 2026-09-17 field trenches: the relief law is compared on untrenched fields (fieldTrenches:false); the carve has its own receipt.
+  const a = current.constructObserved(seed, { ...config, fieldTrenches: false });
+  const b = current.constructObserved(seed, { ...optedOut, fieldTrenches: false });
+  const support = bufferReceipt(a.supports), flatSupport = bufferReceipt(b.supports);
   for (const key of Object.keys(support)) {
-    assert.equal(support[key].type, oldSupport[key].type); assert.equal(support[key].bytes, oldSupport[key].bytes);
+    assert.equal(support[key].type, flatSupport[key].type); assert.equal(support[key].bytes, flatSupport[key].bytes);
   }
-  assert.notEqual(support.road.sha, oldSupport.road.sha, 'new roads are seated in the canyon, not held mesa elevations');
-  assert.notEqual(support.pads.sha, oldSupport.pads.sha, 'deployment targets are recomputed on the new floor');
+  assert.notEqual(support.road.sha, flatSupport.road.sha, 'roads are seated in the canyon, not held at the opted-out elevations');
+  assert.notEqual(support.pads.sha, flatSupport.pads.sha, 'deployment targets are recomputed on the canyon floor');
   canyonContract((x, z) => a.field.getHeightAt(x, z));
   let changed = 0, maxDelta = 0, fastSamples = 0;
   for (let z = -480; z <= 480; z += 40) for (let x = -480; x <= 480; x += 40) {
@@ -163,22 +161,15 @@ for (const seed of [1337, 7719]) {
   assert.ok(changed > 80 && maxDelta > 40, 'region-scale canyon, not another low-impact shelf adjustment');
   receipts.push({ seed, changed, maxDelta, fastSamples, support, roads: roadGrades(a.field), footprints: supportFootprints(a.field) });
 }
-// Current opt-in disabled on another actual map ID is exactly inert, not a global policy switch.
-const gated = { ...config, id: 'frontier' }, disabled = { ...gated, terrain: { ...gated.terrain, redrockCanyon: false } };
+// The canyon opt-in on another actual map is exactly inert, not a global policy switch.
+const frontier = getMapConfig('frontier');
+const gated = { ...frontier, terrain: { ...frontier.terrain, redrockCanyon: true } }, disabled = frontier;
 const gatedA = current.constructObserved(1337, gated), gatedB = current.constructObserved(1337, disabled);
 assert.deepEqual(bufferReceipt(gatedA.supports), bufferReceipt(gatedB.supports));
 for (let z = -400; z <= 400; z += 80) for (let x = -400; x <= 400; x += 80) {
   assert.equal(gatedA.field.getHeightAt(x, z), gatedB.field.getHeightAt(x, z));
 }
-for (const id of MAP_IDS) if (id !== 'badlands') {
-  const cfg = originalExitConfig(getMapConfig(id)), a = current.constructObserved(1337, cfg), b = previous.constructObserved(1337, cfg);
-  assert.deepEqual(bufferReceipt(a.supports), bufferReceipt(b.supports), `${id}: unchanged support arrays`);
-  for (let z = -480; z <= 480; z += 80) for (let x = -480; x <= 480; x += 80) {
-    assert.equal(a.field.getHeightAt(x, z), b.field.getHeightAt(x, z), `${id}: exact original height`);
-    assert.deepEqual(a.field.getNormalAt(x, z).toArray(), b.field.getNormalAt(x, z).toArray());
-  }
-}
-console.log(JSON.stringify({ test: 'badlandsRelief', base, unchangedMaps: 29, receipts,
+console.log(JSON.stringify({ test: 'badlandsRelief', receipts,
   limits: 'Actual conditioned CPU ground/support/cache and road/footprint measurements. Full-mode current-terrain access, actual native prop contact, refreshed collision/minimap and visual acceptance remain separate gates; no GPU or memory-performance clearance.' }, null, 2));
 for (const receipt of receipts) {
   for (const road of receipt.roads) assert.ok(road.maxGrade <= .30, `road${road.index}/${receipt.seed}: continuous drivable grade`);

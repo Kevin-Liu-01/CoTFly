@@ -29,14 +29,22 @@
 // Driver: tools/visual-evaluator.mjs.
 import * as THREE from 'three';
 import { createTank } from '/src/vehicles/tankFactory.ts';
+import { ensureInteriorFills, hasInteriorFills } from '/src/vehicles/interiorFills.ts';
 import { MODEL_SOURCE, TANK_SPECS } from '/src/vehicles/specs.ts';
 import { loadReferenceGlb } from '/tools/reference-glb-loader.ts';
+import { SECOND_WAVE_X_REFERENCE_OVERRIDES } from '/tools/second-wave-x-reference-overrides.ts';
+import { T90_X_REFERENCE_OVERRIDES } from '/tools/t90-x-reference-overrides.ts';
+import { SUPPLIED_SOURCE_REFERENCE_OVERRIDES } from '/tools/supplied-source-reference-overrides.mjs';
+import { SOURCE_WORLD_FRAMES } from '/tools/source-world-registration.mjs';
+import { comparisonCameras } from '/tools/source-comparison-cameras.mjs';
+import { ARES_APC_X_REFERENCE_OVERRIDES } from '/tools/ares-apc-x-reference-overrides.ts';
+import { OPLOT_BM_X_REFERENCE_OVERRIDES } from '/tools/oplot-bm-x-reference-overrides.ts';
 
 const out = document.getElementById('out');
 const say = (t) => { out.textContent = t; };
 const params = new URLSearchParams(location.search);
 const SELFTEST = params.get('selftest') === '1';
-const id = SELFTEST ? 'selftest' : (params.get('id') || 'isu152');
+const id = SELFTEST ? 'selftest' : (params.get('id') || 'm1a1_abrams_hc');
 const spec = SELFTEST ? null : TANK_SPECS[id];
 
 const MASK_S = 1024;      // analysis mask resolution
@@ -55,22 +63,28 @@ const SKEW_MIN = 0.15;            // min |skew| for a meaningful flip read
 // CRITIC_REFERENCE_OVERRIDES (graduates have no MODEL_SOURCE; the recovered
 // GLBs stay measurement oracles). Page-local injection; never ships.
 const CRITIC_REFERENCE_OVERRIDES = {
-  // ariete (misc quarantine oracle — mirrors procedural-fidelity.html verbatim)
-  ariete: { source:'glb', glb:{ path:'/models/tanks/community/ariete-dustymojito.glb',
+  c1_ariete: SECOND_WAVE_X_REFERENCE_OVERRIDES.c1_ariete,
+  ...SUPPLIED_SOURCE_REFERENCE_OVERRIDES,
+  ...ARES_APC_X_REFERENCE_OVERRIDES,
+  ...OPLOT_BM_X_REFERENCE_OVERRIDES,
+  // c1_ariete_preserie (misc quarantine oracle — mirrors procedural-fidelity.html verbatim)
+  c1_ariete_preserie: { source:'glb', glb:{ path:'/models/tanks/community/ariete-dustymojito.glb',
     turretNode:'^Turret$', autoPivot:true } },
   // ---- FLEET FLIP (owner directive 2026-08-04, commit-batch wave 1):
   // registrations retired fleet-wide so every MBT renders procedural +
   // CUSTOM; these mirrors keep gate/critic/evaluator coverage. Generated
   // from the RUNTIME dump (helper-expanded configs — the gunNode lesson).
-  centurion3: { source:'glb', glb:{ path:'/models/tanks/community/recovered/centurion3.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
-  // m48 §5.45 build flip (patton lane 2026-08-08): render = buildM48
-  // procedural; the CC-BY print stays the measurement reference here.
-  m48: { source:'glb', glb:{ path:'/models/tanks/community/m48a5_atmodeler.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
+  centurion3: SECOND_WAVE_X_REFERENCE_OVERRIDES.centurion3, // 267: source-world certified on the Strv 81 print
+  // release 262: the owner's M48A5, source-world certified (second-wave-x-reference-overrides.ts)
+  m48a5_patton: SECOND_WAVE_X_REFERENCE_OVERRIDES.m48a5_patton,
   // t44/type59 §5.45 build flips (russia lane 2026-08-08): renders =
   // buildT44/buildType59 procedurals; the CC prints stay the measurement
   // references here (userdrops7 glb() helper expansion, verbatim).
   t44: { source:'glb', glb:{ path:'/models/tanks/community/t44_foxygamer.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
-  type59: { source:'glb', glb:{ path:'/models/tanks/community/type69_lasttriarius.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
+  // 262: the Type 59 and the new T-55A share the T-54/T-55 family construction measured from the owner's T-55A model
+  // (profiles/t54Family.ts); both compare against that prepared oracle (the Type 69 print retired)
+  type59: { source:'glb', glb:{ path:'/models/community-candidates/t55a_x_source.glb', fixedMount:true, componentMasks:false } },
+  t55a: { source:'glb', glb:{ path:'/models/community-candidates/t55a_x_source.glb', fixedMount:true, componentMasks:false } },
   amx30: { source:'glb', glb:{ path:'/models/tanks/community/amx30b_ahab.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
   amx30b2: { source:'glb', glb:{ path:'/models/tanks/community/amx30b2_ahab.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
   // Owner-supplied articulated Leopard 1 oracle (Marina.Kardava,
@@ -78,20 +92,11 @@ const CRITIC_REFERENCE_OVERRIDES = {
   leo1a5: { source:'glb', glb:{ path:'/models/community-candidates/tank_leopard_1.glb',
     turretNode:'^Turret_01$', gunNode:'^gun_01_Shape$', autoPivot:true,
     yawOffset:Math.PI } },
-  leo2a4: { source:'glb', glb:{ path:'/models/community-candidates/leopard_2a4_otco_repaired.glb', turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true } },
-  leo2a7v: { source:'glb', glb:{ path:'/models/community-candidates/leopard_2a7v_repaired.glb', turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true } },
-  k2: { source:'glb', glb:{ path:'/models/community-candidates/k2_black_panther_armored_warfare.glb', turretNode:'^Object_21$', gunNode:'^Object_19$', autoPivot:true, turretFollowers:'^Object_(?:2|8|10|15|18|20|22|24|25)$' } },
-  type99a: { source:'glb', glb:{ path:'/models/community-candidates/type_99a2_armored_warfare.glb', turretNode:'^Object_31$', gunNode:'^Object_17$', autoPivot:true, turretFollowers:'^Object_(?:3|4|6|7|9|10|11|12|13|15|16|19|20|21|23|30)$' } },
-  amx40: { source:'glb', glb:{ path:'/models/community-candidates/amx-40_armored_warfare.glb', turretNode:'^Object_12$', gunNode:'^Object_20$', autoPivot:true, turretFollowers:'^Object_(?:2|5|6|7|8|11|14|15|24)$' } },
-  // §5.251: rows repaired after the owner's 952561ea GLB retirement (the
-  // §5.31b flip left these three with no override row — prints restored
-  // locally from git history; GLBs stay untracked/ignored per the owner).
-  sturmtiger: { source:'glb', glb:{ path:'/models/tanks/community/sturmtiger-tomrs.glb', fixedMount:true, yawOffset:-Math.PI/2 } },
-  jpz_e100: { source:'glb', glb:{ path:'/models/tanks/community/jagdpanzer_e100_haphazard.glb', fixedMount:true, paintUntextured:true } },
-  // §5.317 RE-ORACLE (owner drop 2026-08-17): the WoT print replaces the
-  // doomturtle as the t95 row oracle (doomturtle retired to reference-history,
-  // GLB stays on disk). Textured print — no paintUntextured; raw nose +z.
-  t95: { source:'glb', glb:{ path:'/models/community-candidates/t95_world_of_tanks.glb', fixedMount:true, maskFloorOracle:true } },
+  // 262 (Main ruling 2026-10-28, as tools/procedural-fidelity.html): leo2a2 is rebuilt on the release-262 Leopard 2 hull; its old oracle (a Leopard 2A4 OTCO) is unregistered here too.
+  // 264 (Main ruling 2026-10-28, as tools/procedural-fidelity.html): leo2_improved is rebuilt on the release-262 Leopard 2 hull; its old oracle (a Leopard 2A7V) is unregistered here too.
+  xk2_black_panther: { source:'glb', glb:{ path:'/models/community-candidates/k2_black_panther_armored_warfare.glb', turretNode:'^Object_21$', gunNode:'^Object_19$', autoPivot:true, turretFollowers:'^Object_(?:2|8|10|15|18|20|22|24|25)$' } },
+  ztz99_longwei: { source:'glb', glb:{ path:'/models/community-candidates/type_99a2_armored_warfare.glb', turretNode:'^Object_31$', gunNode:'^Object_17$', autoPivot:true, turretFollowers:'^Object_(?:3|4|6|7|9|10|11|12|13|15|16|19|20|21|23|30)$' } },
+  amx40_proto: { source:'glb', glb:{ path:'/models/community-candidates/amx-40_armored_warfare.glb', turretNode:'^Object_12$', gunNode:'^Object_20$', autoPivot:true, turretFollowers:'^Object_(?:2|5|6|7|8|11|14|15|24)$' } },
   // ---- §5.248 batch A (Downloads root, 13 drops — ALL LOCAL-ONLY
   // quarantine; provenance verdicts + SHA receipts in ATTRIBUTION).
   bmp3: { source:'glb', glb:{ path:'/models/community-candidates/bmp3_rok_42manako.glb', turretNode:'^turret\\.?001$', gunNode:'^weapon2\\.?001$', autoPivot:true, yawOffset:-Math.PI/2,
@@ -119,14 +124,18 @@ const CRITIC_REFERENCE_OVERRIDES = {
     // the hull objects (station tops 2.7-2.9 read hull-side), so scored
     // hull/turret decomposition is dishonest (t72m1_jaguar/type99a class).
     componentMasks:false } },
-  m3a3_bradley: { source:'glb', glb:{ path:'/models/community-candidates/m3a3_bradley_sipriv.glb', turretNode:'^bone11_169$', gunNode:'^bone28_163$', autoPivot:true, yawOffset:Math.PI } },
+  // 270 (Main 2026-11-06, BUILD-STANDARD §E excision): the print without the two spare TOW rounds and the launch tube
+  // modelled on the ground beside the hull, which widened the file to 5.525 raw against the vehicle's 3.063 and so
+  // scaled the whole Bradley x0.653 under the loader's width fit. Recipe and provenance:
+  // docs/references/oracle-excisions/m3a3_bradley_sipriv_excised.json (tools/oracle-excision.mjs).
+  m3a3_bradley: { source:'glb', glb:{ path:'/models/community-candidates/m3a3_bradley_sipriv_excised.glb', turretNode:'^bone11_169$', gunNode:'^bone28_163$', autoPivot:true, yawOffset:Math.PI } },
   stb1: { source:'glb', glb:{ path:'/models/community-candidates/stb1_pyaesone.glb', turretNode:'^Turret_2$', autoPivot:true, yawOffset:Math.PI/2 } },
   // §5.248 germany round: componentMasks:false per the _vlo shell-isolation
   // audit (gun tube + at-rest turret band baked into the chassis.0 hull
-  // shells; see docs/references/tanks/leo2a6m.md); leo2a4m row added —
+  // shells; see docs/references/tanks/leo2a6m.md); leo2a4m_can row added —
   // fused whole-shell pairs, whole-view instrument only (jaguar class).
-  leo2a6m: { source:'glb', glb:{ path:'/models/community-candidates/leo2a6m_arrafi.glb', turretNode:'^Object_6$', autoPivot:true, yawOffset:-Math.PI/2, componentMasks:false } },
-  leo2a4m: { source:'glb', glb:{ path:'/models/community-candidates/leo2a4m_arrafi.glb', fixedMount:true, componentMasks:false, yawOffset:-Math.PI/2 } },
+  // 264 (Main ruling 2026-10-28, as tools/procedural-fidelity.html): leo2a4_otco is rebuilt on the release-262 Leopard 2 hull; its old oracle (a Leopard 2A6M) is unregistered here too.
+  leo2a4m_can: { source:'glb', glb:{ path:'/models/community-candidates/leo2a4m_arrafi.glb', fixedMount:true, componentMasks:false, yawOffset:-Math.PI/2 } },
   // ---- §5.248 batch B (Claude of Tanks Models folder, 15 prints — ALL
   // LOCAL-ONLY quarantine, measurement/influence only; see ATTRIBUTION).
   // pl01 followers completed + t72m1 orientation resolved by the poland
@@ -134,37 +143,42 @@ const CRITIC_REFERENCE_OVERRIDES = {
   pl01: { source:'glb', glb:{ path:'/models/community-candidates/pl01_501st.glb', turretNode:'^Tower$', gunNode:'^Cannon$', autoPivot:true, paintUntextured:true, turretFollowers:'^(?:TurretBarrel|TurretBase|TurretBody|TurretShields|ExplosionTubes|Cylinder\\.?00[2-5]|Cameras(?:\\.?001)?|CamHolder|CamCovers|TowerBarrelCover)$' } },
   pl01_105: { source:'glb', glb:{ path:'/models/community-candidates/pl01_501st.glb', turretNode:'^Tower$', gunNode:'^Cannon$', autoPivot:true, paintUntextured:true, turretFollowers:'^(?:TurretBarrel|TurretBase|TurretBody|TurretShields|ExplosionTubes|Cylinder\\.?00[2-5]|Cameras(?:\\.?001)?|CamHolder|CamCovers|TowerBarrelCover)$' } },
   t72m1_jaguar: { source:'glb', glb:{ path:'/models/community-candidates/t72m1_jaguar_manako.glb', yawOffset:-Math.PI/2, fixedMount:true, componentMasks:false } },
-  pt91_twardy: { source:'glb', glb:{ path:'/models/community-candidates/pt91a_manako.glb', turretNode:'^misc_a$', gunNode:'^misc_b$', autoPivot:true } },
-  strv103: { source:'glb', glb:{ path:'/models/community-candidates/strv103b_lamonekeli.glb', fixedMount:true, yawOffset:Math.PI/2 } },
+  // pt91a_twardy (266): a declared derivative of the certified t72b3 study (its 262 rebuild), as the T-84U and the
+  // Oplot-T are; pt91a_manako.glb is retired as its gate oracle. That print's bow is the outlier: the glacis nose's lead
+  // over the front road-wheel / idler centre is 0.89 / +0.21 m on the t72b3 study, 0.79 / +0.13 on t72b_1987, 0.75 /
+  // +0.12 on t72b3m and 0.45 / -0.16 on t72bu, but ~1.27 / +0.62 on the print, whose PT-91 keeps the T-72M1 hull.
+  // Fitting it would copy that error (docs/references/tanks/pt91_twardy.md).
+  strv103b: { source:'glb', glb:{ path:'/models/community-candidates/strv103b_lamonekeli.glb', fixedMount:true, yawOffset:Math.PI/2 } },
+  // 270 (owner 2026-11-05): the T95's print, width-registered to the published 4.37 m; a fused print, so whole masks only.
+  t95: { source:'glb', qualityBar:'exemplar', glb:{ path:'/models/tanks/community/t95_doomturtle_haphazard.glb', fixedMount:true, componentMasks:false, paintUntextured:true, yawOffset:Math.PI } },
   strv103a: { source:'glb', glb:{ path:'/models/community-candidates/strv_103b.glb', fixedMount:true } },
-  strv81: { source:'glb', glb:{ path:'/models/community-candidates/strv81_mmdsonic.glb', turretNode:'^turret_0$', gunNode:'^gun_0$', autoPivot:true, yawOffset:Math.PI } },
-  strv122: { source:'glb', glb:{ path:'/models/community-candidates/strv122_vavtrudner.glb', fixedMount:true, componentMasks:false, yawOffset:-Math.PI/2 } },
+  strv81: SECOND_WAVE_X_REFERENCE_OVERRIDES.strv81, // 267: source-world certified on the Strv 81 print
+  // 264 (Main ruling 2026-10-28, as tools/procedural-fidelity.html): strv121 is rebuilt on the release-262 Leopard 2 hull; its old oracle (a Stridsvagn 122) is unregistered here too.
   ztz99a2: { source:'glb', glb:{ path:'/models/community-candidates/ztz99a2_manako.glb', fixedMount:true, componentMasks:false } },
   // VT-4A1 deliberately shares the complete ZTZ-99A2 hull. Its independent
   // low closed-chevron turret is checked in the vehicle-profile selftest;
   // this fused evaluator print remains the shared-chassis comparison layer.
   vt4a1: { source:'glb', glb:{ path:'/models/community-candidates/ztz99a2_manako.glb', fixedMount:true, componentMasks:false, yawOffset:-Math.PI/2 } },
   ztz85_iii: { source:'glb', glb:{ path:'/models/community-candidates/ztz85iii_manako.glb', fixedMount:true, componentMasks:false } },
-  ua_t84_oplot_m: { source:'glb', glb:{ path:'/models/community-candidates/oplot_m_manako.glb', turretNode:'^TUR$', yawOffset:Math.PI, autoPivot:true, turretFollowers:'^(?:TUR[ _]ARMOR|TUR[ _]POKLOP|default017|default042|default076)$', gunComponentMasks:false } },
-  ua_t80u_kursk: { source:'glb', glb:{ path:'/models/community-candidates/t80u_kursk_manako.glb', fixedMount:true, yawOffset:1.5707963267948966, componentMasks:false } },
-  ua_t64bv: { source:'glb', glb:{ path:'/models/community-candidates/t64bv_donbass_manako.glb', turretNode:'^default279$', gunNode:'^default280$', gunFollowers:'^default$', autoPivot:true, turretFollowers:'^(?:default(?:001|002|007|008|009|010|011|012|013|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|036|039|042|045|048|051|054|057|058|059|060|061|062|063|065|066|067|070|071|074|076|077|082|084|085|087|088|236|244|245|247|249|252|253|254|255|256|260|261|262|275|276|281|282)|(?:Cube|Cylinder|Vert)(?:\\.?\\d{3})?)$' } },
+  // t84bm_oplot_m (release 262): rebuilt as the Oplot-M/T family's 2000 stage on the certified bm_oplot_m base (owner
+  // 2026-10-27); oplot_m_manako.glb is an Oplot-M print, so the T-84U is a declared derivative, as the Oplot-T is.
+  t80u_kursk: { source:'glb', glb:{ path:'/models/community-candidates/t80u_kursk_manako.glb', fixedMount:true, yawOffset:1.5707963267948966, componentMasks:false } },
+  t64bv_donbas: { source:'glb', glb:{ path:'/models/community-candidates/t64bv_donbass_manako.glb', turretNode:'^default279$', gunNode:'^default280$', gunFollowers:'^default$', autoPivot:true, turretFollowers:'^(?:default(?:001|002|007|008|009|010|011|012|013|014|015|016|017|018|019|020|021|022|023|024|025|026|027|028|029|030|031|032|033|036|039|042|045|048|051|054|057|058|059|060|061|062|063|065|066|067|070|071|074|076|077|082|084|085|087|088|236|244|245|247|249|252|253|254|255|256|260|261|262|275|276|281|282)|(?:Cube|Cylinder|Vert)(?:\\.?\\d{3})?)$' } },
   ua_t80bv: { source:'glb', glb:{ path:'/models/community-candidates/t80bv_ua_manako.glb', turretNode:'^bashnya$', yawOffset:Math.PI, autoPivot:true, gunComponentMasks:false } },
-  ariete_c1: { source:'glb', glb:{ path:'/models/community-candidates/ariete_c1_arrafi.glb', turretNode:'^Object_5$', gunNode:'^Object_7$', autoPivot:true, turretFollowers:'^Object_(?:2|6)$' } },
+  // 268 (Main ruling 2026-10-28, as tools/procedural-fidelity.html): c1_ariete_proto_serie1 and k1e1 are rebuilt from photographs; their old oracles (the series C1 Ariete, the K1A1) are unregistered here too.
   carro45t: { source:'glb', glb:{ path:'/models/community-candidates/carro45t_hlebov.glb', turretNode:'^Object_58$', gunNode:'^Object_4$', gunFollowers:'^Object_6$', autoPivot:true } },
-  k1a1: { source:'glb', glb:{ path:'/models/community-candidates/k1a1_kojf.glb', turretNode:'^vehicle#k1a1_turret_0$', gunNode:'^vehicle#k1a1_cannon_10$', autoPivot:true, turretFollowers:'^vehicle#(?:k1a1_(?:cage|smokecaps|noeffect01)_turret_\\d+|k1a1_cannonbase_9|antenna_short_7)$' } },
-  t90ms: { source:'glb', glb:{ path:'/models/community-candidates/t90ms_kojf.glb', turretNode:'^vehicle#t-90ms_turret_t-90ms_6$', gunNode:'^vehicle#t-90ms_cannon_2a46m-5_8$', autoPivot:true, turretFollowers:'^vehicle#(?:t-90ms_(?:aps|cage01|era\\d\\d|detachparts|ejectionport|smokecaps)_turret|t-90ms_cannonbase_t-90ms|cannonbase_skinned_5|antenna01_24)' } },
-  t90: { source:'glb', glb:{ path:'/models/community-candidates/t90_kojf.glb', turretNode:'^vehicle#t-90_turret_t-90_18$', gunNode:'^vehicle#t-90_cannon_2a46m2_20$', autoPivot:true, turretFollowers:'^vehicle#(?:t-90_(?:aps|era\\d\\d|hatch01|smokecaps)_turret|t-90_cannonbase|cannonbase_t-90|antenna01_(?:17|21))' } },
-  t90a_burlak: { source:'glb', glb:{ path:'/models/community-candidates/t-90a_burlak_armored_warfare.glb', turretNode:'^Object_2$', gunNode:'^Object_15$', autoPivot:true, turretFollowers:'^Object_(?:3|4|7|11|16|17|18|20|23)$' } },
-  centurion5: { source:'glb', glb:{ path:'/models/tanks/community/recovered/centurion5.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
-  challenger1: { source:'glb', glb:{ path:'/models/tanks/community/recovered/challenger1.glb', paintUntextured:true, turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, turretFollowers:'vehicle#(?:ammo_|antenna_|bone_mg_aa_|ex_decor_(?:0[1-3]|0[5-9]|1[0-2])_|hatch_0[2-5]_)', gunFollowers:'vehicle#(?:gun_mask_|bone_mg_gun_twin_)' } },
+  // 267: the geometry gate's composite (the T-90A X source's hull under the Burlak X source's turret), now certified: the
+  // retired AW print would fail the certificate's hash.
+  t90a_burlak_proto: T90_X_REFERENCE_OVERRIDES.t90a_burlak_proto,
+  centurion5_2: SECOND_WAVE_X_REFERENCE_OVERRIDES.centurion5_2, // 267: source-world certified on the Strv 81 print
+  challenger1_mk2: { source:'glb', glb:{ path:'/models/tanks/community/recovered/challenger1.glb', paintUntextured:true, turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, turretFollowers:'vehicle#(?:ammo_|antenna_|bone_mg_aa_|ex_decor_(?:0[1-3]|0[5-9]|1[0-2])_|hatch_0[2-5]_)', gunFollowers:'vehicle#(?:gun_mask_|bone_mg_gun_twin_)' } },
   fv510: { source:'glb', glb:{ path:'/models/tanks/community/fv510_warrior.glb', turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, yawOffset:3.141592653589793 } },
-  leclerc: { source:'glb', glb:{ path:'/models/tanks/char_leclerc_andertan.glb', turretNode:'^turret$', gunNode:'^Cylinder086$', autoPivot:true, yawOffset:-1.5707963267948966 } },
+  leclerc_s2: { source:'glb', glb:{ path:'/models/tanks/char_leclerc_andertan.glb', turretNode:'^turret$', gunNode:'^Cylinder086$', autoPivot:true, yawOffset:-1.5707963267948966 } },
   leo2_revolution: { source:'glb', glb:{ path:'/models/community-candidates/leopard_revolution_repaired.glb', paintUntextured:true, turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true } },
   m1a1_aim: { source:'glb', glb:{ path:'/models/tanks/community/recovered/m1a1_aim.glb', turretNode:'^Turret$', autoPivot:false, paintUntextured:true } },
   m26_pershing: { source:'glb', glb:{ path:'/models/tanks/community/recovered/m26_pershing.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
   m45_patton: { source:'glb', glb:{ path:'/models/tanks/community/recovered/m45_patton.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
   m46_patton: { source:'glb', glb:{ path:'/models/tanks/community/recovered/m46_patton.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
-  m60a2: { source:'glb', glb:{ path:'/models/tanks/community/m60a2_ahab.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
   m551_sheridan: { source:'glb', glb:{
     path:'/models/community-candidates/m551_sheridan_war_thunder.glb',
     turretNode:'^Object_(?:3|4|8|9|10|11|13|14|15)$',
@@ -175,75 +189,89 @@ const CRITIC_REFERENCE_OVERRIDES = {
     ],
     gunNode:'^Object_(?:6|16)$', componentMasks:true, directGunComponentMasks:true,
   } },
-  merkava2b: { source:'glb', glb:{ path:'/models/tanks/community/recovered/merkava2b.glb', paintUntextured:true, turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, turretFollowers:'vehicle#(?:antenna_|bone_|ex_armor_(?!body|[lr]_)|ex_decor_(?:0[1-9]|13)|ex_decor_[lr]_02|hatch_(?:0[4-9]|1[0-3]))', gunFollowers:'vehicle#gun_barrel_' } },
-  merkava2d: { source:'glb', glb:{ path:'/models/tanks/community/recovered/merkava2d.glb', paintUntextured:true, turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, turretFollowers:'vehicle#(?:antenna_|bone_|ex_armor_(?!body|[lr]_)|ex_decor_(?:0[1-9]|13)|ex_decor_[lr]_02|hatch_(?:0[4-9]|1[0-3]))', gunFollowers:'vehicle#gun_barrel_' } },
-  merkava4b: { source:'glb', glb:{ path:'/models/tanks/community/recovered/merkava4b.glb', paintUntextured:true, turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, turretFollowers:'vehicle#(?:antenna_|bone_|ex_armor_(?!body|[lr]_)|ex_decor_(?:0[1-9]|13)|ex_decor_[lr]_02|hatch_(?:0[4-9]|1[0-3]))', gunFollowers:'vehicle#gun_barrel_' } },
+  // Merkava family 262 (owner 2026-10-27: the supplied Mk 1B, 2B, 2D, 3C, 3D and 4B models, "need to match the geometry
+  // of these"): source-world oracles baked from those OBJs at unit scale (source-x-oracle, identity axes); fused,
+  // their flattened WT group names carry no turret/gun hierarchy. The recovered prints were these ids' earlier oracles
+  // (the 1B, 3C and 3D prints' guns 0.45-0.78 m longer than the supplied models'); docs/references/tanks/<id>.md.
+  merkava2b: { source:'glb', qualityBar:'exemplar', glb:{ path:'/models/community-candidates/merkava2b_supplied_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
+  merkava2d: { source:'glb', qualityBar:'exemplar', glb:{ path:'/models/community-candidates/merkava2d_supplied_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
+  merkava4b: { source:'glb', qualityBar:'exemplar', glb:{ path:'/models/community-candidates/merkava4b_supplied_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
+  // Owner-supplied modern Israeli studies. These are fused, certified-metre
+  // critic oracles: their wheel axles and exterior equipment cross semantic
+  // owners, so the evaluator compares the complete source silhouette rather
+  // than inventing component masks.
+  merkava3d: { source:'glb', qualityBar:'exemplar', glb:{ path:'/models/community-candidates/merkava3d_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
+  merkava4_trophy: { source:'glb', glb:{ path:'/models/community-candidates/merkava4_trophy_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
+  merkava4_barak: { source:'glb', glb:{ path:'/models/community-candidates/merkava4_barak_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
+  namer_ifv: { source:'glb', glb:{ path:'/models/community-candidates/namer_ifv_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
   t64bv1: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t64bv1.glb', paintUntextured:true, turretNode:'^Turret$', autoPivot:true, yawOffset:-1.5707963267948966 } },
   t72b_1987: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t72b_1987.glb', paintUntextured:true, turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, yawOffset:-1.5707963267948966 } },
-  t72bu: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t72bu.glb', paintUntextured:true, turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, yawOffset:-1.5707963267948966 } },
+  t72bu_1989: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t72bu.glb', paintUntextured:true, turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, yawOffset:-1.5707963267948966 } },
   t80: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t80.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
   t80b: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t80b.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
   t80bv: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t80bv.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
-  t80u: { source:'glb', glb:{ path:'/models/tanks/t80u_javanilga.glb', turretNode:'^Object09_24$', gunNode:'^Object1101_22$', autoPivot:true, paintUntextured:true, stripBakedTextures:true } },
-  t90a: { source:'glb', glb:{ path:'/models/tanks/community/variants/t90a_xarchenko_variant.glb', turretNode:'TurretPivot', gunNode:'GunPivot', autoPivot:true, paintUntextured:true } },
-  t90a_vladimir: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t90a_vladimir.glb', paintUntextured:true, turretNode:'^desirefx[._]?me_001$', autoPivot:true } },
-  t90m: { source:'glb', glb:{ path:'/models/tanks/t90m_minehffd.glb', turretNode:'^Turret$', gunNode:'^Main_barrel$', autoPivot:true, scaleToOverall:true, yawOffset:1.5707963267948966, heroTex:true } },
-  t90sm: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t90sm.glb', paintUntextured:true, turretNode:'^misc_a$', gunNode:'^misc_b$', autoPivot:true, yawOffset:3.141592653589793 } },
-  type90: { source:'glb', glb:{ path:'/models/tanks/community/recovered/type90.glb', paintUntextured:true, turretNode:'^Turret$', autoPivot:true, yawOffset:-1.5707963267948966 } },
+  // t80uk (267, Main 2026-11-01): it builds on its certified source-X twin t80u (fleetRenewalSpecs.ts FLEET_RENEWAL_DONORS;
+  // profiles/t80ukRenewal.ts lays its command kit on buildT80UX), so it is a declared derivative of that twin, as the
+  // T-90 marks are of theirs; the javanilga print (/models/tanks/t80u_javanilga.glb, whole curves 4.4) retires as its gate
+  // oracle. Its own command kit, which the twin lacks, is judged by the blind critic instead (Main's condition).
+  // t90a_2004, t90a_2006, t90sm_2013 (266, Main 10-31): each builds on its certified source-X twin (t90a, t90a_vladimir,
+  // t90sm) under the owner's "fresh take on the new base" (t90Mark*Turret.ts), so each is a declared derivative of that
+  // twin, as the Oplot-T and the T-84U are of bm_oplot_m; their old mark prints (t90a_xarchenko_variant, recovered
+  // t90a_vladimir and t90sm) retired with the builds that followed them. t90_1992, t90ms_2011 and t90am followed (Main
+  // 10-31: they draw their twins t90, t90ms_tagil and t90sm with their own kits): their legacy prints (t90_kojf,
+  // t90ms_kojf, and the T-90M t90m_minehffd for the AM) measured the marks' drums and roof kit, not the build's source.
+  type90a: { source:'glb', glb:{ path:'/models/tanks/community/recovered/type90.glb', paintUntextured:true, turretNode:'^Turret$', autoPivot:true, yawOffset:-1.5707963267948966 } },
   vickers_mk1: { source:'glb', glb:{ path:'/models/tanks/community/vickers_mk1_jack.glb', turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
   // AFV r1 (2026-08-04): quarantine/oracle rows mirroring the fidelity
   // harness LOCAL_REFERENCE_OVERRIDES (bmp2 b584a7c, m2a2_bradley 7578848).
   bmp2: { source:'glb', glb:{ path:'/models/tanks/community/bmp2_bergman.glb',
     turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
-  m2a2_bradley: { source:'glb', glb:{ path:'/models/tanks/community/m2_bradley_ifv.glb',
+  // 270: the 42manako print is the source turret's model, which the M3A2 carries since the 269 swap; the M2A2's classic
+  // turret has no registered model (fidelity page, its photo packet)
+  m3a2_bradley: { source:'glb', glb:{ path:'/models/tanks/community/m2_bradley_ifv.glb',
     turretNode:'^turret_lod$', autoPivot:true } },
   // AFV lane (2026-08-06): SPz Puma oracle row mirroring the fidelity
   // harness (42manako CC-BY-4.0; playable stays procedural).
   spz_puma: { source:'glb', glb:{ path:'/models/tanks/community/spz_puma.glb',
     turretNode:'^turret$', autoPivot:true, yawOffset:-Math.PI/2 } },
-  spz_puma_s1: { source:'glb', glb:{ path:'/models/tanks/community/spz_puma.glb',
-    turretNode:'^turret$', autoPivot:true, yawOffset:-Math.PI/2 } },
+
   // BASE-21 ORACLE WAVE (2026-08-06): oracle rows mirroring the fidelity
   // harness LOCAL_REFERENCE_OVERRIDES (see its wave block for the print
-  // notes + the leo2a4/type10 provenance refusals). t14's GLB is
+  // notes + the leo2a2/type10 provenance refusals). object148_proto's GLB is
   // LOCAL-ONLY (gitignored staging area).
   challenger2: { source:'glb', glb:{ path:'/models/tanks/community/challenger_ii.glb',
     turretNode:'^challendger[ _]2_0$', gunNode:'^Gun$', autoPivot:true } },
-  type10: { source:'glb', glb:{ path:'/models/tanks/community/type-10_main_battle_tank_repaired.glb',
+  type10_tk_x: { source:'glb', glb:{ path:'/models/tanks/community/type-10_main_battle_tank_repaired.glb',
     turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, paintUntextured:true } },
-  t14: { source:'glb', glb:{ path:'/models/community-candidates/t-14_armara_uralvagon_factory.glb',
+  object148_proto: { source:'glb', glb:{ path:'/models/community-candidates/t-14_armara_uralvagon_factory.glb',
     turretNode:'^Object_8$', gunNode:'^Object_14$', autoPivot:true, yawOffset:Math.PI,
     turretFollowers:'^Object_(?:9|10|11|15)$' } },
-  t72b3m: { source:'glb', glb:{ path:'/models/tanks/community/t-72b3m_obr._2022.glb',
+  t72b3m_2022: { source:'glb', glb:{ path:'/models/tanks/community/t-72b3m_obr._2022.glb',
     turretNode:'^Object_14$', gunNode:'^Object_15$', autoPivot:true, yawOffset:Math.PI,
     turretFollowers:'^Object_3$' } },
-  // challenger_3 NEW VEHICLE (owner greenlight 2026-08-06): 42manako
+  // challenger3_proto NEW VEHICLE (owner greenlight 2026-08-06): 42manako
   // CC-BY-NC-4.0 — LOCAL-ONLY QUARANTINE oracle, never ships; mirrors the
   // fidelity harness row.
-  challenger_3: { source:'glb', glb:{ path:'/models/tanks/community/challenger_3.glb',
+  challenger3_proto: { source:'glb', glb:{ path:'/models/tanks/community/challenger_3.glb',
     turretNode:'^turret$', gunNode:'^weapon$', autoPivot:true, yawOffset:-Math.PI/2 } },
-  leo2a6: { source:'glb', glb:{ path:'/models/tanks/leo2a6_buh.glb',
-    turretNode:'^turret', gunNode:'^gun', autoPivot:true, yawOffset:Math.PI } },
-  isu152: { source:'glb', glb:{ path:'/models/tanks/community/recovered/isu152.glb',
-    fixedMount:true, paintUntextured:true } },
-  isu122s: { source:'glb', glb:{ path:'/models/tanks/community/recovered/isu122s.glb',
-    fixedMount:true, paintUntextured:true } },
-  kf51: { source:'glb', glb:{ path:'/models/tanks/kf51_grip420.glb',
-    turretNode:'^KF51_Turret_Msh$', gunNode:'^Gun_Msh$',
-    autoPivot:true, pivot:[0.52, 1.7, 0], yawOffset:-Math.PI/2 } },
-  chieftain5: { source:'glb', glb:{ path:'/models/tanks/community/recovered/chieftain5.glb',
-    turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true,
-    pitchOffset:-Math.PI/2, paintUntextured:true } },
+  // release 262: the Challenger 3 TD oracle (Jeyhun1985, CC-BY-4.0, measurement only); mirrors the fidelity row
+  challenger3_td: { source:'glb', glb:{ path:'/models/community-candidates/challenger3_td_x_source.glb',
+    turretNode:'^Object_26$', turretFollowers:'^Object_(?:19|22|23)$', gunNode:'^Object_6$', gunFollowers:'^Object_3$',
+    autoPivot:true, pivot:[0, 1.98, 0.7106], gunPivot:[0, 2.2341, 1.9195],
+    componentSubsets:[
+      { node:'^Object_(?:24|25)$', owner:'turret', worldMinY:1.892, excludeRemainderFromHull:true },
+      { node:'^Object_20$', owner:'gun', worldMinY:1.892, excludeRemainderFromHull:true },
+    ] } },
+  // 264 (Main ruling 2026-10-28, as tools/procedural-fidelity.html): leo2a4 is rebuilt on the release-262 Leopard 2 hull; its old oracle (a Leopard 2A6) is unregistered here too.
+  // 267 (Main ruling 2026-10-28, as tools/procedural-fidelity.html): kf51_evo is rebuilt as the KF51 EVO; its old oracle (the 2022 KF51 Panther) is unregistered here too.
+  chieftain3: SECOND_WAVE_X_REFERENCE_OVERRIDES.chieftain3, // 271: the Mk 5 X source it is built on (the print lay on its nose)
   m1a2_legacy: { source:'glb', glb:{ path:'/models/tanks/community/recovered/m1a2_sepv2.glb',
     turretNode:'^Turret$', gunNode:'^misc_b$', autoPivot:true, yawOffset:Math.PI,
     turretFollowers:'^(?:ammo_(?:5|box)|armor_turret|ex_armoc|ex_armor(?:_turret2?|_0[124]|_04_2|_[lr])?(?!_body)|ex_era_turret(?:_[23])?|ex_decor_04|glsaa_[6-8]|hatch_0[34]|mg_aamount_h|misc_a|optic_commander)$',
     paintUntextured:true } },
-  merkava1b: { source:'glb', glb:{ path:'/models/tanks/community/recovered/merkava1b.glb',
-    turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, paintUntextured:true,
-    turretFollowers:'vehicle#(?:antenna_|bone_|ex_armor_(?!body|[lr]_)|ex_decor_(?:0[1-9]|13)|ex_decor_[lr]_02|hatch_(?:0[4-9]|1[0-3]))',
-    gunFollowers:'vehicle#gun_barrel_' } },
-  // t72b3m re-oracled to the obr_2022 print (owner override 2026-08-06,
-  // batch-45 roof normalize) — entry below, keyed t72b3m.
+  merkava1b: { source:'glb', qualityBar:'exemplar', glb:{ path:'/models/community-candidates/merkava1b_supplied_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
+  // t72b3m_2022 re-oracled to the obr_2022 print (owner override 2026-08-06,
+  // batch-45 roof normalize) — entry below, keyed t72b3m_2022.
   leopard2_proto: { source:'glb', glb:{ path:'/models/tanks/community/recovered/leopard2_proto.glb',
     turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
   pt91m: { source:'glb', glb:{ path:'/models/tanks/community/recovered/pt91m.glb',
@@ -253,30 +281,16 @@ const CRITIC_REFERENCE_OVERRIDES = {
   // on this shape through r31/r32).
   t84: { source:'glb', glb:{ path:'/models/tanks/community/recovered/t84.glb',
     turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
-  // leo2a5 (graduated 2026-08-04, the 21st; no harness offsets).
-  leo2a5: { source:'glb', glb:{ path:'/models/tanks/community/recovered/leo2a5.glb',
-    turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, paintUntextured:true } },
+  // 264 (Main ruling 2026-10-28, as tools/procedural-fidelity.html): leo2a4_v is rebuilt on the release-262 Leopard 2 hull; its old oracle (a Leopard 2A5) is unregistered here too.
   // m47_patton (graduated 2026-08-04, the 20th; no harness offsets).
   m47_patton: { source:'glb', glb:{ path:'/models/tanks/community/recovered/m47_patton.glb',
     turretNode:'^Turret$', autoPivot:true, paintUntextured:true } },
-  // merkava3d (graduated 2026-08-03, the 13th): retired userdrops5
-  // registration — measurement-only.
-  merkava3d: {
-    source:'glb',
-    glb:{ path:'/models/tanks/community/recovered/merkava3d.glb',
-      turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true,
-      paintUntextured:true,
-      turretFollowers:'vehicle#(?:antenna_|bone_|ex_armor_(?!body|[lr]_)|ex_decor_(?:0[1-9]|13)|ex_decor_[lr]_02|hatch_(?:0[4-9]|1[0-3]))',
-      gunFollowers:'vehicle#gun_barrel_' },
-  },
+  merkava3_baz: { source:'glb', qualityBar:'exemplar', glb:{ path:'/models/community-candidates/merkava3_baz_supplied_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
   merkava3b: { source:'glb', glb:{ path:'/models/tanks/community/recovered/merkava3b.glb',
     turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, paintUntextured:true,
     turretFollowers:'vehicle#(?:antenna_|bone_|ex_armor_(?!body|[lr]_)|ex_decor_(?:0[1-9]|1[0-3]|1[78])|ex_decor_[lr]_02|hatch_(?:0[4-9]|1[0-3]))',
     gunFollowers:'vehicle#gun_barrel_' } },
-  merkava3c: { source:'glb', glb:{ path:'/models/tanks/community/recovered/merkava3c.glb',
-    turretNode:'^Turret$', gunNode:'^Gun$', autoPivot:true, paintUntextured:true,
-    turretFollowers:'vehicle#(?:antenna_|bone_|ex_armor_(?!body|[lr]_)|ex_decor_(?:0[1-9]|1[01]|13|1[5-7])|ex_decor_[lr]_02|hatch_(?:0[4-9]|1[0-3]))',
-    gunFollowers:'vehicle#gun_barrel_' } },
+  merkava3c: { source:'glb', qualityBar:'exemplar', glb:{ path:'/models/community-candidates/merkava3c_supplied_x_source.glb', fixedMount:true, componentMasks:false, paintUntextured:true } },
 };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, preserveDrawingBuffer: true });
@@ -338,6 +352,7 @@ if (SELFTEST) {
   // comparison oracle through the tool-only loader instead of waiting for a
   // production createTank side effect that can never occur.
   reference = await loadReferenceGlb(MODEL_SOURCE[id], id, spec);
+  await ensureInteriorFills([id]);
   procedural = createTank(id, engineCtx, { camoSeed: 4242, quality: 'high', proceduralOnly: true });
   scene.add(reference.root, procedural.root);
   if (!reference.root.userData.__glbSwapped) throw new Error(`${id} reference GLB did not load`);
@@ -498,23 +513,33 @@ function swapToMask(root) {
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     const proxy = /shadow/i.test(o.name || '') ||
       mats.some((m) => m && (m.colorWrite === false || (m.transparent && (m.opacity ?? 1) < 0.05)));
-    saved.push({ o, material: o.material, visible: o.visible });
+    saved.push({ o, material: o.material, visible: o.visible, instanceColor: o.instanceColor });
     if (proxy) o.visible = false;
-    else o.material = Array.isArray(o.material) ? o.material.map(() => maskMat) : maskMat;
+    else {
+      o.material = Array.isArray(o.material) ? o.material.map(() => maskMat) : maskMat;
+      // Instanced color multiplies even a white MeshBasicMaterial. Clear it
+      // only for the silhouette pass, as the fidelity harness already does;
+      // otherwise dark shoes write depth but disappear below the mask cutoff.
+      if (o.isInstancedMesh) o.instanceColor = null;
+    }
   });
-  return () => { for (const s of saved) { s.o.material = s.material; s.o.visible = s.visible; } };
+  return () => { for (const s of saved) {
+    s.o.material = s.material; s.o.visible = s.visible;
+    if (s.o.isInstancedMesh) s.o.instanceColor = s.instanceColor;
+  } };
 }
 
 function renderMaskField(model, other, camera) {
   const restore = swapToMask(model.root);
-  model.root.visible = true;
-  other.root.visible = false;
-  renderer.setSize(MASK_S, MASK_S, false);
-  renderer.setClearColor(0x000000, 1);
-  renderer.setRenderTarget(null);
-  renderer.clear(true, true, true);
-  renderer.render(scene, camera);
-  restore();
+  try {
+    model.root.visible = true;
+    other.root.visible = false;
+    renderer.setSize(MASK_S, MASK_S, false);
+    renderer.setClearColor(0x000000, 1);
+    renderer.setRenderTarget(null);
+    renderer.clear(true, true, true);
+    renderer.render(scene, camera);
+  } finally { restore(); }
   maskCtx.drawImage(renderer.domElement, 0, 0);
   const img = maskCtx.getImageData(0, 0, MASK_S, MASK_S).data;
   const f = new Uint8Array(MASK_S * MASK_S);
@@ -535,7 +560,7 @@ function maskPxBounds(field, S) {
 // Auto-reframe: orthoFor frames the model's visibleBox, but phantom
 // non-rendering extents (hidden GLB helper nodes, instancer templates — the
 // critic page's own InstancedMesh note is the same defect class) can leave
-// the actual silhouette at half resolution (m1a2 ref rendered 45% fill vs
+// the actual silhouette at half resolution (m1a1_abrams_hc ref rendered 45% fill vs
 // proc 86%). When a standard ortho view underfills, rebuild the SAME view
 // (direction, up, conventions) tightened to the measured mask at the
 // official ~86% dominant-axis fill. Closeups are deliberate crops — never
@@ -570,6 +595,38 @@ function renderShaded(model, other, camera) {
   renderer.render(scene, camera);
   shotCtx.drawImage(renderer.domElement, 0, 0);
   return shotCtx.getImageData(0, 0, SHOT_S, SHOT_S);
+}
+
+function verifyInstancedMask() {
+  const material = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const geometry = new THREE.BoxGeometry(1, 1, 1);
+  const mesh = new THREE.InstancedMesh(geometry, material, 1);
+  mesh.setMatrixAt(0, new THREE.Matrix4());
+  mesh.setColorAt(0, new THREE.Color(0x040302));
+  const palette = mesh.instanceColor;
+  const paletteBefore = Array.from(palette.array);
+  const fixture = { root: new THREE.Group() };
+  fixture.root.add(mesh);
+  const camera = new THREE.OrthographicCamera(-1.25, 1.25, 1.25, -1.25, .1, 10);
+  camera.position.set(0, 0, 3); camera.lookAt(0, 0, 0); camera.updateMatrixWorld(true);
+  const visibility = [reference.root.visible, procedural.root.visible];
+  reference.root.visible = procedural.root.visible = false;
+  scene.add(fixture.root);
+  try {
+    const mask = renderMaskField(fixture, reference, camera);
+    const center = mask[(MASK_S / 2) * MASK_S + MASK_S / 2];
+    if (center !== 255) throw new Error(`Instanced mask must be opaque white, got ${center}`);
+    if (mesh.instanceColor !== palette || paletteBefore.some((v, i) => v !== palette.array[i])) {
+      throw new Error('Mask changed the rendered instance palette');
+    }
+    const shaded = renderShaded(fixture, reference, camera);
+    const red = shaded.data[((SHOT_S / 2) * SHOT_S + SHOT_S / 2) * 4];
+    if (red < 1 || red > 12) throw new Error(`Palette was not restored for shading: ${red}`);
+    return { whiteMask: center, shadedRed: red, paletteRestored: true };
+  } finally {
+    scene.remove(fixture.root); geometry.dispose(); material.dispose(); mesh.dispose();
+    reference.root.visible = visibility[0]; procedural.root.visible = visibility[1];
+  }
 }
 
 // ------------------------------------------------------- marching squares --
@@ -1013,7 +1070,7 @@ function analyzeMask(field, cam) {
   // CANONICAL EIGENVECTOR DIRECTION (russia r30 root-cause): the principal
   // axis is defined mod 180 deg — near-vertical plans land ref/proc on
   // OPPOSITE atan2 branches, pointing e opposite ways and flipping the
-  // skew sign spuriously (t72b3m/t90m top-view false yaw-180s). Flip by
+  // skew sign spuriously (t72b3m_2022/t90m top-view false yaw-180s). Flip by
   // the DOMINANT component (cos(+-90deg) is +6e-17 for BOTH branches, so
   // a plain e[0]<0 test never fires at vertical axes).
   if ((Math.abs(e[1]) > Math.abs(e[0]) ? e[1] : e[0]) < 0) { e[0] = -e[0]; e[1] = -e[1]; }
@@ -1188,8 +1245,9 @@ const refBox = visibleBox(reference.root);
 const procBox = visibleBox(procedural.root);
 const badBox = (b) => !isFinite(b.min.x) || !isFinite(b.max.x) || b.getSize(new THREE.Vector3()).length() < 0.5;
 if (badBox(refBox) || badBox(procBox)) throw new Error('degenerate bounding box — model failed to build');
-// ref and proc builds keep independent world origins (recovered-GLB pivots
-// vs procedural conventions); comparisons are self-registered, this is data
+// Certified metre sources retain their measured world origin. Both panels
+// share a source-only camera: candidate bounds must never shift the ruler.
+const sourceFrame = SELFTEST ? null : SOURCE_WORLD_FRAMES[id];
 const frameOffset = procBox.getCenter(new THREE.Vector3()).sub(refBox.getCenter(new THREE.Vector3()));
 
 // ------------------------------------------------------------- view table --
@@ -1219,8 +1277,12 @@ const report = {
   },
   views: {}, rigParity: { views: {}, verdict: 'OK' },
   frameOffsetM: { x: R3(frameOffset.x), y: R3(frameOffset.y), z: R3(frameOffset.z) },
+  registration: sourceFrame
+    ? { mode: 'certified-source-world', sha256: sourceFrame.sha256, sharedCamera: true }
+    : { mode: 'legacy-per-model-camera', sharedCamera: false },
   digest: [],
 };
+if (SELFTEST) report.instancedMaskSelftest = verifyInstancedMask();
 const overlays = {};
 const digestParity = [], digestFindings = [], digestSummaries = [];
 
@@ -1230,16 +1292,23 @@ const colorFor = (d) => BUCKETS.find(([lim]) => Math.abs(d) <= lim)[1];
 for (const def of viewDefs) {
   say(`analyzing ${def.name}…`);
   await sleep(0);
-  let camRef = def.mk(refBox);
-  let camProc = def.mk(procBox);
+  const cameras = comparisonCameras(def.mk, refBox, procBox, !!sourceFrame);
+  let camRef = cameras.reference;
+  let camProc = cameras.candidate;
   let fieldRef = renderMaskField(reference, procedural, camRef);
   let fieldProc = renderMaskField(procedural, reference, camProc);
   const reframed = { ref: false, proc: false };
   if (def.kind === 'ortho') {
     const tightRef = reframeTight(camRef, fieldRef);
     if (tightRef) { camRef = tightRef; fieldRef = renderMaskField(reference, procedural, camRef); reframed.ref = true; }
-    const tightProc = reframeTight(camProc, fieldProc);
-    if (tightProc) { camProc = tightProc; fieldProc = renderMaskField(procedural, reference, camProc); reframed.proc = true; }
+    if (sourceFrame) {
+      camProc = camRef;
+      fieldProc = renderMaskField(procedural, reference, camProc);
+      reframed.proc = reframed.ref;
+    } else {
+      const tightProc = reframeTight(camProc, fieldProc);
+      if (tightProc) { camProc = tightProc; fieldProc = renderMaskField(procedural, reference, camProc); reframed.proc = true; }
+    }
   }
   let AR, AP;
   try {
@@ -1558,7 +1627,8 @@ if (report.rigParity.verdict === 'OK') {
   digestParity.unshift(`RIG PARITY VERDICT: ${report.rigParity.verdict}`);
 }
 if (frameOffset.length() > 0.25) {
-  digestParity.push(`note: proc build sits Δ(${R3(frameOffset.x)}, ${R3(frameOffset.y)}, ${R3(frameOffset.z)})m from ref in world frame — comparison is self-registered (per-model rig); world coords in findings are PROC-frame`);
+  const mode = sourceFrame ? 'both panels use the certified source-world camera' : 'comparison is self-registered (per-model rig)';
+  digestParity.push(`note: proc bounds center sits Δ(${R3(frameOffset.x)}, ${R3(frameOffset.y)}, ${R3(frameOffset.z)})m from ref — ${mode}`);
 }
 report.digest = [
   ...digestParity,
@@ -1566,6 +1636,7 @@ report.digest = [
   ...digestSummaries,
 ];
 
+report.interiorFillRecordLoaded = !SELFTEST && hasInteriorFills(id);
 window.__EVAL_RESULT = report;
 window.__EVAL_OVERLAYS = overlays;
 window.__EVAL_READY = true;

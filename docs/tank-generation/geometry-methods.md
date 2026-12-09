@@ -5,7 +5,7 @@ recipes, not another gate definition or a claim that the linked tanks all passed
 Read [workflow](workflow.md), [BUILD-STANDARD](../BUILD-STANDARD.md) and
 [GEOMETRY-GATE](../GEOMETRY-GATE.md); use [tool map](tool-map.md) for commands.
 
-The [September source-freeze contract](../research/source-x-second-wave.md)
+The [September source-freeze contract](history/source-x-second-wave.md)
 takes precedence over archived fitting shortcuts in older documents/comments.
 Freeze source bytes, a source-only rigid frame and any declared uniform unit/size
 scale before optimizing the candidate. Do not nonuniformly warp the oracle,
@@ -177,9 +177,16 @@ compound tube rather than stretching an unrelated existing barrel.
 
 Construct the muzzle annulus, interior wall and measured recessed termination;
 ray-test the complete visible factory output for a later fallback disc or cap.
-Seat the mantlet in real receiving armor. [Type10's seat contract](../../src/vehicles/profiles/type10GunSeat.ts)
-is a model-specific example of mouth, moving housing and muzzle datums—not source-X
-coordinates to copy. Test neutral, elevation and depression after turret traverse.
+The fleet cutter in `src/vehicles/carvedMuzzleBore.ts` opens legacy stock rather
+than painting a dark disc over it. Its 12-sided interior costs 34 triangles;
+measure the complete before/after model before claiming net savings. Preserve
+verified authored bores and sealed missile canisters. Test retained native rim,
+inward-facing walls at several depths, and a single recessed backstop against
+the complete visible model, including interior fills. Flush contact is valid;
+a second exposed coplanar cap is not.
+Seat the mantlet in real receiving armor: a model's mouth, moving housing and muzzle
+datums are its own (the Type 10's seat contract retired with its ×1.10 base in 267),
+not source-X coordinates to copy. Test neutral, elevation and depression after turret traverse.
 
 Author an MG's receiver, barrel, feed, cradle, optics and relevant shield in a
 coherent station frame. Yaw the whole station; articulate the weapon about its
@@ -291,3 +298,41 @@ contact tests do not replace raw per-view scores or independent shaded review.
 Do not claim visual exactness from a passing outline average, technical diagram,
 attachment count, or one attractive hero shot. Preserve the worst remaining form
 defect and the next bounded action in the handoff.
+
+
+## 12. Measure the receiver before moving a fitting
+
+A fitting can have the correct source height while the authored receiving hull
+is wrong. Measure the complete source's first-hit surfaces beneath and around
+it before translating either part. A roof unit spanning a shallow top and a
+steep shoulder may need a bounded closed well, while an adjacent unit needs a
+higher supporting surface. Lowering the entire roof or raising the fitting
+would solve one ray and break the other. Preserve the absolute source datums,
+close the well with actual floor/wall stock, and test the exposed floor, rim,
+cap and surrounding receiver separately with generated fills loaded.
+
+Likewise, sparse ray samples cannot distinguish a continuous cover from an
+open protective cage. Confirm connected source parts and cross-sections before
+changing a whole assembly's height. Discrete ribs, curved guard strips and lamp
+bodies need independent construction; a broad plate can produce a false
+first hit over a real gap. Retain source air between members and prove finite
+contact at their actual receivers, in both qualities.
+
+When an approved source repair changes a shadow-support witness, preserve the
+original failed fixture and compare old/new native stock against the source.
+Update only the authenticated datum; retain tolerances, inset limits, legacy
+hashes and draw/triangle budgets. A retired implementation-string assertion
+should call the actual shared policy and retain its positive and negative
+behavioral controls. Neither maintenance step is a new visual qualification.
+
+
+### Generated interiors must preserve exterior fitting air
+
+After a body or fitting repair, rerun source-first-hit and real-air checks on
+both cold and freshly filled native builds. A coarse body-span voxelizer can
+mistake a separated lamp cage, bracket or roof fitting for a hull boundary and
+fill the air between that stock and the actual shell. A cold-model pass does
+not qualify that generated result. Diagnose the actual hit mesh and preserve
+the rejected fill as evidence. Correct the authoring classification or derive
+interior occupancy from the real receiving body; keep the source witnesses,
+clearance thresholds, visible equipment and source configuration fixed.

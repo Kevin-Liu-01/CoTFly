@@ -20,6 +20,9 @@ The repository is MIT-licensed by default, with the exceptions defined in
 
 The path-level map in `LICENSE-POLICY.md` determines which first-party license applies.
 An individual file does not need to repeat this notice for that map to apply.
+Files that this repository's own tools generate — renders, screenshots, video,
+map plates, collision manifests, ledgers, receipts and other derived data — are
+original first-party files under this notice, as are the masters they come from.
 
 Every selectable vehicle model is original procedural geometry authored for
 this project by Kevin B. Liu. External vehicle models are comparison or
@@ -27,7 +30,17 @@ research inputs only; they are not playable geometry and retain their original
 authors and licenses.
 
 Third-party fonts, marks, shader code, reference models, environment props,
-and other exceptions remain the property of their respective authors. Their
+and other exceptions remain the property of their respective authors. The UI
+typefaces are Chakra Petch (Cadson Demak) and IBM Plex Sans and IBM Plex Mono
+(IBM Corp., Reserved Font Name "Plex"), each under the SIL Open Font License
+1.1 with its license file beside it in `public/fonts/<face>/OFL.txt`;
+Cot Symbols, the marks face Kevin B. Liu drew from Chakra Petch's outlines,
+ships under the same license in `public/fonts/cot-symbols/`, and Cot Accents,
+the accented letters Kevin B. Liu assembled from IBM Plex Sans's own glyphs
+under its own name, in `public/fonts/cot-accents/`; Glacis, Kevin Liu's
+block face for the markings painted on the tanks, ships under the same license
+as its outline module `src/ui/glacis.js` (license in `public/fonts/glacis/`); the
+retired ABC Monument Grotesk (Dinamo Typefaces) is no longer in the tree. Their
 required notices and exact paths are preserved in
 [`docs/ATTRIBUTION.md`](docs/ATTRIBUTION.md) and `docs/licenses/`. The project
 licenses do not replace or relicense those works.

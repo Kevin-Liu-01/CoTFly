@@ -27,17 +27,40 @@ import type {
 import type { BattleVisualEntity, BattleVisualStreamer } from './battleVisualStreamer.ts';
 import type { CombatWarmCoordinator } from './combatWarmCoordinator.ts';
 import { prepareDeploymentFxPrograms, type DeploymentFxProgramReceipt } from './deploymentFxPrograms.ts';
+import { loadGunshipAirframe, stageGunshipVisual } from './gunshipVisual.ts';
 
 type BattleWarmEntity = TerrainWarmOptions['game']['tanks'][number];
 
 type DeploymentEntity = BattleVisualEntity & BattleWarmEntity & {
   team?: string;
   isPlayer?: boolean;
+  aerial?: { kind?: string } | null;
 };
+
+/**
+ * (ac130-fx-228 r2) An AC-130 battle's airframes, loaded (gunshipAirframe.ts, their own chunk), built and shown for the
+ * covered scene compile and the deployment's forward warm: the airframe is first seen mid-battle (a replay, the ending's
+ * orbit, a teammate's view) and compiled there. The caller hides them again; the first live frame poses them.
+ */
+async function stageGunshipAirframes(tanks: readonly DeploymentEntity[]): Promise<Object3D[]> {
+  const pilots = tanks.filter((entity) => entity.aerial?.kind === 'gunship' && entity.visual?.root && entity.state?.pos);
+  if (!pilots.length) return [];
+  await loadGunshipAirframe();
+  const staged: Object3D[] = [];
+  for (const entity of pilots) {
+    const state = entity.state as { pos: Parameters<typeof stageGunshipVisual>[1]; yaw?: number };
+    const root = stageGunshipVisual(entity.visual!.root as Object3D, state.pos, state.yaw ?? 0);
+    if (root) staged.push(root);
+  }
+  return staged;
+}
 
 type DeploymentGame = Omit<TerrainWarmOptions['game'], 'tanks' | 'player'> & {
   phase?: string;
   preBattleS?: number;
+  /** (ac130-fx-228 r2) the battle mode's presentation state, for the covered objective staging */
+  matchModeState?: unknown;
+  timeS?: number;
   tanks: DeploymentEntity[];
   player?: DeploymentEntity | null;
 };
@@ -62,7 +85,7 @@ interface BattleWarmPort {
   ): Promise<CombatFxSubmission> | CombatFxSubmission;
 }
 
-type PostWarmPort = Pick<PostRuntime, 'warmFirstFrame'> &
+type PostWarmPort = Pick<PostRuntime, 'warmFirstFrame'> & Partial<Pick<PostRuntime, 'warmLateFxDraw'>> &
   CombatFxSubmissionOptions['post'] & {
     sceneAA: Pick<PostRuntime['sceneAA'], 'sceneTarget'>;
   };
@@ -90,8 +113,16 @@ interface DeploymentWarmTrace {
   phase: 'transition';
   stages: Record<string, number>;
   enemyVisualsDeferred?: boolean;
+  /** (transitions-249) Waits, between tasks, for the queued program links ahead of the shadow and post warms (ms). */
+  deploymentLinkWaitMs?: number[];
+  /** (ac130-fx-228 r2) gunship airframes staged for the covered compile */
+  gunshipAirframes?: number;
+  /** (ac130-fx-228 r2) the mode objective presentations built for the covered compile */
+  objectivesStaged?: number;
   deploymentCompileMs?: number;
   deploymentProgramSubmission?: ForwardProgramCompileTiming;
+  /** The scene's programs submitted once the battle's light signature is final, ahead of the allied builds. */
+  deploymentEarlySubmission?: ForwardProgramCompileTiming;
   deploymentFxPrograms?: DeploymentFxProgramReceipt;
   deploymentFxForwardWarm?: {
     batches: number;
@@ -101,11 +132,17 @@ interface DeploymentWarmTrace {
     programAndDrawTotalMs?: number;
     programAndDrawSyncMs?: number;
     programAndDrawMaxMs?: number;
+    /** (perf-253) the late pass's own draws of the staged effects (post.warmLateFxDraw): cohorts, the longest, the sum */
+    lateBatches?: number;
+    lateMaxMs?: number;
+    lateTotalMs?: number;
     completed: boolean;
     error?: string;
     cleanupError?: string;
   };
   deploymentUniformsDeferred?: boolean;
+  /** The vision (thermal) variants are warmed by the deferred countdown owner, not under the cover. */
+  visionProgramsDeferred?: boolean;
   deploymentTerrainPrograms?: TerrainProgramReceipt;
   deploymentVegetationPrograms?: TerrainProgramReceipt;
   deploymentShadowWarm?: RuntimeValue;
@@ -153,9 +190,16 @@ export interface SoloBattleDeploymentRuntimeOptions {
   getDeploymentShadowWarm(): DeploymentShadowWarmOwner;
   getEntryLifecycle(): BattleEntryLifecycle;
   prepareRevealCamera(): void;
+  /** (battle-spikes-253) Start linking the player panel's programs (no wait); the panel's stage follows the camo. */
+  kickPlayerPanel?(): void;
+  preparePlayerPanel(): Promise<void>;
   prepareAtmosphere?(): Promise<void>;
   prepareNightLighting?(): Promise<void>;
   runSceneWatchdog(assertCurrent: () => void): Promise<SceneWatchdogResult | void>;
+  /** True leaves the opponents to the revealed countdown's warm instead of the cover. */
+  deferOpponentVisuals?(): boolean;
+  /** Wait, between tasks, until the renderer's queued program links are in (bounded by the owner). */
+  awaitProgramLinks?(yieldForBudget: WorkYielder): Promise<void>;
   getGeneration(): number;
   advanceGeneration(): number;
   setPending(pending: boolean): void;
@@ -279,6 +323,7 @@ function validateDeploymentPorts(options: SoloBattleDeploymentRuntimeOptions): v
         getDeploymentShadowWarm: options.getDeploymentShadowWarm,
         getEntryLifecycle: options.getEntryLifecycle,
         prepareRevealCamera: options.prepareRevealCamera,
+        preparePlayerPanel: options.preparePlayerPanel,
         getGeneration: options.getGeneration,
         advanceGeneration: options.advanceGeneration,
         setPending: options.setPending,
@@ -290,7 +335,7 @@ function validateDeploymentPorts(options: SoloBattleDeploymentRuntimeOptions): v
       },
       'solo deployment lifecycle',
       ['getWorld', 'getBattleVisuals', 'getFx', 'getWarmRender',
-        'getDeploymentShadowWarm', 'getEntryLifecycle', 'prepareRevealCamera',
+        'getDeploymentShadowWarm', 'getEntryLifecycle', 'prepareRevealCamera', 'preparePlayerPanel',
         'getGeneration', 'advanceGeneration', 'setPending', 'setDestructionWarmed',
         'now', 'yieldFrame', 'createLoadingYielder', 'runSceneWatchdog'],
     );
@@ -460,6 +505,42 @@ async function warmDeploymentFx(
     } finally {
       batches.return(undefined);
     }
+    // (perf-253) and the late pass's own draws of the staged effects, two at a time, yielding every ~8 ms: the warm above
+    // drew them into the multisampled private target, and the late pass draws single-sample with a depth texture, so the
+    // post warm made every one of their pipelines in one task (2.4 s desktop, 1.2 s phone on a cold entry)
+    const warmLateFxDraw = options.post.warmLateFxDraw;
+    if (warmLateFxDraw) {
+      receipt.lateBatches = 0; receipt.lateMaxMs = 0; receipt.lateTotalMs = 0;
+      const late = createIsolatedForwardWarmBatches({
+        scene: options.scene, root, warmRender: () => warmLateFxDraw.call(options.post), cohortSize: 2, now,
+        select: (object) => object.layers.isEnabled(LATE_FX_LAYER),
+      });
+      let sinceYield = 0;
+      try {
+        for (;;) {
+          const stepAt = now();
+          let step: ReturnType<typeof late.next>;
+          try { step = late.next(); }
+          finally {
+            const elapsed = Math.max(0, now() - stepAt);
+            drawSyncMs += elapsed;
+            maxDrawStepMs = Math.max(maxDrawStepMs, elapsed);
+            sinceYield += elapsed;
+          }
+          if (step.done) break;
+          receipt.lateBatches++;
+          receipt.lateMaxMs = Math.max(receipt.lateMaxMs, step.value.ms);
+          receipt.lateTotalMs += step.value.ms;
+          if (sinceYield >= 8) {
+            sinceYield = 0;
+            await yieldCovered(true);
+            assertFxCurrent();
+          }
+        }
+      } finally {
+        late.return(undefined);
+      }
+    }
     cohortsCompleted = true;
   } catch (error) {
     receipt.error = String(error).slice(0, 320);
@@ -541,6 +622,12 @@ export function createSoloBattleDeploymentRuntime(
       host.__BATTLE_COUNTDOWN_WARM = trace;
       delete host.__COMBAT_OPENING_WARM;
       devTrace?.mark?.('battle:entry-warm-start', {});
+      // (2026-10-19, black-screen-228) the black-world guard, armed under this cover (blackWorldGuard.ts): fresh temporal
+      // histories before the reveal, the revealed state snapshotted on the first battle frame. A safety net: the entry
+      // neither waits on it nor fails for it.
+      void import('../engine/blackWorldGuardInstall.ts').then(({ armBlackWorldGuard }) => {
+        if (stillCurrent(generation)) armBlackWorldGuard({ renderer: options.renderer, scene, camera, post, game, lifecycle: getEntryLifecycle(), combatWarm });
+      }).catch(() => { /* the guard is optional */ });
       const startedAt = now();
       let markedAt = startedAt;
       const mark = (name: string): void => {
@@ -550,9 +637,13 @@ export function createSoloBattleDeploymentRuntime(
       };
 
       try {
+        try { options.kickPlayerPanel?.(); } catch { /* the panel's stage compiles them */ }
         await camoSweep;
         requireCurrent(generation);
         mark('camo');
+        await options.preparePlayerPanel();
+        requireCurrent(generation);
+        mark('playerPanel');
         await options.prepareAtmosphere?.();
         requireCurrent(generation);
         mark('atmosphere');
@@ -574,6 +665,33 @@ export function createSoloBattleDeploymentRuntime(
         };
         const battleVisuals = getBattleVisuals();
 
+        // 2026-10-15 (the perf lane): the battle's light signature is final here (the night pool stands; the stage above
+        // attaches it before any allied submission), so the scene's programs — the world's terrain, vegetation and
+        // props, the sky, the player's tank — go to the driver's parallel compile now and link while the allied builds
+        // below run on the main thread. warmDeploymentFx submits the scene again: three answers these programs from its
+        // cache, and the driver has linked them. Without this, every program reached the driver in that one later
+        // submission, and the first FX cohort's draw waited inside getUniforms for the whole queue (6.6 s of a profiled
+        // Railyard entry; the warm then missed its link budget and the covered watchdog linked the rest).
+        const airframes = await stageGunshipAirframes(game.tanks);
+        requireCurrent(generation);
+        trace.gunshipAirframes = airframes.length;
+        // (ac130-fx-228 r2) the mode's objective markers and posts built for this compile (the battle's frame first hands
+        // them their state after it: an AC-130 battle's escort and extraction posts compiled at the reveal). The module
+        // is in: every battle's interface load waits for it (main.ts ensureBattleHud)
+        if (game.matchModeState) {
+          const { stageMatchModeObjectives } = await import('./matchModeWorldPresentation.ts');
+          requireCurrent(generation);
+          trace.objectivesStaged = stageMatchModeObjectives(options.scene,
+            game.matchModeState as Parameters<typeof stageMatchModeObjectives>[1], game.timeS ?? 0);
+        }
+        const earlySubmission: ForwardProgramCompileTiming = {};
+        trace.deploymentEarlySubmission = earlySubmission;
+        for (const _ of options.forwardProgramWarm.compileSceneSteps({ sliceMs: 8, timing: earlySubmission })) {
+          await guardedCoveredYield(true);
+        }
+        await guardedCoveredYield(true);
+        mark('earlyPrograms');
+
         await battleVisuals.stream(
           (entity) => (entity as DeploymentEntity).team === 'player',
           guardedCoveredYield,
@@ -585,10 +703,22 @@ export function createSoloBattleDeploymentRuntime(
         requireCurrent(generation);
         mark('allyVisuals');
 
-        // Hidden opponents cannot participate in the first revealed frame.
-        // The deferred warm owner streams the same exact builders during the
-        // visible deployment countdown, before control is released.
-        trace.enemyVisualsDeferred = true;
+        // (2026-10-24, transitions-249) Opponents are built here, hidden, under the cover. The deferred warm owner
+        // streamed them in the revealed countdown at its 6 ms frame budget, and the count held at 3 until every one was
+        // built: 10.1-10.8 s on desktop and 41-44 s on a 4x phone, where the cover builds the same seven in about 3.5 s
+        // and 10 s. Hidden opponents still cannot appear in the first revealed frame; the countdown's stream finds them
+        // built and releases its hold at once. deferOpponentVisuals keeps them for the countdown.
+        if (options.deferOpponentVisuals?.()) {
+          trace.enemyVisualsDeferred = true;
+        } else {
+          await battleVisuals.stream(
+            (entity) => (entity as DeploymentEntity).team === 'enemy',
+            guardedCoveredYield,
+            (fraction) => battleLoad.progress(0.93 + fraction * 0.035, 'Painting vehicles'),
+            true,
+          );
+          trace.enemyVisualsDeferred = false;
+        }
         requireCurrent(generation);
         mark('enemyVisuals');
 
@@ -640,6 +770,17 @@ export function createSoloBattleDeploymentRuntime(
         // programs do not belong to this covered first-frame preparation.
         trace.deploymentUniformsDeferred = true;
         battleLoad.progress(0.969, 'Priming deployment shadows');
+        // (2026-10-24, transitions-249) the shadow and post warms draw: a draw binds programs the earlier submissions
+        // queued, and their links finish here between tasks instead of inside one draw's task (a 3.4 s frozen frame in a
+        // cold desktop entry's post pass once the tank draws stopped absorbing the queue)
+        const awaitProgramLinks = options.awaitProgramLinks;
+        const awaitLinks = async (wait: NonNullable<typeof awaitProgramLinks>): Promise<void> => {
+          const startedAt = now();
+          await wait(guardedCoveredYield);
+          requireCurrent(generation);
+          (trace.deploymentLinkWaitMs ??= []).push(Math.round(now() - startedAt));
+        };
+        if (awaitProgramLinks) await awaitLinks(awaitProgramLinks);
         trace.deploymentShadowWarm = await getDeploymentShadowWarm().prime(guardedCoveredYield);
         requireCurrent(generation);
         mark('shadowMaps');
@@ -672,11 +813,20 @@ export function createSoloBattleDeploymentRuntime(
         };
         mark('forwardPrograms');
 
+        // 2026-10-15 (the perf lane): the vision (thermal) variants are no longer linked under the cover. They are only
+        // drawn when the player turns a vision mode on; the deferred countdown owner warms them for the whole roster
+        // (deferredCombatWarmRuntime), as it did de facto on every main entry probed (the covered warm missed its link
+        // budget before reaching this stage). Nine programs off the covered link queue (the 10-15 census, Urban).
+        trace.visionProgramsDeferred = true;
+        if (awaitProgramLinks) await awaitLinks(awaitProgramLinks);
         trace.deploymentPostWarm = await post.warmFirstFrame(() => guardedCoveredYield(true));
         requireCurrent(generation);
         mark('postPasses');
         battleLoad.progress(0.97, 'Priming deployment view');
         optionalWarmCompleted = true;
+        // (ac130-fx-228 r2) the staged airframes hide again once the forward and post warms have drawn them (the first
+        // live frame poses and shows them by the rig's own-vehicle visibility)
+        for (const airframe of airframes) airframe.visible = false;
       } catch (error) {
         if (error === STALE_DEPLOYMENT || !stillCurrent(generation)) {
           throw new Error('Solo battle deployment was superseded');

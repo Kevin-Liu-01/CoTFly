@@ -1,29 +1,37 @@
 /**
- * i18nCatalog.ts — assembles the runtime dictionary from per-locale files.
+ * i18nCatalog.ts — every locale catalog, synchronously, for server and build-time code.
  *
  * Each locale lives in a General Translation-compatible JSON file under
- * `src/ui/i18nCatalog.<locale>.json`. This dependency-free module can be
- * imported synchronously by the i18n runtime without an initialization cycle.
+ * `src/ui/i18nCatalog.<locale>.json`. The middleware, the Vite config,
+ * localizedHtml.ts, tools and selftests import this module. Browser code must
+ * not (src/ui/i18nLazyCatalog.selftest.mjs): a document loads its own
+ * dictionaries on demand through i18nDictionaries.ts (the game the full
+ * catalogs, a public page its page catalog). Importing this module registers
+ * every locale with that registry, so shared helpers (siteMetadata.ts) resolve
+ * them all on the server.
  */
 import enUS from './i18nCatalog.en-US.json' with { type: 'json' };
 import zhCN from './i18nCatalog.zh-CN.json' with { type: 'json' };
+import es from './i18nCatalog.es.json' with { type: 'json' };
+import ja from './i18nCatalog.ja.json' with { type: 'json' };
+import de from './i18nCatalog.de.json' with { type: 'json' };
+import ptBR from './i18nCatalog.pt-BR.json' with { type: 'json' };
+import ru from './i18nCatalog.ru.json' with { type: 'json' };
+import { registerLocaleDictionary, type CatalogLocale } from './i18nDictionaries.ts';
+
+/** One formatter for server and browser (i18nDictionaries.ts: placeholders and the ICU subset); every locale is resident. */
+export { catalogText } from './i18nDictionaries.ts';
 
 export { enUS, zhCN };
-
-export type CatalogLocale = 'en-US' | 'zh-CN';
 
 export const CATALOG: Readonly<Record<CatalogLocale, Readonly<Record<string, string>>>> = {
   'en-US': enUS,
   'zh-CN': zhCN,
+  es,
+  ja,
+  de,
+  'pt-BR': ptBR,
+  ru,
 } as const;
 
-export function catalogText(
-  locale: CatalogLocale,
-  key: string,
-  vars?: Readonly<Record<string, string | number>>,
-): string {
-  const source = CATALOG[locale][key] ?? CATALOG['en-US'][key] ?? key;
-  if (!vars) return source;
-  return source.replace(/\{(\w+)\}/g, (match, name: string) =>
-    Object.prototype.hasOwnProperty.call(vars, name) ? String(vars[name]) : match);
-}
+for (const [locale, dictionary] of Object.entries(CATALOG)) registerLocaleDictionary(locale as CatalogLocale, dictionary);

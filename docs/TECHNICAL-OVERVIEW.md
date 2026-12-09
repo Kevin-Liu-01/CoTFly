@@ -4,7 +4,7 @@ Status: current system reference
 
 Audience: engineers, technical reviewers, tool authors, and contributors
 
-Runtime: browser client, optional browser-hosted authority, and dedicated Node.js services
+Runtime: browser client, the host commander's browser authority, and small Node.js / Worker services
 
 This document defines the current high-level architecture of Claude of Tanks.
 It explains subsystem ownership, authority boundaries, data flow, runtime
@@ -25,7 +25,7 @@ on Three.js. The application includes:
   destruction;
 - generated battlefields with terrain, collision, vegetation, destructibles,
   and concealment;
-- in-page solo play, browser-hosted WebRTC rooms, and dedicated WebSocket
+- in-page solo play and browser-hosted WebRTC rooms
   authority;
 - local prediction, remote interpolation, viewer-filtered snapshots, and
   reliable presentation events;
@@ -51,7 +51,7 @@ accelerate reloads, shell travel, repairs, fires, or vehicles.
 
 ### 2.2 Renderer-free rules
 
-Modules under `src/sim/` and the transport-independent portions of `src/net/`
+Modules under `src/sim/` and the transport-independent portions of `src/mp/`
 remain runnable in Node without a DOM or WebGL context. This permits the same
 rules to run in the browser, in a browser-hosted room authority, or in the
 dedicated service.
@@ -103,13 +103,12 @@ flowchart LR
     Bridge --> UI[HUD, audio, killcam, and reports]
 ```
 
-The `Delivery` boundary has three implementations:
+The `Delivery` boundary has two implementations:
 
 1. Solo: direct in-page composition with no network transport.
-2. Private or LAN: browser-hosted authority with WebRTC control/event and state
-   channels.
-3. Ranked: renderer-free dedicated authority with an ordered WebSocket
-   service.
+2. Private or LAN: the match actor in the elected commander's browser (a
+   Worker), every seat on one reliable ordered WebRTC data channel; the Room
+   Durable Object carries rooms, signaling and host migration.
 
 The authority rules remain the same. Only authority location and delivery
 adapter change.
@@ -119,7 +118,7 @@ adapter change.
 | Path | Owner | Public contract |
 | --- | --- | --- |
 | `src/sim/` | Deterministic gameplay rules | Node-runnable movement, combat, spotting, routing, and match authority |
-| `src/net/` | Multiplayer protocol and delivery | Validated protocol, rooms, snapshots, prediction, reconciliation, and transport adapters |
+| `src/mp/` | Multiplayer protocol and delivery | The room protocol and policy, the binary wire, transports, the match client (prediction, interpolation, recovery), the browser host and the session owner |
 | `src/vehicles/` | Fleet specification and presentation construction | Stable specs, procedural rigs, labels, ordering, materials, and asset fingerprints |
 | `src/world/` | Battlefield composition | Maps, terrain, vegetation, props, collision, concealment, destructibles, and world manifests |
 | `src/engine/` | Rendering platform | Renderer, camera, lighting, sky, post-processing, quality policy, warmup, and diagnosis |
@@ -127,7 +126,7 @@ adapter change.
 | `src/ui/` | Interactive presentation | Garage, HUD, rooms, settings, touch controls, reports, and presentation panels |
 | `src/fx/` | Effects presentation | Pooled particles, impacts, decals, explosions, and a shared FX clock |
 | `src/audio/` | Audio presentation | Spatial audio, engines, weapons, ambience, mix state, and voices |
-| `server/` | Network services | Signaling, distributed rooms, dedicated matches, matchmaking, ratings, and HTTP surfaces |
+| `server/` | Network services | The match actor, the LAN room helper, collision manifests, ICE and telemetry HTTP surfaces |
 | `tools/` | Reproducible proof | Generators, browser probes, performance tools, geometry gates, captures, and release checks |
 
 `src/main.ts` is the strict TypeScript composition root. It should remain
@@ -170,11 +169,11 @@ Packaged tank portraits and battle-only top-down damage masks are strict too:
 DOM fallbacks, lazy fleet builds, offscreen targets, pixel readback, Canvas2D
 downsampling, layer metadata, and bounded cache states have one explicit owner.
 The private-room operation surface is strict TypeScript end to end: mode and
-map selection, signaling acquisition, ICE, named invites, lobby snapshots,
-readiness, retained-room reattachment, and ranked queues cross explicit ports
-before any session can hand off into battle. The loader, room coordinator, and
-ranked client share those canonical contracts; incomplete match-room packets
-cannot enter the complete lobby presentation surface.
+map selection, the room connection, ICE, named invites, lobby snapshots,
+readiness and retained-room reattachment cross explicit ports before any
+session can hand off into battle. The loader, the lobby intent and the browser
+composition share those canonical contracts; incomplete room packets cannot
+enter the lobby presentation surface.
 Pure keyboard, flag, glyph, minimap, drive-readout, spectator, map-preview, and
 Garage-order policy is also typed and remains directly Node-testable.
 The browser input layer now exports strict action, binding, settings, gamepad,
@@ -185,8 +184,8 @@ roster records and active simulation entities are separate types, while world,
 collision, AI, shell, match-mode, event, and camera seams are explicit. This
 keeps combat out of first-paint evaluation without leaving the fixed-step owner
 unchecked.
-The shared bot controller is strict TypeScript and renderer-free. Solo,
-browser-hosted, and dedicated matches inject the same typed entity, terrain,
+The shared bot controller is strict TypeScript and renderer-free. Solo and
+browser-hosted matches inject the same typed entity, terrain,
 obstacle, spotting, and random-source ports, so target selection, routing,
 articulated gun laying, friendly-fire discipline, and stuck recovery remain one
 deterministic policy instead of drifting across authority modes.
@@ -319,9 +318,9 @@ merges compatible geometry, applies materials and camouflage, constructs
 running gear, installs fittings and state-driven presentation, and returns a
 disposable visual interface.
 
-All selectable runtime vehicles use first-party geometry. External models may
-exist only as quarantined comparison or authoring inputs. Public builds remove
-restricted comparison assets.
+All selectable runtime vehicles use first-party geometry. Comparison bases
+belong to the tank-generation tooling alone (`docs/tank-generation/`), and public
+builds ship no model file.
 
 ### 6.4 Generated asset record
 
@@ -342,7 +341,9 @@ Presentation uses support and travel for wheels, tracks, and suspension. It
 does not feed cosmetic placement back into authority. The closed mechanical
 vocabularies in `src/vehicles/wheelPatterns.ts`,
 `src/vehicles/trackPatterns.ts`, and `src/vehicles/suspensionPatterns.ts`
-resolve one deterministic complete running-gear family per vehicle.
+resolve one deterministic complete running-gear family per vehicle; road-wheel
+faces come from the nation donor table in `src/vehicles/nationWheelSets.ts`
+(owner 2026-09-22), drawn by `src/vehicles/nationWheelConstructions.ts`.
 
 ### 7.2 Aiming and firing
 
@@ -403,15 +404,16 @@ flowchart TB
 
 ### 8.1 Protocol
 
-`src/net/protocol.ts` defines strict versioned envelopes and validation. Protocol
+`src/mp/room/protocol.ts` and `src/mp/wire` define strict versioned envelopes and validation. Protocol
 parsing rejects invalid types, bounds, identifiers, and sequencing before
 those values enter match policy.
 
 ### 8.2 State delivery
 
 Snapshots are published at 20 Hz while authority continues at 60 Hz. WebRTC
-uses a replaceable unordered state channel and an ordered reliable control and
-event channel. Ordered WebSocket delivery coalesces obsolete pending state so
+carries every message on one reliable, ordered data channel per seat (`match`,
+docs/MULTIPLAYER-V2.md §13.7), with the channel's buffered amount as backpressure.
+Ordered WebSocket delivery coalesces obsolete pending state so
 old snapshots do not block current control traffic.
 
 Snapshot codecs use per-peer baselines, deltas, acknowledgements, and periodic
@@ -427,16 +429,16 @@ rotation blending, and bounded extrapolation.
 ### 8.4 Rooms and services
 
 Private and LAN rooms retain roster, team, spectator, readiness, and rematch
-state around an active match. Signaling coordinates peers but does not become
-combat authority. Ranked services own dedicated match creation, rating, and
-matchmaking.
+state around an active match. The room coordinates peers, elects and migrates
+the host and relays their signaling, but never becomes combat authority. There
+is no ranked service.
 
-See [MULTIPLAYER-ARCHITECTURE.md](MULTIPLAYER-ARCHITECTURE.md) for the complete
+See [MULTIPLAYER-V2.md](MULTIPLAYER-V2.md) for the complete
 protocol and service contract.
 
 ## 9. Presentation and performance
 
-`src/net/browserBattleBridge.ts` applies sampled authority state to the
+`src/mp/presentation/battlePresentation.ts` applies sampled authority state to the
 browser model. The main render loop owns final tank synchronization. The
 presentation event queue applies critical transitions immediately and admits
 heavy cosmetic effects within a bounded frame budget.
@@ -490,16 +492,16 @@ Verification is selected by the surface that can fail.
 | --- | --- | --- |
 | Deterministic module | Node `*.selftest.mjs` | Math, policy, schema, state transitions, codecs, and ownership invariants |
 | Browser integration | Chromium/Puppeteer probes | DOM flow, transport, renderer, timing, and user-facing behavior |
-| Vehicle geometry | Geometry gates, shaded critics, fingerprints | Shape, articulation, provenance, generated asset freshness, and appearance |
+| Vehicle geometry | Shaded critics and fingerprints; the geometry gate is a tank-generation tool a lane runs by hand (`npm run gen:checks`), and no gate or receipt reads an outside model | Shape, articulation, provenance, generated asset freshness, and appearance |
 | Performance | Cold-load, development trace, frame probes | Boot cost, frame ownership, stalls, quality rescue, and regressions |
-| Artifact | Public and private Vite builds | Route reachability, bundling, and quarantine stripping |
+| Artifact | Public and private Vite builds | Route reachability, bundling, and model-file stripping |
 
 Minimum aggregate verification:
 
 ```bash
 npm run typecheck
 npm test
-npm run test:net:browser
+npm run test:net:v2:p2p
 npm run tank:native:check
 npm run tank:assets:check
 npm run build
@@ -532,7 +534,7 @@ If current documents disagree:
 
 - this document owns the high-level architecture;
 - [SYSTEMS.md](SYSTEMS.md) owns detailed runtime subsystem behavior;
-- [MULTIPLAYER-ARCHITECTURE.md](MULTIPLAYER-ARCHITECTURE.md) owns networking;
+- [MULTIPLAYER-V2.md](MULTIPLAYER-V2.md) owns networking;
 - [PERFORMANCE.md](PERFORMANCE.md) owns performance policy;
 - [BUILD-STANDARD.md](BUILD-STANDARD.md) and
   [GEOMETRY-GATE.md](GEOMETRY-GATE.md) own vehicle-authoring acceptance;

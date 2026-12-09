@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {createTank} from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near=(a,b,e,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=e,
-  `${label}: ${a} vs independently measured ${b} ±${e}`);
 const hit=(meshes,p,d,far=10)=>new T.Raycaster(new T.Vector3(...p),
   new T.Vector3(...d),0,far).intersectObjects(meshes,false)[0];
 
@@ -119,7 +119,8 @@ function canisterStocks(t,all){
     assert.ok(Boolean(hit(all,ahead.toArray(),axis.clone().negate().toArray(),.066)),
       'all sixteen supplied capped canisters exist; no invented deep empty shell');
     const stock=end.clone().addScaledVector(axis,-.176);
-    assert.ok(all.some(m=>/turretDetail/.test(m.name)&&containsClosedStock(m,stock.toArray())),
+    // 2026-10-08 (tank-accessories round 4): marked discharger tubes merge into the matte fitting paint with their stock
+    assert.ok(all.some(m=>/turretDetail|turretFittingPaint/.test(m.name)&&containsClosedStock(m,stock.toArray())),
       `all sixteen actual tubes retain closed load-bearing rear stock: side${side}, end${end.toArray()}`);
     const wall=z>0?1.483:1.229+Math.max(0,stock.z+1.94)*.145;
     const root=[side===1?wall:-wall+.021,stock.y-(z>0?.027:.012),stock.z];
@@ -140,10 +141,11 @@ function canisterStocks(t,all){
 
 function weaponAndContact(t,all){
   const mg=t.root.getObjectByName('sourceMachineGun_turretDark');
-  assert.ok(mg?.parent?.parent===t.root.getObjectByName('rig_turret'),
+  const station=t.root.getObjectByName('strv122RemoteRoofGun');
+  assert.ok(station?.parent===t.root.getObjectByName('rig_turret')&&station.getObjectById(mg?.id),
     'complete measured weapon remains recognized and yaw-owned');
-  assert.equal(mg.parent.userData.sourceMeasuredMachineGun,true);
-  assert.equal(mg.parent.userData.fittingExact,true);
+  assert.equal(station.userData.sourceMeasuredMachineGun,true);
+  assert.equal(station.userData.fittingExact,true);
   near(hit(all,[-.7385,2.866,.7],[0,0,-1])?.point.z,.533,.001,
     'source left narrow foretip reaches its actual terminal plane');
   assert.equal(Boolean(hit(all,[-.760,2.866,.527],[0,0,-1],.14)),false,
@@ -168,7 +170,8 @@ function weaponAndContact(t,all){
 }
 
 for(const quality of ['high','low']){
-  const t=createTank('strv122_x',null,{quality,geometryReceipt:true,proceduralOnly:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const t=createTank('strv122',null,{quality,geometryReceipt:true,proceduralOnly:true,batchStatic:false});
   try{
     t.root.updateMatrixWorld(true);const all=[];
     t.root.traverse(o=>{if(o.isMesh&&!o.userData.shadowOnly&&!o.userData.vehicleMarking

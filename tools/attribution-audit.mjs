@@ -12,13 +12,15 @@ import {
   PROJECT_CREATOR,
 } from '../src/authorship.ts';
 import { ALL_TANK_IDS, getSpec } from '../src/vehicles/specs.ts';
+import { CONTENT_ROOTS } from './asset-provenance-core.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(root, path), 'utf8');
 const trackedFiles = execFileSync(
   'git',
   ['ls-files', '--cached', '--others', '--exclude-standard', '-z'],
-  { cwd: root },
+  // 269: 24,939 tracked paths (the crew voice packs) are 1.06 MB of names, past execFileSync's 1 MiB default buffer
+  { cwd: root, maxBuffer: 1 << 28 },
 )
   .toString('utf8')
   .split('\0')
@@ -55,7 +57,7 @@ assert.equal(packageJson.private, true, 'package must not be publishable to npm'
 assert.equal(packageJson.license, PROJECT_PACKAGE_LICENSE);
 assert.doesNotMatch(attribution, /private, personal-use, never-published/i);
 
-const publicPages = ['home.html', 'index.html', 'docs.html', 'gallery.html'];
+const publicPages = ['site/home.html', 'index.html', 'site/docs.html', 'site/gallery.html'];
 for (const path of publicPages) {
   const html = read(path);
   assert.match(html, /<meta name="author" content="Kevin B\. Liu"\s*\/?>/i, `${path}: author meta`);
@@ -84,6 +86,10 @@ const thirdPartyCoverage = [
   'public/fonts/',
   'public/models/',
   'public/brand/',
+  // the site-root icons are exports of public/brand/favicon.svg (Claude Code mascot row in docs/ATTRIBUTION.md)
+  'public/favicon.ico',
+  'public/apple-touch-icon.png',
+  'public/textures/',
   'src/engine/post.ts',
   'src/vehicles/materials.ts',
 ];
@@ -92,10 +98,32 @@ const exceptedFiles = trackedFiles.filter((path) =>
 const firstPartyFiles = trackedFiles.filter((path) => !exceptedFiles.includes(path));
 
 assert.equal(firstPartyFiles.length + exceptedFiles.length, trackedFiles.length);
+
+// Every first-party shipped asset and generated data file sits under a Reserved Content glob, and every shipped asset
+// family inside the authorship receipt's scope: a lane that adds a new asset class extends LICENSE-POLICY.md and
+// CONTENT_ROOTS (tools/asset-provenance-core.mjs) in the same change, or this audit fails.
+const globToRegExp = (glob) => new RegExp(`^${glob.split('**').map((part) => part.split('*')
+  .map((text) => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')).join('.*')}$`);
+const reservedGlobs = (licensePolicy.match(/```text\n([\s\S]*?)```/)?.[1] ?? '')
+  .split('\n').map((line) => line.trim()).filter(Boolean);
+assert.ok(reservedGlobs.length > 0, 'LICENSE-POLICY.md lists its Reserved Content globs');
+const reservedPatterns = reservedGlobs.map(globToRegExp);
+const contentAsset = /\.(?:png|webp|jpe?g|gif|avif|mp4|webm|mov|glb|gltf|bin|ktx2|exr|hdr|mp3|ogg|opus|wav|m4a)$/i;
+const contentFiles = firstPartyFiles.filter((path) => (path.startsWith('public/') && contentAsset.test(path))
+  || path.startsWith('server/world-collision-manifests/')
+  || (path.startsWith('src/') && /(?:\.generated\.(?:ts|js|json)|\.ledger\.json)$/.test(path)));
+const unreserved = contentFiles.filter((path) => !reservedPatterns.some((pattern) => pattern.test(path)));
+assert.deepEqual(unreserved.slice(0, 20), [],
+  `${unreserved.length} first-party asset/generated files need a Reserved Content glob in LICENSE-POLICY.md`);
+const unreceipted = contentFiles.filter((path) => (path.startsWith('public/') || path.startsWith('server/'))
+  && !CONTENT_ROOTS.some((root) => path.startsWith(root)));
+assert.deepEqual(unreceipted.slice(0, 20), [],
+  `${unreceipted.length} shipped first-party assets need a CONTENT_ROOTS entry in tools/asset-provenance-core.mjs`);
 assert.match(attribution, /Third-party exceptions take precedence/i);
 
 console.log(
   `attribution audit passed: ${trackedFiles.length} tracked files covered; `
   + `${ALL_TANK_IDS.length} playable models name ${PROJECT_CREATOR}; `
-  + `${trackedModels.length} tracked external models retain exact source records`,
+  + `${trackedModels.length} tracked external models retain exact source records; `
+  + `${contentFiles.length} first-party assets and generated data files are Reserved Content in the receipt's scope`,
 );

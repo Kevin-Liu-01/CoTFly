@@ -1,9 +1,11 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
 import * as THREE from 'three';
 import { t } from '../ui/i18n.ts';
+import { wireRoving } from '../ui/components/components.ts';
+import { createSelectPickerMenu } from '../ui/selectPickerMenu.ts';
 
 export const MARKUP_OPERATIONS = Object.freeze(['inspect', 'remove', 'reshape', 'add'] as const);
-export type MarkupOperation = (typeof MARKUP_OPERATIONS)[number];
+type MarkupOperation = (typeof MARKUP_OPERATIONS)[number];
 
 const OPERATION_COLORS: Readonly<Record<MarkupOperation, number>> = Object.freeze({
   inspect: 0x65a9ff,
@@ -41,7 +43,7 @@ interface GeometryAdjacency {
 }
 
 type PositionAttribute = THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
-export type SurfacePickTarget = THREE.Mesh | THREE.InstancedMesh;
+type SurfacePickTarget = THREE.Mesh | THREE.InstancedMesh;
 type PickTarget = SurfacePickTarget;
 type SurfaceHit = THREE.Intersection<PickTarget> & {
   face: THREE.Face;
@@ -128,7 +130,7 @@ export interface SurfaceInspectionInfo {
   point: number[];
 }
 
-export interface SurfaceMarkupOptions {
+interface SurfaceMarkupOptions {
   renderer: THREE.WebGLRenderer;
   camera: THREE.PerspectiveCamera;
   controls: SurfaceControls;
@@ -386,6 +388,11 @@ export function createSurfaceMarkup({
   const operationButtons = [
     ...root.querySelectorAll<HTMLButtonElement>('[data-markup-operation]'),
   ];
+  // the selection's scope (two values) is the kit's segmented control, the primitive (six) the kit's picker menu over its
+  // <select> (2026-10-27, the dropdown audit: both were raw selects)
+  let scope = 'patch';
+  wireRoving($<HTMLElement>('#markupScope'), (value) => { scope = value; });
+  createSelectPickerMenu($<HTMLSelectElement>('#markupPrimitive'), { id: 'markup-primitive' });
   const raycaster = new THREE.Raycaster();
   const ndc = new THREE.Vector2();
   const materials = new Map<string, THREE.MeshBasicMaterial>();
@@ -537,7 +544,7 @@ export function createSurfaceMarkup({
     const annotation = {
       id: `surface-${annotationSequence++}`,
       operation,
-      scope: $('#markupScope').value,
+      scope,
       note: $('#markupNote').value.trim(),
       ownership: ownershipOf(object),
       rigPath: rigPath(object),
@@ -644,7 +651,7 @@ export function createSurfaceMarkup({
       const remove = document.createElement('span');
       remove.className = 'markup-remove';
       remove.textContent = '×';
-      remove.title = t('gallery.markup.deleteTitle');
+      remove.dataset.tip = t('gallery.markup.deleteTitle');
       row.append(marker, copy, remove);
       row.addEventListener('click', (event) => {
         if (event.target instanceof Element && event.target.closest('.markup-remove')) {
@@ -682,8 +689,8 @@ export function createSurfaceMarkup({
       ? nextOperation as MarkupOperation : 'inspect';
     operationButtons.forEach((button) => {
       const isActive = button.dataset.markupOperation === operation;
-      button.classList.toggle('active', isActive);
-      button.setAttribute('aria-pressed', String(isActive));
+      button.setAttribute('aria-checked', String(isActive));
+      button.tabIndex = isActive ? 0 : -1;
     });
     $('#markupReshapeFields').hidden = operation !== 'reshape';
     $('#markupAddFields').hidden = operation !== 'add';
@@ -704,7 +711,7 @@ export function createSurfaceMarkup({
     }
     if (!additive) clearAnnotations();
     const angle = THREE.MathUtils.clamp(Number($('#markupPatchAngle').value) || 14, 1, 45);
-    const faces = $('#markupScope').value === 'patch'
+    const faces = scope === 'patch'
       ? coplanarPatch(hit.object.geometry, hit.faceIndex, angle)
       : [hit.faceIndex];
     const annotation = recordFromHit(hit, faces);
@@ -785,8 +792,19 @@ export function createSurfaceMarkup({
     updateExport();
   }
 
-  operationButtons.forEach((button) => button.addEventListener('click', () =>
-    setOperation(button.dataset.markupOperation, true)));
+  // the kit's segmented control (components.ts wireRoving, which this Node-loaded module cannot import): a click or an
+  // arrow key selects, and only the checked option takes the tab stop
+  operationButtons.forEach((button, at) => {
+    button.addEventListener('click', () => setOperation(button.dataset.markupOperation, true));
+    button.addEventListener('keydown', (event) => {
+      const step = ({ ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 } as Readonly<Record<string, number>>)[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const next = operationButtons[(at + step + operationButtons.length) % operationButtons.length];
+      setOperation(next.dataset.markupOperation, true);
+      next.focus();
+    });
+  });
   $('#markupNote').addEventListener('input', () => {
     const annotation = annotations.find((item) => item.id === selectedAnnotationId);
     if (!annotation) return;

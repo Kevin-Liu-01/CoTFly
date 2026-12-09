@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { terrainSourceText } from './terrainSourceText.mjs'; // (terrain.ts with roadSurfaceShader.ts's road chunks in place)
 
-const source = readFileSync(new URL('./terrain.ts', import.meta.url), 'utf8');
+const source = terrainSourceText();
 // Exact executable UV statements from R12's rejected grazing chart (32f9a6907).
 // Only comments/indentation are omitted. Keep this tiny negative fixture local:
 // the test must work in exported/shallow source trees without any Git history.
@@ -62,7 +62,7 @@ assert.match(source, /vec2 uvG = groundChartUv\(wp\.xz\);/);
 assert.match(source, /vec2 uvFace = groundChartUv\(wp\.xz\);/);
 assert.match(source, /nG\.xy = groundChartNormalXZ\(nG\.xy\) \* 0\.5 \+ 0\.5;/);
 assert.match(source, /vec2 dnF = groundChartNormalXZ\(texture2D\(uNrmD, uvFace \* 1\.07\)\.xy\);/);
-assert.match(source, /n\.xy \+= dnF \* 0\.22 \* faceW;/);
+assert.match(source, /n\.xy \+= dnF \* 0\.5 \* faceW;/); // relief pass 2 (2026-09-12): 0.22 -> 0.5
 
 function assertGradientFrame(candidate) {
   // Independent chain-rule oracle: differentiate an analytic height function
@@ -139,40 +139,45 @@ function assertProjectionContract(text) {
   // the whole terrain owner. Unrelated future terrain work must remain free.
   assert.ok(clean.includes(compact(`float grazeW = (1.0 - smoothstep(0.07, 0.22, dNV))
     * smoothstep(30.0, 70.0, camDist) * (1.0 - smoothstep(320.0, 480.0, camDist))
-    * (1.0 - projW) * (1.0 - fD) * (1.0 - fM) * (1.0 - roadCore) * (1.0 - fR);`)),
-  'grazing activation still excludes dirt, water, road and rock with the original LOD weights');
+    * (1.0 - projW) * (1.0 - fD) * (1.0 - fM) * (1.0 - roadCore) * (1.0 - fR)
+    * (1.0 - max(gCropW, gSoilW));`)),
+  'grazing activation still excludes dirt, water, road and rock with the original LOD weights (and, the ground lane\'s farmland, a sown or turned field)');
   assert.ok(clean.includes(compact(`float faceW = smoothstep(0.02, 0.085, slope) * (1.0 - steepW)
     * (1.0 - smoothstep(20.0, 60.0, camDist))
-    * (1.0 - fD) * (1.0 - fM) * (1.0 - roadCore) * (1.0 - fR);`)),
-  'near-slope relief retains the same exclusions and distance/slope weights');
+    * (1.0 - fD) * (1.0 - fM) * (1.0 - roadCore) * (1.0 - fR) * (1.0 - gSoilW);`)),
+  'near-slope relief retains the same exclusions and distance/slope weights (and, the farmland, none on turned earth)');
   const graze = compact(block(text, 'if (grazeW > 0.004)').body);
   const face = compact(block(text, 'if (faceW > 0.004)').body);
+  // terrain v2 (2026-10-01, the cost pass): the splat samples carry the layer's measured mean (the far variant's tile
+  // mean) and the two noise reads go through the explicit-LOD helper nz() — same fields, same chart
   for (const expression of [
-    'splatSamp(uAlbG, uvG * 0.240, df, 0.0)',
-    'splatSamp(uNrmG, uvG * 0.240, df, 0.0)',
-    'texture2D(uNoise, uvG * 0.0117).r',
-    'texture2D(uNoise, uvG * 0.0031 + vec2(0.41, 0.13)).g',
+    'splatSamp(uAlbG, uvG * 0.240, df, 0.0, uMeanG)',
+    'splatSamp(uNrmG, uvG * 0.240, df, 0.0, NRM_MEAN)',
+    'nz(uvG, 0.0117, vec2(0.0)).r',
+    'nz(uvG, 0.0031, vec2(0.41, 0.13)).g',
     'aG.rgb *= (0.88 + n1G * 0.18) * (0.94 + n2G * 0.12);',
     'aG.rgb *= 0.92 + n1w * 0.16;',
     'float gMix = grazeW * 0.38;',
     'a = mix(a, aG, gMix);', 'n = mix(n, nG, gMix);',
   ]) assert.ok(graze.includes(compact(expression)), `retained projection contract: ${expression}`);
   assert.ok(face.includes(compact('texture2D(uNrmD, uvFace * 1.07).xy')));
-  assert.ok(face.includes(compact('n.xy += dnF * 0.22 * faceW;')));
+  assert.ok(face.includes(compact('n.xy += dnF * 0.5 * faceW;'))); // relief pass 2 (2026-09-12): 0.22 -> 0.5
   // At most 8 grazing fetches (2 splat calls × 3 reads + 2 noise reads),
   // plus 1 near-face read. This scopes the budget to the changed paths.
-  const calls = body => body.match(/\b(?:texture2D|\w*Samp|wallTex|groundNrm)\(/g) ?? [];
-  assert.deepEqual(calls(graze), ['splatSamp(', 'splatSamp(', 'texture2D(', 'texture2D(']);
+  const calls = body => body.match(/\b(?:texture2D|\w*Samp|wallTex|groundNrm|nz)\(/g) ?? [];
+  assert.deepEqual(calls(graze), ['splatSamp(', 'splatSamp(', 'nz(', 'nz(']);
   assert.deepEqual(calls(face), ['texture2D(']);
   assert.ok((uncomment(block(text, 'vec4 splatSamp(').body).match(/texture2D\(/g) ?? []).length <= 3);
 }
 assertProjectionContract(source);
 assert.throws(() => assertProjectionContract(source.replace('gMix = grazeW * 0.38', 'gMix = grazeW * 0.39')),
   'an unintended blend-gain change must fail');
-assert.throws(() => assertProjectionContract(source.replace(
-  '* (1.0 - fD) * (1.0 - fM) * (1.0 - roadCore) * (1.0 - fR);',
-  '* (1.0 - fD) * (1.0 - roadCore) * (1.0 - fR);')),
-  'dropping liquid isolation must fail');
+// (the ground lane's farmland: the grazing line now ends on its field factor)
+const dropLiquid = source.replace(
+  /\* \(1\.0 - fD\) \* \(1\.0 - fM\) \* \(1\.0 - roadCore\) \* \(1\.0 - fR\)(\s*\* \(1\.0 - max\(gCropW, gSoilW\)\);)/,
+  '* (1.0 - fD) * (1.0 - roadCore) * (1.0 - fR)$1');
+assert.notEqual(dropLiquid, source, 'the negative control reaches the grazing line');
+assert.throws(() => assertProjectionContract(dropLiquid), 'dropping liquid isolation must fail');
 assert.throws(() => assertProjectionContract(source.replace('float gMix = grazeW * 0.38;',
   'aG.rgb += texture2D(uAlbG, uvG).rgb; float gMix = grazeW * 0.38;')),
   'an extra active-branch sampler must fail');

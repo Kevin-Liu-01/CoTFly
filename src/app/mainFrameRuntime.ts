@@ -1,4 +1,6 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
+import { getScopeVision, aerialVisionCode } from '../engine/aerialVision.ts';
+import { createThermalVehicles } from '../engine/thermalVehicles.ts';
 import { FogExp2, Vector3, type PerspectiveCamera, type Scene } from 'three';
 
 import type { ListenerPoseRuntime } from '../audio/listenerPoseRuntime.ts';
@@ -19,8 +21,8 @@ import type { MatchModeWorldPresentation } from '../game/matchModeWorldPresentat
 import type { CameraFrameInput } from '../game/playerFrameInput.ts';
 import type { SniperFillRuntime } from '../game/sniperFillRuntime.ts';
 import type { MatchModePresentationState } from '../sim/matchModes.ts';
-import type { NetworkBrowserSessionRuntime } from '../net/networkBrowserSessionRuntime.ts';
 import type { WorldFramePresentationRuntime } from '../world/worldFramePresentationRuntime.ts';
+import { FRAME_STAGE, frameStages } from '../game/stateCore.ts';
 import type {
   MainFxRuntime,
   MainGameState,
@@ -39,10 +41,11 @@ interface FrameTrace {
   mark?(name: string, data: Readonly<Record<string, number>>): void;
 }
 
-export interface MainFrameRuntimeOptions {
+interface MainFrameRuntimeOptions {
   scene: Scene;
   camera: PerspectiveCamera;
   game: MainGameState;
+  thermalVehicles?: ReturnType<typeof createThermalVehicles>;
   scheduleFrame(): void;
   isGraphicsContextLost(): boolean;
   syncViewportPixelRatio(): boolean;
@@ -61,18 +64,35 @@ export interface MainFrameRuntimeOptions {
   post: PostRuntime;
   showroom: GarageShowroomRuntime;
   pedestal: GaragePedestalRuntime;
-  networkSession: NetworkBrowserSessionRuntime;
+  garageModePreview?: { readonly animated: boolean; readonly pending?: boolean; update(dt: number): void; clear(): void };
+  /** The Garage's stage overlays (its numbered hotspots), placed after the showroom moves on each rendered frame. */
+  garageOverlay?: { frame(): void };
+  /** The one network pump every phase shares (the multiplayer composition's session owner). */
+  networkSession: { pump(dtSeconds: number, nowMs: number): void };
   garageFramePacer: GarageFramePacer;
   battleFrame: BattleFrameRuntime;
   isBattleLoadCovering(): boolean;
   isPresentationRestoreCovering(): boolean;
   isTransitionHoldingSceneForFadeIn(): boolean;
+  /** (perf-247) An opaque boot veil over a phase that presents nothing yet (a direct /studio boot): no scene frame. */
+  isBootCovering?(): boolean;
   cameraInput: CameraFrameInput;
   getMobileAutoAim(): MainMobileAutoAimRuntime | null;
   rig: CameraRig;
+  /** Watch mode (watch-mode-243): true when the watch camera solved this frame's camera (the rig stays out). */
+  watchFrame?(dtSeconds: number): boolean;
+  /** A solo battle's photo mode (photo-mode-271): true when its camera solved this frame's camera over the frozen
+   *  battle (the rig and Watch stay out). */
+  photoFrame?(dtSeconds: number): boolean;
+  /** A battle frame drawn as several views (couch mode's split screen): true when it drew the frame. */
+  renderViews?(dtSeconds: number, wallDtSeconds: number): boolean;
+  /** The panes' HUDs show the battle (couch mode's split screen): the page's HUD frame is not assembled. */
+  splitHud?(): boolean;
   killcam: KillcamRuntime;
   veilHud(hidden: boolean): void;
   worldFramePresentation: WorldFramePresentationRuntime;
+  /** (perf-245) a camera hop's destination warm: one batch a battle frame, before the scene renders. */
+  destinationWarm?: { update(): void } | null;
   matchModeWorld: MatchModeWorldPresentation;
   audioListener: ListenerPoseRuntime;
   isGaragePresentationDirty(): boolean;
@@ -81,7 +101,7 @@ export interface MainFrameRuntimeOptions {
   trace?: FrameTrace | null;
 }
 
-export interface MainFrameRuntime {
+interface MainFrameRuntime {
   tick(nowMs: number): void;
   noteFovPrimed(fov: number): void;
 }
@@ -95,6 +115,7 @@ export function createMainFrameRuntime({
   scene,
   camera,
   game,
+  thermalVehicles = createThermalVehicles(),
   scheduleFrame,
   isGraphicsContextLost,
   syncViewportPixelRatio,
@@ -113,18 +134,26 @@ export function createMainFrameRuntime({
   post,
   showroom,
   pedestal,
+  garageModePreview,
+  garageOverlay,
   networkSession,
   garageFramePacer,
   battleFrame,
   isBattleLoadCovering,
   isPresentationRestoreCovering,
   isTransitionHoldingSceneForFadeIn,
+  isBootCovering = () => false,
   cameraInput,
   getMobileAutoAim,
   rig,
+  watchFrame,
+  photoFrame,
+  renderViews,
+  splitHud,
   killcam,
   veilHud,
   worldFramePresentation,
+  destinationWarm = null,
   matchModeWorld,
   audioListener,
   isGaragePresentationDirty,
@@ -159,14 +188,22 @@ export function createMainFrameRuntime({
   const garageFrameRequest: GarageFrameRequest = { animate: false };
   let lastMs = -1;
   let lastFov = camera.fov;
+  // (battle-camera-264) the off-axis terms of the projection the cascades were fitted to: the chase framing's lens shift
+  // (cameraRig.ts applyLens, cameraLens.ts) moves the frustum without a fov change, and CSM's slices are the projection's
+  // unprojection at its last fit
+  let lastLensX = camera.projectionMatrix.elements[8];
+  let lastLensY = camera.projectionMatrix.elements[9];
   let lastCinematicActive = false;
   let lastRenderedPhase = game.phase;
   let viewportChanged = false;
 
   const noteFovPrimed = (fov: number): void => {
     lastFov = fov;
+    lastLensX = camera.projectionMatrix.elements[8];
+    lastLensY = camera.projectionMatrix.elements[9];
   };
 
+  // hot-path: every frame (the scoped fog)
   const updateFogDensity = (): void => {
     if (!(scene.fog instanceof FogExp2)) return;
     const fogScale = camera.fov < 15
@@ -182,36 +219,61 @@ export function createMainFrameRuntime({
     world: MainWorld | null,
   ): void => {
     camera.getWorldDirection(forward);
-    world?.update(0, camera.position, forward, null);
+    world?.update(0, camera.position, forward, null, camera);
     sniperFill.update();
     fx?.update(dtSeconds, game.shells, camera, resolveFxSubject);
     updateNightLighting?.();
     if (getShotHudFrame()) battleHudFrame.redrawFrozen();
+    // A shot frame is never the Garage's static presentation: it releases the static-presentation dormancy latch every
+    // frame, as a battle frame does (renderPresentation below: the latch is derived from the phase each frame). The
+    // Garage GPU warm used to set that latch in its `finally` even when abandoned, after a capture had staged its
+    // battlefield, freezing every cascade for a tool that samples the live, unforced update (2026-10-08, the clouds
+    // lane's F2c: one page of three drew no shadow map); since 2026-11-02 (audit R4) only a current restore sets it.
+    // Releasing an already released latch is a no-op.
+    lighting.setStaticPresentationDormant(false);
     lighting.update(true);
     post.render(dtSeconds, frameWallDtSeconds);
   };
 
+  // hot-path: every frame in the Garage
   const prepareGarageFrame = (nowMs: number, dtSeconds: number): boolean => {
-    if (game.phase !== 'garage') return true;
+    if (game.phase !== 'garage') { garageModePreview?.clear(); return true; }
+    // (battle-camera-264) the chase's lens shift never rides into the showroom's camera
+    rig.suspendFraming();
     networkSession.pump(dtSeconds, nowMs);
-    garageFrameRequest.animate = showroom.moving || pedestal.switchPending;
+    garageFrameRequest.animate = showroom.moving || pedestal.switchPending || !!garageModePreview?.animated || !!garageModePreview?.pending;
     if (!garageFramePacer.shouldRender(nowMs, garageFrameRequest)) return false;
     showroom.update(dtSeconds);
-    return true;
+    garageModePreview?.update(dtSeconds);
+    garageOverlay?.frame();
+    return !garageModePreview?.pending;
   };
 
+  /** The last live battle frame's camera was Watch's (a paused one keeps it: no chase preview over a watched battle). */
+  let watchOwnsCamera = false;
+  // hot-path: every battle frame
   const updateCombatCamera = (
     frame: BattleFrameReceipt,
     dtSeconds: number,
   ): void => {
+    frameStages?.stage(FRAME_STAGE.camera);
     cameraInput.autoAimPoint = getMobileAutoAim()
       ?.sample(frame.inBattle && !frame.paused && !frame.killcamActive) || null;
+    // photo mode holds the battle paused and frames it with its own camera (no chase lens shift under it)
+    if (frame.inBattle && frame.paused && photoFrame?.(dtSeconds)) { rig.suspendFraming(); return; }
     if (frame.inBattle && !frame.paused && !frame.killcamActive) {
-      rig.update(dtSeconds, cameraInput);
+      // (battle-camera-264) Watch's cameras own the frame: the chase's lens shift comes off
+      watchOwnsCamera = !!watchFrame?.(dtSeconds);
+      if (watchOwnsCamera) rig.suspendFraming();
+      else rig.update(dtSeconds, cameraInput);
+    } else if (frame.inBattle && frame.paused && !frame.killcamActive && !watchOwnsCamera) {
+      // a changed camera setting glides in behind the pause menu (battle-camera-264: the settings' live preview)
+      rig.previewFraming(dtSeconds);
     }
     if (frame.killcamActive) killcam.update(dtSeconds);
   };
 
+  // hot-path: every frame
   const updateCinematicVeil = (killcamActive: boolean): void => {
     if (killcamActive || killcam.isActive()
       || rig.cinematicActive === lastCinematicActive) return;
@@ -219,26 +281,35 @@ export function createMainFrameRuntime({
     veilHud(lastCinematicActive);
   };
 
+  // hot-path: every frame
   const updateWorldPresentation = (
     frame: BattleFrameReceipt,
     dtSeconds: number,
     fx: MainFxRuntime | null,
   ): void => {
+    const stages = frameStages;
+    stages?.stage(FRAME_STAGE.world);
     worldFramePresentation.update(dtSeconds, frame.inBattle, frame.killcamActive);
+    stages?.stage(FRAME_STAGE.fx);
     fx?.update(
       frame.livePaused ? 0 : dtSeconds * (frame.killcamActive ? killcam.fxTimeScale : 1),
       game.shells,
       camera,
       resolveFxSubject,
     );
+    stages?.stage(FRAME_STAGE.matchWorld);
     matchModeWorld.update(
       frame.inBattle ? game.matchModeState as MatchModePresentationState : null,
       game.timeS,
     );
-    battleHudFrame.update(frame.inBattle, frame.killcamActive);
+    stages?.stage(FRAME_STAGE.hud);
+    // (couch mode's split screen) each pane's HUD is its own and the page's stands down: its frame is not assembled
+    if (!splitHud?.()) battleHudFrame.update(frame.inBattle, frame.killcamActive);
+    stages?.stage(FRAME_STAGE.audio);
     audioListener.update(dtSeconds, frame.inBattle, frame.killcamActive);
   };
 
+  // hot-path: every rendered frame
   const renderPresentation = (
     frame: BattleFrameReceipt,
     dtSeconds: number,
@@ -248,34 +319,58 @@ export function createMainFrameRuntime({
       && lastRenderedPhase !== 'garage'
       && typeof trace?.mark === 'function';
     const frameStartedAt = profileGarageReturn ? performance.now() : 0;
-    if (camera.fov !== lastFov) {
+    const projection = camera.projectionMatrix.elements;
+    if (camera.fov !== lastFov || projection[8] !== lastLensX || projection[9] !== lastLensY) {
       lighting.updateFov();
       lastFov = camera.fov;
+      lastLensX = projection[8];
+      lastLensY = projection[9];
     }
     const garageShadowsDirty = game.phase === 'garage'
       && (viewportChanged || showroom.moving || pedestal.switchPending || isGaragePresentationDirty());
     lighting.setStaticPresentationDormant(
       game.phase === 'garage' && !garageShadowsDirty,
     );
+    // (battle-spikes-253) the near hulls' merged shadow casters in a live battle frame only (never the Garage or a killcam)
+    lighting.setVehicleShadowMerge(frame.inBattle && !frame.killcamActive);
     const lightingStartedAt = profileGarageReturn ? performance.now() : 0;
+    const stages = frameStages;
+    stages?.stage(FRAME_STAGE.lighting);
     lighting.update(false, dtSeconds);
+    stages?.stage(FRAME_STAGE.post);
     const postStartedAt = profileGarageReturn ? performance.now() : 0;
-    post.render(dtSeconds, frameWallDtSeconds);
+    camera.userData.scopeVision = rig.mode === 'SNIPER' && !game.player?.aerial?.active ? aerialVisionCode(getScopeVision()) : 0;
+    const thermal = frame.inBattle && !frame.killcamActive && !game.player?.combat?.destroyed && camera.userData.thermalFlight === true;
+    camera.userData.thermalFlight = thermal;
+    const vision=thermal?(camera.userData.flightVision??1):(frame.inBattle&&!frame.killcamActive?camera.userData.scopeVision:0);
+    camera.userData.sensorVision=vision;
+    thermalVehicles.begin(game.tanks,(vision===1||vision===2),game.player?.team,frame.inBattle?game.timeS:undefined);
+    if (frame.inBattle) destinationWarm?.update();
+    try {
+      if (!(frame.inBattle && !frame.killcamActive && renderViews?.(dtSeconds, frameWallDtSeconds))) post.render(dtSeconds, frameWallDtSeconds);
+    }
+    finally { thermalVehicles.end(); }
     const frameFinishedAt = profileGarageReturn ? performance.now() : 0;
     if (game.phase === 'garage') clearGaragePresentationDirty();
     if (frame.inBattle) battleEntryLifecycle.noteBattleFrame();
+    stages?.stage(FRAME_STAGE.perfHud);
     perfHud.update(dtSeconds * 1000);
-    if (profileGarageReturn) {
-      trace.mark?.('garage:return-frame', {
-        preRenderMs: +(lightingStartedAt - frameStartedAt).toFixed(3),
-        lightingMs: +(postStartedAt - lightingStartedAt).toFixed(3),
-        postMs: +(frameFinishedAt - postStartedAt).toFixed(3),
-        totalMs: +(frameFinishedAt - frameStartedAt).toFixed(3),
-      });
-    }
+    if (profileGarageReturn) markGarageReturnFrame(frameStartedAt, lightingStartedAt, postStartedAt, frameFinishedAt);
     lastRenderedPhase = game.phase;
   };
 
+  /** The traced Garage return's first frame (a diagnostics trace only, once per return). */
+  const markGarageReturnFrame = (frameStartedAt: number, lightingStartedAt: number, postStartedAt: number,
+    frameFinishedAt: number): void => {
+    trace?.mark?.('garage:return-frame', {
+      preRenderMs: +(lightingStartedAt - frameStartedAt).toFixed(3),
+      lightingMs: +(postStartedAt - lightingStartedAt).toFixed(3),
+      postMs: +(frameFinishedAt - postStartedAt).toFixed(3),
+      totalMs: +(frameFinishedAt - frameStartedAt).toFixed(3),
+    });
+  };
+
+  // hot-path: every rendered frame
   const renderLiveFrame = (
     dtSeconds: number,
     frameWallDtSeconds: number,
@@ -292,13 +387,24 @@ export function createMainFrameRuntime({
     const appliedDtSeconds = frame.dtSeconds;
     updateCombatCamera(frame, appliedDtSeconds);
     updateCinematicVeil(frame.killcamActive);
+    frameStages?.stage(FRAME_STAGE.sniperFill);
     sniperFill.update();
     updateWorldPresentation(frame, appliedDtSeconds, fx);
+    frameStages?.stage(FRAME_STAGE.night);
     updateNightLighting?.();
     renderPresentation(frame, appliedDtSeconds, frameWallDtSeconds);
   };
 
+  // hot-path: the animation frame callback
   const tick = (nowMs: number): void => {
+    // the spike census's recorder, when installed (game/frameStages.ts): the frame's begin and end around its work
+    const stages = frameStages;
+    stages?.begin(nowMs);
+    runTick(nowMs);
+    stages?.end();
+  };
+
+  const runTick = (nowMs: number): void => {
     scheduleFrame();
     if (lastMs < 0) lastMs = nowMs;
     const frameWallDtS = Math.max(0, (nowMs - lastMs) / 1000);
@@ -309,7 +415,7 @@ export function createMainFrameRuntime({
     trace?.frame(dtR * 1000);
     if (isGraphicsContextLost()) return;
     if (battleEntryLifecycle.renderingCovered || isPresentationRestoreCovering()
-      || isTransitionHoldingSceneForFadeIn()) {
+      || isTransitionHoldingSceneForFadeIn() || isBootCovering()) {
       // Opaque entry and Garage-restore veils suppress expensive/incomplete
       // scene frames, not transport progress. Fresh peers still need the
       // browser network pump while worlds and presentation state warm behind

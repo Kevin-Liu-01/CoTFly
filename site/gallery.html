@@ -1,0 +1,315 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <script>
+    // GALLERY CHUNK RECOVERY: this page shares the game's site-wide Vercel
+    // deployment pin. If an old pin or cached document names removed hashes,
+    // recover onto one coherent deployment without asking users to clear data.
+    (() => {
+      const KEY = 'cot.galleryRecovery.v1';
+      const MAX_AUTO_RELOADS = 2;
+      let navigating = false;
+      let scheduled = false;
+      let waitingOnline = false;
+
+      function retryCountFromUrl() {
+        try {
+          const receipt = new URL(location.href).searchParams.get('_galleryretry');
+          if (!receipt) return 0;
+          const count = Number.parseInt(receipt.split('-', 1)[0], 10);
+          return Number.isFinite(count) ? Math.max(1, Math.min(MAX_AUTO_RELOADS, count)) : 1;
+        } catch (_) { return 0; }
+      }
+
+      function retryCount() {
+        let stored = 0;
+        try {
+          const value = JSON.parse(sessionStorage.getItem(KEY) || 'null');
+          if (value && Date.now() - value.at < 15 * 60 * 1000) stored = Number(value.count) || 0;
+        } catch (_) { /* storage may be blocked */ }
+        return Math.max(stored, retryCountFromUrl());
+      }
+
+      function remember(count, reason) {
+        try { sessionStorage.setItem(KEY, JSON.stringify({ count, reason, at: Date.now() })); }
+        catch (_) { /* storage may be blocked */ }
+      }
+
+      function showRetry() {
+        if (document.getElementById('gallery-runtime-retry')) return;
+        const button = document.createElement('button');
+        button.id = 'gallery-runtime-retry';
+        button.type = 'button';
+        button.textContent = /^zh/i.test((document.documentElement && document.documentElement.lang) || '') ? '图库文件未能加载，重新加载' : 'A gallery file did not load — reload';
+        button.style.cssText = 'position:fixed;z-index:var(--z-critical,900);left:50%;bottom:24px;transform:translateX(-50%);padding:12px 18px;border:1px solid #f0a030;background:#0b1117;color:#ffe4b0;font:700 12px var(--font-ui);cursor:pointer';
+        button.onclick = () => navigate('manual');
+        document.body.appendChild(button);
+      }
+
+      function navigate(reason) {
+        if (navigating) return;
+        navigating = true;
+        const nextCount = Math.min(MAX_AUTO_RELOADS, retryCount() + 1);
+        remember(nextCount, reason);
+        const receipt = `${nextCount}-${Date.now().toString(36)}`;
+        const finish = () => {
+          const url = new URL(location.href);
+          url.searchParams.set('_galleryretry', receipt);
+          url.searchParams.delete('_dplreset');
+          location.replace(url.href);
+        };
+        // Older deployments did not run middleware on /gallery. The root
+        // route has always owned the reset handshake, so fetch it first and
+        // let its redirect clear the stale cookie before replacing Gallery.
+        if (typeof fetch === 'function') {
+          const reset = new URL('/', location.href);
+          reset.searchParams.set('_dplreset', '1');
+          fetch(reset.href, {
+            cache: 'no-store',
+            credentials: 'same-origin',
+            redirect: 'follow',
+          }).then(finish, finish);
+        } else {
+          const url = new URL(location.href);
+          url.searchParams.set('_galleryretry', receipt);
+          url.searchParams.set('_dplreset', '1');
+          location.replace(url.href);
+        }
+      }
+
+      function recover(reason) {
+        if (navigating || scheduled) return;
+        // offline, a reload only trades the page for the browser's own error page: the quiet retry stands, and the
+        // reload runs once the network is back (the loading census 262)
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          showRetry();
+          if (!waitingOnline) {
+            waitingOnline = true;
+            addEventListener('online', () => { waitingOnline = false; recover(reason); }, { once: true });
+          }
+          return;
+        }
+        if (retryCount() >= MAX_AUTO_RELOADS) {
+          showRetry();
+          return;
+        }
+        scheduled = true;
+        setTimeout(() => navigate(reason), 150);
+      }
+
+      addEventListener('vite:preloadError', () => recover('preload'));
+      addEventListener('error', (event) => {
+        const node = event.target;
+        const moduleScript = node && node.tagName === 'SCRIPT' && node.type === 'module';
+        if (moduleScript || /module script|dynamically imported module|module preload/i.test(String(event.message || ''))) {
+          recover('module');
+        }
+      }, true);
+      addEventListener('unhandledrejection', (event) => {
+        const message = String(event.reason && (event.reason.message || event.reason) || '');
+        if (/module script|dynamically imported module|module preload|failed to fetch/i.test(message)) {
+          recover('module-promise');
+        }
+      });
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="cot-i18n-catalog" content="gallery">
+  <meta name="theme-color" content="#07090b">
+  <meta name="author" content="Kevin B. Liu">
+  <meta name="copyright" content="Copyright © 2026 Kevin B. Liu">
+  <meta name="application-name" content="Claude of Tanks">
+  <meta name="description" content="Inspect all {{COT_PRODUCTION_VEHICLES}} production vehicles in the interactive Claude of Tanks Tank Gallery, including rendered exteriors, armor plates, modules, crew stations, statistics, and technical notes.">
+  <link rel="canonical" href="https://cot.kevinliu.studio/gallery">
+  <link rel="describedby" href="/llms.txt" type="text/plain">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1">
+  <meta property="og:site_name" content="Claude of Tanks">
+  <meta property="og:title" content="Tank Gallery · Claude of Tanks">
+  <meta property="og:description" content="Explore rendered exteriors, armor plates, modules, crew stations, vehicle statistics, and technical notes in an interactive Three.js gallery.">
+  <meta property="og:type" content="website"><meta property="og:url" content="https://cot.kevinliu.studio/gallery"><meta property="og:locale" content="en_US">
+  <meta property="og:image" content="https://cot.kevinliu.studio/brand/og-r2/gallery.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:type" content="image/jpeg"><meta property="og:image:alt" content="Claude of Tanks in-engine armored battle with the commander mark">
+  <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="Tank Gallery · Claude of Tanks"><meta name="twitter:description" content="Inspect all {{COT_PRODUCTION_VEHICLES}} production vehicles with interactive exterior, armor, module, crew, and technical views."><meta name="twitter:image" content="https://cot.kevinliu.studio/brand/og-r2/gallery.jpg"><meta name="twitter:image:alt" content="Claude of Tanks in-engine armored battle with the commander mark">
+  <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+  <link rel="icon" type="image/svg+xml" href="/brand/favicon.svg">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <!--cot:type ui mono display-->
+  <link rel="stylesheet" href="/src/ui/tokens/tokens.css">
+  <link rel="stylesheet" href="/src/ui/components/components.css">
+  <link rel="stylesheet" href="/src/gallery/gallery.css">
+  <link rel="stylesheet" href="/src/presentation/publicNav.css">
+  <title>Tank Gallery · Claude of Tanks</title>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"CollectionPage","@id":"https://cot.kevinliu.studio/gallery#page","url":"https://cot.kevinliu.studio/gallery","name":"Tank Gallery · Claude of Tanks","description":"Interactive technical gallery for the {{COT_PRODUCTION_VEHICLES}} production-visible first-party procedural vehicles in Claude of Tanks.","isPartOf":{"@id":"https://cot.kevinliu.studio/#website"},"about":{"@id":"https://cot.kevinliu.studio/#game"},"mainEntity":{"@id":"https://cot.kevinliu.studio/gallery#fleet"},"inLanguage":"en-US"},{"@type":"ItemList","@id":"https://cot.kevinliu.studio/gallery#fleet","name":"Claude of Tanks production vehicle fleet","numberOfItems":{{COT_PRODUCTION_VEHICLES}},"itemListOrder":"https://schema.org/ItemListOrderAscending"},{"@type":"VideoGame","@id":"https://cot.kevinliu.studio/#game","name":"Claude of Tanks","url":"https://cot.kevinliu.studio/"}]}</script>
+</head>
+<body>
+  <!--cot:symbols--><svg class="cot-symbols" aria-hidden="true" focusable="false" width="0" height="0"><symbol id="i-chevronDown"><path d="M6 9l6 6 6-6"/></symbol><symbol id="i-chevronDown-s"><path d="M4 6l4 4 4-4"/></symbol><symbol id="i-copy"><path d="M8.5 8.5h12v12h-12ZM15.5 8.5v-5h-12v12h5"/></symbol><symbol id="i-gallery-s"><path d="M2 5V2h3M11 2h3v3M14 11v3h-3M5 14H2v-3M4.5 9.5h7l1 1.25-1 1.25h-7l-1-1.25ZM5.75 9.5V8l1-1H9l1 1v1.5ZM10 8h2.5"/></symbol><symbol id="i-github"><path fill="currentColor" stroke="none" d="M12 .8A11.4 11.4 0 0 0 8.4 23c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.8.4-1.3.8-1.6-2.6-.3-5.4-1.3-5.4-5.7 0-1.3.5-2.3 1.2-3.1-.1-.3-.5-1.5.1-3.1 0 0 1-.3 3.1 1.2A10.8 10.8 0 0 1 12 5.8c1 0 1.9.1 2.8.4C17 4.7 18 5 18 5c.6 1.6.2 2.8.1 3.1.8.8 1.2 1.8 1.2 3.1 0 4.4-2.7 5.4-5.4 5.7.4.4.8 1.1.8 2.1v3.3c0 .3.2.7.8.6A11.4 11.4 0 0 0 12 .8Z"/></symbol><symbol id="i-globe-s"><path d="M14 8a6 6 0 1 1-12 0 6 6 0 1 1 12 0ZM2 8h12M8 2c-2.5 3-2.5 9 0 12M8 2c2.5 3 2.5 9 0 12"/></symbol><symbol id="i-manual-s"><path d="M1.5 3H6l1.25 1.25v9.25L6 12.25H1.5ZM14.5 3H10L8.75 4.25v9.25L10 12.25h4.5Z"/></symbol><symbol id="i-media"><path d="M3 4.5h18v15H3ZM3 19.5 9 13l4.5 4.5 2.5-2.5 5 4.5ZM17.75 9a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 1 1 3.5 0Z"/></symbol><symbol id="i-menu"><path d="M3.5 6.5h17M3.5 12h17M3.5 17.5h17"/></symbol><symbol id="i-modeProving"><path d="M18 9.5a6 6 0 1 1-12 0 6 6 0 1 1 12 0Zm-3.75 0a2.25 2.25 0 1 1-4.5 0 2.25 2.25 0 1 1 4.5 0ZM12 15.5v5m-4 0h8"/></symbol><symbol id="i-pixels"><path d="M3 3H8V8H3Zm7 0h5V8H10ZM3 10H8v5H3Zm13 0h5v5H16Zm-6 6h5v5H10Zm6 0h5v5H16Z"/></symbol><symbol id="i-play"><path d="M7 4.5 19.5 12 7 19.5Z"/></symbol><symbol id="i-rematch"><path d="M4 11.5A8 8 0 0 1 18.2 7M20 12.5A8 8 0 0 1 5.8 17M18.5 3v4.5H14M5.5 21v-4.5H10"/></symbol><symbol id="i-search"><path d="M15.5 15.5l5 5M17.5 10.5a7 7 0 1 1-14 0 7 7 0 1 1 14 0Z"/></symbol><symbol id="i-star"><path d="M12 2.5 14.2 8.4 20.6 8.7 15.6 12.7 17.3 18.8 12 15.3 6.7 18.8 8.4 12.7 3.4 8.7 9.8 8.4Z"/></symbol><symbol id="i-statChain"><path d="M9.5 14.5l5-5M10.5 7l2-2h3l3.5 3.5v3l-2 2M13.5 17l-2 2h-3L5 15.5v-3l2-2"/></symbol><symbol id="i-studio-s"><path d="M2 7h12v6.5H2ZM2 7V4.5l11-2V5ZM5.25 6.25 6.5 3.75M9 5.5l1.25-2.25"/></symbol><symbol id="i-toolPhoto-s"><path d="M1.5 5h3L6 3h4l1.5 2h3v8.5h-13ZM10.5 9a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0Z"/></symbol></svg><!--/cot:symbols--><!--cot:nav--><a class="public-skip" href="#main" data-i18n="publicNav.skip">Skip to content</a><nav class="public-nav" aria-label="Primary navigation" data-i18n-aria-label="publicNav.primaryAria"><div class="public-nav__inner"><a class="public-nav__brand" href="/home" aria-label="Claude of Tanks home" data-i18n-aria-label="publicNav.brandAria"><svg class="cot-mark" viewBox="30 34 184 106" width="49" height="28" aria-hidden="true" focusable="false"><g class="mk-run" fill="currentColor"><path fill-rule="evenodd" d="M50 119h126a9.5 9.5 0 0 1 0 19H50a9.5 9.5 0 0 1 0-19ZM61.4 128.5a5.4 5.4 0 1 0 -10.8 0a5.4 5.4 0 1 0 10.8 0ZM84.4 128.5a5.4 5.4 0 1 0 -10.8 0a5.4 5.4 0 1 0 10.8 0ZM107.4 128.5a5.4 5.4 0 1 0 -10.8 0a5.4 5.4 0 1 0 10.8 0ZM130.4 128.5a5.4 5.4 0 1 0 -10.8 0a5.4 5.4 0 1 0 10.8 0ZM153.4 128.5a5.4 5.4 0 1 0 -10.8 0a5.4 5.4 0 1 0 10.8 0ZM176.4 128.5a5.4 5.4 0 1 0 -10.8 0a5.4 5.4 0 1 0 10.8 0Z"/></g><g class="mk-hull"><g class="mk-exhaust"></g><path fill="currentColor" d="M34 116.6 40 94h108l52 18-2.4 4.6Z"/><g class="mk-turret"><g fill="currentColor"><g transform="rotate(-10 140 82)"><rect x="136" y="76" width="18" height="12" rx="1.5"/><rect x="154" y="78.3" width="52" height="7.4"/><rect x="168" y="76.4" width="16" height="11.2" rx="4.4"/><rect x="203" y="77.3" width="7" height="9.4" rx="1"/></g><path d="M77.6 68.9 71.4 53.4a1.6 1.6 0 0 1 .9-2.1l2.6-1a1.6 1.6 0 0 1 2.1.9l6.3 15.6Z"/><rect x="74.6" y="65.6" width="8.4" height="4" rx="1.2"/></g><g class="mk-antenna"><path d="M64 76 56 41" fill="none" stroke="currentColor" stroke-width="1.6"/><path style="fill:var(--accent)" d="M56 38.5 41 43l15 4.5Z"/></g><g class="mk-crew"><g style="fill:var(--accent)"><path fill-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" transform="translate(82.65 42.75) scale(1.95)"/></g><g fill="currentColor"><path fill-rule="evenodd" d="M87.5 52.5a18.5 12 0 0 1 37 0ZM94 45.2h24.5v5.2H94Z"/><rect x="85.5" y="52.3" width="41" height="4.2" rx="2.1"/></g><g fill="none" stroke="currentColor" stroke-width="1.3"><circle cx="102.5" cy="47.8" r="2.9"/><circle cx="111" cy="47.8" r="2.9"/></g></g><g fill="currentColor"><path d="M151.4 92.6 140 77.5 82 74 61.5 72.8 58 76.5V88l4.5 3.5H73l1.5 1.1Z"/><path d="M77.5 75.5 80 68.2h53l3.1 10Z"/></g></g></g></svg><span class="cot-wordmark"><svg class="wm" viewBox="55 142 9956 700" aria-hidden="true" focusable="false"><path fill="currentColor" d="M55 727V257L170 142H512L625 255V362H489V305L442 258H242L191 309V675L242 726H442L489 679V622H625V729L512 842H170ZM760 142H896V727H1246V842H760ZM1557 142H1681L1937 842H1799L1742 687H1496L1439 842H1301ZM1712 575 1619 309H1617L1527 575ZM2027 722V142H2163V675L2214 726H2410L2461 675V142H2597V722L2477 842H2147ZM2767 142H3215L3335 262V722L3215 842H2767ZM3148 726 3199 675V309L3148 258H2903V726ZM3495 142H4001V257H3631V434H3972V547H3631V727H4001V842H3495ZM7020.5 257H6811.5V142H7365.5V257H7156.5V842H7020.5ZM7591.5 142H7715.5L7971.5 842H7833.5L7776.5 687H7530.5L7473.5 842H7335.5ZM7746.5 575 7653.5 309H7651.5L7561.5 575ZM8081.5 142H8203.5L8515.5 617H8517.5V142H8648.5V842H8526.5L8214.5 368H8212.5V842H8081.5ZM8818.5 142H8954.5V435H9060.5L9229.5 142H9382.5L9177.5 491L9399.5 842H9243.5L9059.5 551H8954.5V842H8818.5ZM9469.5 734V634H9603.5V693L9636.5 726H9843.5L9877.5 692V576L9844.5 543H9579.5L9471.5 435V250L9579.5 142H9895.5L10003.5 250V351H9869.5V291L9836.5 258H9638.5L9605.5 291V394L9638.5 427H9903.5L10011.5 535V732L9901.5 842H9577.5Z"/><path style="fill:var(--accent)" d="M5085 619.8V372.2L5143.2 314H5314.8L5373.1 372.2V619.8L5314.8 678H5143.2ZM5290.9 634.3 5323.1 602.1V389.9L5290.9 357.7H5167.1L5134.9 389.9V602.1L5167.1 634.3ZM5529.1 314H5768.3V357.7H5579V478.3H5743.3V522H5579V678H5529.1ZM4396 455h520v90h-520ZM5916 455h520v90h-520Z"/></svg></span></a><div class="public-nav__links"><a href="/gallery" aria-current="page"><svg class="cot-i cot-si cot-si--s public-nav__icon" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-gallery-s"/></svg><span data-i18n="publicNav.tankGallery">Tank Gallery</span></a><a href="/docs"><svg class="cot-i cot-si cot-si--s public-nav__icon" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-manual-s"/></svg><span data-i18n="publicNav.fieldManual">Field Manual</span></a><a href="/studio"><svg class="cot-i cot-si cot-si--s public-nav__icon" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-studio-s"/></svg><span data-i18n="publicNav.studio">Studio</span></a><a href="/docs/filming#library"><svg class="cot-i cot-si public-nav__icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-media"/></svg><span data-i18n="publicNav.media">Media</span></a></div><div class="public-nav__tools"><details class="public-nav__langmenu"><summary aria-label="Language" data-i18n-aria-label="publicNav.language.aria"><svg class="cot-i cot-si cot-si--s" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><use href="#i-globe-s"/></svg><span data-locale-mark="en-US" lang="en-US">EN</span><span data-locale-mark="zh-CN" lang="zh-CN">中文</span><span data-locale-mark="es" lang="es">ES</span><span data-locale-mark="ja" lang="ja">日本語</span><span data-locale-mark="de" lang="de">DE</span><span data-locale-mark="pt-BR" lang="pt-BR">PT</span><span data-locale-mark="ru" lang="ru">RU</span></summary><span class="public-nav__lang public-nav__lang--menu" role="group" aria-label="Language" data-i18n-aria-label="publicNav.language.aria"><a href="/gallery" hreflang="en-US" lang="en-US" aria-label="English" title="English">EN</a><a href="/cn/gallery" hreflang="zh-CN" lang="zh-CN" aria-label="简体中文" title="简体中文">中文</a><a href="/es/gallery" hreflang="es" lang="es" aria-label="Español" title="Español">ES</a><a href="/ja/gallery" hreflang="ja" lang="ja">日本語</a><a href="/de/gallery" hreflang="de" lang="de" aria-label="Deutsch" title="Deutsch">DE</a><a href="/pt/gallery" hreflang="pt-BR" lang="pt-BR" aria-label="Português" title="Português">PT</a><a href="/ru/gallery" hreflang="ru" lang="ru" aria-label="Русский" title="Русский">RU</a></span></details><a class="public-nav__icon-link public-nav__github" href="https://github.com/Kevin-Liu-01/claude-of-tanks" target="_blank" rel="noreferrer" aria-label="Claude of Tanks on GitHub" data-i18n-aria-label="publicNav.githubAria"><svg class="cot-i cot-si" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-github"/></svg></a><a class="cot-c-btn cot-c-btn--primary cot-c-btn--36 public-nav__cta" href="/"><svg class="cot-i cot-si" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-play"/></svg><span data-i18n="publicNav.playNow">Play Now</span></a><button class="public-nav__menu-trigger" type="button" aria-expanded="false" aria-controls="public-nav-menu" aria-label="Open navigation menu" data-i18n-aria-label="publicNav.openMenu"><svg class="cot-i cot-si" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><use href="#i-menu"/></svg></button></div></div><div class="public-nav__menu" id="public-nav-menu" role="group" aria-label="Site pages" data-i18n-aria-label="publicNav.menuAria" hidden><div class="public-nav__menu-links"><a href="/gallery" aria-current="page"><svg class="cot-i cot-si cot-si--s public-nav__icon" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-gallery-s"/></svg><span data-i18n="publicNav.tankGallery">Tank Gallery</span></a><a href="/docs"><svg class="cot-i cot-si cot-si--s public-nav__icon" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-manual-s"/></svg><span data-i18n="publicNav.fieldManual">Field Manual</span></a><a href="/studio"><svg class="cot-i cot-si cot-si--s public-nav__icon" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-studio-s"/></svg><span data-i18n="publicNav.studio">Studio</span></a><a href="/docs/filming#library"><svg class="cot-i cot-si public-nav__icon" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-media"/></svg><span data-i18n="publicNav.media">Media</span></a></div><div class="public-nav__menu-tools"><span class="public-nav__lang" role="group" aria-label="Language" data-i18n-aria-label="publicNav.language.aria"><a href="/gallery" hreflang="en-US" lang="en-US" aria-label="English" title="English">EN</a><a href="/cn/gallery" hreflang="zh-CN" lang="zh-CN" aria-label="简体中文" title="简体中文">中文</a><a href="/es/gallery" hreflang="es" lang="es" aria-label="Español" title="Español">ES</a><a href="/ja/gallery" hreflang="ja" lang="ja">日本語</a><a href="/de/gallery" hreflang="de" lang="de" aria-label="Deutsch" title="Deutsch">DE</a><a href="/pt/gallery" hreflang="pt-BR" lang="pt-BR" aria-label="Português" title="Português">PT</a><a href="/ru/gallery" hreflang="ru" lang="ru" aria-label="Русский" title="Русский">RU</a></span><a class="public-nav__icon-link public-nav__github" href="https://github.com/Kevin-Liu-01/claude-of-tanks" target="_blank" rel="noreferrer" aria-label="Claude of Tanks on GitHub" data-i18n-aria-label="publicNav.githubAria"><svg class="cot-i cot-si" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><use href="#i-github"/></svg></a></div><a class="cot-c-btn cot-c-btn--primary cot-c-btn--56 public-nav__menu-play" href="/"><svg class="cot-i cot-si" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" data-af=""><use href="#i-play"/></svg><span data-i18n="publicNav.playNow">Play Now</span></a></div></nav><!--/cot:nav-->
+
+  <main id="main" class="gallery-shell">
+    <aside class="browse" data-i18n-aria-label="gallery.browse.aria">
+      <form class="search" id="archiveFilters" role="search">
+        <label class="search__field" for="gallerySearch">
+          <svg class="cot-i" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" data-icon="search" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-search"/></svg>
+          <input id="gallerySearch" type="search" data-i18n-placeholder="gallery.archive.searchPlaceholder" placeholder="Search" data-i18n-aria-label="fleet.filter.search" aria-label="Search vehicles" autocomplete="off" spellcheck="false">
+          <output class="search__count num" id="archiveCount" for="gallerySearch"></output>
+          <kbd class="cot-c-kbd" aria-hidden="true">/</kbd>
+        </label>
+      </form>
+      <div class="flags" id="nationFacets" role="group" data-i18n-aria-label="gallery.archive.filter.nation"><button type="button" data-facet="nation" data-value="" aria-pressed="true" aria-label="All nations" data-i18n-aria-label="gallery.archive.filter.allNations" data-ui-sound="toggle"><svg class="cot-i" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" data-icon="pixels" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-pixels"/></svg></button><button type="button" data-facet="nation" data-value="ru" aria-pressed="false" aria-label="Russia / Soviet Union" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="de" aria-pressed="false" aria-label="Germany" data-i18n-aria-label="nation.Germany" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="us" aria-pressed="false" aria-label="United States" data-i18n-aria-label="nation.USA" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="gb" aria-pressed="false" aria-label="United Kingdom" data-i18n-aria-label="nation.UK" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="cn" aria-pressed="false" aria-label="China" data-i18n-aria-label="nation.China" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="pl" aria-pressed="false" aria-label="Poland" data-i18n-aria-label="nation.Poland" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="ua" aria-pressed="false" aria-label="Ukraine" data-i18n-aria-label="nation.Ukraine" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="il" aria-pressed="false" aria-label="Israel" data-i18n-aria-label="nation.Israel" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="se" aria-pressed="false" aria-label="Sweden" data-i18n-aria-label="nation.Sweden" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="jp" aria-pressed="false" aria-label="Japan" data-i18n-aria-label="nation.Japan" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="fr" aria-pressed="false" aria-label="France" data-i18n-aria-label="nation.France" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="dk" aria-pressed="false" aria-label="Denmark" data-i18n-aria-label="nation.Denmark" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="au" aria-pressed="false" aria-label="Australia" data-i18n-aria-label="nation.Australia" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="br" aria-pressed="false" aria-label="Brazil" data-i18n-aria-label="nation.Brazil" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="it" aria-pressed="false" aria-label="Italy" data-i18n-aria-label="nation.Italy" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="kr" aria-pressed="false" aria-label="South Korea" data-i18n-aria-label="nation.South Korea" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button><button type="button" data-facet="nation" data-value="za" aria-pressed="false" aria-label="South Africa" data-i18n-aria-label="nation.South Africa" data-ui-sound="toggle"><img class="cot-c-flag" alt="" width="20" height="15" draggable="false"></button></div>
+      <div class="toggles" id="classFacets" role="group" data-i18n-aria-label="fleet.filter.class"><button type="button" class="cot-c-chip" data-facet="vehicleClass" data-value="mbt" aria-pressed="false" aria-label="Main battle tank" data-i18n-aria-label="fleet.class.mbt" data-i18n="fleet.class.mbt.short" data-ui-sound="toggle">MBT</button><button type="button" class="cot-c-chip" data-facet="vehicleClass" data-value="medium" aria-pressed="false" aria-label="Medium tank" data-i18n-aria-label="fleet.class.medium" data-i18n="fleet.class.medium.short" data-ui-sound="toggle">Medium</button><button type="button" class="cot-c-chip" data-facet="vehicleClass" data-value="heavy" aria-pressed="false" aria-label="Heavy tank" data-i18n-aria-label="fleet.class.heavy" data-i18n="fleet.class.heavy.short" data-ui-sound="toggle">Heavy</button><button type="button" class="cot-c-chip" data-facet="vehicleClass" data-value="light" aria-pressed="false" aria-label="Light tank" data-i18n-aria-label="fleet.class.light" data-i18n="fleet.class.light.short" data-ui-sound="toggle">Light</button><button type="button" class="cot-c-chip" data-facet="vehicleClass" data-value="ifv" aria-pressed="false" aria-label="Infantry fighting vehicle" data-i18n-aria-label="fleet.class.ifv" data-i18n="fleet.class.ifv.short" data-ui-sound="toggle">IFV</button><button type="button" class="cot-c-chip" data-facet="vehicleClass" data-value="apc" aria-pressed="false" aria-label="Armored personnel carrier" data-i18n-aria-label="fleet.class.apc" data-i18n="fleet.class.apc.short" data-ui-sound="toggle">APC</button><button type="button" class="cot-c-chip" data-facet="vehicleClass" data-value="td" aria-pressed="false" aria-label="Tank destroyer" data-i18n-aria-label="fleet.class.td" data-i18n="fleet.class.td.short" data-ui-sound="toggle">TD</button><button type="button" class="cot-c-chip" data-facet="vehicleClass" data-value="spaa" aria-pressed="false" aria-label="Self-propelled anti-aircraft" data-i18n-aria-label="fleet.class.spaa" data-i18n="fleet.class.spaa.short" data-ui-sound="toggle">SPAA</button><button type="button" class="cot-c-chip" data-facet="vehicleClass" data-value="fire-support" aria-pressed="false" aria-label="Fire support vehicle" data-i18n-aria-label="fleet.class.fireSupport" data-i18n="fleet.class.fireSupport.short" data-ui-sound="toggle">Fire support</button></div>
+      <details class="more-facets" id="moreFacets">
+        <summary><span data-i18n="gallery.facet.more">More filters</span><span class="more-facets__n num" id="moreFacetCount" hidden></span><svg class="cot-i" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" data-icon="chevronDown" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-chevronDown"/></svg></summary>
+        <div class="toggles toggles--glyphs">
+          <div class="toggles" id="eraFacets" role="group" data-i18n-aria-label="gallery.archive.filter.era"></div>
+          <div class="toggles" id="extraFacets" role="group" data-i18n-aria-label="gallery.facet.aria"></div>
+          <div class="toggles" id="roleFacets" role="group" data-i18n-aria-label="fleet.filter.role"></div>
+        </div>
+      </details>
+      <div class="order">
+        <div class="order__sort" id="gallerySort"></div>
+        <button type="button" class="cot-c-btn cot-c-btn--36 cot-c-btn--icon order__dir" id="sortDirection" aria-pressed="true" data-ui-sound="toggle" data-i18n-aria-label="gallery.sort.descending" data-i18n-title="gallery.sort.descending"><svg class="cot-i" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" data-icon="chevronDown" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-chevronDown-s"/></svg></button>
+        <div class="cot-c-seg layout-switch" role="radiogroup" data-i18n-aria-label="gallery.layout.aria">
+          <button type="button" role="radio" class="cot-c-seg__opt" data-value="list" aria-checked="true" data-ui-sound="select" data-i18n-aria-label="gallery.layout.list" data-i18n-title="gallery.layout.list"><svg class="cot-i" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" data-icon="menu" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-menu"/></svg></button>
+          <button type="button" role="radio" class="cot-c-seg__opt" data-value="grid" aria-checked="false" tabindex="-1" data-ui-sound="select" data-i18n-aria-label="gallery.layout.grid" data-i18n-title="gallery.layout.grid"><svg class="cot-i" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" data-icon="pixels" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-pixels"/></svg></button>
+        </div>
+      </div>
+      <div class="fam" id="vehicleList" role="listbox" aria-busy="true" data-i18n-aria-label="gallery.archive.listAria"><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i><i class="fam__skel cot-c-skel" aria-hidden="true"></i></div>
+    </aside>
+
+    <section class="stage" id="viewport" aria-label="Interactive tank viewer" data-i18n-aria-label="gallery.viewer.aria">
+      <!-- the layers: the kit's segmented control, built by gallery.ts (keys 1 to 5) -->
+      <div id="layerDock" hidden></div>
+
+      <!-- the camera's framings: the kit's picker menu, built by gallery.ts -->
+      <div class="views"></div>
+
+      <div class="tools" role="group" data-i18n-aria-label="gallery.tool.aria">
+        <button type="button" id="autoRotate" aria-pressed="false"><svg class="cot-i" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" data-icon="rematch" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-rematch"/></svg><span data-i18n="gallery.view.auto">Turntable</span></button>
+        <button type="button" id="photo"><svg class="cot-i" viewBox="0 0 16 16" width="18" height="18" aria-hidden="true" focusable="false" data-icon="toolPhoto" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-toolPhoto-s"/></svg><span data-i18n="gallery.tool.photo">Photo</span></button>
+      </div>
+
+      <div class="loading-state" id="loadingState" role="status">
+        <span class="loading-state__sil cot-c-sil" id="loadingSil" aria-hidden="true" data-skeleton></span>
+        <i class="loading-state__bar" aria-hidden="true"></i>
+        <span class="sr-only" data-i18n="gallery.view.loading">Assembling vehicle</span>
+      </div>
+
+      <div class="readout" id="inspectionReadout" hidden>
+        <div><span id="inspectionId">H01</span><small id="inspectionOwner"></small></div>
+        <strong id="inspectionTitle"></strong>
+        <p id="inspectionDetails"></p>
+      </div>
+
+      <div class="viewer-bottom-console">
+        <div class="legend" id="overlayLegend" role="group" data-i18n-aria-label="gallery.legend.aria"></div>
+      </div>
+
+      <figure class="inset" id="stageInset">
+        <canvas id="stageScale" width="134" height="96"></canvas>
+        <figcaption class="inset__human num" id="stageHuman" aria-hidden="true" hidden></figcaption>
+      </figure>
+    </section>
+
+    <aside class="dossier" data-i18n-aria-label="gallery.dossier.aria">
+      <div class="dossier-skel" aria-hidden="true"><i class="dossier-skel__take cot-c-skel"></i><i class="dossier-skel__tabs cot-c-skel"></i><i class="cot-c-skel"></i><i class="cot-c-skel"></i><i class="cot-c-skel"></i><i class="cot-c-skel"></i></div>
+      <div class="dossier-scroll">
+        <header class="take" id="dossierTake">
+          <div class="take-media" id="takeMedia" role="group"><span class="take-still-box"><img class="take-still" id="takeStill" alt="" width="512" height="512" decoding="async"></span></div>
+          <div class="take-actions" id="takeActions"></div>
+          <div class="nm"><img class="cot-c-flag" id="dossierFlag" alt="" width="34" height="26" data-datum="nation"><h1 id="dossierName" data-datum="tank-name"></h1></div>
+        </header>
+        <div class="dz-tabs" id="dossierTabs"></div>
+
+        <section class="dz" id="dossier-overview" role="tabpanel">
+          <div class="facts" id="dossierFacts"></div>
+          <div class="dz-rules" id="dossierTags" data-datum="tier"></div>
+          <div class="ratings" id="ratingGrid"></div>
+          <ul class="features" id="dossierFeatures"></ul>
+          <div class="vsc" id="versus">
+            <div class="vsc__pick" id="rivalMenu"></div>
+            <div class="s" id="versusOwn"></div>
+            <div class="mid" id="versusMid"></div>
+            <div class="s r" id="versusRival"></div>
+            <canvas class="vsc__scale" id="versusScale" width="360" height="72"></canvas>
+          </div>
+        </section>
+
+        <section class="dz" id="dossier-stats" role="tabpanel" hidden>
+          <div class="cot-c-seg peer-switch" role="radiogroup" data-i18n-aria-label="gallery.peer.aria">
+            <button type="button" role="radio" class="cot-c-seg__opt" data-value="fleet" aria-checked="true" data-ui-sound="select" data-i18n="gallery.peer.fleet">Fleet</button>
+            <button type="button" role="radio" class="cot-c-seg__opt" data-value="class" aria-checked="false" tabindex="-1" data-ui-sound="select" data-i18n="gallery.peer.class">Class</button>
+          </div>
+          <p class="stat-ref" id="statRef" hidden></p>
+          <div class="stat-groups" id="statGroups"></div>
+        </section>
+
+        <section class="dz" id="dossier-ammo" role="tabpanel" hidden>
+          <div class="ammunition-list" id="ammunitionList"></div>
+        </section>
+
+        <section class="dz" id="dossier-anatomy" role="tabpanel" hidden>
+          <div class="cot-c-seg diagram-switch" id="diagramSwitch" role="radiogroup" data-i18n-aria-label="gallery.diagram.aria"></div>
+          <figure class="diagram"><img id="diagramImage" alt="" width="512" height="256" decoding="async"></figure>
+          <div class="pose" id="pose">
+            <label class="sl" for="hullYaw"><span data-i18n="gallery.dossier.hullYaw">Hull yaw</span><output id="hullYawValue" class="num">0°</output><input id="hullYaw" type="range" min="-180" max="180" value="0"></label>
+            <label class="sl" for="turretYaw"><span data-i18n="gallery.dossier.turretYaw">Turret yaw</span><output id="turretYawValue" class="num">0°</output><input id="turretYaw" type="range" min="-180" max="180" value="0"></label>
+            <label class="sl" for="gunPitch"><span data-i18n="gallery.dossier.gunPitch">Gun elevation</span><output id="gunPitchValue" class="num">0°</output><input id="gunPitch" type="range" min="-10" max="20" step="0.5" value="0"></label>
+          </div>
+        </section>
+
+        <section class="dz" id="dossier-damage" role="tabpanel" hidden></section>
+
+        <section class="dz" id="dossier-markup" role="tabpanel" hidden>
+          <section class="surface-workbench" id="markupWorkbench" hidden>
+            <div class="markup-operation-grid cot-c-seg" role="radiogroup" aria-label="Surface markup operation" data-i18n-aria-label="aria.surfacemarkupoperation">
+              <button type="button" class="cot-c-seg__opt" role="radio" aria-checked="false" tabindex="-1" data-markup-operation="inspect" data-i18n="gallery.markup.inspect">Inspect</button>
+              <button type="button" class="cot-c-seg__opt" role="radio" aria-checked="true" data-markup-operation="remove" data-i18n="gallery.markup.remove">Remove</button>
+              <button type="button" class="cot-c-seg__opt" role="radio" aria-checked="false" tabindex="-1" data-markup-operation="reshape" data-i18n="gallery.markup.reshape">Reshape</button>
+              <button type="button" class="cot-c-seg__opt" role="radio" aria-checked="false" tabindex="-1" data-markup-operation="add" data-i18n="gallery.markup.add">Add here</button>
+            </div>
+
+            <div class="markup-control-grid">
+              <div class="markup-field"><span data-i18n="gallery.markup.scope">Selection scope</span><div class="cot-c-seg markup-scope-seg" id="markupScope" role="radiogroup" data-i18n-aria-label="gallery.markup.scope"><button type="button" role="radio" class="cot-c-seg__opt" data-value="patch" aria-checked="true" data-ui-sound="select" data-i18n="gallery.markup.scope.patch">Coplanar patch</button><button type="button" role="radio" class="cot-c-seg__opt" data-value="face" aria-checked="false" tabindex="-1" data-ui-sound="select" data-i18n="gallery.markup.scope.face">Single triangle</button></div></div>
+              <label for="markupPatchAngle"><span data-i18n="gallery.markup.patchAngle">Patch angle</span><input id="markupPatchAngle" type="number" value="14" min="1" max="45" step="1"></label>
+            </div>
+
+            <label class="markup-field" for="markupNote"><span data-i18n="gallery.markup.note">Geometry instruction</span><textarea id="markupNote"></textarea></label>
+
+            <div class="markup-request" id="markupReshapeFields" hidden>
+              <span data-i18n="gallery.markup.suggestedOffset">Suggested offset / metres</span>
+              <div class="markup-vector"><input id="markupOffsetX" type="number" step="0.01" value="0" aria-label="X offset" data-i18n-aria-label="aria.xoffset"><input id="markupOffsetY" type="number" step="0.01" value="0" aria-label="Y offset" data-i18n-aria-label="aria.yoffset"><input id="markupOffsetZ" type="number" step="0.01" value="0" aria-label="Z offset" data-i18n-aria-label="aria.zoffset"></div>
+            </div>
+
+            <div class="markup-request" id="markupAddFields" hidden>
+              <label for="markupPrimitive"><span data-i18n="gallery.markup.primitive">Primitive</span><span class="markup-select"><select id="markupPrimitive"><option data-i18n="gallery.markup.primitive.custom">custom</option><option data-i18n="gallery.markup.primitive.box">box</option><option data-i18n="gallery.markup.primitive.wedge">wedge</option><option data-i18n="gallery.markup.primitive.cylinder">cylinder</option><option data-i18n="gallery.markup.primitive.rail">rail</option><option data-i18n="gallery.markup.primitive.armor">armor</option></select></span></label>
+              <span data-i18n="gallery.markup.size">Size W × H × D / metres</span>
+              <div class="markup-vector"><input id="markupSizeW" type="number" step="0.01" value="0.20" aria-label="Width" data-i18n-aria-label="aria.width"><input id="markupSizeH" type="number" step="0.01" value="0.20" aria-label="Height" data-i18n-aria-label="aria.height"><input id="markupSizeD" type="number" step="0.01" value="0.20" aria-label="Depth" data-i18n-aria-label="aria.depth"></div>
+            </div>
+
+            <div class="markup-selection-head"><span data-i18n="gallery.markup.selections">Selections</span><output id="markupSelectionCount" class="num">0</output></div>
+            <div class="markup-selection-list" id="markupSelectionList"></div>
+            <div class="markup-action-row"><button type="button" class="cot-c-chip" id="markupUndo" data-i18n="gallery.markup.undo">Undo</button><button type="button" class="cot-c-chip" id="markupClear" data-i18n="gallery.markup.clear">Clear</button><button type="button" class="cot-c-chip" id="markupFocus" data-i18n="gallery.markup.focus">Focus</button></div>
+
+            <details class="more-facets markup-packet"><summary><span data-i18n="gallery.markup.packet">Review packet</span><svg class="cot-i" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false" data-icon="chevronDown" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-chevronDown"/></svg></summary>
+            <label class="markup-field" for="markupJson"><span data-i18n="gallery.markup.json">Review packet JSON</span><textarea id="markupJson" class="markup-json" readonly spellcheck="false"></textarea></label>
+            <div class="markup-action-row"><button type="button" class="cot-c-chip" id="markupCopy" data-i18n="gallery.markup.copyJson">Copy JSON</button><button type="button" class="cot-c-chip" id="markupDownload" data-i18n="gallery.markup.download">Download</button><button type="button" class="cot-c-chip" id="markupSavePng" data-i18n="gallery.markup.savePng">Save PNG</button></div>
+            </details>
+          </section>
+        </section>
+      </div>
+
+      <div class="acts">
+        <button type="button" id="testDrive" class="cot-c-btn cot-c-btn--primary cot-c-btn--36" data-ui-sound="confirm"><svg class="cot-i" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" data-icon="modeProving" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-modeProving"/></svg><span class="cot-c-btn__label" data-i18n="gallery.dossier.testDrive">Test Drive</span></button>
+        <button type="button" id="favourite" class="cot-c-btn cot-c-btn--36 cot-c-btn--icon" aria-pressed="false" data-ui-sound="toggle" data-i18n-aria-label="gallery.dossier.favourite" data-i18n-title="gallery.dossier.favourite"><svg class="cot-i" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" data-icon="star" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-star"/></svg></button>
+        <button type="button" id="copyLink" class="cot-c-btn cot-c-btn--36 cot-c-btn--icon" data-ui-sound="press" data-i18n-aria-label="gallery.dossier.linkTitle" data-i18n-title="gallery.dossier.linkTitle"><svg class="cot-i" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" data-icon="statChain" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-statChain"/></svg></button>
+        <button type="button" id="copySpec" class="cot-c-btn cot-c-btn--36 cot-c-btn--icon" data-ui-sound="press" data-i18n-aria-label="gallery.dossier.copyDataTitle" data-i18n-title="gallery.dossier.copyDataTitle"><svg class="cot-i" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false" data-icon="copy" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square" stroke-linejoin="miter"><use href="#i-copy"/></svg></button>
+      </div>
+    </aside>
+  </main>
+
+  <div class="sr-only" id="announce" role="status"></div>
+  <script type="module" src="/src/analytics.ts"></script>
+  <script type="module" src="/src/presentation/publicNav.ts"></script>
+  <script type="module" src="/src/gallery/gallery.ts"></script>
+</body>
+</html>

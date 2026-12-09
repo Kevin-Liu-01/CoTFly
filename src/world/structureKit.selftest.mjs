@@ -17,11 +17,12 @@ function seeded(seed = 0x51a7c7) {
 }
 
 const ids = STRUCTURE_CATALOG.map(({ id }) => id);
-assert.equal(ids.length, 35, 'thirty-five new building types are registered');
+// Mars bases (round 23, 2026-09-18): six station pieces join the destructible registry
+assert.equal(ids.length, 45, 'forty-five building types are registered');
 assert.equal(new Set(ids).size, ids.length, 'new building ids are unique');
 assert.equal(Object.keys(STRUCTURE_BUILDERS).length, 15, 'fifteen heavyweight merged buildings');
-assert.equal(Object.keys(DESTRUCTIBLE_BUILDING_TYPES).length, 20,
-  'twenty light buildings have destruction states');
+assert.equal(Object.keys(DESTRUCTIBLE_BUILDING_TYPES).length, 30,
+  'thirty light buildings have destruction states');
 
 const HIGH_RISE_IDS = [
   'megatower', 'arcology', 'needletower', 'broadcasttower', 'terracetower',
@@ -213,11 +214,14 @@ for (const id of [
 const used = new Set();
 for (const mapId of MAP_IDS) {
   const props = getMapConfig(mapId).props;
+  // 2026-10-01: an authored orbital settlement (Olympus Basin, Earthrise Basin) places kit families by id like the
+  // destructible loop does; Earthrise Basin's outpost is built from eight of them and has no plan or loop of its own.
   const mapTypes = [
     ...props.plan.filter((id) => STRUCTURE_BUILDERS[id]),
     ...(props.destructibleBuildings || []),
+    ...(props.orbitalSettlement || []).map((site) => site.structure),
   ];
-  assert.ok(mapTypes.length >= 4, `${mapId}: at least four new structure beats`);
+  assert.ok(new Set(mapTypes).size >= 4, `${mapId}: at least four new structure beats`);
   assert.equal(new Set(props.destructibleBuildings || []).size,
     (props.destructibleBuildings || []).length, `${mapId}: no repeated light-building family`);
   for (const id of mapTypes) {
@@ -226,6 +230,6 @@ for (const mapId of MAP_IDS) {
   }
 }
 assert.deepEqual([...used].sort(), [...ids].sort(),
-  'all thirty-five new structure types are deliberately assigned to maps');
+  'all registered structure types are deliberately assigned to maps');
 
-console.log('structureKit.selftest: 35 new types; 20 destructible; all maps covered');
+console.log('structureKit.selftest: 45 types; 30 destructible; all maps covered');

@@ -1,9 +1,9 @@
-import type { RuntimeValue } from '../runtimeTypes.ts';
 /** Retryable owner for the battle-only mobile control surface. */
 import type { ActionId } from '../game/input.ts';
 import type { EventBus } from '../game/stateCore.ts';
+import { createLazyChunk } from '../lazy/lazyChunk.ts';
 
-export interface TouchControlsInput {
+interface TouchControlsInput {
   isTouchLayout(): boolean;
   setVirtualMove(x: number, y: number): void;
   addVirtualAim(dx: number, dy: number): void;
@@ -24,7 +24,10 @@ export interface TouchControlsOptions {
   isBattleActive(): boolean;
   onOpenSettings(): void;
   onToggleSound(): boolean;
+  /** Mute all is on (settings-unify-278): the quick mute shows it from the first frame. */
+  soundMuted?(): boolean;
   isSniper(): boolean;
+  getFlightKind?(): string | undefined;
 }
 
 interface TouchControlsModule {
@@ -49,21 +52,10 @@ export function createTouchControlsAccess(
   loaders: TouchControlsLoaders = DEFAULT_LOADERS,
 ): TouchControlsAccess {
   let current: TouchControlsRuntime | null = null;
-  let pending: Promise<TouchControlsRuntime> | null = null;
-
-  const preload = (): Promise<TouchControlsRuntime> => {
-    if (current) return Promise.resolve(current);
-    if (pending) return pending;
-    const request = loaders.controls().then((module) => {
-      current = module.createTouchControls(options);
-      return current;
-    }).catch((error: RuntimeValue) => {
-      if (pending === request) pending = null;
-      throw error;
-    });
-    pending = request;
-    return request;
-  };
+  // (2026-11-02 audit R6, round 2 U35) one lazy/lazyChunk.ts chunk: a failed transfer is asked again under the one policy
+  // (at once after one failure, then past its backoff; a removed chunk shows the reload action), not at once by every call
+  const chunk = createLazyChunk(() => loaders.controls().then((module) => (current = module.createTouchControls(options))));
+  const preload = (): Promise<TouchControlsRuntime> => chunk.load();
 
   return {
     preload,

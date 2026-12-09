@@ -1,10 +1,18 @@
+import type { SnapGroupOptions } from '../tankFactoryCore.ts';
+import { markVehicleNightLens } from '../vehicleNightLighting.ts';
+import { antennaPart } from './antennaPart.ts';
+import { beginAuxiliaryStation } from './auxiliaryStation.ts';
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
 // First-party procedural M551 Sheridan. The hull proportions were measured
 // from a local comparison print, while all topology here is built from the
 // shared primitive kit and remains independent of that source asset.
 
+import { sheridanWheelFaceLayers } from '../nationWheelConstructions.ts';
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { KIT, FITTINGS, muzzleBore } from './kit.ts';
+import { stockTopFace, upSlopeTurn } from './stockFaceSeat.ts';
+import { fitsInSkirt, profileSkirtGeometry, skirtBottomAt, skirtTopAt, type ProfileSkirt } from './profileSkirt.ts';
 import type { VehicleProfileRecord } from '../profileBuilderAdapter.ts';
 
 type Vec2Tuple = [number, number];
@@ -41,6 +49,7 @@ interface SheridanMaterials extends Record<string, THREE.Material> {
 }
 
 interface SheridanBuilderPort {
+  forEachBucketPart(names:string|string[],visitor:(geometry:THREE.BufferGeometry,box:THREE.Box3|null,bucket:string)=>void):void;
   readonly hullG: THREE.Group;
   readonly turretG: THREE.Group;
   readonly gunG: THREE.Group;
@@ -52,6 +61,7 @@ interface SheridanBuilderPort {
   };
   readonly geometryReceipt?: boolean;
   topY?: number;
+  muzzleAxisY?: number;
   add(slot: string, geometry: THREE.BufferGeometry, ...transform: number[]): void;
   addCupola(owner: VehicleAssemblyOwner, geometry: THREE.BufferGeometry, ...transform: number[]): void;
   addEquipment(owner: VehicleAssemblyOwner, geometry: THREE.BufferGeometry, ...transform: number[]): void;
@@ -60,6 +70,7 @@ interface SheridanBuilderPort {
   addGunExtraDark(geometry: THREE.BufferGeometry, ...transform: number[]): void;
   addHatch(owner: VehicleAssemblyOwner, geometry: THREE.BufferGeometry, ...transform: number[]): void;
   addModuleVisual(module: string, slot: string, geometry: THREE.BufferGeometry, ...transform: number[]): void;
+  snapGroup(label: string, build: () => void, options?: SnapGroupOptions): void;
   decal(
     owner: VehicleAssemblyOwner,
     kind: string,
@@ -104,6 +115,36 @@ const nonUniformXform = KIT.xform as (
 ) => THREE.BufferGeometry;
 
 const D2R = Math.PI / 180;
+
+// 2026-10-21 (owner on the M551A1 TTS: "fix the era at front"): the glacis ERA courses stood as fins. The upper glacis
+// rises 25 degrees from its crease with the bow deck (z 2.39) toward the turret, and both courses were turned -25 to
+// -26 degrees about x, which stands a cassette's face 65 degrees off that surface. Each cassette now lies on the hull's
+// own face under its centre (a ray down onto the hull stock, which also rolls the outer columns with the crowned
+// glacis), its back 8 mm in. The two courses take four rows up the slope from the crease, 8 mm apart: the Sheridan's
+// own course the lower two, the TTS's second course the upper two (its last row ends at z 1.69, 10 cm under the
+// turret's and the depressed gun's swept underside). Their columns stay inside the fenders' inner edges (|x| 1.07).
+const GLACIS_CREASE_Z = 2.39;
+const GLACIS_RAKE = 25 * D2R;
+const GLACIS_ERA_EMBED_M = 0.008;
+/** Each row's centre, along the slope from the crease: the Sheridan course's two 0.2015 m rows, then the TTS course's
+ * two 0.1664 m rows, 8 mm apart from 10 mm behind the crease. */
+const GLACIS_ERA_ROW_ALONG = [0.1108, 0.3203, 0.5122, 0.6866] as const;
+
+/** One glacis ERA course: `cols` cassettes a row on the given rows, each lying on the hull face under its centre (its
+ * width across, its height up the slope, its depth along the face's normal). */
+function layGlacisEra(P: SheridanBuilderPort, put: EraPut, rows: readonly number[], cols: number, spacing: number,
+  [sx, sy, sz]: readonly [number, number, number]): void {
+  const depth = 0.07 * sz;
+  for (const along of rows) {
+    for (let col = 0; col < cols; col++) {
+      const x = (col - (cols - 1) / 2) * spacing;
+      const { point, normal } = stockTopFace(P, x, GLACIS_CREASE_Z - along * Math.cos(GLACIS_RAKE));
+      const turn = upSlopeTurn(normal);
+      const centre = point.addScaledVector(normal, depth / 2 - GLACIS_ERA_EMBED_M);
+      put(centre.x, centre.y, centre.z, turn.x, turn.y, turn.z, sx, sy, sz);
+    }
+  }
+}
 const SHERIDAN_X_SCALE = 2.82 / 3.04;
 const SHERIDAN_Y_SCALE = 0.965;
 const SHERIDAN_TURRET_X_SCALE = 1.028;
@@ -165,7 +206,15 @@ function measuredRingLoft(rings: readonly MeasuredRing[]): THREE.BufferGeometry 
     ];
     for (let i = 0; i < count; i++) {
       const j = (i + 1) % count;
-      if (top) tri(loop[i], loop[j], center);
+      // sealed check 2026-09-13: orient each fan triangle from its own
+      // geometry so the cap faces outward whatever the ring's winding — the
+      // measured rings run clockwise in plan and the old order-based cap put
+      // the turret roof inside-out (culled from above, the crew compartment
+      // showed through the roof).
+      const normalY = (loop[j][2] - loop[i][2]) * (center[0] - loop[i][0])
+        - (loop[j][0] - loop[i][0]) * (center[2] - loop[i][2]);
+      const upward = normalY > 0;
+      if (upward === top) tri(loop[i], loop[j], center);
       else tri(loop[j], loop[i], center);
     }
   };
@@ -444,19 +493,13 @@ function pointOnArmorFrame(
 // give the Sheridan demonstrator its own compact airborne-vehicle solution.
 // The group remains one exact fitting for equipment census purposes.
 function sheridanTtsAutocannon(P: SheridanBuilderPort): THREE.Group {
-  const group = new THREE.Group();
-  group.name = 'm551a1TtsRemoteAutocannon';
-  group.userData.remoteControlled = true;
-  group.userData.caliberMm = 30;
-  group.userData.barrelDiameterM = 0.094;
-  group.userData.americanRwsFamily = 'm551a1-tts-derived-v1';
-  group.userData.stationVariant = 'tts30-demonstrator';
-
+  const station=beginAuxiliaryStation(P,{name:'m551a1TtsRemoteAutocannon',caliberMm:30,
+    yaw:[-.49,.942,-.43],pivot:[-.49,1.205,-.28],muzzle:[-.49,1.345,1.51]});
   const body: THREE.BufferGeometry[] = [];
   const dark: THREE.BufferGeometry[] = [];
   const detail: THREE.BufferGeometry[] = [];
   const glass: THREE.BufferGeometry[] = [];
-  const { box, cylX, cylY, cylZ, frustum, torus, xform, mergeAll } = KIT;
+  const { box, cylX, cylY, cylZ, frustum, torus, xform } = KIT;
 
   // Foundation is buried through the commander's roof ring so the station
   // has a visible load path instead of hovering over the old manned mount.
@@ -465,6 +508,10 @@ function sheridanTtsAutocannon(P: SheridanBuilderPort): THREE.Group {
   body.push(xform(frustum(0.31, 0.27, -0.28, 0.27, 0.24, -0.24, 0.93, 1.16),
     -0.49, 0, -0.43));
   dark.push(xform(cylX(0.085, 0.66, P.q ? 18 : 12), -0.49, 1.205, -0.28));
+
+  for(const g of body)P.addEquipment('turret',g);
+  for(const g of dark)P.add('turretDark',g);
+  body.length=0;dark.length=0;station.mark('yaw');
 
   // Breech and recoil cradle. Angled cheek plates leave a service gap below
   // the weapon while the top bridge joins both halves along a straight line.
@@ -503,40 +550,33 @@ function sheridanTtsAutocannon(P: SheridanBuilderPort): THREE.Group {
   glass.push(xform(box(0.060, 0.060, 0.024), -0.035, 1.37, 0.075, 0, 0.10, 0));
   detail.push(xform(cylY(0.045, 0.055, 0.085, P.q ? 14 : 10), -0.11, 1.645, -0.12));
 
-  // Painted armor and fittings must enter the normal profile buckets. Those
-  // buckets apply one vehicle-space box projection after merge; attaching the
-  // raw meshes directly to the articulated group would restart with white
-  // vertex colors and make the station look like an unpainted proxy.
-  P.addEquipment('turret', mergeAll(body));
-  P.add('turretDetail', mergeAll(detail));
-  P.add('turretGlass', mergeAll(glass));
-
-  const addMesh = (
-    name: string,
-    parts: THREE.BufferGeometry[],
-    material: THREE.Material,
-    appearanceRole: string,
-  ): void => {
-    const geometry = mergeAll(parts);
-    geometry.setAttribute('color', new THREE.BufferAttribute(
-      new Float32Array(geometry.attributes.position.count * 3).fill(1), 3));
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.name = name;
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.userData.appearanceRole = appearanceRole;
-    group.add(mesh);
-  };
-  addMesh('m551a1TtsAutocannonMechanism', dark, P.mats.dark, 'machineGun');
-  FITTINGS.markExact(group, 'pintleMG');
-  return group;
+  for(const g of body)P.addEquipment('turret',g);
+  for(const g of dark)P.add('turretDark',g);
+  for(const g of detail)P.add('turretDetail',g);
+  for(const g of glass)P.add('turretGlass',g);
+  station.mark('pitch');
+  // VH.02 (2026-10-14): the traverse that keeps the barrel out of the roof M2, the two antenna masts and the right-hand
+  // stowage (tools/roof-station-arcs.mjs: clear -150..37° level to full elevation; 2° margin each side), and over the
+  // turret front the depression the roof allows (clear 0.115 rad dead ahead against the weapon's 0.18; 0.01 margin).
+  station.root.userData.yawArc = [-2.5831, 0.6109];
+  station.root.userData.depressionByYaw = [[-0.3491,0.18],[-0.2618,0.147],[-0.1745,0.122],[-0.0873,0.108],[0.0,0.105],[0.0873,0.11],[0.1745,0.127],[0.2618,0.155],[0.3491,0.18]];
+  return station.root;
 }
 
 function buildSheridanTtsUpgrade(P: SheridanBuilderPort) {
-  const { box, cylY, cylZ, torus, xform } = KIT;
-  const skirtPanelZ = [2.35, 1.39, 0.43, -0.53, -1.49, -2.45];
-  const skirtPanelHeights = [0.66, 0.76, 0.82, 0.82, 0.76, 0.68];
-  const skirtCageStations = [2.75, 1.86, 0.97, 0.08, -0.81, -1.70, -2.59, -3.03];
+  const { box, cylY, xform } = KIT;
+  // Release 240 (the owner, 2026-10-24: "update the sideskirts of tanks like the m551a1 tts ... to not be just
+  // rectangles, and instead match the geometries of their upperglacis and hull side profile (like the m6 linebacker)"):
+  // one plate a side whose top runs along the hull's side edge (1.47) from the stern's rake to the glacis crest (z 1.50),
+  // comes down the upper glacis with the hull (1.22 at z 2.40) and rakes its nose like the lower glacis; its bottom keeps
+  // the six old panels' drop over the wheels. The seams, hangers, ERA courses and stand-off cage follow it.
+  const skirt: ProfileSkirt = { inner: 1.525, outer: 1.635, stations: [
+    [-2.95, 1.29, 1.30], [-2.70, 0.72, 1.44], [-2.40, 0.70, 1.47], [-1.50, 0.66, 1.47], [0.00, 0.64, 1.47],
+    [1.00, 0.64, 1.47], [1.50, 0.66, 1.47], [2.40, 0.70, 1.22], [2.60, 0.80, 1.20], [2.82, 1.19, 1.20],
+  ] };
+  const skirtSeamZ = [1.86, 0.90, -0.06, -1.02, -1.98];
+  const skirtHangerZ = [1.39, 0.43, -0.53, -1.49, -2.30];
+  const skirtCageStations = [2.55, 1.86, 0.97, 0.08, -0.81, -1.70, -2.59];
   const turretPivot = P.spec.armor.turretPivot;
   const cheekSeats: ReadonlyArray<{
     side: -1 | 1;
@@ -589,6 +629,7 @@ function buildSheridanTtsUpgrade(P: SheridanBuilderPort) {
   };
   buildTtsPowerpack();
 
+  let skirtEraPerSide = 0;
   const buildTtsSkirts = (): void => {
   // A second glacis course plus deep, full-length modular skirts. Six backing
   // panels per side overlap at their vertical seams and drop over the upper
@@ -597,50 +638,67 @@ function buildSheridanTtsUpgrade(P: SheridanBuilderPort) {
   // second solid wall. ERA keeps the fleet-standard continuous vehicle-scale
   // camouflage and two-layer cassette construction supplied by eraCluster.
   P.eraCluster('m551a1_tts_glacis_era', (put) => {
-    for (let row = 0; row < 2; row++) {
-      for (let col = 0; col < 6; col++) {
-        put((col - 2.5) * 0.40, 1.40 + row * 0.18, 2.38 - row * 0.37,
-          -25 * D2R, 0, 0, 1.28, 1.28, 0.64);
-      }
-    }
+    layGlacisEra(P, put, GLACIS_ERA_ROW_ALONG.slice(2), 6, 0.36, [1.24, 1.28, 0.64]);
   });
-  for (const side of [-1, 1]) {
-    for (let index = 0; index < skirtPanelZ.length; index++) {
-      const height = skirtPanelHeights[index];
-      const top = 1.46;
-      P.addExternalArmor('hull', box(0.11, height, 0.91), side * 1.58,
-        top - height * 0.5, skirtPanelZ[index]);
-      P.add('hullDetail', box(0.020, height * 0.82, 0.055), side * 1.646,
-        top - height * 0.5, skirtPanelZ[index] + 0.43);
+  // a bar of the cage between two points of the hull's side elevation (z, y), at a fixed x
+  const bar = (bucket: string, w: number, h: number, x: number, z0: number, y0: number, z1: number, y1: number): void => {
+    const length = Math.hypot(z1 - z0, y1 - y0);
+    P.add(bucket, box(w, h, length), x, (y0 + y1) * 0.5, (z0 + z1) * 0.5, -Math.atan2(y1 - y0, z1 - z0), 0, 0);
+  };
+  const eraW = 0.28 * 1.44, eraH = 0.13 * 1.90;
+  for (const side of [-1, 1] as const) {
+    P.addExternalArmor('hull', profileSkirtGeometry(skirt, side));
+    // its top hangers lap the hull's 1.496 side along the level run (owner 2026-10-19 sweep: the whole TTS skirt, its ERA
+    // and cage stood 29 mm off the hull)
+    for (const z of skirtHangerZ) P.add('hull', box(0.04, 0.05, 0.85), side * 1.51, skirtTopAt(skirt, z) - 0.025, z);
+    // the old panels' seams, ridges on the plate's face over its height there
+    for (const z of skirtSeamZ) {
+      const bottom = skirtBottomAt(skirt, z), top = skirtTopAt(skirt, z);
+      P.add('hullDetail', box(0.020, (top - bottom) * 0.82, 0.055), side * 1.646, (top + bottom) * 0.5, z);
     }
+    // two ERA courses on the plate's face, every cassette inside its profile: the upper course steps down the glacis
+    // line where the plate has the room over the lower one, and ends where it has not
     P.eraCluster(`m551a1_tts_hull_era_${side > 0 ? 'R' : 'L'}`, (put) => {
-      for (let row = 0; row < 2; row++) {
-        for (let index = 0; index < 12; index++) {
-          put(side * 1.65, 0.86 + row * 0.33, 2.40 - index * 0.48,
-            0, side * Math.PI / 2, 0, 1.44, 1.90, 0.90);
+      for (let index = 0; index < 12; index++) {
+        const z = 2.40 - index * 0.48, z0 = z - eraW / 2, z1 = z + eraW / 2;
+        const lower = 0.86;
+        const lowerFits = fitsInSkirt(skirt, z0, z1, lower - eraH / 2, lower + eraH / 2, 0.012);
+        if (lowerFits) {
+          put(side * 1.65, lower, z, 0, side * Math.PI / 2, 0, 1.44, 1.90, 0.90);
+          if (side > 0) skirtEraPerSide++;
+        }
+        const room = Math.min(skirtTopAt(skirt, z0), skirtTopAt(skirt, z1)) - 0.015 - eraH / 2;
+        const upper = Math.min(1.19, room);
+        if (upper >= lower + eraH + 0.02 && fitsInSkirt(skirt, z0, z1, upper - eraH / 2, upper + eraH / 2, 0.012)) {
+          put(side * 1.65, upper, z, 0, side * Math.PI / 2, 0, 1.44, 1.90, 0.90);
+          if (side > 0) skirtEraPerSide++;
         }
       }
     });
 
     // Outer cage rails, alternating diagonal braces, and short transverse
     // stand-offs visibly close the load path into the armored skirt.
-    for (const y of [0.64, 1.47]) {
-      P.add('hullDark', box(0.045, 0.045, 5.80), side * 1.75, y, -0.14);
+    // Art fixes 230 (2026-10-21, hero-card critics: "a scaffolding frame", "the TTS truss"): the cage is painted steel
+    // in the open-lattice bucket like every fleet slat cage, not bare gunmetal. Finish only: the same members.
+    // (release 240: its rails, uprights and braces follow the plate's profile, its top rail 1 cm over the plate's top)
+    for (let index = 0; index + 1 < skirtCageStations.length; index++) {
+      const za = skirtCageStations[index], zb = skirtCageStations[index + 1];
+      bar('hullOpenLattice', 0.045, 0.045, side * 1.75, za, skirtTopAt(skirt, za) + 0.01, zb, skirtTopAt(skirt, zb) + 0.01);
+      bar('hullOpenLattice', 0.045, 0.045, side * 1.75, za, skirtBottomAt(skirt, za), zb, skirtBottomAt(skirt, zb));
+      // A narrow upper grating bridges the panel lip to the outer rail. It is
+      // edge-on in side elevation, but prevents the stand-offs from outlining
+      // unsupported enclosed cells when the protection is inspected overhead.
+      bar('hullDetail', 0.17, 0.022, side * 1.665, za, skirtTopAt(skirt, za) - 0.005, zb, skirtTopAt(skirt, zb) - 0.005);
+      const up = index % 2 === 0;
+      bar('hullOpenLattice', 0.038, 0.038, side * 1.75,
+        za, up ? skirtBottomAt(skirt, za) + 0.06 : skirtTopAt(skirt, za) - 0.06,
+        zb, up ? skirtTopAt(skirt, zb) - 0.06 : skirtBottomAt(skirt, zb) + 0.06);
     }
-    // A narrow upper grating bridges the panel lip to the outer rail. It is
-    // edge-on in side elevation, but prevents the stand-offs from outlining
-    // unsupported enclosed cells when the protection is inspected overhead.
-    P.add('hullDetail', box(0.17, 0.022, 5.80), side * 1.665, 1.455, -0.14);
-    for (let index = 0; index < skirtCageStations.length; index++) {
-      const z = skirtCageStations[index];
-      P.add('hullDark', box(0.045, 0.85, 0.045), side * 1.75, 1.055, z);
-      for (const y of [0.73, 1.38]) {
-        P.add('hullDark', box(0.26, 0.040, 0.040), side * 1.66, y, z);
-      }
-      if (index < skirtCageStations.length - 1) {
-        const nextZ = skirtCageStations[index + 1];
-        P.add('hullDark', box(0.038, 0.038, 1.18), side * 1.75, 1.055,
-          (z + nextZ) * 0.5, (index % 2 ? -1 : 1) * 0.72, 0, 0);
+    for (const z of skirtCageStations) {
+      const bottom = skirtBottomAt(skirt, z), top = skirtTopAt(skirt, z);
+      P.add('hullOpenLattice', box(0.045, top - bottom + 0.03, 0.045), side * 1.75, (top + bottom) * 0.5 + 0.005, z);
+      for (const y of [bottom + 0.09, top - 0.08]) {
+        P.add('hullOpenLattice', box(0.26, 0.040, 0.040), side * 1.66, y, z);
       }
     }
   }
@@ -657,20 +715,24 @@ function buildSheridanTtsUpgrade(P: SheridanBuilderPort) {
   ], 0.62), 14 * D2R), 0, 0, -1.30);
   P.addEquipment('turret', box(0.62, 0.33, 0.46), -0.48, 0.43, -1.66);
   P.addEquipment('turret', box(0.48, 0.27, 0.42), 0.42, 0.40, -1.68);
+  // Release 240 (the owner: "make sure all tank turrets are clear of hulls"): the basket's floor rails ride at 0.28,
+  // 1.4 cm over the rear deck's crest (1.707) as the basket swings across it; at 0.23 they hung 4 cm into it, 3.3 cm
+  // already at rest. The uprights and diagonals span the shallower basket.
+  const floorY = 0.28, topY = 0.79, midY = (floorY + topY) / 2, postH = topY - floorY;
   for (const side of [-1, 1]) {
-    for (const y of [0.23, 0.79]) {
+    for (const y of [floorY, topY]) {
       P.add('turretDark', box(0.050, 0.050, 0.92), side * 1.19, y, -1.84);
     }
-    P.add('turretDark', box(0.045, 0.045, 1.03), side * 1.19, 0.51, -1.84,
-      side * 0.59, 0, 0);
-    P.add('turretDark', box(0.045, 0.56, 0.045), side * 1.19, 0.51, -1.43);
+    P.add('turretDark', box(0.045, 0.045, Math.hypot(0.92, postH) - 0.02), side * 1.19, midY, -1.84,
+      side * Math.atan2(postH, 0.92), 0, 0);
+    P.add('turretDark', box(0.045, postH, 0.045), side * 1.19, midY, -1.43);
   }
-  for (const y of [0.23, 0.79]) {
+  for (const y of [floorY, topY]) {
     P.add('turretDark', box(2.42, 0.050, 0.050), 0, y, -2.26);
   }
   for (const x of [-1.19, -0.595, 0, 0.595, 1.19]) {
-    P.add('turretDark', box(0.045, 0.56, 0.045), x, 0.51, -2.26);
-    P.add('turretDetail', box(0.045, 0.045, 0.84), x, 0.23, -1.84);
+    P.add('turretDark', box(0.045, postH, 0.045), x, midY, -2.26);
+    P.add('turretDetail', box(0.045, 0.045, 0.84), x, floorY, -1.84);
   }
   for (const z of [-1.55, -1.90, -2.25]) {
     P.add('turretDetail', box(2.38, 0.040, 0.040), 0, 0.79, z);
@@ -702,10 +764,12 @@ function buildSheridanTtsUpgrade(P: SheridanBuilderPort) {
       }
     }, true);
   }
+  // 2026-10-21 (owner on the TTS's front ERA): four of the roof course's eight cassettes stood 3 mm over the roof's front
+  // (hull-contact-census); the course beds 6 mm into it.
   P.eraCluster('m551a1_tts_turret_roof_era', (put) => {
     for (let row = 0; row < 2; row++) {
       for (let col = 0; col < 4; col++) {
-        put((col - 1.5) * 0.40, 2.292, 0.50 - row * 0.42,
+        put((col - 1.5) * 0.40, 2.283, 0.50 - row * 0.42,
           -Math.PI / 2, 0, 0, 1.25, 1.25, 0.55);
       }
     }
@@ -715,16 +779,18 @@ function buildSheridanTtsUpgrade(P: SheridanBuilderPort) {
 
   const buildTtsOpticsAndAutocannon = (): void => {
   // Large protected searchlight to gun-right, as in the supplied silhouette.
-  // A deep bracket crosses into the cheek; the lens is proud of the housing.
-  P.addEquipment('turret', box(0.48, 0.54, 0.40), 0.66, 0.56, 1.32, 0, -0.04, 0);
-  P.add('turretDark', box(0.43, 0.49, 0.035), 0.66, 0.56, 1.535, 0, -0.04, 0);
-  P.addModuleVisual('optics', 'turretGlass', box(0.35, 0.40, 0.026),
-    0.66, 0.56, 1.558, 0, -0.04, 0);
-  P.add('turretDetail', box(0.14, 0.20, 0.46), 0.39, 0.41, 1.23, 0, -0.22, 0);
-  for (const side of [-1, 1]) {
-    P.add('turretDark', cylY(0.035, 0.035, 0.64, P.q ? 14 : 10),
-      0.66 + side * 0.27, 0.56, 1.34);
-  }
+  // 2026-10-21 (owner: "fix the light by its gun that glitches into mantlet"): the light's box (x 0.42-0.90), its inner
+  // guard post (x 0.355-0.425) and its bracket (x 0.32-0.46) stood inside the gun mask's 0.519 m half-width, so the
+  // mantlet passed through them at every pitch, and the box's back ran into the right cheek ERA bank (front z 1.274).
+  // The light now stands outboard of the mask: its inner face at x 0.56 is 41 mm clear of it at any pitch (the mask
+  // turns about the trunnion's x axis). Its back beds 14 mm into the bank's front and the cheek's front edge, its foot
+  // stands 11 mm over the cheek's smoke tubes (to y 0.479), a bracket under it runs into the cheek, a visor shades the
+  // lens, and the lens stays proud of the housing.
+  P.addEquipment('turret', box(0.36, 0.36, 0.30), 0.74, 0.67, 1.41);
+  P.add('turretDark', box(0.32, 0.32, 0.03), 0.74, 0.67, 1.571);
+  P.addModuleVisual('optics', 'turretGlass', markVehicleNightLens(box(0.26, 0.26, 0.022), 'headlight', { searchlight: true }), 0.74, 0.67, 1.591);
+  P.add('turretDark', box(0.38, 0.02, 0.10), 0.74, 0.858, 1.55);
+  P.add('turretDetail', box(0.19, 0.04, 0.12), 0.685, 0.47, 1.30);
 
   // Additional armored lamp emplacements, laser-warning nodes and roof
   // electronics reinforce the high-technology TTS read without changing the
@@ -736,16 +802,22 @@ function buildSheridanTtsUpgrade(P: SheridanBuilderPort) {
       -0.14, 0, 0);
     P.add('hullGlass', box(0.19, 0.10, 0.020), side * 1.02, 1.40, 2.678,
       -0.14, 0, 0);
-    P.addEquipment('turret', xform(cylY(0.075, 0.090, 0.15, P.q ? 16 : 10),
-      0, 0, 0, 0, 0, 0), side * 0.82, 0.90, -0.72);
-    P.add('turretGlass', box(0.11, 0.07, 0.020), side * 0.82, 0.92, -0.63);
+    // 2026-10-19 (owner float sweep): over the right side's lower roof the periscope stood 100 mm clear of the sight
+    // housing beside it; each periscope is seated on its nearest stock
+    P.snapGroup('tts-roof-periscope', () => {
+      P.addEquipment('turret', xform(cylY(0.075, 0.090, 0.15, P.q ? 16 : 10),
+        0, 0, 0, 0, 0, 0), side * 0.82, 0.90, -0.72);
+      P.add('turretGlass', box(0.11, 0.07, 0.020), side * 0.82, 0.92, -0.63);
+    }, { reachM: 0.12 });
   }
   P.addEquipment('turret', box(0.46, 0.26, 0.46), 0.44, 0.99, -0.52, 0, 0.10, 0);
   P.add('turretGlass', box(0.28, 0.13, 0.025), 0.44, 1.01, -0.275, 0, 0.10, 0);
+  // 2026-10-19 (owner float sweep): the aerial base stood 41 mm over the basket's front course; base and whip drop
+  // 42 mm so the base beds 2 mm into it
   P.add('turretDark', cylY(0.050, 0.070, 0.50, P.q ? 16 : 10),
-    -0.96, 1.10, -1.48);
-  P.add('turretDetail', cylY(0.014, 0.014, 1.42, P.q ? 12 : 8),
-    -0.96, 2.04, -1.48);
+    -0.96, 1.058, -1.48);
+  P.add('turretDetail', antennaPart(cylY(0.014, 0.014, 1.42, P.q ? 12 : 8)),
+    -0.96, 1.998, -1.48);
 
   P.turretG.add(sheridanTtsAutocannon(P));
   };
@@ -756,10 +828,11 @@ function buildSheridanTtsUpgrade(P: SheridanBuilderPort) {
     remoteAutocannonCaliberMm: 30,
     remoteAutocannonBarrelDiameterM: 0.094,
     largeGunRightSearchlight: true,
-    additionalEraCassettes: 80,
-    skirtArmorPanelsPerSide: skirtPanelZ.length,
+    // (the 80 cassettes of the old rectangular skirts' full courses, less those the profile has no room for)
+    additionalEraCassettes: 80 - 2 * (24 - skirtEraPerSide),
+    skirtArmorPanelsPerSide: skirtSeamZ.length + 1,
     skirtEraRows: 2,
-    skirtEraCassettesPerSide: 24,
+    skirtEraCassettesPerSide: skirtEraPerSide,
     skirtCageStations: skirtCageStations.length,
     turretCheekEraCassettesPerSide: 6,
     turretCheekContactEmbedM: contactEmbedM,
@@ -769,23 +842,9 @@ function buildSheridanTtsUpgrade(P: SheridanBuilderPort) {
   };
 }
 
-const hullSection = (
-  bottomHalf: number,
-  bottomY: number,
-  beltHalf: number,
-  beltY: number,
-  sideHalf: number,
-  sideY: number,
-  roofHalf: number,
-  roofY: number,
-): Vec2Tuple[] => [
-  [-roofHalf, roofY], [-sideHalf, sideY], [-beltHalf, beltY], [-bottomHalf, bottomY],
-  [bottomHalf, bottomY], [beltHalf, beltY], [sideHalf, sideY], [roofHalf, roofY],
-];
-
 function addSheridanHull(P: SheridanBuilderPort): void {
   const {
-    box, cylZ, sph, torus, fenders, periscope,
+    box, cylZ, sph, torus, periscope,
   } = KIT;
 
   // Amphibious aluminum hull rebuilt from eleven source-derived convex
@@ -900,18 +959,36 @@ function addSheridanHull(P: SheridanBuilderPort): void {
     periscope(P, 'hullDetail', x, 1.585, 1.750, 0);
   }
 
-  fenders(P, 1.12, 1.48, 1.44, -2.96, 2.94, 0.035);
+  // Track guards and their side rail. Art fixes 230 (2026-10-21, hero-card critics: "a thin pale rod sticks out ahead
+  // of the bow at deck height"): the guards ran flat at y 1.44 to z 2.94 while the loft's side top falls from 1.47
+  // (z 1.5) to the 1.21 bow sponson (z 2.4), so their front metre stood in the air ahead of the bow. Each guard now
+  // stays flat to z 1.60, follows that fall to z 2.40 and runs on along the bow sponson; the rail and its bolts ride
+  // the same line.
+  const fallStartZ = 1.60, fallEndZ = 2.40, fallDropM = 0.205;
+  const fallLength = Math.hypot(fallEndZ - fallStartZ, fallDropM);
+  const fallPitch = Math.atan2(fallDropM, fallEndZ - fallStartZ);
+  const guardLine = (z: number, y: number): number => (z <= fallStartZ ? y : z >= fallEndZ ? y - fallDropM
+    : y - fallDropM * (z - fallStartZ) / (fallEndZ - fallStartZ));
   for (const side of [-1, 1]) {
-    P.add('hullDark', box(0.035, 0.10, 5.56), side * 1.39, 1.48, -0.02);
+    const x = side * 1.30;
+    P.add('hull', box(0.36, 0.035, fallStartZ + 2.96), x, 1.44, (fallStartZ - 2.96) / 2);
+    P.add('hull', box(0.36, 0.035, fallLength + 0.03), x, 1.44 - fallDropM / 2, (fallStartZ + fallEndZ) / 2,
+      fallPitch, 0, 0);
+    P.add('hull', box(0.36, 0.035, 2.94 - fallEndZ), x, 1.44 - fallDropM, (fallEndZ + 2.94) / 2);
+    P.add('hullDark', box(0.035, 0.10, fallStartZ + 2.80), side * 1.39, 1.48, (fallStartZ - 2.80) / 2);
+    P.add('hullDark', box(0.035, 0.10, fallLength + 0.03), side * 1.39, 1.48 - fallDropM / 2,
+      (fallStartZ + fallEndZ) / 2, fallPitch, 0, 0);
+    P.add('hullDark', box(0.035, 0.10, 2.76 - fallEndZ), side * 1.39, 1.48 - fallDropM, (fallEndZ + 2.76) / 2);
     for (let i = 0; i < 8; i++) {
-      P.add('hullDetail', cylZ(0.018, 0.025, 8), side * 1.415, 1.51, 2.38 - i * 0.68,
+      const z = 2.38 - i * 0.68;
+      P.add('hullDetail', cylZ(0.018, 0.025, 8), side * 1.415, guardLine(z, 1.51), z,
         0, side * Math.PI / 2, 0);
     }
   }
 }
 
 function addSheridanRunningGear(P: SheridanBuilderPort): void {
-  const { cylX, torus, xform, buildRunningGear } = KIT;
+  const { buildRunningGear } = KIT;
   // Five road wheels and one continuous closed course.  These stations are
   // the averaged left/right centers measured from the comparison print (the
   // real torsion-bar rows are staggered by roughly 100 mm).  Author-space Y
@@ -959,19 +1036,13 @@ function addSheridanRunningGear(P: SheridanBuilderPort): void {
     tautRearSpan: true,
     deadSag: 0.018,
     dedupeLoopPoints: true,
-    wheelFaceLayers: [
-      // KIT.torus is already rotated into the XZ plane; a Z quarter-turn
-      // puts its axis on X, exactly matching cylX and the road-wheel axle.
-      { geometry: xform(torus(0.284, 0.026, P.q ? 28 : 18, P.q ? 8 : 6),
-          0, 0, 0, 0, 0, Math.PI / 2), material: P.mats.wheels,
-        outset: 0.125, name: 'gearRoadWheelPressedRims', appearanceRole: 'wheelDish' },
-      { geometry: cylX(0.236, 0.014, P.q ? 24 : 16), material: P.mats.dark,
-        outset: 0.130, name: 'gearRoadWheelDishWells', appearanceRole: 'wheelInset' },
-      { geometry: cylX(0.126, 0.022, P.q ? 20 : 14), material: P.mats.wheels,
-        outset: 0.141, name: 'gearRoadWheelHubDrums', appearanceRole: 'wheelDish' },
-      { geometry: cylX(0.050, 0.026, P.q ? 14 : 10), material: P.mats.dark,
-        outset: 0.143, name: 'gearRoadWheelHubCaps', appearanceRole: 'wheelInset' },
-    ],
+    // The TTS rim, dish well, hub drum and cap stack is the USA light-hull wheel construction
+    // (nationWheelConstructions.ts, owner 2026-09-22); 2026-09-14 seats: rim 2 cm proud of the 0.120 tire face,
+    // dish well and hub drum inside the face, cap 2 mm inside the rim.
+    wheelFaceLayers: sheridanWheelFaceLayers(Boolean(P.q)).map((layer) => ({
+      geometry: layer.geometry, material: layer.paint === 'dark' ? P.mats.dark : P.mats.wheels,
+      outset: layer.outset, name: layer.name, appearanceRole: layer.role,
+    })),
   });
 }
 
@@ -986,14 +1057,7 @@ function addSheridanHullProtectionAndFurniture(
   // the former Y=0.81 course covered the suspension and erased Sheridan's
   // characteristic boat hull in every side comparison.
   P.eraCluster('sheridan_glacis_era', (put) => {
-    for (let row = 0; row < 2; row++) {
-      const z = 2.21 - row * 0.43;
-      const y = 1.34 + row * 0.21;
-      for (let col = 0; col < 5; col++) {
-        const x = (col - 2) * 0.47;
-        put(x, y, z, -26 * D2R, 0, 0, 1.62, 1.55, 0.58);
-      }
-    }
+    layGlacisEra(P, put, GLACIS_ERA_ROW_ALONG.slice(0, 2), 5, 0.43, [1.50, 1.55, 0.58]);
   });
   for (const side of [-1, 1]) {
     P.eraCluster(`sheridan_skirt_era_${side > 0 ? 'R' : 'L'}`, (put) => {
@@ -1011,7 +1075,9 @@ function addSheridanHullProtectionAndFurniture(
   for (const side of [-1, 1]) {
     P.add('hullDark', torus(0.12, 0.015, 14), side * 0.82, 1.18, 2.73, Math.PI / 2, 0, 0);
     liftEye(P, 'hullDetail', side * 0.73, 1.55, 1.15, side * 0.08);
-    P.add('hullDetail', torus(0.10, 0.022, 12), side * 0.76, 0.73, 2.91, Math.PI / 2, 0, 0);
+    // 2026-10-19 (owner float sweep): the right tow eye stood 35 mm off the nose plate; each eye is seated on it
+    P.snapGroup('m551-tow-eye', () => P.add('hullDetail', torus(0.10, 0.022, 12), side * 0.76, 0.73, 2.91, Math.PI / 2, 0, 0),
+      { reachM: 0.05 });
   }
 
   if (!isTts) {
@@ -1037,7 +1103,7 @@ function addSheridanHullProtectionAndFurniture(
   }
 }
 
-function addSheridanTurretShellAndStowage(P: SheridanBuilderPort): void {
+function addSheridanTurretShellAndStowage(P: SheridanBuilderPort, stowage = true): void {
   const { box, sph, torus } = KIT;
   // Low asymmetric cast turret. These are 24 equal-perimeter samples from
   // eight exact horizontal intersections through the five connected source
@@ -1135,78 +1201,105 @@ function addSheridanTurretShellAndStowage(P: SheridanBuilderPort): void {
   // them. The former full-width box filled 2.13 m of nonexistent armor and
   // dominated both the front and plan-curve error despite sharing the right
   // aggregate bounds.
-  for (const side of [-1, 1]) {
-    const x = side > 0 ? 1.06290 : -1.19296;
-    P.add('turret', box(0.11996, 0.12335, 0.06079), x, 0.04745, 1.69647);
-    P.add('turret', box(0.07499, 0.08912, 0.01566),
-      x, 0.04747, 1.65824);
-    P.add('turret', box(0.10210, 0.10214, 0.00528),
-      side > 0 ? 1.06295 : -1.19291, 0.04747, 1.72643);
+  // 2026-10-19 (owner float sweep): the base Sheridan's surveyed lugs stood 0.39-0.47 m clear of its casting too; both
+  // marks seat them on the lower cheek
+  if (P.spec.id === 'm551a1_tts' || P.spec.id === 'm551_sheridan' || P.spec.id === 't49') {
+    // The donor's surveyed loose lugs sat below and ahead of the casting.
+    // Seat each complete three-layer lug on the actual TTS lower cheek.
+    // Points/normals are measured from the bare procedural shell, not bounds.
+    for (const [point, normal] of [
+      [[-.78, .36, 1.197497], [-.602001, -.611844, .513070]],
+      [[ .78, .36, 1.188678], [ .617730, -.586078, .524330]],
+    ] satisfies Array<[Vec3Tuple, Vec3Tuple]>) {
+      const frame = armorSurfaceFrame(normal);
+      for (const [w, h, d, offset] of [
+        [.11996, .12335, .06079, .010],
+        [.07499, .08912, .01566, -.02823],
+        [.10210, .10214, .00528, .03996],
+      ]) {
+        const center = pointOnArmorFrame(point, frame, 0, 0, offset);
+        P.add('turret', boxOnBasis([w, h, d],
+          frame.alongAxis.toArray(), frame.acrossAxis.toArray()), ...center.toArray());
+      }
+    }
+  } else {
+    for (const side of [-1, 1]) {
+      const x = side > 0 ? 1.06290 : -1.19296;
+      P.add('turret', box(0.11996, 0.12335, 0.06079), x, 0.04745, 1.69647);
+      P.add('turret', box(0.07499, 0.08912, 0.01566),
+        x, 0.04747, 1.65824);
+      P.add('turret', box(0.10210, 0.10214, 0.00528),
+        side > 0 ? 1.06295 : -1.19291, 0.04747, 1.72643);
+    }
   }
-  // Object_3 is the Sheridan's broad rear canvas bank. Exact vertical-bin
-  // measurements show eight touching soft lobes, not a solid bustle plate:
-  // its scalloped plan outline runs X=-0.850..0.436, Z=-1.521..-0.962 m.
-  // Rebuild each lobe from its independent X/Y/Z envelope. Their slight
-  // overlaps provide a real connection path into the turret/stowage mass
-  // while retaining the source gaps and uneven rear edge in plan view.
-  for (const [x, minY, maxY, minZ, maxZ] of [
-    [-0.769, 1.794, 2.127, -1.290, -0.962],
-    [-0.609, 1.766, 2.186, -1.403, -0.965],
-    [-0.448, 1.748, 2.178, -1.448, -1.026],
-    [-0.287, 1.804, 2.186, -1.461, -1.060],
-    [-0.127, 1.823, 2.186, -1.463, -1.100],
-    [ 0.034, 1.837, 2.186, -1.493, -1.104],
-    [ 0.195, 1.823, 2.184, -1.521, -1.099],
-    [ 0.355, 1.797, 2.189, -1.486, -1.064],
-  ]) {
-    P.add('turretCloth', nonUniformXform(sph(0.5, P.q ? 18 : 12), 0, 0, 0,
-      0, 0, 0, [0.174, maxY - minY, maxZ - minZ]),
-    x, (minY + maxY) * 0.5 - 1.466, (minZ + maxZ) * 0.5);
-  }
-  // Object_11 contains two soft base rolls with five *rectangular* strapped
-  // pouches above them. The previous pass interpreted every major island as
-  // a canvas ellipsoid, erasing the Sheridan's characteristic stepped rear
-  // silhouette. Preserve the PCA-oriented envelopes of the two rolls first.
-  for (const [x, y, z, w, h, d, yaw] of [
-    [-0.51341, 0.48845, -1.21920, 0.68153, 0.40050, 0.34665, -0.43003],
-    [ 0.10144, 0.52368, -1.34468, 0.65813, 0.37303, 0.32435, -0.08357],
-  ]) {
-    P.add('turretCloth', nonUniformXform(sph(0.5, P.q ? 18 : 12), 0, 0, 0,
-      0, yaw, 0, [w, h, d]), x, y, z);
-  }
-  // Exact 3D PCA envelopes for connected components 0, 1, 2, 4 and 5.
-  // These packs are visibly pitched and rolled as well as yawed; treating
-  // them as flat boxes made the rear station 107 mm too tall in side view.
-  for (const [x, y, z, size, axisX, axisY] of [
-    [-0.372476, 0.564372, -1.511923, [0.392042, 0.262308, 0.194759],
-      [-0.972794, -0.231303, -0.013103], [-0.209713, 0.855135, 0.474093]],
-    [ 0.252804, 0.680867, -1.422393, [0.391982, 0.262421, 0.195335],
-      [-0.970368, 0.219579, -0.100849], [-0.013249, 0.368387, 0.929578]],
-    [-0.697080, 0.724782, -1.274923, [0.327308, 0.325603, 0.179982],
-      [0.825301, -0.115934, -0.552664], [0.487713, 0.639647, 0.594127]],
-    [ 0.059771, 0.772353, -1.238791, [0.266679, 0.227067, 0.158234],
-      [-0.726688, -0.151457, -0.670064], [0.679923, -0.297898, -0.670046]],
-    [-0.286688, 0.742240, -1.334852, [0.266792, 0.226982, 0.158259],
-      [-0.522162, 0.367820, 0.769451], [0.852712, 0.209174, 0.478673]],
-  ] satisfies Array<[number, number, number, Vec3Tuple, Vec3Tuple, Vec3Tuple]>) {
-    P.add('turretCloth', boxOnBasis(size, axisX, axisY), x, y, z);
-  }
-  // Five surveyed retaining bands cross those packs. Several source
-  // components are duplicate front/back faces of the same physical strap;
-  // use one shallow solid per band instead of stacking coincident geometry.
-  for (const [x, y, z, size, axisX, axisY] of [
-    [-0.298164, 0.682017, -1.199197, [0.590480, 0.140319, 0.023839],
-      [-0.040522, 0.338707, 0.940019], [-0.213590, 0.916109, -0.339299]],
-    [ 0.329340, 0.678940, -1.178247, [0.512282, 0.048514, 0.031253],
-      [-0.121298, 0.389667, 0.912933], [0.744946, 0.643567, -0.175716]],
-    [-0.459322, 0.693741, -1.133031, [0.546353, 0.059112, 0.052349],
-      [-0.592820, -0.283346, -0.753843], [-0.460585, -0.648574, 0.605981]],
-    [ 0.141117, 0.702991, -1.220663, [0.532128, 0.069869, 0.020701],
-      [0.047150, -0.323593, -0.945021], [-0.306591, -0.905096, 0.294625]],
-    [-0.686175, 0.709045, -1.048354, [0.515932, 0.093265, 0.023033],
-      [-0.586069, -0.308844, -0.749092], [0.192812, -0.951108, 0.241283]],
-  ] satisfies Array<[number, number, number, Vec3Tuple, Vec3Tuple, Vec3Tuple]>) {
-    P.add('turretDark', boxOnBasis(size, axisX, axisY), x, y, z);
+  // (the T49 goes without the rear stowage: buildSheridanTurret)
+  if (stowage) {
+    // Object_3 is the Sheridan's broad rear canvas bank. Exact vertical-bin
+    // measurements show eight touching soft lobes, not a solid bustle plate:
+    // its scalloped plan outline runs X=-0.850..0.436, Z=-1.521..-0.962 m.
+    // Rebuild each lobe from its independent X/Y/Z envelope. Their slight
+    // overlaps provide a real connection path into the turret/stowage mass
+    // while retaining the source gaps and uneven rear edge in plan view.
+    for (const [x, minY, maxY, minZ, maxZ] of [
+      [-0.769, 1.794, 2.127, -1.290, -0.962],
+      [-0.609, 1.766, 2.186, -1.403, -0.965],
+      [-0.448, 1.748, 2.178, -1.448, -1.026],
+      [-0.287, 1.804, 2.186, -1.461, -1.060],
+      [-0.127, 1.823, 2.186, -1.463, -1.100],
+      [ 0.034, 1.837, 2.186, -1.493, -1.104],
+      [ 0.195, 1.823, 2.184, -1.521, -1.099],
+      [ 0.355, 1.797, 2.189, -1.486, -1.064],
+    ]) {
+      P.add('turretCloth', nonUniformXform(sph(0.5, P.q ? 18 : 12), 0, 0, 0,
+        0, 0, 0, [0.174, maxY - minY, maxZ - minZ]),
+      x, (minY + maxY) * 0.5 - 1.466, (minZ + maxZ) * 0.5);
+    }
+    // Object_11 contains two soft base rolls with five *rectangular* strapped
+    // pouches above them. The previous pass interpreted every major island as
+    // a canvas ellipsoid, erasing the Sheridan's characteristic stepped rear
+    // silhouette. Preserve the PCA-oriented envelopes of the two rolls first.
+    for (const [x, y, z, w, h, d, yaw] of [
+      [-0.51341, 0.48845, -1.21920, 0.68153, 0.40050, 0.34665, -0.43003],
+      [ 0.10144, 0.52368, -1.34468, 0.65813, 0.37303, 0.32435, -0.08357],
+    ]) {
+      P.add('turretCloth', nonUniformXform(sph(0.5, P.q ? 18 : 12), 0, 0, 0,
+        0, yaw, 0, [w, h, d]), x, y, z);
+    }
+    // Exact 3D PCA envelopes for connected components 0, 1, 2, 4 and 5.
+    // These packs are visibly pitched and rolled as well as yawed; treating
+    // them as flat boxes made the rear station 107 mm too tall in side view.
+    for (const [x, y, z, size, axisX, axisY] of [
+      [-0.372476, 0.564372, -1.511923, [0.392042, 0.262308, 0.194759],
+        [-0.972794, -0.231303, -0.013103], [-0.209713, 0.855135, 0.474093]],
+      [ 0.252804, 0.680867, -1.422393, [0.391982, 0.262421, 0.195335],
+        [-0.970368, 0.219579, -0.100849], [-0.013249, 0.368387, 0.929578]],
+      [-0.697080, 0.724782, -1.274923, [0.327308, 0.325603, 0.179982],
+        [0.825301, -0.115934, -0.552664], [0.487713, 0.639647, 0.594127]],
+      [ 0.059771, 0.772353, -1.238791, [0.266679, 0.227067, 0.158234],
+        [-0.726688, -0.151457, -0.670064], [0.679923, -0.297898, -0.670046]],
+      [-0.286688, 0.742240, -1.334852, [0.266792, 0.226982, 0.158259],
+        [-0.522162, 0.367820, 0.769451], [0.852712, 0.209174, 0.478673]],
+    ] satisfies Array<[number, number, number, Vec3Tuple, Vec3Tuple, Vec3Tuple]>) {
+      P.add('turretCloth', boxOnBasis(size, axisX, axisY), x, y, z);
+    }
+    // Five surveyed retaining bands cross those packs. Several source
+    // components are duplicate front/back faces of the same physical strap;
+    // use one shallow solid per band instead of stacking coincident geometry.
+    for (const [x, y, z, size, axisX, axisY] of [
+      [-0.298164, 0.682017, -1.199197, [0.590480, 0.140319, 0.023839],
+        [-0.040522, 0.338707, 0.940019], [-0.213590, 0.916109, -0.339299]],
+      [ 0.329340, 0.678940, -1.178247, [0.512282, 0.048514, 0.031253],
+        [-0.121298, 0.389667, 0.912933], [0.744946, 0.643567, -0.175716]],
+      [-0.459322, 0.693741, -1.133031, [0.546353, 0.059112, 0.052349],
+        [-0.592820, -0.283346, -0.753843], [-0.460585, -0.648574, 0.605981]],
+      [ 0.141117, 0.702991, -1.220663, [0.532128, 0.069869, 0.020701],
+        [0.047150, -0.323593, -0.945021], [-0.306591, -0.905096, 0.294625]],
+      [-0.686175, 0.709045, -1.048354, [0.515932, 0.093265, 0.023033],
+        [-0.586069, -0.308844, -0.749092], [0.192812, -0.951108, 0.241283]],
+    ] satisfies Array<[number, number, number, Vec3Tuple, Vec3Tuple, Vec3Tuple]>) {
+      P.add('turretDark', boxOnBasis(size, axisX, axisY), x, y, z);
+    }
+
   }
 
   // Object_11 also carries the Sheridan's asymmetric right-roof equipment
@@ -1257,13 +1350,11 @@ function addSheridanM81Gun(P: SheridanBuilderPort): void {
   P.addGunExtra(nonUniformXform(cylZ(0.5, 0.0660, P.q ? 24 : 14), 0, 0, 0,
     0, 0, 0, [0.320, 0.434, 1]), 0.005, -0.0556, -0.5283);
   P.addGunExtra(cylZ(0.1530, 0.4577, P.q ? 24 : 14),
-    0, 0.0065, -0.2468);
+    0, 0.0072, -0.2468);
   P.addGunExtra(cylZ(0.1825, 0.4859, P.q ? 24 : 14, 0.1530),
-    0, 0.0055, 0.2225);
-  for (const [z, r, depth] of [
-    [-0.4953, 0.164, 0.016], [-0.4757, 0.153, 0.014],
-    [-0.0179, 0.181, 0.016], [0.4654, 0.183, 0.016],
-  ]) P.addGunExtraDark(cylZ(r, depth, P.q ? 24 : 14), 0, 0.006, z);
+    0, 0.0072, 0.2225);
+  // gun-collar-fleet-280 (Main 2026-12-01, "judge what's drawn"): the run's four dark relief rings are gone; no census
+  // camera (the gallery's fit distance, gun at -5/0/+10) saw any of them on the M551, the M551A1 TTS or the T49.
   // A thin, open recoil cage forms the remaining rear envelope. The source
   // component is a rectangular four-member frame (not a diagonal strut):
   // X=-0.221..-0.174, Y=1.437..2.013, Z=-0.094..0.639 m. Reconstructing the
@@ -1317,7 +1408,10 @@ function addSheridanM81Gun(P: SheridanBuilderPort): void {
     0, 0.0072, 0.8470);
   P.addGunExtra(cylZ(0.1258, 0.6120, P.q ? 28 : 16, 0.1290),
     0, 0.0072, 1.4034);
-  P.addGunExtra(cylZ(0.0906, 0.4502, P.q ? 28 : 16, 0.1258),
+  // CDX-62 (2026-10-17): the terminal tube carries the mouth, so it is the gun's own stock (recoil frame), not the
+  // pitching mount: the muzzle-bore probe read its rim as gunMount, owned apart from the bore it frames. Same matte
+  // scheme paint; at 0.45 m it is still too short to stroke (recoilHasTube needs 0.5 m), so nothing slides.
+  P.add('gun', cylZ(0.0906, 0.4502, P.q ? 28 : 16, 0.1258),
     0, 0.0072, 1.8622);
   // Painted relief rings preserve the measured sleeve breaks without
   // drawing high-contrast black bands across the M81 barrel.
@@ -1325,7 +1419,12 @@ function addSheridanM81Gun(P: SheridanBuilderPort): void {
     [0.6229, 0.1536, 0.018], [1.0937, 0.1472, 0.014],
     [1.7094, 0.1471, 0.014], [1.6371, 0.096, 0.020],
   ]) P.addGunExtra(cylZ(r, depth, P.q ? 24 : 14), 0, 0.0072, z);
-  muzzleBore(P, { len: 2.09, r: 0.115 });
+  // gun-collar-fleet-280: the measured M81 run (sealing face, sleeves, terminal tube, relief rings and the rear
+  // cylinders and dark rings above) is one tube 7.2 mm over the pivot, so its mouth and the fire anchor (rig_muzzle:
+  // the flash and the round) sit on that axis too (tools/gun-collar-axis-census.mjs reads every round collar face the
+  // bore passes through within 2 mm of it).
+  P.muzzleAxisY = 0.0072;
+  muzzleBore(P, { len: 2.09, r: 0.115, y: 0.0072 });
   P.gunG.userData.americanGunFinishReceipt = Object.freeze({
     decorativeBlackBands: 0,
     jacketBands: 'painted-relief',
@@ -1334,7 +1433,39 @@ function addSheridanM81Gun(P: SheridanBuilderPort): void {
   });
 }
 
-function addSheridanTurretProtection(P: SheridanBuilderPort): void {
+// Local datums surveyed on the bare casting at y=.30. Its asymmetric lower
+// cheek slopes downward, so mirroring yaw alone leaves the ERA backs in air.
+function addTtsLowerCheekEra(P: SheridanBuilderPort, side: number): void {
+  const seats: Array<[Vec3Tuple, Vec3Tuple]> = side < 0 ? [
+    [[-1.132968, .30, .50], [-.626218, -.774110, .092764]],
+    [[-1.055044, .30, .70], [-.535274, -.801477, .266677]],
+    [[-.940186, .30, .90], [-.468301, -.797564, .380245]],
+    [[-.776529, .30, 1.10], [-.453838, -.802758, .386795]],
+  ] : [
+    [[1.138481, .30, .50], [.607079, -.784943, .123776]],
+    [[1.059049, .30, .70], [.563415, -.772294, .293473]],
+    [[.935269, .30, .90], [.470986, -.792379, .387695]],
+    [[.761169, .30, 1.10], [.359195, -.818635, .448126]],
+  ];
+  const frames = seats.map(([point, normal]) => ({point, frame: armorSurfaceFrame(normal)}));
+  // Individual steel feet bridge the curved casting; no broad armor slab
+  // spans the gun opening. The carrier embeds 35 mm and the cassette 12 mm.
+  for (const {point, frame} of frames) {
+    const center = pointOnArmorFrame(point, frame, 0, 0, .015);
+    P.addEquipment('turret', boxOnBasis([.14, .09, .10],
+      frame.alongAxis.toArray(), frame.acrossAxis.toArray()), ...center.toArray());
+  }
+  const [, py, pz] = P.spec.armor.turretPivot;
+  P.eraCluster(`sheridan_turret_era_${side > 0 ? 'R' : 'L'}`, put => {
+    for (const {point, frame} of frames) {
+      const center = pointOnArmorFrame(point, frame, 0, 0, .065 + .0252 - .012);
+      put(center.x, center.y + py, center.z + pz,
+        frame.euler.x, frame.euler.y, frame.euler.z, .82, 1.34, .72);
+    }
+  }, true);
+}
+
+function addSheridanTurretProtection(P: SheridanBuilderPort, era = true): void {
   const { box } = KIT;
   // Turret cheek ERA follows the cast tangent, with attachment rails buried
   // into the shell rather than suspended in front of it.
@@ -1349,6 +1480,11 @@ function addSheridanTurretProtection(P: SheridanBuilderPort): void {
       side * 1.09340, 0.38575, 1.12983, 0, -side * 0.690, 0);
     P.add('turretDetail', box(0.035, 0.0354, 0.656),
       side * 0.98142, 0.18222, 0.97406, 0, -side * 0.620, 0);
+    if (P.spec.id === 'm551a1_tts') {
+      addTtsLowerCheekEra(P, side);
+      continue;
+    }
+    if (!era) continue;
     P.eraCluster(`sheridan_turret_era_${suffix}`, (put) => {
       // Custom applique sits on the lower cast cheek. The previous pass
       // accidentally treated the Object_10 smoke-tube envelopes as ERA
@@ -1412,6 +1548,7 @@ function addSheridanCommanderStation(
       x, 0.980, 0.072, -0.30, 0, 0);
   }
   if (isTts) return;
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): a working station (the commander's M2)
   const m2 = FITTINGS.americanM2({
     mats: P.mats,
     tone: 'dark',
@@ -1420,15 +1557,88 @@ function addSheridanCommanderStation(
     elev: 0,
     ring: { r: 0.235, stubs: 4 },
     seed: 551,
+    working: true,
   });
+  m2.name = 'm551CommanderM2';
   m2.position.set(-0.498, 0.965, 0.290);
   m2.userData.sourceVehicle = 'm551_sheridan';
   P.turretG.add(m2);
 }
 
+/**
+ * The TTS roof M2's pedestal (turret frame): its base plate on the flat turret roof (y 0.804 m) right of the loader's
+ * hatch, between the roof ERA rows and behind the right periscope, and the height of the gun's pintle socket on top.
+ */
+const TTS_ROOF_M2_PEDESTAL: readonly [number, number] = [0.645, 0.215];
+const TTS_ROOF_M2_SOCKET_Y = 0.945;
+const TTS_ROOF_Y = 0.804;
+
+/**
+ * 2026-10-10 (owner hotfix on production 211: "move the sheridan mg onto the roof instead of floating up there", with a
+ * Tank Gallery markup of the flat turret roof, faces 420-431, anchor x 0.348 z 0.239): the shielded M2 that a0b6b3a64
+ * activated on the commander's cupola, moved off the cupola on 2026-10-09 when the remote 30 mm came back there ("give the
+ * tts its old machine gun back, except put the new machine gun you added on it somewhere else"), now stands on that roof on
+ * a pedestal: a base plate bolted to the roof plate, a tapered post, and the gun's own pintle in the socket collar on top.
+ * It replaces the pintle arm that reached out from the loader's hatch ring, which read as a gun floating over the roof.
+ * The pedestal stands at the anchor's depth and as near it as the roof allows: the roof sight's window behind the
+ * hatch looks forward through x 0.29-0.60 m at y 0.94-1.08 m, so the pedestal stands just right of that lane (x 0.645)
+ * and its short post lifts the gun's receiver over it (every gun vertex inside the lane's width above 1.08 m); the gun's
+ * left edge stays right of the 30 mm station's sight head (x 0.07); the hatches keep their discs and rings. Both the
+ * 30 mm and this M2 are registered remote stations, but the roof-gun system drives one working station per vehicle
+ * (guns[0] of the controls inventory). Since 2026-10-12 (owner order: "make the big roof autocannon on the m551 tts the
+ * autocannon, not the tiny machine gun in front of the cupola") tools/vehicle-controls-inventory.mjs lists the heaviest
+ * station first, so the 30 mm is the working gun and this M2 stays on its pedestal at rest.
+ */
+function addTtsRoofM2Station(P: SheridanBuilderPort): void {
+  const { box, cylY } = KIT;
+  const [x, z] = TTS_ROOF_M2_PEDESTAL;
+  const y = TTS_ROOF_M2_SOCKET_Y;
+  // base plate on the roof plate and its four bolt heads; two welded fins brace the tapered post; the socket collar the
+  // gun's pintle sits in
+  const plateTop = TTS_ROOF_Y + 0.014;
+  P.add('turretDetail', box(0.085, 0.014, 0.080), x, TTS_ROOF_Y + 0.007, z);
+  for (const [dx, dz] of [[-0.032, -0.029], [0.032, -0.029], [-0.032, 0.029], [0.032, 0.029]] as const) {
+    P.add('turretDark', cylY(0.0065, 0.0065, 0.008, P.q ? 8 : 6), x + dx, plateTop + 0.004, z + dz);
+  }
+  P.add('turretDetail', box(0.010, 0.046, 0.074), x, plateTop + 0.023, z);
+  P.add('turretDetail', box(0.074, 0.046, 0.010), x, plateTop + 0.023, z);
+  const collarBottom = y - 0.024;
+  P.add('turretDark', cylY(0.034, 0.042, collarBottom - plateTop, P.q ? 14 : 10), x, (collarBottom + plateTop) / 2, z);
+  P.add('turretDark', cylY(0.047, 0.047, 0.024, P.q ? 16 : 12), x, y - 0.012, z);
+  const m2 = FITTINGS.americanM2({
+    mats: P.mats,
+    tone: 'dark',
+    ammoSide: 1,
+    barrelLength: 0.42,
+    elev: 0,
+    seed: 551,
+    shield: true,
+  });
+  m2.position.set(x, y, z);
+  m2.userData.sourceVehicle = 'm551_sheridan';
+  // The station turns on the pedestal and pitches at the gun's receiver, firing along its barrel.
+  m2.updateMatrixWorld(true);
+  const gunBox = new THREE.Box3().setFromObject(m2.getObjectByName('americanM2HBBody') ?? m2);
+  const axisY = (gunBox.min.y + gunBox.max.y) / 2;
+  const gunStation = beginAuxiliaryStation(P, { name: 'm551a1TtsRoofM2', caliberMm: 12.7,
+    yaw: [x, y, z], pivot: [x, axisY, z], muzzle: [x, axisY, gunBox.max.z] });
+  // one physical gun is one weapon fitting: the station root carries it
+  delete m2.userData.fittingRoot;
+  delete m2.userData.fitting;
+  delete m2.userData.fittingExact;
+  const stock = new THREE.Group();
+  stock.add(m2);
+  gunStation.attachPitch(stock);
+  // VH.02 (2026-10-14): the M2 fires as the second station; its traverse stays clear of the right-hand antenna mast
+  // and of the 30 mm station and its barrel (tools/roof-station-arcs.mjs: clear -58..14° level to full elevation, the
+  // full 0.18 rad depression throughout; 2° margin each side).
+  gunStation.root.userData.yawArc = [-0.9774, 0.2094];
+}
+
 function addSheridanLoaderStation(
   P: SheridanBuilderPort,
   station: SheridanRoofStation,
+  isTts = false,
 ): void {
   const { box, cylY, torus } = KIT;
   P.addHatch('turret', nonUniformXform(
@@ -1439,6 +1649,10 @@ function addSheridanLoaderStation(
     torus(0.205, 0.010, P.q ? 24 : 16),
     0, 0, 0, 0, 0, 0, [1, 1, 1.271]),
     station.x, 0.7720, station.z);
+  if (isTts) {
+    addTtsRoofM2Station(P);
+    return;
+  }
   const mg = FITTINGS.pintleMG({
     mats: P.mats,
     cls: station.mg,
@@ -1450,7 +1664,10 @@ function addSheridanLoaderStation(
     ammo: station.ammo,
     ring: { r: 0.21, stubs: 3 },
     seed: 552,
+    // VH.14: the requested loader's gun (the M60 crews fitted at the loader's hatch) is a working station
+    working: true, ridingCradle: true,
   });
+  mg.name = 'm551LoaderMg';
   mg.scale.set(0.92, 0.72, 0.92);
   mg.position.set(station.x, 0.805, station.z + 0.13);
   P.turretG.add(mg);
@@ -1473,7 +1690,7 @@ function addSheridanRoofStations(P: SheridanBuilderPort, isTts: boolean): void {
     x: 0.32622, z: -0.16774, mg: 'mag', scale: 0.72, ammo: false,
   };
   addSheridanCommanderStation(P, commander, isTts);
-  addSheridanLoaderStation(P, loader);
+  addSheridanLoaderStation(P, loader, isTts);
   for (const [x, z, yaw] of [[0.18, 0.64, 0], [0.56, 0.32, -0.20], [-0.58, 0.30, 0.20]]) {
     // The cast crown at these stations is Y=0.772 m. The previous 0.960 m
     // center left a 153 mm air gap below every optic; at 90° traverse their
@@ -1504,8 +1721,8 @@ function addSheridanSmokeAndAntenna(P: SheridanBuilderPort): void {
   for (const [x, worldY, z, ax, ay, az, length] of smokeTubes) {
     const axis: Vec3Tuple = [ax, ay, az];
     const center: Vec3Tuple = [x, worldY - 1.466, z];
-    P.add('turretDetail', cylinderOnAxis(center, axis, length, 0.036,
-      P.q ? 18 : 12), 0, 0, 0);
+    P.add('turretDetail', markSmokeTube(cylinderOnAxis(center, axis, length, 0.036,
+      P.q ? 18 : 12), axis), 0, 0, 0);
     const muzzle: Vec3Tuple = [
       center[0] + ax * (length * 0.5 + 0.006),
       center[1] + ay * (length * 0.5 + 0.006),
@@ -1529,6 +1746,14 @@ function addSheridanSmokeAndAntenna(P: SheridanBuilderPort): void {
     ];
     P.add('turretDark', cylinderOnAxis(foot, axis, 0.055, 0.043,
       P.q ? 16 : 10), 0, 0, 0);
+    // 2026-10-19 (owner float sweep): the whole cheek bank (ERA, carrier rails, tubes and feet) stood 40 mm off the
+    // cast cheek; a strut from the aft tube's foot up into the cheek (its nearest point, turret-local) carries it
+    if (Math.abs(x) > 1.1 && P.spec.id !== 'm551a1_tts') {
+      const end: Vec3Tuple = [Math.sign(x) * 1.0108, 0.3093, 0.7984];
+      const v: Vec3Tuple = [end[0] - foot[0], end[1] - foot[1], end[2] - foot[2]];
+      P.add('turretDark', cylinderOnAxis([(foot[0] + end[0]) / 2, (foot[1] + end[1]) / 2, (foot[2] + end[2]) / 2],
+        v, Math.hypot(v[0], v[1], v[2]) + 0.01, 0.018, P.q ? 12 : 8), 0, 0, 0);
+    }
   }
   // Exact connected envelopes from source Object 14. The generic antenna
   // fitting used 120 mm square pedestal blocks and overran the source tips
@@ -1549,13 +1774,15 @@ function addSheridanSmokeAndAntenna(P: SheridanBuilderPort): void {
       [2.7770, 4.5299, 0.0090, 'detail'],
     ] },
   ];
-  for (const antenna of antennaStages) {
+  // 2026-10-19 (owner float sweep): the right mount's base stood 81 mm over the roof (99 mm island); each mount is
+  // seated on its nearest roof stock.
+  for (const antenna of antennaStages) P.snapGroup('m551-antenna', () => {
     for (const [minY, maxY, radius, bucket] of antenna.stages) {
       P.add(bucket === 'detail' ? 'turretDetail' : 'turretDark',
-        cylY(radius, radius, maxY - minY, P.q ? 14 : 10),
+        antennaPart(cylY(radius, radius, maxY - minY, P.q ? 14 : 10)),
         antenna.x, turretY((minY + maxY) * 0.5), antenna.z);
     }
-  }
+  }, { reachM: 0.12 });
 }
 
 function finishSheridan(P: SheridanBuilderPort, isTts: boolean): void {
@@ -1616,6 +1843,18 @@ function buildSheridan(P: SheridanBuilderPort): void {
   addSheridanRoofStations(P, isTts);
   addSheridanSmokeAndAntenna(P);
   finishSheridan(P, isTts);
+}
+
+/** The M551's turret on another hull (release 265: the T49 seats it on the M41's ring, profiles/m41.ts; the owner
+ *  2026-10-30): the cast shell, the M81 gun-launcher, the cheek rails, both roof stations, the smoke banks and the
+ *  antennas, without the cheek ERA (the T49's armour carries no ERA sectors) or the rear stowage. */
+export function buildSheridanTurret(P: SheridanBuilderPort): void {
+  // (its rear canvas, rolls and packs left off: the c5 critics saw them float over the M41's lower engine deck)
+  addSheridanTurretShellAndStowage(P, false);
+  addSheridanM81Gun(P);
+  addSheridanTurretProtection(P, false);
+  addSheridanRoofStations(P, false);
+  addSheridanSmokeAndAntenna(P);
 }
 
 export const SHERIDAN_PROFILES = Object.freeze({

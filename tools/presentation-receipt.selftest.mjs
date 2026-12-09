@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { presentationNumberSource, presentationReceiptErrors, syncAssetProjectionSource, updateSelectedPresentationSource } from './presentation-receipt.mjs';
+import { presentationNumberSource, presentationReceiptErrors, rekeyPresentationSource, syncAssetProjectionSource, updateSelectedPresentationSource } from './presentation-receipt.mjs';
 
 // Actual saved/runtime disagreement from frozen nine-tank release 74d189dfa.
 const cases = [
   ['leo2_revolution', { xM:0, zM:.0788 }, { centerYM:1.9843, topHalfM:6.4532, sideHalfM:3.2266 }, 1.9893],
-  ['leo2a7v_x', { xM:.0002, zM:-.0659 }, { centerYM:2.7753, topHalfM:7.5592, sideHalfM:3.7796 }, 2.7825],
+  ['leo2a7v', { xM:.0002, zM:-.0659 }, { centerYM:2.7753, topHalfM:7.5592, sideHalfM:3.7796 }, 2.7825],
 ];
 let negatives = 0;
 for (const [id, anchor, projection, staleY] of cases) {
@@ -70,8 +70,8 @@ assert.match(assets, /if \(saved\) failures\.push\(\.\.\.presentationReceiptErro
 
 // A valid existing A7V image need not be re-framed to the latest pixel centroid.
 const proposal = { xM:.0002, zM:-.0677 }, anchor = cases[1][1], projection = cases[1][2];
-assert.deepEqual(presentationReceiptErrors('leo2a7v_x', anchor, projection, anchor, projection), []);
-assert.ok(presentationReceiptErrors('leo2a7v_x', proposal, { ...projection, topHalfM:7.5611 }, anchor, projection).length,
+assert.deepEqual(presentationReceiptErrors('leo2a7v', anchor, projection, anchor, projection), []);
+assert.ok(presentationReceiptErrors('leo2a7v', proposal, { ...projection, topHalfM:7.5611 }, anchor, projection).length,
   'retain the rejected proposal-as-capture policy as a negative witness'); negatives++;
 
 // Synthetic byte fixtures test provenance/atomic source editing, not images.
@@ -174,6 +174,29 @@ for(const line of expected.split('\n').filter(line=>line.startsWith(`  ${selecte
   assert.throws(()=>updateSelected(expected+'\n'+line));
 }
 assert.equal(JSON.stringify(measuredRows),nativeSnapshot,'generation transform never edits input measurements');
+// First-time registrations add a complete pair without rewriting any existing
+// tank. Partial receipts, hidden duplicate rows and invalid measurements fail.
+const newId = 'new_tank';
+const newRow = { xM:.02345, zM:-.12345, currentAnchor:{xM:0,zM:0},
+  projection:{centerYM:1.7,topHalfM:5.2,sideHalfM:2.6} };
+const newSource = '// preserved\n'
+  + 'export const TANK_PRESENTATION_ANCHORS: Anchors = Object.freeze({\n'
+  + '  old_tank: Object.freeze({ xM: 0, zM: 0 }),\n});\n'
+  + 'export const TANK_PRESENTATION_PROJECTIONS: Projections = Object.freeze({\n'
+  + '  old_tank: Object.freeze({ centerYM: 1, topHalfM: 2, sideHalfM: 1 }),\n});\n';
+const addNew = (s=newSource, r=newRow, a={}, p={}) =>
+  updateSelectedPresentationSource(s,[newId],{[newId]:r},a,p);
+const added = addNew();
+assert.equal(added.split('\n').filter(line=>!line.startsWith(`  ${newId}:`)).join('\n'),newSource);
+assert.match(added,/new_tank: Object\.freeze\(\{ xM: 0\.0234, zM: -0\.1235 \}\)/);
+assert.match(added,/new_tank: Object\.freeze\(\{ centerYM: 1\.7, topHalfM: 5\.2, sideHalfM: 2\.6 \}\)/);
+assert.throws(()=>addNew(added),/unexpected existing source row/);
+assert.throws(()=>addNew(newSource,newRow,{[newId]:newRow.currentAnchor}),/incomplete/);
+assert.throws(()=>addNew(newSource,newRow,{}, {[newId]:newRow.projection}),/incomplete/);
+assert.throws(()=>addNew(newSource.replace('TANK_PRESENTATION_PROJECTIONS','WRONG')),/require one/);
+assert.throws(()=>addNew(newSource+newSource),/require one/);
+assert.throws(()=>addNew(newSource,{...newRow,currentAnchor:null}),/invalid native/);
+assert.throws(()=>addNew(newSource,{...newRow,projection:{...newRow.projection,topHalfM:NaN}}),/invalid native/);
 assert.match(centering,/updateSelectedPresentationSource\(originalSource, ids, rows/);
 assert.match(centering,/readFileSync\(outputPath, 'utf8'\) !== originalSource/);
 for(const args of [['--update','--ids='],['--update','--ids']]){
@@ -181,5 +204,20 @@ for(const args of [['--update','--ids='],['--update','--ids']]){
   assert.equal(rejected.status,2,`empty explicit scope cannot become a full-fleet rewrite: ${rejected.stderr}`);
   assert.match(rejected.stderr,/explicit --ids scope must not be empty/);
   assert.equal(rejected.stdout,'','invalid CLI scope exits before browser launch');
+}
+// 2026-10-13 (SSOT 2.19): an id rename moves both rows of the renamed id, values and formatting exact, in id order.
+{
+  const source = ['export const TANK_PRESENTATION_ANCHORS: X = Object.freeze({',
+    '  alpha: Object.freeze({ xM: 0.1, zM: 0.2 }),', '  old_x: Object.freeze({ xM: -0.0088, zM: 0.1474 }),',
+    '  zulu: Object.freeze({ xM: 0, zM: 0 }),', '});', '',
+    'export const TANK_PRESENTATION_PROJECTIONS: Y = Object.freeze({',
+    '  alpha: Object.freeze({ centerYM: 1, topHalfM: 2, sideHalfM: 3 }),',
+    '  old_x: Object.freeze({ centerYM: 1.9925, topHalfM: 3.7585, sideHalfM: 2.132 }),', '});', ''].join('\n');
+  const moved = rekeyPresentationSource(source, (id) => (id === 'old_x' ? 'new_name' : id));
+  assert.equal(moved, source.replace('  old_x: Object.freeze({ xM: -0.0088, zM: 0.1474 }),\n', '')
+    .replace('  zulu:', '  new_name: Object.freeze({ xM: -0.0088, zM: 0.1474 }),\n  zulu:')
+    .replace('  old_x: Object.freeze({ centerYM', '  new_name: Object.freeze({ centerYM'));
+  assert.equal(rekeyPresentationSource(source, (id) => id), source, 'nothing renamed, nothing moves');
+  assert.throws(() => rekeyPresentationSource(source, (id) => (id === 'old_x' ? 'alpha' : id)), /two presentation rows/);
 }
 console.log(`presentation-receipt: existing capture framing, original stale-Y failures, ${negatives} rejected mutations, hash-verified atomic scoped sync and both preflight consumers PASS`);

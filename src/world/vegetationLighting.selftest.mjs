@@ -140,7 +140,9 @@ for (const radius of [0.25, 0.34, 0.70]) {
   snow.dispose();
 }
 
-for (const species of ['pine', 'birch']) {
+// trees round 2 (2026-10-03): a conifer carries its snow as laden sprays, not pads on its boughs — the pads' fixture
+// is the oak's and the birch's limbs
+for (const species of ['oak', 'birch']) {
   for (const seed of [0x71ee, 0x8b3d, 0xc041]) {
     const tree = buildTreeTrunkAuditGeometry(species, seed, { snow: 0.9 });
     const uv = tree.getAttribute('uv');
@@ -155,18 +157,26 @@ for (const species of ['pine', 'birch']) {
     for (let index = 0; index < uv.count; index++) {
       if (initialUV[index * 2] < 0) {
         snowVertices++;
-        assert.equal(uv.getX(index), 248 / 256);
+        // p2 trees lane (2026-10-01): the bark sheet is 256-column style blocks (trees round 4: five, 1280 wide); the
+        // snow strip sits in the furrowed block's gutter
+        assert.equal(uv.getX(index), Math.fround(248 / 1280));
         assert.equal(uv.getY(index), 0.5);
         assert.deepEqual(Array.from(color.array.slice(index * 3, index * 3 + 3)),
           Array.from(initialColor.slice(index * 3, index * 3 + 3)),
           'snow samples neutral albedo/normal without added brightness compensation');
       } else {
         barkVertices++;
-        assert.ok(uv.getX(index) >= 2 / 256 && uv.getX(index) <= 238 / 256,
-          'every actual bark face stays inside the padded bark tile');
+        // every face inside one style block's padded 236 columns: a grown trunk's style (u = 2 + 2 × style + the
+        // fraction, treeGrowth.ts) or the legacy root flare and tongues on the furrowed block
+        const column = uv.getX(index) * 1280, inBlock = column - Math.floor(column / 256) * 256;
+        assert.ok(column >= 2 && column <= 1280 - 18 && inBlock >= 2 - 1e-3 && inBlock <= 238 + 1e-3,
+          'every actual bark face stays inside the padded bark tile of its style');
         const originalLuma = initialColor[index * 3] * 0.2126
           + initialColor[index * 3 + 1] * 0.7152 + initialColor[index * 3 + 2] * 0.0722;
-        if (originalLuma <= 0.065) {
+        if (initialUV[index * 2] >= 2) {
+          // p2 trees lane: a grown trunk's styled wood is authored against the sheet — no compensation
+          assert.equal(color.getX(index), initialColor[index * 3], 'grown wood keeps its authored tint');
+        } else if (originalLuma <= 0.065) {
           assert.ok(Math.abs(color.getX(index) * 0.5 - initialColor[index * 3]) < 1e-7,
             'dark bark restores the authored reflectance lost to the sheet multiplier');
         } else if (originalLuma >= 0.12) {
@@ -174,6 +184,11 @@ for (const species of ['pine', 'birch']) {
             'already-pale bark keeps its existing reflectance and highlight headroom');
         }
       }
+    }
+    // p2 trees lane: a welded (indexed) grown trunk counts its triangle corners — the flat count it stands for
+    if (tree.index) {
+      snowVertices = 0; barkVertices = 0;
+      for (const vertex of tree.index.array) if (initialUV[vertex * 2] < 0) snowVertices++; else barkVertices++;
     }
     assert.ok(snowVertices >= 60 && barkVertices >= 600,
       'the fixture exercises real snow lobes and a complete branched trunk');
@@ -206,6 +221,10 @@ Object.defineProperty(globalThis, 'document', {
     },
   },
 });
+// p2 trees lane (2026-10-02): the desktop Garage grows its trees (vegetation.ts buildGrownGarageTree, treeGrowth's
+// receipt); this receipt's subject is the round-8 garage pine — the phones' and `?legacyTrees=1` kit
+const locationDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'location');
+Object.defineProperty(globalThis, 'location', { configurable: true, value: { search: '?legacyTrees=1' } });
 try {
   for (let variant = 0; variant < 3; variant++) {
     const kit = createGarageTreeKit({}, null, 'pine', 2001, variant);
@@ -213,7 +232,15 @@ try {
       'Canvas-encoded needle colors are decoded exactly once by the material');
     assert.equal(kit.foliageMaterial.map.image.width, 256);
     assert.equal(kit.foliageMaterial.map.image.height, 256);
-    assert.equal(kit.trunk.getAttribute('position').count, 816);
+    // Tree bases 2026-09-12: the fluted root collar (fifteen sides, five
+    // rings) and four swept surface roots (35 vertices each) replace the
+    // cone-era pedestal at 1356 trunk vertices. Round 77 (2026-09-26): six
+    // branch whorls of three open three-sided limbs (18 vertices each) under
+    // the needle tiers add 324 — 1680.
+    assert.equal(kit.trunk.userData.originalTrunkVertices, 1680, 'authored trunk is preserved');
+    assert.ok(kit.trunk.getAttribute('position').count > 1680, 'needle clusters receive real branches');
+    assert.ok(kit.trunk.getAttribute('position').count <= 1680 + kit.trunk.userData.crownAttachments.length * 18,
+      'six-triangle attachment budget per cluster');
     assert.equal(kit.foliage.getAttribute('position').count, 300,
       'the lighting repair does not add foliage cards or vertices');
     kit.dispose();
@@ -221,6 +248,8 @@ try {
 } finally {
   if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor);
   else delete globalThis.document;
+  if (locationDescriptor) Object.defineProperty(globalThis, 'location', locationDescriptor);
+  else delete globalThis.location;
 }
 assert.equal(strokes.length, 95 * 3, 'each unchanged needle atlas retains 95 seeded sprays');
 const colors = strokes.map((style) => new Color(style));
@@ -233,10 +262,18 @@ assert.ok(colors.every((color) => color.g > Math.max(color.r, color.b) * 1.6),
   'living needles retain evergreen chroma under the warm sun key');
 
 const source = await readFile(new URL('./vegetation.ts', import.meta.url), 'utf8');
-assert.equal((source.match(/texture2D\(/g) || []).length, 4,
-  'foliage detail stays within the existing four texture-fetch expressions');
-assert.equal((source.match(/new THREE\.(?:CanvasTexture|DataTexture|Texture)\(/g) || []).length, 6,
+// vista pass (2026-09-19): the far canopy hook fetches the canopy detail tile twice more (metre-scale clump mottle
+// lC / lD); the near foliage cards keep their four. Round 77b (2026-09-26): the near cards fetch their class's
+// leaf-detail tile once (the normal and the alpha-break mask in one RGBA sample, shared by both uses) — seven.
+assert.equal((source.match(/texture2D\(/g) || []).length, 7,
+  'foliage detail stays within the seven texture-fetch expressions (four near-card, one leaf-detail tile, two far-canopy mottle)');
+assert.equal((source.match(/texture2D\( normalMap, vNormalMapUv \)/g) || []).length, 1, 'the detail tile is sampled once');
+// (item 31, Longleaf round 4, 2026-10-11: the wiregrass card, a second grass-card painter whose two textures replace the
+// meadow's two on a wiregrass map (VegetationConfig.grassCard) — a seventh constructor, the same number of live textures)
+assert.equal((source.match(/new THREE\.(?:CanvasTexture|DataTexture|Texture)\(/g) || []).length, 7,
   'no extra texture source is introduced by the lighting repair');
+assert.equal((source.match(/grassTex\[variant\]\.dispose\(\);\s*grassTex\[variant\] = makeWiregrassCardTexture\(/g) || []).length, 1,
+  'the wiregrass cards replace the meadow cards (disposed first), never add a texture beside them');
 assert.doesNotMatch(source, /diffuseColor\.rgb \+= diffuseColor\.rgb \* rim/,
   'camera-angle albedo glow cannot return alongside energy-normalized scattering');
 assert.match(source, /_cc\.setHSL\(h, s, l, THREE\.LinearSRGBColorSpace\)/,

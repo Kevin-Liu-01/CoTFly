@@ -1,3 +1,14 @@
+import { hypot2, hypot3 } from './scalarHypot.ts';
+import { WeaponDamageVisuals } from './weaponDamageVisuals.ts';
+import { casemateGunYaw } from './casemateGunPose.ts';
+import { authoringRigSpec } from './combatGunRigSeat.ts';
+import { tankSeedId } from './tankIdAliases.ts';
+import type { ModuleStateName } from '../sim/damage.ts';
+import { DetachedGear } from './detachedGear.ts';
+import { vehicleAuthoringSpec, VEHICLE_SIZE_FACTORS } from './vehicleSizePolicy.ts';
+import { resizeAuthoredVehicle } from './profiles/vehicleSize.ts';
+import { markSmokeTube, alignSmokeBanks, transferSmokeSockets } from './vehicleAuxiliaryGeometry.ts';
+import { createGunRotorSpin, findGunRotor } from './gunRotorSpin.ts';
 // src/vehicles/tankFactoryCore.ts — cycle-free procedural factory implementation.
 // Recognizable replicas composed from BufferGeometries (ARCHITECTURE §3.3.2).
 // No top-level side effects; all randomness seeded; time arrives via
@@ -8,21 +19,52 @@
 // independent (see docs/SYSTEMS.md).
 
 import * as THREE from 'three';
-import { shareBattleGeometry } from './battleGeometrySharing.ts';
+import { installCarvedMuzzleBore, verifyCarvedMuzzleBore } from './carvedMuzzleBore.ts';
+import { vehicleProvenance } from '../authorship.ts';
+import { isBattleShareableMesh, leaseSharedBattleGeometry, shareBattleGeometry } from './battleGeometrySharing.ts';
+import { bakeSuitOcclusionSteps } from './suitOcclusion.ts';
+import { mergeContiguousStaticRuns, type CoplanarLayerRecord, type FarMergeRun } from './staticDrawMerge.ts';
+import { buildFarHullDraw, farHullDrawEnabled, farHullRefusal, registerFarHullVehicle, type FarHullDraw, type FarHullPiece } from './farHullDraw.ts';
+import {
+  FAR_LOD_ENTER_M, FAR_LOD_PARKED_LAYER, FAR_LOD_RETURN_M, GEAR_LOD_ENTER_M, GEAR_LOD_RETURN_M, buildFarHull, claimFarLodBuild,
+  drawnUnder, farWheelsGeometry, noteFarLodBuild, parkDraws,
+  type FarHull, type FarWheel,
+} from './farLod.ts';
+import { assignCoplanarDepth, coplanarDepthUnits, markingDepthRecords } from './coplanarDepth.ts';
+import { releaseStaticMergeParts } from './staticMergeParts.ts';
+import { combatVisibleObjects, retainCombatLods } from './combatVisibility.ts';
 import { detachEmptyLodSentinels } from '../engine/lodEmptySentinels.ts';
-import {fitLoadedTrackContact,loadedContactScratch} from './loadedTrackContact.ts';
+import { installZoomAwareLods } from '../engine/lodDistanceScale.ts';
+import { RUBBER_UV_REPEATS_PER_M } from './rubberSurface.ts';
+import {fitLoadedTrackContact,liftUpperRunOverWheels,loadedContactScratch,upperRunScratch} from './loadedTrackContact.ts';
+import { seatStaggeredTrackGround } from './staggeredTrackGround.ts';
 import {carrierWidthAt,splitCarrierSections,validateCarrierSections,type TrackCarrierWidthStation} from './trackCarrierSections.ts';
 import { continuousShoeFloor, shoeConformanceAlpha, assertShoeFloorFrame } from './continuousShoeFloor.ts';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ConvexGeometry } from 'three/examples/jsm/geometries/ConvexGeometry.js';
-import { getSpec, TANK_SPECS, attachTrackShapes } from './specs.ts';
+import { getSpec, TANK_SPECS } from './specs.ts';
 import {
-  box, boxUV, cylX, cylY, cylZ, frustum, lathe, mergeAll, mulberry32,
-  polyLoft, polyMultiLoft, polyTurret, slab, sph, straightRidgeGunMask,
-  torus, xform,
+  box, boxUV, cylX, cylY, cylZ, faceBoxUV, frustum, lathe, mergeAll, mulberry32, reprojectMovedFaceBoxUV, thinPartBoxUV,
+  polyLoft, polyMultiLoft, polyTurret, setSlabTable, slab, sph, straightRidgeGunMask,
+  torus, xform, type CamoUvRemap,
 } from './factoryGeometry.ts';
-import { createTankMaterials, makeBurnUniforms, applyBurnHook, vehicleAmbientFloorHook } from './materials.ts';
+import { CAMO_THIN_PART_PROJECTION_IDS, CAMO_UV_REPEATS_PER_M } from './camoWorldScale.ts';
+import {
+  createTankMaterials, makeBurnUniforms, applyBurnHook, removeBurnHook, vehicleAmbientFloorHook, stampSchemeFinish,
+  setVehicleGroundFromRoot, resetVehicleGround, cloneVehicleMaterial, tagUnlitVehicleMaterials, LIVE_HULL_DENTS,
+  LIVE_TURRET_DENTS, ARMOR_PAINT_ZONE_ATTRIBUTE, armorPaintMode,
+} from './materials.ts';
+import { bendGeometry, cutAtKink, dentSamples, planBend, planDents, wreckBarrelSpan, wreckRandom, type WreckDent } from './wreckDents.ts';
+import type { TurretRingSeat, createTurretRingPresentation } from './turretRingWell.ts';
+import { loadTurretRingModule, turretRingModule } from './turretRingLoader.ts';
 import { normalizeTankAppearance, tagVehicleMaterial } from './appearanceAudit.ts';
+import { applyInteriorFills, closedInteriorFillGeometry } from './interiorFills.ts';
+import { applyTurretSeatRace, seatTurretOverDeck, staleSeatSpans, turretFootFitFor, turretSeatSplitBuilt, type TurretFootFit } from './turretSeatRace.ts';
+import { settleSlabDiagonals, splitSlabQuadTable } from './slabDiagonalSettle.ts';
+import { eraCassetteRecorder } from './eraCassetteSeat.ts';
+import { ringZonePart, ringZoneViolations, type RingZonePart } from './ringZoneGuard.ts';
+import { verifyPhysicalMuzzleBore, type PhysicalMuzzleBore } from './physicalMuzzleBore.ts';
+import { measureNearShadowCasterWork } from './shadowCasterWork.ts';
 import { materialOnlyPaintSourceBucket } from './profiles/fixedPaintedPanel.ts';
 import {
   markVehicleNightLens, prepareVehicleNightLensParts, registerVehicleNightLensMesh,
@@ -30,25 +72,58 @@ import {
 } from './vehicleNightLighting.ts';
 import { wheelPatternFor } from './wheelPatterns.ts';
 import { trackPatternFor } from './trackPatterns.ts';
-import { suspensionPatternFor } from './suspensionPatterns.ts';
+import { suspensionPatternFor, hydraulicUnitStyleFor, hydraulicStationCarriesUnit } from './suspensionPatterns.ts';
+import {
+  buildHydraulicUnits, updateHydraulicUnits, hydraulicArmGeometry, bossBoltCircle, turnForSide,
+  type HydraulicUnitRig,
+} from './hydraulicSuspension.ts';
+import { RUNNING_GEAR_PALETTE } from './runningGearFinish.ts';
 import { resolveSuspensionShape, sourceArmCenter, endpointAxialScale, endpointAxleOutset, sourceToothTip, type SuspensionDimensions } from './suspensionDimensions.ts';
 import { dimensionedSuspensionArm } from './suspensionArmGeometry.ts';
 import { replaceMeasuredWheelSolids, measuredWheelBackDepth, type MeasuredTireBand } from './measuredWheelGeometry.ts';
-import { authoredEraSurfaces } from './eraAuthoredFaces.ts';
+import { radialRibs, wheelGeo, STANDARD_WHEEL_AXIAL_ENVELOPE, TRACK_WIDTH_WHEEL_CAP, type WheelDetail, type WheelGeometrySet } from './roadWheelGeometry.ts';
+import { resolveNationWheel, type NationWheelResolution } from './nationWheelSets.ts';
+import { buildNationWheel, type NationWheelLayer } from './nationWheelConstructions.ts';
+import { isVehicleBatchedMesh, isVehicleInstancedMesh, isVehicleMesh, type VehicleMesh } from './vehicleMesh.ts';
+import { collectEraSurfaces, createEraSurfaceFrame, fitEraPointCloud } from './eraSurfaceFrame.ts';
+import {
+  axisGeometryCapProfile, axisGeometryMouthEdgeProfile, objectRadialRadiusInFrame,
+  MUZZLE_COUNTERBORE_MAX_M, type AxisGeometryCapProfile,
+} from './muzzleCapProfiles.ts';
+import {
+  materialWritesColor, measurePresentationFloor, measureRestContact, PRESENTATION_TRACK_TIP_ALLOWANCE_M,
+  type RestContactReceipt,
+} from './restPoseContact.ts';
+import {
+  applyVerifiedVehicleMarkingSeats, finalizeVehicleMarkingSeats, isVerifiedMarkingSeat, vehicleMarkingSurfaces,
+  type VerifiedMarkingSeat,
+} from './vehicleMarkingSeating.ts';
+import { markingFilmGeometry } from './markingFilm.ts';
 import { deduplicateEraSurfaces } from './eraSurfaceDeduplication.ts';
 import { createInvocationEraWholeReuse } from './eraWholeFitReuse.ts';
 import { EquipmentDamage, markEquipmentLid, type EquipmentDamageEvent } from './equipmentDamage.ts';
+import {
+  block, fabricBody, fabricStrap, latheY, moldedBox, place, rolledEndLayers, rolledEndSpiral, roundBar, sweptTube,
+  type FabricSpec,
+} from './accessoryPrimitives.ts';
+import { jerrycanParts } from './accessoryKits.ts';
+import {
+  addPintleAmmo, addPintleBarrel, addPintleMount, addPintleReceiver, createPintleLayout,
+} from './machineGunGeometry.ts';
 import { disposeOwnedFittingGeometry } from './ownedFittingGeometry.ts';
 import { presentationAnchorFor } from './presentationAnchors.generated.ts';
 import {
-  SURFACE_MARKING_STYLE, vehicleMarkingAnchor, vehicleMarkingRecord, vehicleMarkingSeats,
+  vehicleMarkingRecord, vehicleMarkingSeats,
 } from './vehicleMarkings.ts';
 // DECORATION SYSTEM (2026-07): cosmetic stowage/fittings layer — attaches
 // under dedicated rig_decor_hull / rig_decor_turret groups at the end of
-// createTank (see the seam near the GLB-swap block). Procedural/metrology
+// createTank (see the seam near the mesh-swap block). Procedural/metrology
 // builds skip it by default so parity boards measure bare silhouettes;
 // presentation callers may explicitly opt in with decor:true.
-import { attachTankDecorations, attachTankDecorationsSteps, type DecorationAttachmentArgs } from './decorations.ts';
+import {
+  attachDecorationPlanSteps, attachTankDecorations, attachTankDecorationsSteps, decorationWanted, type DecorationAttachmentArgs,
+  type DecorPlan,
+} from './decorations.ts';
 // effects_combat r5 ANIMATION CLOCK: the self-timed visual timelines (gun
 // recuperator, turret-pop arc, wreck char/ember cooldown) now age against
 // the shared fx clock — see src/fx/clock.ts. Live play is identical (the
@@ -57,19 +132,59 @@ import { attachTankDecorations, attachTankDecorationsSteps, type DecorationAttac
 // the destruction beat is finally capturable frame-by-frame (the r4 critic
 // saw a fully-charred, already-settled wreck at "0.1 s" because rAF frames
 // between captures aged the old dt-accumulators in wall-clock time).
-import { fxNow, emitPopTrail } from '../fx/clock.ts';
+import { fxNow, emitPopTrail, emitTurretLanding } from '../fx/clock.ts';
+import { createWreckTurretDriverIfLoaded, preloadWreckTurretDriver } from './wreckTurretDriverLoader.ts';
+import {
+  isWreckState, tankWreckMove, tankWreckNext, type TankWreckEvent, type TankWreckMove, type TankWreckState,
+} from './wreckLifecycle.ts';
+import type { WreckTurretDriver } from './wreckTurretDriver.ts';
+import {
+  bakeTurretRigScale, isTurretSectionFrame, TURRET_SECTION_SCALE_KEY, turretSectionScaleOf, type TurretSectionScale,
+} from './turretRigScale.ts';
 import { markShadowOnly } from '../engine/renderLayers.ts';
+import {
+  markVehicleShadowDetail, NEAR_SHADOW_DETAIL_MAX_MESHES, NEAR_SHADOW_DETAIL_NAMES, vehicleShadowDetailOf,
+} from '../engine/nearVehicleShadowDetail.ts';
 import { installArticulatedShadowBatch } from '../engine/articulatedShadowBatch.ts';
+import { programVariantOrigin, splitProgramVariants } from '../engine/programVariants.ts';
 import type { FleetGunSpec, FleetTankSpec, FleetVisualSpec } from './specContracts.ts';
-import type { ArmorEnvelope, ArmorPlate } from './specHelpers.ts';
-import type { VehicleMarkingAnchor, VehicleMarkingRecord } from './vehicleMarkings.ts';
+import type { ArmorEnvelope } from './specHelpers.ts';
+import type { VehicleMarkingRecord } from './vehicleMarkings.ts';
 import type { WheelPattern, WheelPatternId } from './wheelPatterns.ts';
 import type { TrackPattern, TrackPatternId } from './trackPatterns.ts';
-import type { TrackGuideProfile, TrackOutsoleDimensions } from './profiles/abramsSourceXTrackShoe.ts';
+import {
+  appendTrackShoeBox, appendTrackShoePad, appendTrackShoeSurface,
+  oneCappedCylinderX, shoeBox, trackPadRecipeWidth, SHOE_BOX_BOTTOM, SHOE_BOX_TOP,
+  type DimensionedTrackPattern, type TrackGuideProfile, type TrackOutsoleDimensions, type TrackShoeAssembly,
+} from './profiles/abramsSourceXTrackShoe.ts';
 export type { TrackGuideProfile, TrackOutsoleDimensions } from './profiles/abramsSourceXTrackShoe.ts';
 import type { SuspensionPatternId, SuspensionPattern } from './suspensionPatterns.ts';
 import type { RuntimeValue } from '../runtimeTypes.ts';
+import { createWeaponFinishMaterials, linkWeaponFinish, mainBarrelIsWeaponSteel, paintAmmoVertexColours, prepareWeaponFinishGeometry } from './weaponFinish.ts';
+import { ditherPaintTone, relaxFlatFans } from './surfaceFinish.ts';
+import { seatAuthoredSpareTracks } from './spareTrackSeatPass.ts';
+import { hangAuthoredMudguards, runningGearTest, type MudguardHangRequest } from './mudguardHangers.ts';
+import { snapFittingsSeatedSteps, type SnapGroupRequest, type SnapReceipt } from './fittingSnap.ts';
 
+/** Options for P.snapGroup (fittingSnap.ts). */
+export interface SnapGroupOptions {
+  /** Farthest the fitting may move, metres (default 0.04). */
+  readonly reachM?: number;
+  /** 'down' drops the fitting straight onto the stock under its lowest band (a mast on a roof); `direction` moves it
+   * along that direction instead (a door plate onto its recessed face). */
+  readonly mode?: 'nearest' | 'down';
+  readonly direction?: readonly [number, number, number];
+  /** Hears the move (for receipts that carry the fitting's positions). */
+  readonly onMove?: (move: readonly [number, number, number]) => void;
+}
+import { spareLinkBlock } from './spareLinkGeometry.ts';
+import {
+  resetSpareTrackRunSerial, restoreSpareTrackRunSerial, seatRoleForBucket, seatRoleForPart, spareTrackRunSerial, spareTrackRunTag,
+  type SeatRole,
+} from './spareTrackSeat.ts';
+
+/** A rig group's identity-placed child: its plates are authored in the group's frame (planLiveCrumple). */
+const _identity4 = new THREE.Matrix4();
 
 const D2R = Math.PI / 180;
 const SIM_STEP = 1 / 60;
@@ -77,56 +192,53 @@ let factoryConfigured = false;
 type Rng = () => number;
 type Side = -1 | 1;
 type GeometryScale = number | readonly [number, number, number];
-type VehicleOwner = 'hull' | 'turret';
-type VehicleMesh = THREE.Mesh<THREE.BufferGeometry, THREE.Material | THREE.Material[]>;
-type VehicleInstancedMesh = THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>;
-type DisposableVehicleResource = THREE.BufferGeometry | THREE.Material | THREE.Texture;
+export type VehicleOwner = 'hull' | 'turret';
+/**
+ * What a vehicle ends with it: a GPU resource it made, or (battle-growth-281) a part that owns resources it replaces after
+ * the build (the far hull draw: each rebuild swaps its merged geometry). The part is listed, never a snapshot of what it
+ * held at build: a snapshot is disposed by the part's own rebuild and the geometry swapped in had no owner (three keeps a
+ * dropped, undisposed geometry's binding state, its VAO and attribute buffers, for the page's life).
+ */
+export type DisposableVehicleResource = THREE.BufferGeometry | THREE.Material | THREE.Texture | VehiclePartOwner;
+/** A vehicle part that ends the resources it holds, whatever they are by then. */
+export interface VehiclePartOwner { dispose(): void }
 type TankBuilder = (...args: never[]) => void;
 type FactoryFitting = (...args: never[]) => RuntimeValue;
 type TankBuilderRecord = Record<string, TankBuilder>;
-type EraSurface = number[][];
-
-interface EraSurfaceFrame {
-  authoredU: THREE.Vector3;
-  authoredNormal: THREE.Vector3;
-}
-
-interface EraSurfaceCollection {
-  surfaces: EraSurface[];
-  exactSurfaces: EraSurface[];
-  allPoints: THREE.Vector3[];
-}
-
-interface TankMaterials {
+export interface TankMaterials {
   hull: THREE.MeshStandardMaterial;
   wheels: THREE.MeshStandardMaterial;
   wheelsRecessed: THREE.MeshStandardMaterial;
   rubber: THREE.MeshStandardMaterial;
+  rubberCavity?: THREE.MeshStandardMaterial;
   detail: THREE.MeshStandardMaterial;
   dark: THREE.MeshStandardMaterial;
   shadow: THREE.MeshStandardMaterial;
   trackLink: THREE.MeshStandardMaterial;
   spareTrack: THREE.MeshStandardMaterial;
+  /** VEH-13: the stowed spare links' weathered steel (materials.ts); absent sets fall back to `spareTrack`. */
+  spareLink?: THREE.MeshStandardMaterial;
   glass: THREE.MeshStandardMaterial;
   barrel: THREE.MeshStandardMaterial;
   canvasCloth: THREE.MeshStandardMaterial;
+  /** FSP-06: pale sand-khaki canvas for desert / IDF soft kit (materials.ts). */
+  canvasPale: THREE.MeshStandardMaterial;
   wood: THREE.MeshStandardMaterial;
+  /** Round 4 (2026-10-07): vertex-coloured log wood (bark, sawn ends, rings) for unditching logs (materials.ts). */
+  bark: THREE.MeshStandardMaterial;
   burnt: THREE.MeshStandardMaterial;
   trackL: THREE.MeshStandardMaterial;
   trackR: THREE.MeshStandardMaterial;
   trackTexL: THREE.Texture;
   trackTexR: THREE.Texture;
   trackLinkM: number;
+  /** Fleet-weapons lane 2026-10-09 (weaponFinish.ts): parkerized weapon steel and the national ammunition drab.
+   * Rendered builds only; geometry-only and receipt builds fall back to `dark` and `detail`. */
+  weaponSteel?: THREE.MeshStandardMaterial;
+  ammoDrab?: THREE.MeshStandardMaterial;
   prepareBurnt?: () => void;
   decal(kind: string, text: string | null): THREE.Material;
   dispose(): void;
-}
-
-interface TankFittings {
-  spareTrackLinks: (options: object) => THREE.Object3D;
-  antennaWhip: (options: object) => THREE.Object3D;
-  pintleMG: (options: object) => THREE.Object3D;
-  [name: string]: (options: object) => THREE.Object3D;
 }
 
 interface FactoryConfiguration {
@@ -139,17 +251,50 @@ interface FactoryGunSpec extends FleetGunSpec {
   muzzles?: Array<{ x?: number; y?: number; z?: number }>;
 }
 
+/** Missile mouths follow elevation but never cannon recuperation. */
+/** A visual ERA cluster named in the gameplay plates' own form (turret_era_L, side_era_R): it must name one of its owner's
+ *  plates (278, the bmpt_t90 station). Builders' descriptive cluster names (hyphenated) never take this form. */
+const PLATE_NAMED_ERA_CLUSTER = /^[a-z0-9]+(?:_[a-z0-9]+)*_era_[LR]$/;
+
+function createLauncherTips(gun: THREE.Group, turret: THREE.Group, muzzles: FactoryGunSpec['launcherMuzzles']): THREE.Object3D[] {
+  return (muzzles ?? []).map((position, index) => {
+    const tip = new THREE.Object3D();
+    tip.name = `rig_launcher_tip_${index}`;
+    tip.position.set(position.x, position.y, position.z);
+    tip.rotation.set(-(position.pitch ?? 0), position.yaw ?? 0, 0, 'YXZ');
+    const parent = position.frame === 'turret' ? turret : gun;
+    if (position.frame === 'turret') {
+      // Specs publish final metre datums. A legacy compressed turret (Warrior)
+      // still carries a render-parent scale; undo it on this metadata anchor.
+      tip.position.divide(parent.scale);
+      const axis = new THREE.Vector3(0, 0, 1).applyQuaternion(tip.quaternion).divide(parent.scale).normalize();
+      tip.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis);
+    }
+    parent.add(tip);
+    return tip;
+  });
+}
+
+/** Fixed explicit racks have no additional centered cannon mouth. */
+function cannonMuzzleDefinitions(
+  gun: FactoryGunSpec,
+  authored: NonNullable<FactoryGunSpec['muzzles']>,
+  launcherCount: number,
+): Array<NonNullable<FactoryGunSpec['muzzles']>[number] | null> {
+  if (gun.fixedLaunchCanisters && launcherCount > 0) return [];
+  return authored.length ? authored : [null];
+}
+
 interface FactoryVisualSpec extends FleetVisualSpec {
   bakeDirtDeckEq?: boolean;
 }
 
-interface FactoryTankSpec extends FleetTankSpec {
+export interface FactoryTankSpec extends FleetTankSpec {
   armor: ArmorEnvelope;
   gun: FactoryGunSpec;
   visual: FactoryVisualSpec;
   visualBase?: string;
   variantOf?: string;
-  markings?: VehicleMarkingRecord;
 }
 
 interface GearEndpoint {
@@ -157,6 +302,16 @@ interface GearEndpoint {
   y: number;
   r: number;
   trackR?: number;
+  /** Rim radius kept beside a trackR datum once orderedTrackEndpoints has substituted r = trackR. */
+  rimR?: number;
+  /** 'datum': the band's inner face sits exactly on trackR (an authored sink such as the Type 10's 0.975 r tread bore). */
+  trackFace?: 'datum';
+  /** An outer road wheel authored above the common seat (per-station wheelYs): how far (m). Its band wraps it at the seated
+   * wheels' radius, the foot under its tire, not at the reach down to the ground run (roadWheelWrap). */
+  liftM?: number;
+  /** A raised outer road wheel's inward neighbour when that one sits at the common seat (axle z, y): the band leaves the
+   * raised wheel's foot on the tangent to the neighbour's tire and wraps it down to the ground run (raisedEndLayIn). */
+  neighbour?: { readonly z: number; readonly y: number };
   /** Independent axial casting envelopes; rolling radius and track lanes stay fixed. */
   axialScaleLeft?: number;
   axialScaleRight?: number;
@@ -194,12 +349,17 @@ interface TrackLoopOptions {
   tautFrontSpan?: boolean;
   tautRearSpan?: boolean;
   smoothRearTopTangent?: boolean;
-}
-
-interface WheelGeometrySet {
-  tire: THREE.BufferGeometry | null;
-  disc: THREE.BufferGeometry;
-  dark: THREE.BufferGeometry | null;
+  /** Outer road wheels (axle z/y, tire radius). When present the loaded run leaves the ground
+   * tangentially around them — see roadWheelWrap — instead of kinking at the authored contact
+   * pins (2026-09-14 owner: "cornered" tracks with the end wheel poking through the band). */
+  endWheels?: { front: GearEndpoint; rear: GearEndpoint } | null;
+  /** Band-centreline clearance around the end wheels — trackWrapClearanceM(trackTh); defaults to the fleet standard band. */
+  wrapClearanceM?: number;
+  /** A roller-carried upper run (fleet lane 2026-10-08): each span between its supports hangs by its own length
+   * (rollerSpanDip) instead of one fixed dip, never below `sagFloor`. */
+  rollerSag?: boolean;
+  /** The lowest band-centreline height the upper run may take over each road wheel it passes (z, y). */
+  sagFloor?: readonly TrackPoint[] | null;
 }
 
 interface WheelFaceLayer {
@@ -230,10 +390,20 @@ interface WheelEntry {
   road: boolean;
   i: number;
   off: number;
-  rec?: boolean;
-  voff?: number;
-  thrown?: boolean;
-  suspensionSource?: WheelEntry;
+  rec: boolean;
+  voff: number;
+  thrown: boolean;
+  suspensionSource: WheelEntry | null;
+}
+
+/**
+ * Every wheel entry (road wheel, return roller, and the face-layer and dressing copies spread from them) has this one
+ * shape, every field set from the start (gear-alloc-279). The gear's per-frame loops read entries of every kind at one
+ * site; built as five shapes (rollers without rec, voff added on the first update, layer copies with
+ * suspensionSource), those sites went megamorphic and every double they read was boxed: ~30 KB per frame in update().
+ */
+function wheelEntry(x: number, y: number, z: number, r: number, road: boolean, i: number, rec: boolean): WheelEntry {
+  return { x, y, z, r, road, i, off: 0, rec, voff: 0, thrown: false, suspensionSource: null };
 }
 
 interface WheelInstanceLayer {
@@ -247,12 +417,43 @@ interface SuspensionEntry {
   anchorY: number;
   anchorZ: number;
   x: number;
+  /** A paired bogie's second arm: its hull pivot is an earlier entry's, which already draws the boss. */
+  sharedAnchor?: boolean;
 }
 
 interface WheelSpinner {
   mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
   r: number;
   side: Side;
+}
+
+/** A part a profile authored in the hull frame that may sit on a wheel (RunningGearUnit.seatWheelDressing). */
+export interface WheelDressingPart {
+  geometry: THREE.BufferGeometry;
+  material: THREE.Material;
+  appearanceRole?: string;
+  name: string;
+}
+
+/** A profile's suspension arm on a road wheel: it turns on its hull pivot so its hub end stays on the travelling axle. */
+interface WheelArmFollower {
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.Material>;
+  wheel: WheelEntry;
+  pivotY: number;
+  pivotZ: number;
+  /** pivot to axle at rest (hull frame) */
+  dy0: number;
+  dz0: number;
+  /** the gear's published scale over its authored frame: the wheel's travel (off) is authored (seatWheelDressing) */
+  travelScale?: number;
+}
+
+/** An arm's pose for its wheel's travel, as the gear's own links (updateSuspensionLinks): its geometry lies along local
+ * +Z from its pivot; it is aimed at the axle and stretched to it. */
+function poseWheelArm(arm: WheelArmFollower): void {
+  const dy = arm.dy0 + (arm.wheel.thrown ? 0 : (arm.wheel.off || 0) * (arm.travelScale ?? 1));
+  arm.mesh.rotation.x = Math.atan2(-dy, arm.dz0);
+  arm.mesh.scale.z = hypot2(dy, arm.dz0) / hypot2(arm.dy0, arm.dz0);
 }
 
 interface SpinnerBatchItem {
@@ -297,28 +498,6 @@ export interface TrackLinkCrossSection {
   readonly connectorDepthM: number;
   readonly connectorCentreYDeltaM: number;
 }
-
-function trackPadRecipeWidth(trackW: number, section?: TrackLinkCrossSection): number {
-  if (!section) return trackW;
-  const keys = ['padWidthM', 'pinCapLengthM', 'pinHalfSpacingM', 'connectorInnerM',
-    'connectorOuterM', 'connectorHeightM', 'connectorDepthM', 'connectorCentreYDeltaM'] as const;
-  for (const name of keys) {
-    const value = section[name];
-    if (!Number.isFinite(value) || (name !== 'connectorCentreYDeltaM' && value <= 0))
-      throw new RangeError(`Invalid native track-link cross-section: ${name}`);
-  }
-  if (section.padWidthM > trackW || section.connectorInnerM >= section.padWidthM / 2
-    || section.connectorOuterM <= section.connectorInnerM || section.connectorOuterM > trackW / 2
-    || section.pinCapLengthM > trackW / 2 || section.connectorDepthM <= section.pinHalfSpacingM * 2
-    || section.connectorHeightM > .5 || section.connectorDepthM > .5
-    || Math.abs(section.connectorCentreYDeltaM) > .1)
-    throw new RangeError('Invalid native track-link cross-section proportions');
-  return section.padWidthM / .97;
-}
-
-type DimensionedTrackPattern = Omit<TrackPattern, keyof TrackShoeDimensions>
-  & Required<Omit<TrackShoeDimensions, 'pinCentreY'>>
-  & Pick<TrackShoeDimensions, 'pinCentreY'>;
 
 /** One fresh authored shoe for each native near/far stream; no family-wide activation. */
 export interface TrackShoeBuildParameters {
@@ -366,6 +545,9 @@ export interface RunningGearConfig {
   wheelY?: number;
   /** Absolute authored axle heights, in the same station order as wheelZs. */
   wheelYs?: readonly number[];
+  /** Default true: the loaded run wraps the outer road wheels and rises on their external tangent
+   * to the end-wheel wraps (2026-09-14). False keeps the authored contact-pin trapezoid. */
+  wrapEndRoadWheels?: boolean;
   /** Road-wheel axle offset only, outward from each native track lane. */
   roadWheelOutsetM?: number;
   /** Independently measured side overrides; the belt lanes are not moved. */
@@ -408,6 +590,14 @@ export interface RunningGearConfig {
   returnRollerHullHalfWidthM?: number;
   trackW: number;
   trackTh?: number;
+  /** 'authored' keeps cfg.wheelY instead of seating the feet on the band's upper face. */
+  wheelSeat?: 'authored' | 'band';
+  /** 'authored' keeps cfg.botY instead of standing the shoe soles on the y = floorY ground datum. */
+  bandSeat?: 'authored' | 'ground';
+  /** Ground datum (hull-local y) the shoe soles stand on; default 0. */
+  floorY?: number;
+  /** Extra sink of the wheel feet below the band face (tire deformation), metres. */
+  wheelSinkM?: number;
   /** Physical continuous shoe web, when narrower than its pin/grouser span.
    * Does not resize shoes, wheels, axles or course; defaults to full trackW. */
   trackCarrierWidthM?: number;
@@ -416,6 +606,9 @@ export interface RunningGearConfig {
   /** Fit finite lower spans to the live wheel rims while retaining welded
    * carrier cross-sections. Opt-in; other families remain unchanged. */
   fitLoadedRun?: boolean;
+  /** Move flat-course stations with the measured side axles when baking end
+   * wraps. Required when a large torsion-bar stagger can reverse a ground cell. */
+  fitStaggeredGroundRun?: boolean;
   topY: number;
   botY?: number;
   paintedEnds?: boolean;
@@ -437,6 +630,10 @@ export interface RunningGearConfig {
   smoothRearTopTangent?: boolean;
   dedupeLoopPoints?: boolean;
   linkPitchM?: number;
+  /** 2026-10-23 (240): 'loadedRunCentred' phases the shoes at rest so the ones the loaded run can carry sit centred on
+   * it (loadedRunCentredPhase), whatever length the rest of the loop takes; the default phase starts at the loop's
+   * first point. A rolling track keeps the same constant offset. */
+  shoeRestPhase?: 'loadedRunCentred';
   wheelPattern?: WheelPatternId;
   trackPattern?: TrackPatternId;
   trackShoeDimensions?: TrackShoeDimensions;
@@ -458,12 +655,11 @@ export interface RunningGearConfig {
   coveredTop?: boolean;
   wheelFaceLayers?: WheelFaceLayer[];
   recessDepth?: number;
+  /** Disable the legacy opaque bay backdrop while retaining interleaved wheels. */
+  bayShadow?: boolean;
   bayShadowTop?: number;
   bayShadowBucket?: string;
   dishR?: number;
-  tireHex?: number;
-  wheelHex?: number;
-  endWheelHex?: number;
   endRingSpan?: number;
   sprocketTeeth?: boolean;
   sprocketDepthScale?: number;
@@ -487,12 +683,19 @@ interface GunBuildConfig {
   collar?: boolean;
   baseR?: number;
   evacR?: number;
+  /** Metres a plain tube stops short of the muzzle plane, for a gun whose own tip collar caps that plane (default 0).
+   * 2026-10-16: the 20-pdr's tube ran to its collar's cap plane after VH.04, the bore carver merged the two coplanar
+   * caps into one ring at the tube's radius, and the collar's outer annulus went missing (strv81 open 0 -> 14 px). */
+  tubeInset?: number;
+  /** The bucket of the painted tube, its sleeve, evacuator and collars (default 'gun'). Release 265: the Leopard 2A7 DK's
+   * gun in its Barracuda cover's wrap ('gunCanvasPale'), the tube's shape unchanged. */
+  tubeBucket?: string;
 }
 
 type StowageSpot = readonly [number, number, number, number, number, number];
 type Point3 = readonly number[];
 
-interface VehicleDecal {
+export interface VehicleDecal {
   parent: VehicleOwner;
   kind: string;
   text: string | null;
@@ -513,47 +716,6 @@ interface VehicleDecal {
   visibilityVerified?: boolean;
 }
 
-interface MarkingHit {
-  pointLocal: THREE.Vector3;
-  normalLocal: THREE.Vector3;
-  distance: number;
-  object: VehicleMesh;
-}
-
-interface MarkingVisibilityReceipt {
-  visibilitySamples: number;
-  visibilityClearSamples: number;
-  visibilityRatio: number;
-  maximumSurfaceErrorM: number;
-  visibilityVerified: boolean;
-}
-
-interface MarkingCandidate extends MarkingHit, MarkingVisibilityReceipt {
-  position: THREE.Vector3;
-  quaternion: THREE.Quaternion;
-  searchDistance: number;
-}
-
-interface ProfileMarkingSeat {
-  candidate: MarkingCandidate;
-  owner: VehicleOwner;
-  size: number;
-}
-
-interface VerifiedMarkingSeat {
-  parent: VehicleOwner;
-  kind: string;
-  size: number;
-  pos: readonly [number, number, number];
-  quaternion: readonly [number, number, number, number];
-  surfaceMesh: string;
-  anchorProfile: string;
-  visibilitySamples: number;
-  visibilityClearSamples: number;
-  visibilityRatio: number;
-  maximumSurfaceErrorM: number | null;
-}
-
 interface TrackCourseSegment {
   z: number;
   y: number;
@@ -572,7 +734,6 @@ interface TrackCourse {
   textureRepeatM: number;
   frontEnd: GearEndpoint;
   rearEnd: GearEndpoint;
-  contact: TrackContactSpan;
 }
 
 interface GearContactGeometry {
@@ -591,6 +752,15 @@ interface TankContactGeometry {
   panYM: number | null;
   endRise: GearContactGeometry['endRise'] | null;
   gearBottomYM: number | null;
+  /** The support span where it differs from the ground contact (drawnBandContact: a raised outer road wheel). */
+  support?: TrackSupportSpan;
+}
+
+/** What the movement solve carries the hull on (sim/trackContact.ts TrackContactReceipt.support). */
+interface TrackSupportSpan {
+  halfLenM: number;
+  zCenterM: number;
+  endRise: { dzM: number; frontM: number; rearM: number };
 }
 
 interface TrackHitboxReceipt {
@@ -616,12 +786,23 @@ interface TankPoseState {
   turretYaw: number;
   gunPitch: number;
   trackScroll: { l: number; r: number };
-  _flinch?: VisualSpringState;
   _susp?: Pick<VisualSpringState, 'p' | 'r'>;
   _swayEst?: number;
 }
 
-type GroundSampler = (x: number, z: number) => number;
+/**
+ * The drawn ground under a point. `ceiling`, when given, is the highest standable collision top the caller admits there
+ * (a bridge deck, a roof, a slab): the integration's sampler returns the higher of the terrain's contact surface and the
+ * standable tops at or under it, the structure-support rule the movement solve stands hulls on (sim/structureSupport.ts
+ * structureTopAt). Without it the sampler returns the terrain alone. `prepareHull`, when the sampler has one, gathers the
+ * standable tops within `reachM` of a hull once before its wheels sample (one candidate query per hull per conform).
+ */
+export type GroundSampler = ((x: number, z: number, ceiling?: number) => number) & {
+  prepareHull?(x: number, z: number, reachM: number): void;
+};
+/** A wheel stands on a collision top at most this far above its contact plane: the hull step-up the movement solve's
+ * standing rule admits (world/collision.ts HULL_STEP_UP_M; tankFactoryContact.selftest pins the two together). */
+export const WHEEL_STANDABLE_STEP_M = 0.55;
 
 interface WheelConformFrame {
   cb: number;
@@ -706,24 +887,37 @@ function sampleWheelGroundDeviation(
   const wz = frame.pz - x1 * frame.sb + z2 * frame.cb;
   const halfWheelWidth = 0.5 * frame.wheelW * Math.abs(frame.hsx);
   const halfRadius = 0.55 * wheel.r * Math.abs(frame.hsz);
-  const gxX = frame.cb * frame.cr;
-  const gxZ = -frame.sb * frame.cr;
+  const gxX = frame.cb * frame.cr + frame.sb * frame.sa * frame.sr;
+  const gxY = frame.ca * frame.sr;
+  const gxZ = -frame.sb * frame.cr + frame.cb * frame.sa * frame.sr;
   const gzX = frame.sb * frame.ca;
+  const gzY = -frame.sa;
   const gzZ = frame.cb * frame.ca;
-  let ground = sampler(wx, wz);
-  let sample = sampler(wx + gxX * halfWheelWidth, wz + gxZ * halfWheelWidth);
+  // Compare every footprint sample with the height of that same point on
+  // the tilted contact plane. Comparing the uphill edge to the centre's Y
+  // counted hull tilt twice and lifted an already slope-aligned track.
+  // The vehicle-contact lane (2026-10-09, owner: "tracks shouldnt glitch through the bridge or textures, like how they do
+  // on the bridge in aegis crossing"): every sample admits the standable collision tops within a step of the contact
+  // plane, so a wheel on a bridge deck, a roof or a slab rests on the deck the hull stands on. Sampling the terrain alone
+  // read the gorge bed 30 m under Aegis Crossing's viaduct: every wheel fell to its droop and the tracks were drawn
+  // 21-32 cm inside the deck.
+  const ceiling = wy + WHEEL_STANDABLE_STEP_M;
+  let ground = sampler(wx, wz, ceiling);
+  let sample = sampler(wx + gxX * halfWheelWidth, wz + gxZ * halfWheelWidth, ceiling) - gxY * halfWheelWidth;
   if (sample > ground) ground = sample;
-  sample = sampler(wx - gxX * halfWheelWidth, wz - gxZ * halfWheelWidth);
+  sample = sampler(wx - gxX * halfWheelWidth, wz - gxZ * halfWheelWidth, ceiling) + gxY * halfWheelWidth;
   if (sample > ground) ground = sample;
-  sample = sampler(wx + gzX * halfRadius, wz + gzZ * halfRadius) - 0.17 * wheel.r;
+  sample = sampler(wx + gzX * halfRadius, wz + gzZ * halfRadius, ceiling) - gzY * halfRadius - 0.17 * wheel.r;
   if (sample > ground) ground = sample;
-  sample = sampler(wx - gzX * halfRadius, wz - gzZ * halfRadius) - 0.17 * wheel.r;
+  sample = sampler(wx - gzX * halfRadius, wz - gzZ * halfRadius, ceiling) + gzY * halfRadius - 0.17 * wheel.r;
   if (sample > ground) ground = sample;
   return (ground - wy) * frame.invHsy;
 }
 
-interface RunningGearUnit {
+export interface RunningGearUnit {
   __units?: RunningGearUnit[];
+  /** The hull-local id its scene objects carry as userData.runningGearUnitId (one per buildRunningGear call). */
+  unitId?: number;
   continuousShoeFloorYM?: number;
   contactGeom: GearContactGeometry;
   trackHitbox: TrackHitboxReceipt[];
@@ -741,6 +935,7 @@ interface RunningGearUnit {
   };
   update(left: number, right: number, dt?: number): void;
   updateSurface?(left: number, right: number): void;
+  updateDebris?(dt: number, sampler?: GroundSampler | null): void;
   resetPose?(): void;
   conform(
     state: TankPoseState,
@@ -748,6 +943,7 @@ interface RunningGearUnit {
     pitch?: number,
     roll?: number,
     dt?: number,
+    modeScale?: number,
   ): boolean;
   setBroken?(module: 'trackL' | 'trackR', broken: boolean): void;
   addRoadWheelLayer(
@@ -755,6 +951,9 @@ interface RunningGearUnit {
     material: THREE.Material,
     layer?: Omit<WheelFaceLayer, 'geometry' | 'material'>,
   ): THREE.InstancedMesh | null;
+  /** Seats each part that lies on one of this unit's wheels on that wheel, so it turns (and rides the suspension) with
+   * it; returns the parts that lie on none. */
+  seatWheelDressing(parts: readonly WheelDressingPart[]): WheelDressingPart[];
 }
 
 interface TankRig {
@@ -873,9 +1072,11 @@ function isGunBuildConfig(value: object): value is GunBuildConfig {
     && 'r' in value && typeof value.r === 'number';
 }
 
-function tankFittings(): TankFittings {
-  if (!KIT_FITTINGS) throw new Error('Tank factory fittings are not configured');
-  return KIT_FITTINGS;
+/** Profile-declared radii of the added mouth (owner 2026-09-23, M60A2 bore follow-up): the
+ * near-black disc is `innerRadiusM` (the true bore), the gunmetal ring runs to `outerRadiusM`. */
+interface DeclaredMuzzleMouth {
+  readonly outerRadiusM: number;
+  readonly innerRadiusM: number;
 }
 
 export interface TankBuilderPort extends GeometryAddPort, GunBuilderPort, CupolaBuilderPort,
@@ -892,22 +1093,62 @@ export interface TankBuilderPort extends GeometryAddPort, GunBuilderPort, Cupola
   readonly recoilG: THREE.Group;
   readonly disposables: DisposableVehicleResource[];
   gear: RunningGearUnit | null;
+  /** Opt in only when the profile builds a real annulus, inner wall and recessed backstop. */
+  physicalMuzzleBore?: PhysicalMuzzleBore;
+  /** Owner 2026-09-23 (M60A2 bore follow-up): the added hole's true radii for a mouth whose
+   * terminal face is a thick collar far wider than the bore. The fleet law sizes a mouth from
+   * the tip face (0.94 R) or the spec's nominal barrel radius; a 152 mm stub launcher inside a
+   * .158 collar read either half its face dark or the donor 105 mm tube's 118 mm hole. The
+   * declaration still draws only the added ring + disc (never a carve), is clamped inside the
+   * measured face, and cannot be combined with a physical bore. */
+  muzzleMouth?: DeclaredMuzzleMouth;
+  /** 2026-10-17 (VEHICLES, TANK-OPT W-5): the recoil-frame height of a single centred tube that is authored off the
+   * gun's local axis (the T-80 line seats its 125 mm tube 54 mm below it). The fire anchor (rig_muzzle) sits on that
+   * axis, so the flash and the round leave the bore, and the measured mouth seats from it. */
+  muzzleAxisY?: number;
+  /** Measured permanent armor that extends the profile's primary shell. */
+  additionalShadowSources?: {
+    hull?: readonly ('hullExternalArmor' | 'hullHatch' | 'hullCupola')[];
+    turret?: readonly ('turretExternalArmor' | 'turretHatch' | 'turretCupola')[];
+  };
   muzzleZ: number;
   topY: number;
   fixedMount: boolean;
   postAssemble: ((rig: TankRig) => void) | null;
+  /**
+   * Steps that run after postAssemble, in the order they were added (round 5, 2026-10-08): equipment laid against the
+   * finished armour (a camouflage suit, ghillieSuit.ts) adds itself here, so no profile's own postAssemble chain is
+   * wrapped or replaced, and it always runs after them. 2026-10-16: they run after the core build, in slices of their
+   * own (a step may return its work as checkpoints), each against the vehicle as the assembly left it
+   * (runDeferredAssembly).
+   */
+  readonly afterAssemble: Array<(rig: TankRig) => void | Generator<void, void, void>>;
   addMudguard(
     label: string,
     bucket: string,
     geometry: THREE.BufferGeometry,
     ...transform: TransformNumbers
   ): void;
+  /** addMudguard, then hung from the first permanent hull stock above its top edge once the profile is done
+   * (mudguardHangers.ts): for a flap or skirt whose builder leaves air between it and its fender or overhang. */
+  hangMudguard(
+    label: string,
+    bucket: string,
+    geometry: THREE.BufferGeometry,
+    ...transform: TransformNumbers
+  ): void;
+  /** Authors a fitting (every part `build` adds to a bucket, and every object it adds to a rig group) that is seated on
+   * its rig group's other stock once the profile is done (fittingSnap.ts): when it floats up to reachM (default
+   * 0.04 m) off it, it moves along that shortest gap (mode 'down': straight down onto the stock under it), and onMove
+   * hears the move (for receipts that carry the fitting's positions). */
+  snapGroup(label: string, build: () => void, options?: SnapGroupOptions): void;
   addHatch(bucket: string, geometry: THREE.BufferGeometry, ...transform: TransformNumbers): void;
   addExternalArmor(bucket: string, geometry: THREE.BufferGeometry, ...transform: TransformNumbers): void;
   clear(...names: Array<string | string[]>): void;
   clearDecals(...parents: Array<string | string[]>): void;
   scaleAllBuckets(x?: number, y?: number, z?: number): void;
   scaleDecals(scale: number): void;
+  extendHullLength(factor: number): void;
   scaleBuckets(names: string | string[], x?: number, y?: number, z?: number): void;
   offsetBuckets(names: string | string[], x?: number, y?: number, z?: number): void;
   forEachBucketPart(
@@ -929,6 +1170,15 @@ export interface TankBuilderPort extends GeometryAddPort, GunBuilderPort, Cupola
   eraCluster(plateName: string, fill: (put: EraPlacement) => void, turretLocal?: boolean): void;
   visualEraCluster(name: string, owner: VehicleOwner, fill: () => void): void;
   destructibleCluster(plateName: string, fill: () => void): void;
+  /**
+   * Release 227, round 7 (the critic's UAPL-R5C-4: with ERA spent and the field suit on, "the nets laid over the new ERA
+   * keep their height and float in the air over the empty bays"): the authored ERA cluster a merged mesh's vertex belongs
+   * to (null for permanent stock), and a drape bound to a cluster: when its plate is spent the listed vertices of a
+   * suit's mesh move to their spent positions (the cloth falls onto what stays), and back when the ERA is reset.
+   */
+  eraClusterAt(position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute, vertex: number): string | null;
+  bindEraDrape(plateName: string, position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+    indices: ArrayLike<number>, spent: ArrayLike<number>): void;
 }
 
 interface RunningGearBuilderPort {
@@ -954,6 +1204,107 @@ function isRunningGearConfig(value: object): value is RunningGearConfig {
     && 'trackW' in value && 'topY' in value;
 }
 
+/** Linear luminance of a material's base colour (0 for unpainted/mapped materials without a colour). */
+export /** Fixed-colour gear roles (tire rubber, wheel insets, track steel) are recoloured by the
+ * appearance normaliser after the build. A mesh in one of those roles must therefore never share
+ * a paint material with a painted part: the 2026-09-14 "grey wheels" regression came from the
+ * wheel insets borrowing the shared wheel paint, which the normaliser then set to tire rubber for
+ * the whole fleet. Materials already tagged with the role (mats.rubber for wheelInset/wheelTire)
+ * pass through; anything else is cloned for that mesh alone. */
+const FIXED_GEAR_ROLE_MATERIAL_ROLE: Readonly<Record<string, string>> = Object.freeze({
+  wheelInset: 'tireRubber', wheelTire: 'tireRubber', tireRubber: 'tireRubber',
+  trackPad: 'trackPad', trackSteel: 'trackSteel', trackHardware: 'trackSteel', gearShadow: 'gearShadow',
+});
+/**
+ * Art fixes 230 (owner 2026-10-21: "rubber all over the place, including for flaps, mudguards, and tyres, need proper
+ * textures"): the rubber's detail maps (materials.ts, rubberSurface.ts) read in metres. Every single-material mesh drawn
+ * in that rubber, the merged hull rubber (flaps, mudguards, mats, skirts) and the tyres alike, is box-projected on its
+ * own geometry at RUBBER_UV_REPEATS_PER_M, so a 2 m bow mat and a 0.2 m flap show the same grain; their parts' UVs ran
+ * 0..1 per face. Geometry-local, so a tyre's grain turns with its wheel.
+ */
+function applyRubberSurfaceUVs(root: THREE.Object3D): void {
+  const done = new Set<THREE.BufferGeometry>();
+  root.traverse((object) => {
+    const mesh = object as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material) || !mesh.material?.userData?.rubberSurface) return;
+    const geometry = mesh.geometry;
+    if (!geometry?.getAttribute('position') || done.has(geometry)) return;
+    done.add(geometry);
+    faceBoxUV(geometry, RUBBER_UV_REPEATS_PER_M);
+  });
+}
+
+/**
+ * 262 (Main's ruling, 2026-10-28): the rubber the hull wears — skirts, flaps, mudguards, mats — draws in its own
+ * material (role hullRubber), so the scoped armour paint takes it by where it sits (materials.ts armorPaintMode) while
+ * the tyres stay bare. One clone per source rubber, after the appearance normaliser set its finish, so it reads as the
+ * tyres do; every static rubber draw off the running gear moves together, so the draws that merged still merge.
+ */
+function separateHullRubber(root: THREE.Object3D, disposables: Array<{ dispose(): void }>): void {
+  const clones = new Map<THREE.Material, THREE.Material>();
+  root.traverse((object) => {
+    if (!isVehicleMesh(object) || Array.isArray(object.material)) return;
+    const material = object.material;
+    if (material?.userData?.appearanceRole !== 'tireRubber') return;
+    for (let owner: THREE.Object3D | null = object; owner; owner = owner.parent) {
+      if (owner.userData?.runningGear || /^gear/.test(owner.name || '')) return;
+    }
+    let clone = clones.get(material);
+    if (!clone) {
+      clone = cloneVehicleMaterial(material);
+      clone.name = 'cot:hull-rubber';
+      clone.userData = { ...(material.userData || {}), appearanceRole: 'hullRubber' };
+      disposables.push(clone);
+      clones.set(material, clone);
+    }
+    object.material = clone;
+  });
+}
+
+/**
+ * (263) Every painted draw of a battle build carries the armour paint's panel attribute from its birth, zeros (the
+ * per-point score), so the draws a far LOD merges keep one vertex layout whenever the overlay bakes the panels into it
+ * (game/armorPaintPanels.ts), and byte-identical sharing compares builds that all carry it.
+ */
+function seedArmorPaintPanels(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    if (!isVehicleMesh(object) || isVehicleInstancedMesh(object) || isVehicleBatchedMesh(object)) return;
+    const material = object.material, geometry = object.geometry, position = geometry?.getAttribute('position');
+    if (Array.isArray(material) || !material || !position || geometry.getAttribute(ARMOR_PAINT_ZONE_ATTRIBUTE)) return;
+    if (armorPaintMode(material) < 1) return;
+    geometry.setAttribute(ARMOR_PAINT_ZONE_ATTRIBUTE, new THREE.BufferAttribute(new Int16Array(position.count), 1, false));
+  });
+}
+
+function isolatedGearMaterial<M extends THREE.Material>(
+  material: M, appearanceRole: string | undefined, disposables: Array<{ dispose(): void }>,
+): M {
+  const wanted = appearanceRole ? FIXED_GEAR_ROLE_MATERIAL_ROLE[appearanceRole] : undefined;
+  if (!wanted) return material;
+  const tagged = (material.userData as { appearanceRole?: unknown } | undefined)?.appearanceRole;
+  if (tagged === wanted) return material;
+  // 2026-10-04: in its source's cascade registration (materials.ts cloneVehicleMaterial) — a plain clone kept the
+  // source's cascade hook without the defines that hook needs, and lit with every cascade's sun at once.
+  const clone = cloneVehicleMaterial(material);
+  clone.userData = { ...(material.userData || {}), appearanceRole: wanted, isolatedFrom: material.name };
+  // A fixed rubber/steel role cloned from wheel paint uses the ordinary gear
+  // lighting path: cloneVehicleMaterial keeps the source's COT_* switches, so drop the wheel paint's floor.
+  if ('defines' in clone && clone.defines) {
+    delete (clone.defines as Record<string, unknown>).COT_WHEEL_PAINT_READABILITY;
+  }
+  disposables.push(clone);
+  return clone;
+}
+/** Wheel insets (hub wells, bolt heads, lightening holes) are always tire-rubber dark: the dish
+ * paint carries the wheel-paint floor, so the insets read against it in every scheme. */
+function wheelInsetMaterialFor(
+  _dishMaterial: THREE.Material,
+  mats: { rubber: THREE.Material; rubberCavity?: THREE.Material; wheels: THREE.Material },
+): THREE.Material {
+  // fleet lane 2026-10-08: the rubber with a cavity's light (materials.ts COT_GEAR_CAVITY) where the set has it
+  return mats.rubberCavity ?? mats.rubber;
+}
+
 function buildRunningGearPublic(builder: object, options: object): RunningGearUnit {
   if (!isRunningGearBuilderPort(builder) || !isRunningGearConfig(options)) {
     throw new TypeError('Invalid procedural running-gear contract');
@@ -961,7 +1312,14 @@ function buildRunningGearPublic(builder: object, options: object): RunningGearUn
   return buildRunningGear(builder, options);
 }
 
-interface TankFactoryOptions {
+/** What a stepped build yields: nothing at a checkpoint, or work it waits on off the main thread (stage 2b), which a
+ *  driver that passed a planner awaits before the next step. */
+export type TankBuildStep = void | PromiseLike<unknown>;
+/** Stage 2b pass 1 (UI-LOCKDOWN E): the decoration's plan made elsewhere (the decor worker: vehiclePassClient.ts),
+ *  null when the tank takes no decoration; a throw or a rejection falls back to the in-line pass. */
+export type DecorPlanner = (args: DecorationAttachmentArgs) => DecorPlan | null | PromiseLike<DecorPlan | null>;
+
+export interface TankFactoryOptions {
   camoSeed?: number;
   camoPattern?: string | null;
   quality?: 'high' | 'ai' | 'low' | 'preview';
@@ -969,13 +1327,51 @@ interface TankFactoryOptions {
   materialMode?: 'rendered' | 'geometry-only';
   proceduralOnly?: boolean;
   geometryReceipt?: boolean;
+  /** Seat the insignia and designation with the live surface solver (finalizeVehicleMarkingSeats) instead of the
+   * generated seats (vehicleMarkingSeats.generated.ts). Only tools/gen-vehicle-marking-seats.mjs passes it (update and
+   * --check, the seats' drift guard); every other build, receipt builds included, applies the generated seats as the
+   * game does (2026-10-05: leo2a6_ua's receipt builds ran the solver for 167-325 s). A vehicle without generated seats
+   * falls back to the solver either way. The solver sees the suit or field net (assemblyInCore). */
+  solveMarkingSeats?: boolean;
   /** Default-on anatomy metadata; static wreck baking discards this receipt. */
   eraVisualBindingReceipt?: boolean;
+  /** 279: the end-of-build slab settle (slabDiagonalSettle.ts), default on; off only as its receipts' control. */
+  slabDiagonalSettle?: boolean;
+  /** 279 (era-seat): eraBindingFrame's planted control only: rig_turret squashed by `turretScale` before the ERA binding
+   *  fits, and with `rigFrame` the binding's faces left in the rig's unscaled frame (the binding before 279). */
+  eraBindingPlant?: { turretScale: readonly [number, number, number]; rigFrame?: boolean };
+  /** 279 (era-seat): receipts only: false builds the 278 path, no cassette classified or seated (eraCassetteSeatFleet). */
+  eraCassetteSeat?: boolean;
+  /** A stepped build's decoration plans here (a driver that awaits the yielded waits passes it); createTank and the
+   *  Node tools plan in-line. */
+  decorPlanner?: DecorPlanner;
   batchStatic?: boolean;
   deferStaticBatch?: boolean;
   battleDetailLod?: boolean;
   staticPreview?: boolean;
   decor?: boolean;
+  /** P21 static draw merges on batchStatic builds (staticDrawMerge.ts): contiguous
+   * same-material runs per articulation owner. 'identity' (the default) folds only
+   * parts at their owner's frame, so every vertex byte is unchanged; 'translations'
+   * also bakes pure translations (more draws saved, but float rounding of the baked
+   * positions moved up to 1,615 px in the P21 captures); 'off' keeps the separate
+   * draws (A/B receipts and probes). */
+  staticDrawMerge?: 'off' | 'identity' | 'translations' | 'dual';
+  /** Build the deferred assembly (TankBuilderPort.afterAssemble: a suit or field net) inside the core, where it ran
+   * before 2026-10-16, instead of in its own slices after the core checkpoint. Only the parity receipts pass it
+   * (tools/deferred-assembly-parity.mjs, tankFactoryDeferredAssembly.selftest.mjs): both builds must be identical.
+   * A solveMarkingSeats build always builds it in the core: the marking solver measures the finished vehicle. */
+  assemblyInCore?: boolean;
+  /** FSP-06 material-role census (tools/material-roles-audit.mjs): observes every authored part with the
+   * bucket it merges into, before the merge erases part identity. Diagnostic only; builds are byte-identical
+   * when absent. */
+  partCensus?: ((bucket: string, part: THREE.BufferGeometry, source: 'add' | 'mudguard' | 'moduleVisual') => void) | null;
+  /** Every live part once the build is done (after size scaling and bucket clears, just before merging), in its
+   * bucket's frame: offline censuses that must see the vehicle as shipped (tools/hull-contact-census-lib.mjs). */
+  finalPartCensus?: ((bucket: string, part: THREE.BufferGeometry) => void) | null;
+  /** 279: the turret seat's foot fit for this build instead of the id's own (turretSeatRace.ts TURRET_FOOT_FIT): probes
+   *  that measure another fit only. */
+  turretFootFit?: TurretFootFit | null;
 }
 
 interface TankEngineContext {
@@ -987,7 +1383,7 @@ interface TankEngineContext {
   releaseShadowMaterial?: (material: THREE.Material) => boolean;
 }
 
-function normalizeTankEngineContext(value: RuntimeValue): TankEngineContext | null | undefined {
+export function normalizeTankEngineContext(value: RuntimeValue): TankEngineContext | null | undefined {
   if (value == null) return value;
   if (typeof value !== 'object') throw new TypeError('Tank engine context must be an object');
   const context = value as Partial<TankEngineContext>;
@@ -1010,7 +1406,7 @@ interface PresentationAnchor {
   zM: number;
 }
 
-interface TankVisual {
+export interface TankVisual {
   root: THREE.Group;
   specId: string;
   dims: { lengthM: number; widthM: number; heightM: number };
@@ -1040,24 +1436,68 @@ interface TankVisual {
     presentationState?: RuntimeValue,
     detailVisible?: boolean,
   ): void;
-  gunMuzzleWorld(out: THREE.Vector3, muzzleIndex?: number): THREE.Vector3;
-  gunDirWorld(out: THREE.Vector3): THREE.Vector3;
+  gunMuzzleWorld(out: THREE.Vector3, muzzleIndex?: number, guided?: boolean): THREE.Vector3;
+  gunDirWorld(out: THREE.Vector3, muzzleIndex?: number, launcher?: boolean): THREE.Vector3;
+  /** (276) The running gear's track hitbox as built, for the anatomy generator (tools/combat-rig-measure.mjs): the
+   *  calibration carries it and finalizeCombatAnatomy attaches the prisms; the build itself writes no combat data. */
+  readonly trackHitbox: readonly TrackHitboxReceipt[] | null;
+  /** (276) How many launcher tubes the build draws a mouth for (the generator measures each). */
+  readonly launcherTipCount: number;
   gunPivotWorld(out: THREE.Vector3): THREE.Vector3;
   turretTopWorld(out: THREE.Vector3): THREE.Vector3;
-  recoilKick(ageS?: number, impulseScale?: number, muzzleIndex?: number): number | null;
+  recoilKick(ageS?: number, impulseScale?: number, muzzleIndex?: number, guided?: boolean): number | null;
   setGroundSampler(sampler?: RuntimeValue): void;
   hitFlinch(nx: number, nz: number, magnitude: number, stateYaw?: number): void;
   applyEquipmentDamage(event: EquipmentDamageEvent): boolean;
   setTrackState(module: 'trackL' | 'trackR', broken: boolean): void;
+  setWeaponModuleState(module: string, state: ModuleStateName): void;
   stripEra(plateName: string): boolean;
   resetEra(): boolean;
-  setDestroyed(options?: { pop?: boolean; ageS?: number }): void;
+  /** `lateCause` (2026-11-02 audit F10): the kill's cause arriving after this wreck was laid (a network peer's event
+   *  after its row's flag): a pop then upgrades a young plain wreck to the cook-off (wreckLifecycle.ts). Any other
+   *  repeat on a wreck does nothing. */
+  setDestroyed(options?: { pop?: boolean; ageS?: number; lateCause?: boolean }): void;
+  /** (2026-11-02 audit F10) The wreck as its one declared state (wreckLifecycle.ts): intact, plain, cook-off, disposed. */
+  wreckState(): TankWreckState;
+  /** (2026-11-02 audit F10) This visual's life: bumped by every reset and its disposal, so a beat deferred for one life
+   *  (an FX timer's wreck, fx/effects.ts) never lands on the next. */
+  wreckLife(): number;
+  /**
+   * The wreck's turret body pose for this frame (physics lane): the turret frame's world pose [x, y, z, qx, qy, qz, qw]
+   * the simulation owns (sim/wreckTurrets.ts), interpolated by the caller; null when none is offered this frame.
+   */
+  setWreckTurretPose(pose: ArrayLike<number> | null): void;
+  /** A host will send this wreck's turret pose: hold the turret on its seat until it does, never simulate it here.
+   *  Before the kill it holds for the next wreck (resetDestroyed clears it). */
+  awaitWreckTurretPose(): void;
+  /** (2026-11-02 audit F10) The wreck turret's frame pose [x, y, z, qx, qy, qz, qw] as its authority last had it placed,
+   *  into `out`; false when no authority holds the turret (the killcam re-wrecks a restaged victim there). */
+  wreckTurretHeldPose(out: Float64Array): boolean;
+  /** (round 2 U32) Whether an authority poses this wreck's turret (awaited, placed, or carried on from its last pose):
+   *  a fresh kill's awaited host pose counts before any placement (the killcam's receipt declares it again). */
+  wreckTurretAuthority(): boolean;
   isDestroyed(): boolean;
   prewarmBurn(): THREE.Object3D[];
+  /**
+   * The scoped armour paint's handles (262, game/armorAimOverlay.ts): the burn hook's uniforms (materials.ts uAp*: the
+   * paint rides the hook prewarmBurn installs) and the hull's and the turret's rig groups (their frames). Null when the
+   * visual draws nothing.
+   */
+  armorPaint(): {
+    uniforms: ReturnType<typeof makeBurnUniforms>; hull: THREE.Object3D; turret: THREE.Object3D | null; gun: THREE.Object3D | null;
+  } | null;
+  /** Take the disarmed burn hooks prewarmBurn put on an intact visual off again (the Garage adopting its battle hero). */
+  releaseBurnHooks(): void;
   getWreckFallbackMaterial(): THREE.Material;
   stageBattleDetailsForWarm(): () => void;
+  /** The turret ring as built, hull frame (turretRingWell.ts): what a wreck's ring plate and a hulk's well are sized
+   *  from. Measured once while the turret is seated; null on a turretless hull. */
+  turretRingSeat(): TurretRingSeat | null;
   resetDestroyed(): void;
   resetForGaragePresentation(): void;
+  /** (perf-255) Build the far LOD now (a battle visual streamer's budgeted slice) instead of the first frame the vehicle
+   * stands that far; false when it has none or has built it. */
+  prepareFarLod?(): boolean;
   setVisible(visible: boolean): void;
   dispose(): void;
 }
@@ -1101,9 +1541,18 @@ interface DestructibleGeometryRange {
   original: ReturnType<(THREE.BufferAttribute | THREE.InterleavedBufferAttribute)['array']['slice']>;
 }
 
+/** Release 227, round 7: a suit's vertices that fall onto the permanent stock when their cluster is spent. */
+interface DestructibleDrape {
+  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute;
+  indices: Uint32Array;
+  original: Float32Array;
+  spent: Float32Array;
+}
+
 interface DestructibleCluster {
   ranges: DestructibleGeometryRange[];
   spent: boolean;
+  drapes?: DestructibleDrape[];
 }
 
 interface VisualEraCluster {
@@ -1137,8 +1586,8 @@ interface AuthoredRange {
 }
 
 type RigGroupKey = 'hullG' | 'turretG' | 'recoilG' | 'gunG' | 'barrel0G' | 'barrel1G';
-type TankMaterialKey = 'hull' | 'rubber' | 'detail' | 'dark' | 'wood' | 'canvasCloth'
-  | 'glass' | 'barrel' | 'spareTrack' | 'shadow';
+type TankMaterialKey = 'hull' | 'rubber' | 'detail' | 'dark' | 'wood' | 'bark' | 'canvasCloth' | 'canvasPale'
+  | 'glass' | 'barrel' | 'spareTrack' | 'spareLink' | 'shadow' | 'wheels' | 'weaponSteel';
 type BucketDefinition = readonly [RigGroupKey, TankMaterialKey];
 type OriginalMaterialRecord = [VehicleMesh, THREE.Material | THREE.Material[], boolean];
 
@@ -1154,12 +1603,12 @@ function requireTankPoseState(value: RuntimeValue): TankPoseState {
   return state as TankPoseState;
 }
 
-interface StaticDetailRecord {
+export interface StaticDetailRecord {
   object: THREE.Object3D;
   baseVisible: boolean;
 }
 
-interface BattleDetailGroup {
+export interface BattleDetailGroup {
   parent: THREE.Object3D;
   group: THREE.Group;
 }
@@ -1170,27 +1619,14 @@ interface LodMidLevel {
   hysteresis?: number;
 }
 
-function isVehicleMesh(object: THREE.Object3D): object is VehicleMesh {
-  return 'isMesh' in object && object.isMesh === true;
-}
-
-function isVehicleInstancedMesh(object: THREE.Object3D): object is VehicleInstancedMesh {
-  return 'isInstancedMesh' in object && object.isInstancedMesh === true;
-}
-
-function isVehicleBatchedMesh(object: THREE.Object3D): object is THREE.BatchedMesh {
-  return 'isBatchedMesh' in object && object.isBatchedMesh === true;
-}
-
 function isVehicleGroup(object: THREE.Object3D): object is THREE.Group {
   return 'isGroup' in object && object.isGroup === true;
 }
 
-function isVehicleMaterial(resource: DisposableVehicleResource): resource is THREE.Material {
+export function isVehicleMaterial(resource: DisposableVehicleResource): resource is THREE.Material {
   return resource instanceof THREE.Material;
 }
 
-let KIT_FITTINGS: TankFittings | null = null;
 const PROFILED_BUILDER_IDS = new Set<string>();
 
 // PERF (120 Hz): track-link placement and suspension conformance are close-
@@ -1209,7 +1645,6 @@ const _q = new THREE.Quaternion();
 const _v = new THREE.Vector3();
 const _s = new THREE.Vector3();
 const _X = new THREE.Vector3(1, 0, 0);
-const _E = new THREE.Euler(); // fallen road-wheel pose (de-track scatter)
 // Gun-stabilizer solve: convert the canonical authority-owned bore direction
 // into the final visibility-amplified rendered hull frame. Dedicated scratch
 // keeps the per-tank render loop allocation-free.
@@ -1238,7 +1673,7 @@ const _stabilizedEuler = new THREE.Euler(0, 0, 0, 'YXZ');
 // same-material siblings under their existing articulation parent is exact.
 // Running end wheels, live track bands, ERA, armor and gameplay-query parts
 // deliberately stay outside this allowlist.
-const BATTLE_STATIC_BATCH_NAME = /^(?:crowsBarrelShadowRun|gearAirShadowBacker|gear_(?:endWheelDress_(?:dark|detail|hull)|wheelBay(?:AO|VoidDress)|wrapPads[LR])|muzzleBoreShadowFallback(?:Rim|Annulus).*|vehicleMarking_.*)$/;
+const BATTLE_STATIC_BATCH_NAME = /^(?:crowsBarrelShadowRun|gearAirShadowBacker|gear_(?:endWheelDress_(?:dark|detail|hull)|wheelBayAO|wrapPads[LR])|muzzleBoreShadowFallback(?:Rim|Annulus|Throat).*|vehicleMarking_.*)$/;
 
 type BatchableStaticMesh = VehicleMesh & { material: THREE.Material };
 
@@ -1280,9 +1715,16 @@ function staticBatchKey(mesh: BatchableStaticMesh): string {
   ].join('|');
 }
 
+/** A rig child, or (235) the one part a baked turret squash would shear, alone in its section group (turretRigScale.ts):
+ *  it batches with its rig as it did when the rig carried the squash. */
+function staticBatchCandidate(child: THREE.Object3D): THREE.Object3D {
+  return child.userData.turretSection && child.children.length === 1 ? child.children[0] : child;
+}
+
 function collectStaticBatchGroups(parent: THREE.Object3D): Map<string, BatchableStaticMesh[]> {
   const groups = new Map<string, BatchableStaticMesh[]>();
-  for (const object of parent.children) {
+  for (const child of parent.children) {
+    const object = staticBatchCandidate(child);
     if (!isBatchableStaticMesh(object)) continue;
     const key = staticBatchKey(object);
     const group = groups.get(key) || [];
@@ -1293,13 +1735,20 @@ function collectStaticBatchGroups(parent: THREE.Object3D): Map<string, Batchable
 }
 
 function createStaticBatch(
+  parent: THREE.Object3D,
   group: BatchableStaticMesh[],
   batchIndex: number,
   disposables: DisposableVehicleResource[],
 ): VehicleMesh | null {
+  // 235: under a baked turret squash (turretRigScale.ts) the batch keeps the squash frame its identity sources sat at
+  const section = turretSectionScaleOf(parent);
+  const unsquash = section ? new THREE.Matrix4().makeScale(1 / section[0], 1 / section[1], 1 / section[2]) : null;
   const geometries = group.map((mesh) => {
     mesh.updateMatrix();
-    return mesh.geometry.clone().applyMatrix4(mesh.matrix);
+    // a section group's part keeps the frame it had under the squashed rig (its section is the squash)
+    const local = !unsquash || mesh.parent !== parent ? mesh.matrix
+      : isTurretSectionFrame(parent, mesh.matrix) ? _identity4 : new THREE.Matrix4().multiplyMatrices(unsquash, mesh.matrix);
+    return mesh.geometry.clone().applyMatrix4(local);
   });
   // Preserve indexed geometry instead of expanding every triangle to
   // non-indexed vertices through mergeAll().
@@ -1310,6 +1759,7 @@ function createStaticBatch(
   const source = group[0];
   const batch = new THREE.Mesh(merged, source.material);
   batch.name = `mobileStaticBatch_${batchIndex}`;
+  if (section) batch.scale.set(section[0], section[1], section[2]);
   batch.userData.mobileStaticBatch = true;
   batch.castShadow = source.castShadow;
   batch.receiveShadow = source.receiveShadow;
@@ -1324,7 +1774,7 @@ function replaceStaticBatchSources(
   group: VehicleMesh[],
   batch: VehicleMesh,
 ): void {
-  for (const mesh of group) parent.remove(mesh);
+  for (const mesh of group) parent.remove(mesh.parent === parent ? mesh : mesh.parent!);
   parent.add(batch);
 }
 
@@ -1340,7 +1790,7 @@ function batchMobileStaticChildren(
     let batchIndex = 0;
     for (const group of groups.values()) {
       if (group.length < 2) continue;
-      const batch = createStaticBatch(group, batchIndex, disposables);
+      const batch = createStaticBatch(parent, group, batchIndex, disposables);
       if (!batch) continue;
       batchIndex++;
       replaceStaticBatchSources(parent, group, batch);
@@ -1357,12 +1807,18 @@ function collectMobileDetailObjects(
   rigParents: readonly THREE.Object3D[],
 ): StaticDetailRecord[] {
   const records: StaticDetailRecord[] = [];
+  const combatObjects = combatVisibleObjects(root);
   const managedGroups = new Set<THREE.Object3D>();
   root.traverse((object) => {
+    if (combatObjects.has(object)) return;
     if (!(object instanceof THREE.Group)) return;
     const name = object.name || '';
+    // A carved muzzle (carvedMuzzleBore.ts) cut its aperture out of the barrel's own face: its wall and backstop
+    // close that hole, so hiding them with distance would let the player see through the gun (sealed lane).
+    const carvedMouth = name.startsWith('muzzleBoreShadowFallback')
+      && object.children.some((child) => child.userData?.carvedBoreStock);
     if (name.startsWith('rig_decor_') || name.startsWith('fitting_')
-        || name.startsWith('muzzleBoreShadowFallback')) managedGroups.add(object);
+        || (name.startsWith('muzzleBoreShadowFallback') && !carvedMouth)) managedGroups.add(object);
   });
   const underManagedGroup = (object: THREE.Object3D): boolean => {
     for (let parent = object.parent; parent; parent = parent.parent) {
@@ -1374,9 +1830,10 @@ function collectMobileDetailObjects(
   for (const group of managedGroups) records.push({ object: group, baseVisible: group.visible });
   const fineGear = /^(gearRoadWheel.*(?:Inset|Ring|Rim|Bowl|Hub|Dish|Recess)|gearReturnRollers|gearEndWheelHardware)$/;
   root.traverse((object) => {
-    if (!isVehicleMesh(object) || underManagedGroup(object)) return;
+    if (!isVehicleMesh(object) || combatObjects.has(object) || underManagedGroup(object)) return;
     const name = object.name || '';
-    const anonymousStatic = !name && object.parent !== null && rigParents.includes(object.parent)
+    const owner = object.parent?.userData.turretSection ? object.parent.parent : object.parent;
+    const anonymousStatic = !name && owner !== null && rigParents.includes(owner)
       && Object.keys(object.userData || {}).length === 0
       && !String((Array.isArray(object.material) ? object.material[0] : object.material)?.name || '')
         .includes('armor-paint');
@@ -1422,6 +1879,9 @@ function installBattleDetailGroups(records: readonly StaticDetailRecord[]): {
     group.userData.battleDetailGroup = true;
     group.matrixAutoUpdate = false; // identity under the same articulation parent
     group.updateMatrix();
+    // its members keep a baked turret squash's frame (turretRigScale.ts): the static merge reads it here as on the rig
+    const section = turretSectionScaleOf(parent);
+    if (section) group.userData[TURRET_SECTION_SCALE_KEY] = section;
     for (const object of objects) {
       parent.remove(object);
       group.add(object);
@@ -1441,11 +1901,59 @@ function installBattleDetailGroups(records: readonly StaticDetailRecord[]): {
 // Give every raster-visible mesh a deterministic sub-depth in semantic order.
 // `polygonOffsetFactor = 0` avoids slope-dependent crawling; one depth-buffer
 // unit between layers is enough to break equality without changing silhouette
-// geometry or pulling a fitting visibly away from its support. The callback is
+// geometry or pulling a fitting visibly away from its support. Each draws with
+// an offset bounded by contact (coplanarDepth.ts, 243): a unit per mesh grew to
+// centimetres of eye depth at Gallery and battle range. The callback is
 // object-local even though materials are shared: Three invokes it immediately
 // before applying the material's raster state for that draw. Shadow materials
 // are deliberately ignored, so the arbitration cannot introduce shadow acne.
-function installCoplanarDepthLayers(root: THREE.Object3D): void {
+// Owner 2026-10-02 ("shadows on tanks make them look a lil flat"): the vehicle materials' ground occlusion reads one
+// shared ground reference (materials.ts); every final mesh of this vehicle points it at the vehicle's root just
+// before it draws and releases it after, so the lower hull, running gear and track run of whichever tank is drawing
+// fall off toward its own ground contact. Installed after decoration, batching and detail regrouping, beside the
+// coplanar layers, so every color-pass mesh carries it; the root closure costs no parent walk per draw.
+export function installVehicleGroundReference(root: THREE.Object3D): void {
+  root.traverse((object) => {
+    if ((object as THREE.Mesh).isMesh) wrapVehicleGround(object, root);
+  });
+}
+
+/** Whether a local matrix is the identity (to within float noise). */
+function isIdentityMatrix(matrix: THREE.Matrix4): boolean {
+  const e = matrix.elements;
+  for (let i = 0; i < 16; i++) if (Math.abs(e[i] - (i % 5 === 0 ? 1 : 0)) > 1e-6) return false;
+  return true;
+}
+
+/** (perf-255) A fixed coplanar depth offset on one draw (installCoplanarDepthLayers' hook, for the far LOD's stand-ins). */
+function installFixedDepth(object: VehicleMesh, materials: THREE.Material[], depth: number, ties: number): void {
+  const previous = object.onBeforeRender;
+  object.onBeforeRender = function applyCoplanarDepthLayer(
+    renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, geometry: THREE.BufferGeometry,
+    renderedMaterial: THREE.Material, group: THREE.Group,
+  ) {
+    if (previous) previous.call(this, renderer, scene, camera, geometry, renderedMaterial, group);
+    if (!materials.includes(renderedMaterial) || renderedMaterial.depthTest === false) return;
+    renderedMaterial.polygonOffset = true;
+    renderedMaterial.polygonOffsetFactor = 0;
+    renderedMaterial.polygonOffsetUnits = -coplanarDepthUnits(depth, ties, (camera as THREE.PerspectiveCamera | null)?.near ?? 0);
+  };
+}
+
+/** One draw's ground reference around its render hooks (installVehicleGroundReference; the far LOD's stand-ins). */
+function wrapVehicleGround(object: THREE.Object3D, root: THREE.Object3D): void {
+  const before = object.onBeforeRender, after = object.onAfterRender;
+  object.onBeforeRender = function vehicleGroundBefore(...args: Parameters<THREE.Object3D['onBeforeRender']>) {
+    setVehicleGroundFromRoot(root);
+    before.apply(this, args);
+  };
+  object.onAfterRender = function vehicleGroundAfter(...args: Parameters<THREE.Object3D['onAfterRender']>) {
+    after.apply(this, args);
+    resetVehicleGround();
+  };
+}
+
+function collectCoplanarDepthLayers(root: THREE.Object3D): CoplanarLayerRecord[] {
   interface DepthRecord {
     object: VehicleMesh;
     materials: THREE.Material[];
@@ -1484,10 +1992,24 @@ function installCoplanarDepthLayers(root: THREE.Object3D): void {
   });
   records.sort((lhs, rhs) => lhs.priority - rhs.priority
     || lhs.traversalIndex - rhs.traversalIndex);
-  records.forEach((record, index) => {
-    const layer = index + 1;
-    const { object, materials } = record;
-    object.userData.coplanarDepthLayer = layer;
+  return records.map(({ object, materials }, index) => ({ object, materials, layer: index + 1 }));
+}
+
+export function installCoplanarDepthLayers(
+  root: THREE.Object3D, records: readonly CoplanarLayerRecord[],
+  /** (perf-250) the 'dual' merge's far layer order: an object in it draws with its far offset while `mode.far` holds, and
+   * a far copy (in it alone) always does; the root's record of the layers is the near order's, the identity build's. */
+  dual?: { readonly far: readonly CoplanarLayerRecord[]; readonly mode: { readonly far: boolean } },
+): void {
+  let top = 0;
+  const farOf = new Map<THREE.Object3D, CoplanarLayerRecord>();
+  if (dual) for (const record of dual.far) farOf.set(record.object, record);
+  const install = (object: VehicleMesh, materials: THREE.Material[], depth: number, ties: number,
+    far: CoplanarLayerRecord | null): void => {
+    const farDepth = far ? far.depth ?? far.layer : depth, farTies = far ? far.ties ?? 0 : ties;
+    const mode = far ? dual!.mode : null;
+    // (perf-255) the offset this draw takes in the far order (the far LOD's stand-ins take their sources')
+    if (far) { object.userData.coplanarFarDepthOffset = farDepth; object.userData.coplanarFarDepthTies = farTies; }
     const previous = object.onBeforeRender;
     object.onBeforeRender = function applyCoplanarDepthLayer(
       renderer: THREE.WebGLRenderer,
@@ -1501,16 +2023,85 @@ function installCoplanarDepthLayers(root: THREE.Object3D): void {
       if (!materials.includes(renderedMaterial) || renderedMaterial.depthTest === false) return;
       renderedMaterial.polygonOffset = true;
       renderedMaterial.polygonOffsetFactor = 0;
-      renderedMaterial.polygonOffsetUnits = -layer;
+      const useFar = mode !== null && mode.far;
+      // exact ties climb more under a deeper near plane (the Gallery's tight one): coplanarDepth.ts coplanarDepthUnits
+      renderedMaterial.polygonOffsetUnits = -coplanarDepthUnits(useFar ? farDepth : depth, useFar ? farTies : ties,
+        (camera as THREE.PerspectiveCamera | null)?.near ?? 0);
     };
-  });
+  };
+  for (const { object, materials, layer, depth = layer, ties = 0 } of records) {
+    object.userData.coplanarDepthLayer = layer;
+    object.userData.coplanarDepthOffset = depth;
+    object.userData.coplanarDepthTies = ties;
+    top = Math.max(top, depth);
+    install(object, materials, depth, ties, farOf.get(object) ?? null);
+    farOf.delete(object);
+  }
+  // the far copies (the far order's own records): they draw only in the far mode, with their far offsets
+  for (const record of farOf.values()) {
+    const depth = record.depth ?? record.layer, ties = record.ties ?? 0;
+    record.object.userData.coplanarDepthLayer = record.layer;
+    record.object.userData.coplanarDepthOffset = depth;
+    record.object.userData.coplanarDepthTies = ties;
+    install(record.object, record.materials, depth, ties, null);
+  }
   root.userData.coplanarDepthLayerCount = records.length;
+  // the deepest offset any record draws with: one unit past it is in front of every layer
+  root.userData.coplanarDepthTop = top;
 }
+
+/** (perf-250) The 'dual' static merge draws a vehicle's far copies from this screen-equivalent camera distance (m) and its
+ * parts again under FAR_MERGE_RETURN_M: past ~25 m the translated merge's float rounding moves no pixel a player can see
+ * (the coordinator's ruling on the CPU render pairs), nearer the parts draw exactly as the identity build. */
+export const FAR_MERGE_ENTER_M = 30;
+export const FAR_MERGE_RETURN_M = 27;
 
 // LOD1: greeble-class objects vanish past this range; the camo hull/turret
 // shells, wheels and track band carry the silhouette. The renderer drives
 // THREE.LOD automatically, so articulation (turret yaw) is unaffected.
 const LOD1_DIST = 150;
+/** Wheel dressing (seatWheelDressing): a part may reach this far past a wheel's outer face, start this far inboard of
+ * its inner face, and stand at most this far proud of the outer face with its innermost point, and still be the
+ * wheel's (the Challenger 2's idler hub rings stand 3 cm proud of the idler; a skirt's bolts stand clear of it). */
+const WHEEL_DRESSING_OUTBOARD_M = 0.10;
+const WHEEL_DRESSING_INBOARD_M = 0.005;
+const WHEEL_DRESSING_FACE_GAP_M = 0.035;
+/** ...and may stand this far past the wheel's drawn rim (the M41's profile tyre band rounds a wheel drawn smaller). */
+const WHEEL_DRESSING_RIM_M = 0.03;
+/** ...and, on a road wheel, be centred on its axle to within this or reach its outer face plane to within that. */
+const WHEEL_DRESSING_HUB_M = 0.025;
+const WHEEL_DRESSING_FACE_DEPTH_M = 0.005;
+/** A part within this of a static part's surface is fixed to the hull, not the wheel's. */
+const WHEEL_DRESSING_CONTACT_M = 0.005;
+/** A profile's suspension arm (seatWheelDressing): a bar at most this long along the axle, its outer side within this of
+ * the wheel's outer face and reaching to within this of its inner face (the Tamoyo 3's arms end 5 cm inboard of the
+ * wheel; tub strakes and belly shoulders stop 18 cm or more short of it), one end within this of the axle (or a
+ * quarter of the wheel's radius) and the other no further out than this. */
+const WHEEL_ARM_SPAN_M = 0.15;
+const WHEEL_ARM_FACE_M = 0.02;
+const WHEEL_ARM_INBOARD_M = 0.10;
+const WHEEL_ARM_HUB_M = 0.06;
+const WHEEL_ARM_REACH_M = 1.2;
+
+/** Whether some vertex of `a` lies within `d` of a triangle of `b` (one frame; `near` is a's box grown by d). */
+function geometryTouches(a: THREE.BufferGeometry, b: THREE.BufferGeometry, d: number, near: THREE.Box3): boolean {
+  const pa = a.getAttribute('position'), pb = b.getAttribute('position'), index = b.index;
+  if (!pa || !pb) return false;
+  const triangle = new THREE.Triangle(), box = new THREE.Box3(), p = new THREE.Vector3(), q = new THREE.Vector3();
+  const count = index ? index.count : pb.count;
+  for (let t = 0; t + 2 < count; t += 3) {
+    triangle.a.fromBufferAttribute(pb, index ? index.getX(t) : t);
+    triangle.b.fromBufferAttribute(pb, index ? index.getX(t + 1) : t + 1);
+    triangle.c.fromBufferAttribute(pb, index ? index.getX(t + 2) : t + 2);
+    box.setFromPoints([triangle.a, triangle.b, triangle.c]).expandByScalar(d);
+    if (!box.intersectsBox(near)) continue;
+    for (let i = 0; i < pa.count; i++) {
+      p.fromBufferAttribute(pa, i);
+      if (box.containsPoint(p) && triangle.closestPointToPoint(p, q).distanceToSquared(p) <= d * d) return true;
+    }
+  }
+  return false;
+}
 function lodWrap(
   parent: THREE.Object3D,
   obj: THREE.Object3D,
@@ -1562,6 +2153,8 @@ const PROC_SHADOW_DEPTH_MAT = new THREE.MeshDepthMaterial({
 });
 const PROC_SHADOW_BODY_INSET_M = 0.05;
 const PROC_SHADOW_GUN_INSET_M = 0.012;
+const PROC_SHADOW_BARREL_OVERLAP_M = 0.05;
+const PROC_SHADOW_BARREL_SEAM_M = 0.04;
 const PROC_SHADOW_MIN_AXIS_SCALE = 0.8;
 const SHADOW_SUPPORT_DIRECTIONS = (() => {
   const directions = [
@@ -1591,22 +2184,59 @@ const SHADOW_SUPPORT_DIRECTIONS = (() => {
 // object properties for every dot product was measurable cold garage/battle
 // build work on constrained CPUs; packed numeric lanes preserve the exact
 // IEEE-754 operation order and therefore the exact selected support points.
-const SHADOW_SUPPORT_X = new Float64Array(SHADOW_SUPPORT_DIRECTIONS.length);
-const SHADOW_SUPPORT_Y = new Float64Array(SHADOW_SUPPORT_DIRECTIONS.length);
-const SHADOW_SUPPORT_Z = new Float64Array(SHADOW_SUPPORT_DIRECTIONS.length);
-for (let i = 0; i < SHADOW_SUPPORT_DIRECTIONS.length; i++) {
-  const direction = SHADOW_SUPPORT_DIRECTIONS[i];
-  SHADOW_SUPPORT_X[i] = direction.x;
-  SHADOW_SUPPORT_Y[i] = direction.y;
-  SHADOW_SUPPORT_Z[i] = direction.z;
+interface ShadowSupportSet {
+  readonly x: Float64Array;
+  readonly y: Float64Array;
+  readonly z: Float64Array;
+  readonly count: number;
 }
+
+function packShadowSupports(directions: readonly THREE.Vector3[]): ShadowSupportSet {
+  const set = {
+    x: new Float64Array(directions.length),
+    y: new Float64Array(directions.length),
+    z: new Float64Array(directions.length),
+    count: directions.length,
+  };
+  directions.forEach((direction, i) => {
+    set.x[i] = direction.x;
+    set.y[i] = direction.y;
+    set.z[i] = direction.z;
+  });
+  return set;
+}
+
+const SHADOW_SUPPORTS = packShadowSupports(SHADOW_SUPPORT_DIRECTIONS);
+// 243: the gun proxy is three hulls in one draw, together inside the per-
+// caster 120 triangles. The mantlet takes the 26 cube supports (axes, edge
+// and corner diagonals: a mantlet is a box; at most 48 triangles); each half
+// of the barrel, a tube along +Z of the gun group, eight radial supports at
+// its two end rings plus the two axial ones (at most 32).
+const MANTLET_SHADOW_SUPPORTS = packShadowSupports((() => {
+  const directions: THREE.Vector3[] = [];
+  for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) {
+    if (x || y || z) directions.push(new THREE.Vector3(x, y, z).normalize());
+  }
+  return directions;
+})());
+const BARREL_SHADOW_SUPPORTS = packShadowSupports((() => {
+  const directions = [new THREE.Vector3(0, 0, 1), new THREE.Vector3(0, 0, -1)];
+  for (const tilt of [-0.45, 0.45]) {
+    for (let i = 0; i < 8; i++) {
+      const angle = (i / 8) * Math.PI * 2;
+      directions.push(new THREE.Vector3(Math.cos(angle), Math.sin(angle), tilt).normalize());
+    }
+  }
+  return directions;
+})());
 
 function uniqueShadowSupportPoints(
   bestDots: Float64Array,
   bestPoints: Float64Array,
+  supports: ShadowSupportSet,
 ): Map<string, THREE.Vector3> {
   const unique = new Map<string, THREE.Vector3>();
-  for (let index = 0; index < SHADOW_SUPPORT_DIRECTIONS.length; index++) {
+  for (let index = 0; index < supports.count; index++) {
     if (!Number.isFinite(bestDots[index])) continue;
     const offset = index * 3;
     const x = bestPoints[offset];
@@ -1657,6 +2287,7 @@ function authoredShadowHull(
   owner: THREE.Object3D,
   sourceMeshes: readonly (THREE.Object3D | undefined)[],
   insetM: number,
+  supports: ShadowSupportSet = SHADOW_SUPPORTS,
 ): THREE.BufferGeometry | null {
   const sources = sourceMeshes.filter((mesh): mesh is VehicleMesh =>
     !!mesh && isVehicleMesh(mesh) && !isVehicleInstancedMesh(mesh)
@@ -1666,9 +2297,10 @@ function authoredShadowHull(
   const ownerInverse = new THREE.Matrix4().copy(owner.matrixWorld).invert();
   const localMatrix = new THREE.Matrix4();
   const point = new THREE.Vector3();
-  const bestDots = new Float64Array(SHADOW_SUPPORT_DIRECTIONS.length);
+  const bestDots = new Float64Array(supports.count);
   bestDots.fill(-Infinity);
-  const bestPoints = new Float64Array(SHADOW_SUPPORT_DIRECTIONS.length * 3);
+  const bestPoints = new Float64Array(supports.count * 3);
+  const supportX = supports.x, supportY = supports.y, supportZ = supports.z;
   let sourceTriangles = 0;
   for (const mesh of sources) {
     mesh.updateWorldMatrix(true, false);
@@ -1697,11 +2329,11 @@ function authoredShadowHull(
         pz = point.z;
       }
       for (let directionIndex = 0;
-        directionIndex < SHADOW_SUPPORT_DIRECTIONS.length;
+        directionIndex < supports.count;
         directionIndex++) {
-        const dot = px * SHADOW_SUPPORT_X[directionIndex]
-          + py * SHADOW_SUPPORT_Y[directionIndex]
-          + pz * SHADOW_SUPPORT_Z[directionIndex];
+        const dot = px * supportX[directionIndex]
+          + py * supportY[directionIndex]
+          + pz * supportZ[directionIndex];
         if (dot <= bestDots[directionIndex]) continue;
         bestDots[directionIndex] = dot;
         const offset = directionIndex * 3;
@@ -1712,8 +2344,213 @@ function authoredShadowHull(
     }
   }
 
-  const supportPoints = uniqueShadowSupportPoints(bestDots, bestPoints);
+  const supportPoints = uniqueShadowSupportPoints(bestDots, bestPoints, supports);
   return finalizeAuthoredShadowHull(supportPoints, sourceTriangles, insetM);
+}
+
+/**
+ * 243: the hull of the part of a barrel between two owner-frame stations along +Z. The tube is cut, not filtered: a
+ * long cylinder has vertices only on its end rings, so its triangles are clipped to the slab and the cut points
+ * count as supports too.
+ */
+function barrelSegmentShadowHull(
+  owner: THREE.Object3D,
+  sourceMeshes: readonly THREE.Object3D[],
+  insetM: number,
+  supports: ShadowSupportSet,
+  fromZ: number,
+  toZ: number,
+): THREE.BufferGeometry | null {
+  const sources = sourceMeshes.filter((mesh): mesh is VehicleMesh =>
+    isVehicleMesh(mesh) && !isVehicleInstancedMesh(mesh) && !!mesh.geometry?.getAttribute('position'));
+  if (!sources.length || !(toZ > fromZ)) return null;
+  owner.updateWorldMatrix(true, true);
+  const ownerInverse = new THREE.Matrix4().copy(owner.matrixWorld).invert();
+  const localMatrix = new THREE.Matrix4();
+  const bestDots = new Float64Array(supports.count).fill(-Infinity);
+  const bestPoints = new Float64Array(supports.count * 3);
+  const consider = (px: number, py: number, pz: number): void => {
+    for (let direction = 0; direction < supports.count; direction++) {
+      const dot = px * supports.x[direction] + py * supports.y[direction] + pz * supports.z[direction];
+      if (dot <= bestDots[direction]) continue;
+      bestDots[direction] = dot;
+      bestPoints[direction * 3] = px;
+      bestPoints[direction * 3 + 1] = py;
+      bestPoints[direction * 3 + 2] = pz;
+    }
+  };
+  const corners = [new THREE.Vector3(), new THREE.Vector3(), new THREE.Vector3()];
+  let sourceTriangles = 0;
+  for (const mesh of sources) {
+    mesh.updateWorldMatrix(true, false);
+    localMatrix.multiplyMatrices(ownerInverse, mesh.matrixWorld);
+    const position = mesh.geometry.getAttribute('position');
+    const index = mesh.geometry.index;
+    const count = index ? index.count : position.count;
+    sourceTriangles += count / 3;
+    for (let triangle = 0; triangle + 2 < count; triangle += 3) {
+      for (let k = 0; k < 3; k++) {
+        corners[k].fromBufferAttribute(position, index ? index.getX(triangle + k) : triangle + k).applyMatrix4(localMatrix);
+      }
+      for (let k = 0; k < 3; k++) {
+        const a = corners[k], b = corners[(k + 1) % 3];
+        if (a.z >= fromZ && a.z <= toZ) consider(a.x, a.y, a.z);
+        for (const station of [fromZ, toZ]) {
+          if ((a.z - station) * (b.z - station) >= 0) continue;
+          const t = (station - a.z) / (b.z - a.z);
+          consider(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, station);
+        }
+      }
+    }
+  }
+  const supportPoints = uniqueShadowSupportPoints(bestDots, bestPoints, supports);
+  return finalizeAuthoredShadowHull(supportPoints, sourceTriangles, insetM);
+}
+
+/** The owner-frame z extent of some meshes' geometry bounds. */
+function ownerZRange(owner: THREE.Object3D, meshes: readonly THREE.Object3D[]): [number, number] | null {
+  owner.updateWorldMatrix(true, true);
+  const ownerInverse = new THREE.Matrix4().copy(owner.matrixWorld).invert();
+  const bounds = new THREE.Box3(), box = new THREE.Box3(), relative = new THREE.Matrix4();
+  for (const mesh of meshes) {
+    if (!isVehicleMesh(mesh) || !mesh.geometry) continue;
+    mesh.updateWorldMatrix(true, false);
+    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+    if (!mesh.geometry.boundingBox) continue;
+    bounds.union(box.copy(mesh.geometry.boundingBox).applyMatrix4(relative.multiplyMatrices(ownerInverse, mesh.matrixWorld)));
+  }
+  return bounds.isEmpty() ? null : [bounds.min.z, bounds.max.z];
+}
+
+/** Several convex shadow hulls as one proxy geometry (one draw), keeping the hull provenance its receipts read. */
+function joinShadowHulls(hulls: readonly (THREE.BufferGeometry | null)[]): THREE.BufferGeometry | null {
+  const parts = hulls.filter((hull): hull is THREE.BufferGeometry => !!hull);
+  if (parts.length < 2) return parts[0] ?? null;
+  const geometry = mergeGeometries(parts, false);
+  if (!geometry) return parts[0];
+  const scales = parts.map((part) => part.userData.shadowAxisScale as number[]);
+  geometry.computeBoundingBox();
+  geometry.computeBoundingSphere();
+  geometry.userData.authoredShadowHull = true;
+  geometry.userData.shadowHulls = parts.length;
+  geometry.userData.shadowSourceTriangles = parts.reduce((sum, part) => sum + part.userData.shadowSourceTriangles, 0);
+  geometry.userData.shadowSupportPoints = parts.reduce((sum, part) => sum + part.userData.shadowSupportPoints, 0);
+  geometry.userData.shadowInsetM = parts[0].userData.shadowInsetM;
+  geometry.userData.shadowAxisScale = [0, 1, 2].map((axis) => Math.min(...scales.map((scale) => scale[axis])));
+  for (const part of parts) part.dispose();
+  return geometry;
+}
+
+/**
+ * Round 28: the real meshes a near hull casts into the cascade that covers it — the authored armour shells, the
+ * gun, the track bands and the instanced running gear (one draw each), never the greeble, decals, fills or the
+ * 30k-triangle detailed track pads. Ordered by triangle count so the cap keeps the largest silhouettes.
+ */
+function isSuitShadowCaster(object: THREE.Object3D): boolean {
+  return object.userData.fieldSuit === true && /_ghillie_/.test(object.name || '');
+}
+
+/** The suit meshes collectNearShadowDetail appends after the armour it picks, in its traversal order. */
+function collectSuitShadowDetail(groups: readonly THREE.Object3D[]): THREE.Object3D[] {
+  const camouflage = new Set<THREE.Object3D>();
+  for (const group of groups) {
+    group.traverse((object) => {
+      if ((isVehicleMesh(object) || isVehicleInstancedMesh(object)) && isSuitShadowCaster(object)) camouflage.add(object);
+    });
+  }
+  return [...camouflage];
+}
+
+/**
+ * 2026-10-16 (PERF: the garage's default tank, m1a3, wears a suit; its build was one long task at boot and in the
+ * countdown stream). Equipment laid against the finished armour (TankBuilderPort.afterAssemble: a camouflage suit or
+ * field net) is built after the core, in its own slices, and must come out exactly as it did inside the core. Each step
+ * sees the vehicle as the assembly left it: every child the core added since is lifted out for the step (and any it
+ * removed is back in its place), and afterwards the step's own children stand where they stood when it ran there,
+ * after the assembly's and before the core's later ones. The tree is private to the build throughout (no checkpoint
+ * publishes it), and a cancelled step still puts every child back before the visual is disposed.
+ */
+function captureAssemblyChildren(root: THREE.Object3D): Map<THREE.Object3D, THREE.Object3D[]> {
+  const children = new Map<THREE.Object3D, THREE.Object3D[]>();
+  root.traverse((object) => { children.set(object, object.children.slice()); });
+  return children;
+}
+
+function* runDeferredAssembly(
+  steps: ReadonlyArray<(rig: TankRig) => void | Generator<void, void, void>>,
+  assembled: Map<THREE.Object3D, THREE.Object3D[]>,
+  rig: TankRig,
+): Generator<void, THREE.Object3D[], void> {
+  const made: THREE.Object3D[] = [];
+  for (const step of steps) {
+    const stepMade: THREE.Object3D[] = [];
+    // the tree as the assembly left it: each parent's children exactly as they were, their parents restored
+    const now = new Map<THREE.Object3D, THREE.Object3D[]>();
+    const parents = new Map<THREE.Object3D, THREE.Object3D | null>();
+    for (const [parent, before] of assembled) {
+      const current = parent.children;
+      if (current.length === before.length && current.every((child, i) => child === before[i])) continue;
+      now.set(parent, current.slice());
+      for (const child of before) if (child.parent !== parent) { parents.set(child, child.parent); child.parent = parent; }
+      current.splice(0, current.length, ...before);
+    }
+    try {
+      const work = step(rig) as Generator<void, void, void> | undefined;
+      if (work) yield* work;
+    } finally {
+      for (const [parent, before] of assembled) {
+        const current = now.get(parent);
+        if (!current) continue;
+        // the step's own children, after the assembly's (still standing) and before the core's later ones
+        const held = new Set(before);
+        const added = parent.children.filter((child) => !held.has(child));
+        stepMade.push(...added);
+        parent.children.splice(0, parent.children.length,
+          ...current.filter((child) => held.has(child)), ...added, ...current.filter((child) => !held.has(child)));
+      }
+      for (const [parent, before] of assembled) {
+        if (now.has(parent)) continue;
+        const held = new Set(before);
+        stepMade.push(...parent.children.filter((child) => !held.has(child)));
+      }
+      for (const [child, parent] of parents) child.parent = parent;
+    }
+    // the next step starts from the vehicle with this one's work in place
+    for (const object of stepMade) if (object.parent) assembled.get(object.parent)?.push(object);
+    made.push(...stepMade);
+    yield;
+  }
+  return made;
+}
+
+function collectNearShadowDetail(groups: readonly THREE.Object3D[]): THREE.Object3D[] {
+  const picked: { mesh: THREE.Object3D; triangles: number }[] = [];
+  // 2026-10-11 (the netting lane's fix round, the coordinator: "solid clumps of cut branches ... casting shadow"): a
+  // field camouflage suit's net and garnish (ghillieSuit.ts, userData.fieldSuit) cast with the near hull's armour,
+  // cut by their own alpha maps (the shadow pass copies map and alphaTest), past the cap: no armour piece gives up its
+  // shadow to them, and far hulls keep the proxies alone
+  const camouflage = new Set<THREE.Object3D>();
+  for (const group of groups) {
+    group.traverse((object) => {
+      if (!(isVehicleMesh(object) || isVehicleInstancedMesh(object))) return;
+      if (isSuitShadowCaster(object)) {
+        camouflage.add(object);
+        return;
+      }
+      if (!NEAR_SHADOW_DETAIL_NAMES.has(object.name)) return;
+      if (object.userData.authoredShadowProxy) return;
+      const geometry = object.geometry;
+      const count = geometry.index ? geometry.index.count : geometry.getAttribute('position')?.count ?? 0;
+      picked.push({ mesh: object, triangles: count / 3 });
+    });
+  }
+  picked.sort((a, b) => b.triangles - a.triangles);
+  return [...picked.slice(0, NEAR_SHADOW_DETAIL_MAX_MESHES).map((entry) => entry.mesh), ...camouflage];
+}
+
+/** The procedural shadow proxies cast for every mesh under the hull, turret and recoil groups. */
+function castThroughProxies(object: THREE.Object3D): void {
+  if (isVehicleMesh(object) || isVehicleInstancedMesh(object)) object.castShadow = false;
 }
 
 function installProceduralShadowProxies(
@@ -1723,27 +2560,65 @@ function installProceduralShadowProxies(
   gunG: THREE.Group,
   recoilG: THREE.Group,
   disposables: DisposableVehicleResource[],
+  additionalSources?: TankBuilderPort['additionalShadowSources'],
 ): THREE.Mesh[] {
   const sources: THREE.Mesh[] = [];
-  for (const group of [hullG, turretG, recoilG]) {
-    group.traverse((object) => {
-      if (isVehicleMesh(object) || isVehicleInstancedMesh(object)) object.castShadow = false;
-    });
-  }
+  for (const group of [hullG, turretG, recoilG]) group.traverse(castThroughProxies);
 
   const find = (owner: THREE.Object3D, names: readonly string[]) =>
     names.map((name) => owner.getObjectByName(name)).filter((item): item is THREE.Object3D => !!item);
+  // Round 28 (2026-09-20): the proxies stay the byte-exact armour-derived hulls (suppliedShadowCoverage pins them
+  // inside the measured side armour); the tracks, wheels and the hull's own concavities shadow through the
+  // near-hull detail casters instead (nearVehicleShadowDetail.ts), which a far hull never pays for.
   const hullGeo = authoredShadowHull(hullG, find(hullG,
     ['hull', 'hullTrackGuardL', 'hullTrackGuardR', 'hullRubber',
-      'hullFixedPaintedBodywork']), PROC_SHADOW_BODY_INSET_M);
-  const turretGeo = authoredShadowHull(turretG, find(turretG, ['turret']), PROC_SHADOW_BODY_INSET_M);
-  // Mantlet + barrel share gun pitch. Merge their authored support points in
-  // gunG coordinates; recoil travel is deliberately omitted from the shadow
-  // proxy to preserve the three-draw budget during the short firing kick.
-  const gunGeo = authoredShadowHull(gunG, [
+      'hullFixedPaintedBodywork', ...(additionalSources?.hull ?? [])]), PROC_SHADOW_BODY_INSET_M);
+  const turretGeo = authoredShadowHull(turretG, find(turretG,
+    ['turret', ...(additionalSources?.turret ?? [])]), PROC_SHADOW_BODY_INSET_M);
+  // (264c) a merged part flagged rangeSilhouette (an equipment box that is a major silhouette piece: the Challenger 1's
+  // TOGS barbette) casts with its owner's proxy as a hull of its own, joined into that proxy's one draw: a hull over the
+  // shell and the box together would bridge from the box's top across the roof. Without one the proxy is unchanged.
+  const silhouetteHulls = (owner: THREE.Group): (THREE.BufferGeometry | null)[] => {
+    const hulls: (THREE.BufferGeometry | null)[] = [];
+    owner.traverse((object) => {
+      if (object.userData.rangeSilhouette && isVehicleMesh(object)) {
+        hulls.push(authoredShadowHull(owner, [object], PROC_SHADOW_BODY_INSET_M));
+      }
+    });
+    return hulls;
+  };
+  const hullCaster = joinShadowHulls([hullGeo, ...silhouetteHulls(hullG)]);
+  const turretCaster = joinShadowHulls([turretGeo, ...silhouetteHulls(turretG)]);
+  // Mantlet + barrel share gun pitch, in gunG coordinates; recoil travel is
+  // deliberately omitted from the shadow proxy to preserve the three-draw
+  // budget during the short firing kick. 243: each is its own convex hull,
+  // joined in the one proxy draw. A single hull over both ran from the wide
+  // mantlet to the slim muzzle: the gun's shadow (and the Gallery's glass
+  // shell, which drew the proxy) was a wedge several barrels wide.
+  const mantletGeo = authoredShadowHull(gunG, [
     ...find(gunG, ['gunMount']),
-    ...find(recoilG, ['gun', 'gunDark']),
-  ], PROC_SHADOW_GUN_INSET_M);
+    // Source-study receivers moved from gunDark to the stationary pitching
+    // mount. Preserve exactly that stock's historical shadow participation;
+    // unrelated legacy dark detail keeps its existing caster behavior.
+    ...find(gunG, ['gunMountDark']).filter(mesh => mesh.userData.preserveRecoilShadowSource),
+  ], PROC_SHADOW_GUN_INSET_M, MANTLET_SHADOW_SUPPORTS);
+  // The barrel is the tube in front of the mantlet (overlapping it by
+  // PROC_SHADOW_BARREL_OVERLAP_M), in two hulls along its length: a breech or
+  // receiver behind the mantlet face is inside the turret's and mantlet's
+  // shadows, and a hull from a thick collar to a slim muzzle was a wedge
+  // again (AMX-40 prototype, Ajax).
+  const barrel = find(recoilG, ['gun', 'gunDark']);
+  const barrelZ = ownerZRange(gunG, barrel);
+  const barrelHulls: (THREE.BufferGeometry | null)[] = [];
+  if (barrelZ) {
+    const fromZ = Math.max(barrelZ[0], mantletGeo?.boundingBox ? mantletGeo.boundingBox.max.z - PROC_SHADOW_BARREL_OVERLAP_M : -Infinity);
+    const midZ = (fromZ + barrelZ[1]) / 2;
+    barrelHulls.push(
+      barrelSegmentShadowHull(gunG, barrel, PROC_SHADOW_GUN_INSET_M, BARREL_SHADOW_SUPPORTS, fromZ, midZ + PROC_SHADOW_BARREL_SEAM_M),
+      barrelSegmentShadowHull(gunG, barrel, PROC_SHADOW_GUN_INSET_M, BARREL_SHADOW_SUPPORTS, midZ, barrelZ[1]),
+    );
+  }
+  const gunGeo = joinShadowHulls([mantletGeo, ...barrelHulls]);
 
   const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, name: string): void => {
     disposables.push(geo);
@@ -1760,8 +2635,8 @@ function installProceduralShadowProxies(
     parent.add(mesh);
     sources.push(mesh);
   };
-  if (hullGeo) add(hullG, hullGeo, 'hull');
-  if (turretGeo) add(turretG, turretGeo, 'turret');
+  if (hullCaster) add(hullG, hullCaster, 'hull');
+  if (turretCaster) add(turretG, turretCaster, 'turret');
   if (gunGeo) add(gunG, gunGeo, 'gun');
   return sources;
 }
@@ -1831,9 +2706,12 @@ function trackBandGeo(
 // every vertex through temporary Vector3s and BufferAttribute accessors, then
 // makes a second pass to normalize the result. Runtime track belts are plain
 // float position/normal buffers, so the same calculation can be performed in
-// one allocation-free scalar pass. This is mathematically identical for the
+// one allocation-free scalar pass (2026-10-19: hypot2/hypot3 instead of Math.hypot on
+// the per-frame track paths — V8's hypot allocates its argument array on every call,
+// ~0.3 MB a battle frame here; they return Math.hypot's exact bits, scalarHypot.ts).
+// This is mathematically identical for the
 // non-indexed procedural/extracted belts and preserves averaged normals for
-// indexed sourced belts, but removes one of the largest live CPU samples in a
+// indexed belts, but removes one of the largest live CPU samples in a
 // full battle (28 animated bands at the near-camera gear cadence).
 function recomputeTrackNormals(
   geometry: THREE.BufferGeometry,
@@ -1868,7 +2746,7 @@ function recomputeTrackNormals(
       n[ci] += nx; n[ci + 1] += ny; n[ci + 2] += nz;
     }
     for (let i = 0; i < n.length; i += 3) {
-      const inv = 1 / (Math.hypot(n[i], n[i + 1], n[i + 2]) || 1);
+      const inv = 1 / (hypot3(n[i], n[i + 1], n[i + 2]) || 1);
       n[i] *= inv; n[i + 1] *= inv; n[i + 2] *= inv;
     }
   } else {
@@ -1884,7 +2762,7 @@ function recomputeTrackNormals(
       let nx = cby * abz - cbz * aby;
       let ny = cbz * abx - cbx * abz;
       let nz = cbx * aby - cby * abx;
-      const inv = 1 / (Math.hypot(nx, ny, nz) || 1);
+      const inv = 1 / (hypot3(nx, ny, nz) || 1);
       nx *= inv; ny *= inv; nz *= inv;
       n[i] = n[i + 3] = n[i + 6] = nx;
       n[i + 1] = n[i + 4] = n[i + 7] = ny;
@@ -1894,12 +2772,74 @@ function recomputeTrackNormals(
   normal.needsUpdate = true;
 }
 
-const TRACK_WRAP_CLEARANCE_M = 0.045;
+/** X-study band thickness — the fleet standard since 2026-09-17 (legacy profiles authored 0.07–0.13 m slabs). */
+export const TRACK_BAND_STANDARD_M = 0.028;
+/** Gap between the band's inner face and an end-wheel rim / sprocket tooth root (no z-fighting, no void). */
+const TRACK_WRAP_RIM_GAP_M = 0.002;
+/**
+ * Band-centreline clearance around an end wheel. Until 2026-09-17 this was a fixed 0.045 m — half of the
+ * 0.09 m legacy slab — so once bands thinned to the X standard every wrap floated 3 cm off its sprocket and
+ * idler ("the band wraps empty space"). The wrap now hugs the rim: half the band plus a 2 mm gap.
+ */
+export function trackWrapClearanceM(trackTh: number): number { return trackTh / 2 + TRACK_WRAP_RIM_GAP_M; }
+/**
+ * Where the band's INNER face sits at an end wheel (2026-09-17 fleet end-wrap audit, 728 ends):
+ *  - plain rim: on the rim plus the 2 mm gap (`trackWrapClearanceM`);
+ *  - measured studies author `trackR`, the source band's centreline minus a fixed 0.045 allowance. The thin
+ *    band keeps that measured centreline (inner face at trackR + 0.045 − th/2) — which is where the T-14 X
+ *    band runs inside its idler flanges — but never floats above the rim: a centreline measured from a thick
+ *    source track over an undersized idler left 30–60 mm of daylight over 70 idlers ("the band wraps empty
+ *    space"), so the inner face is capped at rim + gap;
+ *  - `trackFace: 'datum'` puts the inner face exactly on trackR (the Type 10's authored 0.975 r tread sink);
+ *  - the rim cap stops 10 mm above explicit tooth crowns (`toothTipRadiusM`, Abrams X drive); crowns never lift the
+ *    band above the measured centreline (the Leclerc S1 X keeps its teeth proud of the pads, as its source shows).
+ * `wrap` is added to `endpoint.r`: the datum for buildRunningGear endpoints (orderedTrackEndpoints keeps the
+ * rim in `rimR`) and the rim for loops authored directly through KIT.trackLoopPoints with `{r, trackR}`.
+ */
+const TRACK_WRAP_ALLOWANCE_M = 0.045;
+const TRACK_WRAP_CROWN_GAP_M = 0.010; // finite band facets over authored drive crowns (abramsSourceXEndGear: > 8 mm)
+const TRACK_WRAP_CLEARANCE_M = TRACK_BAND_STANDARD_M / 2 + TRACK_WRAP_RIM_GAP_M;
+function endpointWrap(endpoint: GearEndpoint, wrap: number): number {
+  if (endpoint.trackR == null) return wrap;
+  const halfTh = wrap - TRACK_WRAP_RIM_GAP_M;
+  // a loop authored directly with r = trackR and no rim carries no rim to cap against: it keeps the measured centreline
+  const rim = endpoint.rimR ?? (endpoint.r === endpoint.trackR ? Infinity : endpoint.r);
+  // the rim cap never pulls the band down onto authored drive crowns (Abrams X); crowns never lift it above the
+  // measured centreline either (the Leclerc S1 X source shows its teeth proud of the pads)
+  const cap = Math.max(rim + TRACK_WRAP_RIM_GAP_M, endpoint.toothTipRadiusM != null ? endpoint.toothTipRadiusM + TRACK_WRAP_CROWN_GAP_M : -Infinity);
+  const innerFace = endpoint.trackFace === 'datum'
+    ? endpoint.trackR
+    : Math.min(endpoint.trackR + TRACK_WRAP_ALLOWANCE_M - halfTh, cap);
+  return innerFace + halfTh - endpoint.r;
+}
+/** Wrap clearance the loop adds to (trackR ?? r) at an end wheel of a `trackTh` band — for helpers that author their own course. */
+export function endpointWrapClearanceM(endpoint: GearEndpoint, trackTh: number | undefined): number {
+  const th = Math.min(trackTh ?? TRACK_BAND_STANDARD_M, TRACK_BAND_STANDARD_M);
+  return endpointWrap({ ...endpoint, r: endpoint.trackR ?? endpoint.r, rimR: endpoint.rimR ?? endpoint.r }, trackWrapClearanceM(th));
+}
 const TRACK_TEXTURE_LINKS_PER_REPEAT = 4;
 // The detailed shoe center rides this far outside the casting belt's outer
 // face. It is the ONLY independent offset between the two layers: terrain
 // conformance, steering phase and wrap tangents all come from the belt course.
 const TRACK_SHOE_BAND_GAP_M = 0.012;
+
+function appendCircleArc(
+  points: TrackPoint[],
+  centreZ: number,
+  centreY: number,
+  radius: number,
+  fromDeg: number,
+  toDeg: number,
+  steps: number,
+): void {
+  for (let step = 0; step <= steps; step++) {
+    const angle = (fromDeg + ((toDeg - fromDeg) * step) / steps) * D2R;
+    points.push([
+      centreZ + Math.sin(angle) * radius,
+      centreY + Math.cos(angle) * radius,
+    ]);
+  }
+}
 
 function appendTrackArc(
   points: TrackPoint[],
@@ -1907,15 +2847,149 @@ function appendTrackArc(
   fromDeg: number,
   toDeg: number,
   steps: number,
+  wrap: number = TRACK_WRAP_CLEARANCE_M,
 ): void {
-  for (let step = 0; step <= steps; step++) {
-    const angle = (fromDeg + ((toDeg - fromDeg) * step) / steps) * D2R;
-    const radius = endpoint.r + TRACK_WRAP_CLEARANCE_M;
-    points.push([
-      endpoint.z + Math.sin(angle) * radius,
-      endpoint.y + Math.cos(angle) * radius,
-    ]);
+  appendCircleArc(points, endpoint.z, endpoint.y, endpoint.r + endpointWrap(endpoint, wrap), fromDeg, toDeg, steps);
+}
+
+/** Outer road wheels for TrackLoopOptions.endWheels, for profiles that author their loop through
+ * KIT.trackLoopPoints (2026-09-14): the same tangent wrap the kit course gets from buildTrackCourse. */
+export function endRoadWheels(
+  wheelZs: readonly number[], wheelY: number, wheelR: number, wheelYs?: readonly number[],
+): { front: GearEndpoint; rear: GearEndpoint } | null {
+  if (!wheelZs.length) return null;
+  const frontIndex = wheelZs.indexOf(Math.max(...wheelZs));
+  const rearIndex = wheelZs.indexOf(Math.min(...wheelZs));
+  // 278 (trackGlitchSimulation t90am): an outer wheel raised over the common seat (the T-90SM X build's front +59 mm,
+  // rear +17 mm) keeps the seated radius; its lift is published so the wrap does not reach under it to the ground run
+  // 279 (trackEndRamp t90am): the run from a raised wheel's foot to the ground run is a tangent to the next tire in, not a
+  // chord to that tire's foot (which cut it 1 mm, and the loaded-run fit's chord pass pulled the parked band off its
+  // authored course on every garage reset)
+  const end = (index: number, inward: 1 | -1): GearEndpoint => {
+    const y = wheelYs?.[index] ?? wheelY;
+    if (!(y - wheelY > 1e-4)) return { z: wheelZs[index], y, r: wheelR };
+    const z = wheelZs[index];
+    let next = -1;
+    wheelZs.forEach((candidate, k) => {
+      if (inward * (z - candidate) > 1e-6 && (next < 0 || Math.abs(candidate - z) < Math.abs(wheelZs[next] - z))) next = k;
+    });
+    const nextY = next >= 0 ? (wheelYs?.[next] ?? wheelY) : NaN;
+    return Math.abs(nextY - wheelY) <= 1e-4
+      ? { z, y, r: wheelR, liftM: y - wheelY, neighbour: { z: wheelZs[next], y: nextY } }
+      : { z, y, r: wheelR, liftM: y - wheelY };
+  };
+  return { front: end(frontIndex, 1), rear: end(rearIndex, -1) };
+}
+
+interface RoadWheelWrap {
+  /** Common radial angle (arc() convention: 0 = up, 90 = +z) of the external tangent on both circles. */
+  deg: number;
+  /** Band-centreline radius around the road wheel: axle height minus the ground run. */
+  wheelRadius: number;
+}
+
+/**
+ * Road-wheel arc with graded chords. A rigid shoe sits centred on its chord, so a 12° first chord
+ * off the ground tilted it 6° and drove its pad corner ~8 mm under the floor (Ariete X receipt,
+ * 2026-09-14): the chords start at 1° where the arc meets the flat run and double away from it up
+ * to a 6° cap (1, 2, 4, 6, 6 …°). Every vertex except the ground vertex sits on the radius
+ * circumscribing its larger adjacent chord (R / cos(chord/2)), so each chord touches the seat
+ * circle at its midpoint instead of cutting inside it by the sagitta — the band and its shoes never
+ * pass through the tire, at rest or when the suspension fits the run to a moving wheel. The
+ * ground vertex stays on the circle so the flat run is continuous. `groundAt` says which end of
+ * [fromDeg, toDeg] touches the run.
+ */
+function appendRoadWheelArc(
+  points: TrackPoint[],
+  wheel: GearEndpoint,
+  radius: number,
+  fromDeg: number,
+  toDeg: number,
+  groundAt: 'start' | 'end',
+): void {
+  const sweep = Math.abs(toDeg - fromDeg);
+  const chords: number[] = [];
+  let covered = 0;
+  for (let step = 1; covered < sweep - 1e-9; step = Math.min(step * 2, 6)) {
+    const chord = Math.min(step, sweep - covered);
+    chords.push(chord);
+    covered += chord;
   }
+  const ordered = groundAt === 'start' ? chords : chords.slice().reverse();
+  const direction = Math.sign(toDeg - fromDeg) || 1;
+  // Only the capped 6° chords are worth circumscribing (sagitta 0.53 mm on a 0.39 m wheel); the
+  // 1–4° chords at the ground stay on the circle — lifting their vertices steepens the first
+  // chords and a centred rigid shoe dips further, not less (Ariete X photo-draft receipt).
+  const circumscribed = (chord: number): number => (chord >= 6 ? radius / Math.cos((chord / 2) * D2R) : radius);
+  const push = (deg: number, r: number): void => {
+    points.push([wheel.z + Math.sin(deg * D2R) * r, wheel.y + Math.cos(deg * D2R) * r]);
+  };
+  let angle = fromDeg;
+  push(angle, groundAt === 'start' ? radius : circumscribed(ordered[0] ?? 0));
+  for (let index = 0; index < ordered.length; index++) {
+    angle += direction * ordered[index];
+    const groundVertex = groundAt === 'end' && index === ordered.length - 1;
+    push(angle, groundVertex ? radius : circumscribed(Math.max(ordered[index], ordered[index + 1] ?? 0)));
+  }
+}
+
+/**
+ * RAISED-END LAY-IN (279): an outer road wheel authored above the common seat (endRoadWheels liftM) stands its foot
+ * above the ground run, and the band climbs to it from the seated wheel next in. A taut band leaves that neighbour's tire
+ * on the tangent through the raised wheel's foot and wraps the tire down to its own foot on the run: the tangent's angle
+ * on the neighbour (arc() convention), from (F − C)·(sin a, cos a) = R. Null (the straight run to the neighbour's
+ * station) when the foot does not stand clear of that tire or the tangent leaves its lower quadrant toward the end.
+ */
+function raisedEndLayIn(end: GearEndpoint, radius: number, side: 'front' | 'rear'): { z: number; y: number; deg: number } | null {
+  const next = end.neighbour;
+  if (!next || !(end.liftM! > 0)) return null;
+  const dz = end.z - next.z, dy = end.y - radius - next.y, d = Math.hypot(dz, dy);
+  if (!(d > radius + 1e-6)) return null;
+  const phi = Math.atan2(dz, dy) / D2R, spread = Math.acos(radius / d) / D2R;
+  const deg = [phi - spread, phi + spread, phi - spread + 360, phi + spread - 360]
+    .find((a) => side === 'front' ? a > 90 && a < 180 - 1e-6 : a > 180 + 1e-6 && a < 270);
+  return deg == null ? null : { z: next.z, y: next.y, deg };
+}
+
+/**
+ * ROAD-WHEEL WRAP (owner 2026-09-14: "reseat tracks — cornered track in the bottom right, wheels
+ * glitch into tracks"). The loaded run used to end at an authored contact pin and rise from there
+ * in a straight line to the end-wheel wrap; that straight chord cut through the outer road wheel
+ * whenever the pin sat near its axle and left a visible corner where the flat run met the ramp.
+ * A real track leaves the ground tangentially around the last road wheel. This solves the
+ * external tangent shared by the end-wheel wrap circle (radius r + clearance) and the road wheel's
+ * band circle (radius = axle height − ground run, so the arc is tangent to the flat run exactly
+ * under the axle): (B − A)·n = R_A − R_B, n = (sin θ, cos θ). Returns null — legacy behaviour —
+ * when the end wheel sits at ground level (its wrap already crosses the run), when the circles
+ * nest, or when no tangent lands in the outer quadrant.
+ */
+function roadWheelWrap(
+  end: GearEndpoint,
+  wheel: GearEndpoint,
+  botY: number,
+  side: 'front' | 'rear',
+  wrap: number = TRACK_WRAP_CLEARANCE_M,
+): RoadWheelWrap | null {
+  const endRadius = end.r + endpointWrap(end, wrap);
+  // the band's centreline radius about the road wheel is its seat over the ground run; a raised outer wheel keeps the
+  // seated wheels' radius, so its foot stands under its own tire and the loaded run climbs to it from the next station
+  const wheelRadius = wheel.y - botY - (wheel.liftM ?? 0);
+  if (!(wheelRadius > 0.05)) return null;
+  if (end.y - endRadius <= botY + 0.005) return null;
+  const dz = wheel.z - end.z;
+  const dy = wheel.y - end.y;
+  const distance = Math.hypot(dz, dy);
+  if (distance <= Math.abs(endRadius - wheelRadius) + 1e-3) return null;
+  const phi = Math.atan2(dz, dy);
+  const spread = Math.acos(Math.max(-1, Math.min(1, (endRadius - wheelRadius) / distance)));
+  const lo = side === 'front' ? 90 : 180;
+  const hi = lo + 90;
+  const normalise = (radians: number): number => (((radians / D2R) % 360) + 360) % 360;
+  const candidates = [normalise(phi + spread), normalise(phi - spread)]
+    .filter((deg) => deg > lo + 0.5 && deg < hi - 0.5)
+    .sort((a, b) => Math.abs(a - (lo + hi) / 2) - Math.abs(b - (lo + hi) / 2));
+  if (!candidates.length) return null;
+  return { deg: candidates[0], wheelRadius };
 }
 
 function trackTangentDeg(
@@ -1923,8 +2997,9 @@ function trackTangentDeg(
   pointZ: number,
   pointY: number,
   sign: number,
+  wrap: number = TRACK_WRAP_CLEARANCE_M,
 ): number | null {
-  const radius = endpoint.r + TRACK_WRAP_CLEARANCE_M;
+  const radius = endpoint.r + endpointWrap(endpoint, wrap);
   const deltaZ = pointZ - endpoint.z;
   const deltaY = pointY - endpoint.y;
   const distance = Math.hypot(deltaZ, deltaY);
@@ -1953,25 +3028,27 @@ function rearTopExit(
   sprocket: GearEndpoint,
   innerSupports: readonly TrackPoint[],
   smoothTangent: boolean,
+  wrap: number = TRACK_WRAP_CLEARANCE_M,
 ): { angleDeg: number; point: TrackPoint } {
+  const sprocketWrap = endpointWrap(sprocket, wrap);
   const defaultExit = {
     angleDeg: 0,
     point: [
       sprocket.z,
-      sprocket.y + sprocket.r + TRACK_WRAP_CLEARANCE_M,
+      sprocket.y + sprocket.r + sprocketWrap,
     ] as TrackPoint,
   };
   if (!smoothTangent || !innerSupports.length) return defaultExit;
   const candidate = trackTangentDeg(
-    sprocket, innerSupports[0][0], innerSupports[0][1], 1,
+    sprocket, innerSupports[0][0], innerSupports[0][1], 1, wrap,
   );
   if (candidate == null || candidate <= 0 || candidate >= 90) return defaultExit;
   const angle = candidate * D2R;
   return {
     angleDeg: candidate,
     point: [
-      sprocket.z + Math.sin(angle) * (sprocket.r + TRACK_WRAP_CLEARANCE_M),
-      sprocket.y + Math.cos(angle) * (sprocket.r + TRACK_WRAP_CLEARANCE_M),
+      sprocket.z + Math.sin(angle) * (sprocket.r + sprocketWrap),
+      sprocket.y + Math.cos(angle) * (sprocket.r + sprocketWrap),
     ],
   };
 }
@@ -1983,20 +3060,46 @@ function topTrackSupports(
   supports: readonly TrackSupportPoint[] | null,
   innerSupports: readonly TrackPoint[],
   rearExit: TrackPoint,
+  wrap: number = TRACK_WRAP_CLEARANCE_M,
 ): TrackPoint[] {
   const result: TrackPoint[] = [rearExit];
   if (supports?.length) {
     result.push(...innerSupports);
   } else {
-    const sprocketTopY = sprocket.y + sprocket.r + TRACK_WRAP_CLEARANCE_M;
-    const idlerTopY = idler.y + idler.r + TRACK_WRAP_CLEARANCE_M;
+    const sprocketTopY = sprocket.y + sprocket.r + endpointWrap(sprocket, wrap);
+    const idlerTopY = idler.y + idler.r + endpointWrap(idler, wrap);
     result.push([
       sprocket.z + (idler.z - sprocket.z) * 0.5,
       Math.max(topY, (sprocketTopY + idlerTopY) / 2),
     ]);
   }
-  result.push([idler.z, idler.y + idler.r + TRACK_WRAP_CLEARANCE_M]);
+  result.push([idler.z, idler.y + idler.r + endpointWrap(idler, wrap)]);
   return result;
+}
+
+// Fleet lane 2026-10-08 (the coordinator's track brief: "sag between return rollers"): a roller-carried upper run
+// hung one fixed 2.2 cm dip in every span, so a 0.7 m span between close rollers and a 2 m span on an Abrams read the
+// same ruler-straight line. A free span of track hangs by the square of its length (a shallow catenary): 2.5 cm a square
+// metre, so 1.0 m spans dip 2.5 cm, 1.4 m spans 4.9 cm, and the longest 6.5 cm, never closer to a road wheel's top than
+// the band's half thickness and 2 cm (sagFloor).
+const ROLLER_SAG_PER_M2 = 0.025;
+const ROLLER_SAG_MAX_M = 0.065;
+function rollerSpanDip(span: number): number {
+  return Math.min(ROLLER_SAG_MAX_M, ROLLER_SAG_PER_M2 * span * span);
+}
+
+/** The deepest dip a span from (z0, y0) to (z1, y1) may hang without passing below any floor point under it. */
+function floorLimitedDip(dip: number, z0: number, y0: number, z1: number, y1: number,
+  floor: readonly TrackPoint[] | null | undefined): number {
+  if (!floor?.length || dip <= 0) return dip;
+  const lo = Math.min(z0, z1), hi = Math.max(z0, z1);
+  for (const [zf, yf] of floor) {
+    if (zf <= lo || zf >= hi) continue;
+    const t = (zf - z0) / (z1 - z0), bow = Math.sin(t * Math.PI);
+    if (bow <= 1e-6) continue;
+    dip = Math.min(dip, Math.max(0, (y0 + (y1 - y0) * t - yf) / bow));
+  }
+  return dip;
 }
 
 function appendSaggingTopRun(
@@ -2005,6 +3108,8 @@ function appendSaggingTopRun(
   sag: number,
   tautRearSpan: boolean,
   tautFrontSpan: boolean,
+  rollerSag = false,
+  sagFloor: readonly TrackPoint[] | null = null,
 ): void {
   for (let spanIndex = 0; spanIndex < supports.length - 1; spanIndex++) {
     const [z0, y0] = supports[spanIndex];
@@ -2012,7 +3117,9 @@ function appendSaggingTopRun(
     const span = Math.abs(z1 - z0);
     const taut = (tautRearSpan && spanIndex === 0)
       || (tautFrontSpan && spanIndex === supports.length - 2);
-    const dip = taut ? 0 : Math.min(sag, sag * span * 1.6);
+    const dip = taut ? 0 : rollerSag
+      ? floorLimitedDip(rollerSpanDip(span), z0, y0, z1, y1, sagFloor)
+      : Math.min(sag, sag * span * 1.6);
     const steps = Math.max(2, Math.min(6, Math.round(span * 5)));
     for (let step = spanIndex === 0 ? 0 : 1; step <= steps; step++) {
       const progress = step / steps;
@@ -2024,8 +3131,8 @@ function appendSaggingTopRun(
   }
 }
 
-function trackGroundAngle(endpoint: GearEndpoint, bottomY: number): number {
-  const cosine = (bottomY - endpoint.y) / (endpoint.r + TRACK_WRAP_CLEARANCE_M);
+function trackGroundAngle(endpoint: GearEndpoint, bottomY: number, wrap: number = TRACK_WRAP_CLEARANCE_M): number {
+  const cosine = (bottomY - endpoint.y) / (endpoint.r + endpointWrap(endpoint, wrap));
   return cosine <= -1 ? Infinity : Math.acos(Math.min(1, cosine)) / D2R;
 }
 
@@ -2056,7 +3163,8 @@ function appendTrackGroundRun(
 function trackLoopPoints({
   idler, sprocket, botY, topY, sag = 0.03, supports = null, contact = null,
   frontArcSteps = 7, rearArcSteps = 7, tautFrontSpan = false,
-  tautRearSpan = false, smoothRearTopTangent = false,
+  tautRearSpan = false, smoothRearTopTangent = false, endWheels = null,
+  wrapClearanceM: wrap = TRACK_WRAP_CLEARANCE_M, rollerSag = false, sagFloor = null,
 }: TrackLoopOptions): TrackPoint[] {
   const pts: TrackPoint[] = [];
   // CLEAR: the band rides OUTSIDE the sprocket teeth / idler rim — without
@@ -2077,11 +3185,11 @@ function trackLoopPoints({
   // the wrap at 12 o'clock and immediately descending toward the first
   // return roller creates a visible pointed vertex where the two courses
   // meet. This is opt-in so established fleet loops remain byte-identical.
-  const rearExit = rearTopExit(sprocket, inner, smoothRearTopTangent);
+  const rearExit = rearTopExit(sprocket, inner, smoothRearTopTangent, wrap);
   const topSupports = topTrackSupports(
-    sprocket, idler, topY, supports, inner, rearExit.point,
+    sprocket, idler, topY, supports, inner, rearExit.point, wrap,
   );
-  appendSaggingTopRun(pts, topSupports, sag, tautRearSpan, tautFrontSpan);
+  appendSaggingTopRun(pts, topSupports, sag, tautRearSpan, tautFrontSpan, rollerSag, sagFloor);
   // ground-contact span: only between the outer ROAD wheels does the run lie
   // flat at botY; outside it the band rises straight to its wrap tangents.
   // The previous clamp forced both ground-contact endpoints *inside* the end
@@ -2093,8 +3201,8 @@ function trackLoopPoints({
   const cR = contact ? contact.zR : zs;
   // clamped: degenerate rigs (end wheel wrap at/below ground) keep the old
   // near-full wrap instead of an open or crossed loop
-  const aIdler = Math.max((contact && trackTangentDeg(idler, cF, botY, 1)) || 170, 120);
-  const aSprk = Math.min((contact && trackTangentDeg(sprocket, cR, botY, -1)) || 190, 244);
+  const aIdler = Math.max((contact && trackTangentDeg(idler, cF, botY, 1, wrap)) || 170, 120);
+  const aSprk = Math.min((contact && trackTangentDeg(sprocket, cR, botY, -1, wrap)) || 190, 244);
   // GROUND TERMINATION (geo-gate round-2 clamp, reworked): a wrap whose
   // bottom dips below the ground run used to emit sub-ground arc samples
   // that the final clamp FLATTENED IN PLACE — several points collapsed onto
@@ -2105,22 +3213,56 @@ function trackLoopPoints({
   // above ground (every currently-passing rig — audited: no verification
   // tank emits a sub-ground point) have no crossing, so their loops are
   // bit-identical to the pre-rework output.
-  const gF = trackGroundAngle(idler, botY);     // front wrap ground crossing (deg)
-  const gR = trackGroundAngle(sprocket, botY);  // rear wrap ground crossing (deg)
+  const gF = trackGroundAngle(idler, botY, wrap);     // front wrap ground crossing (deg)
+  const gR = trackGroundAngle(sprocket, botY, wrap);  // rear wrap ground crossing (deg)
   const aF = Math.min(aIdler, 176, gF);        // front arc end
   const aGR = 360 - gR;                        // rear crossing in arc() angles
   const aR = Math.max(aSprk, 184, aGR);        // rear arc start
-  appendTrackArc(pts, idler, 0, aF, frontArcSteps); // around the idler (front)
+  // ROAD-WHEEL WRAP (2026-09-14): with the outer road wheels known, each end of the loaded run
+  // hugs its road wheel and rises along the common external tangent to the end-wheel wrap.
+  const frontWrap = endWheels ? roadWheelWrap(idler, endWheels.front, botY, 'front', wrap) : null;
+  const rearWrap = endWheels ? roadWheelWrap(sprocket, endWheels.rear, botY, 'rear', wrap) : null;
+  if (frontWrap && endWheels) {
+    appendTrackArc(pts, idler, 0, frontWrap.deg, frontArcSteps, wrap);
+    appendRoadWheelArc(pts, endWheels.front, frontWrap.wheelRadius, frontWrap.deg, 180, 'end');
+  } else {
+    appendTrackArc(pts, idler, 0, aF, frontArcSteps, wrap); // around the idler (front)
+  }
   // bottom run: approach point -> flat contact span -> departure point.
   // A ground-terminated wrap enters the ground at its own crossing point —
   // never emit a flat-run endpoint past it (a contact span reaching beyond a
   // sunken wrap would double the run back under the wheel).
   const zEnterF = aF === gF
-    ? idler.z + Math.sin(aF * D2R) * (idler.r + TRACK_WRAP_CLEARANCE_M) : cF;
+    ? idler.z + Math.sin(aF * D2R) * (idler.r + endpointWrap(idler, wrap)) : cF;
   const zEnterR = aR === aGR
-    ? sprocket.z + Math.sin(aR * D2R) * (sprocket.r + TRACK_WRAP_CLEARANCE_M) : cR;
-  appendTrackGroundRun(pts, contact, cF, cR, zEnterF, zEnterR, zi, zs, botY);
-  appendTrackArc(pts, sprocket, aR, 360 + rearExit.angleDeg, rearArcSteps);
+    ? sprocket.z + Math.sin(aR * D2R) * (sprocket.r + endpointWrap(sprocket, wrap)) : cR;
+  // a raised outer road wheel's foot stands above the run: the band reaches it on the tangent off the next tire in, which
+  // it wraps down to the run (raisedEndLayIn); the flat run then spans the seated wheels between
+  const frontLayIn = frontWrap && endWheels ? raisedEndLayIn(endWheels.front, frontWrap.wheelRadius, 'front') : null;
+  const rearLayIn = rearWrap && endWheels ? raisedEndLayIn(endWheels.rear, rearWrap.wheelRadius, 'rear') : null;
+  if (frontLayIn && frontWrap) {
+    appendRoadWheelArc(pts, { z: frontLayIn.z, y: frontLayIn.y, r: endWheels!.front.r }, frontWrap.wheelRadius, frontLayIn.deg, 180, 'end');
+  }
+  if ((frontWrap || rearWrap) && endWheels) {
+    // A wrapped end already stands on the ground under its axle (the wheel arc's last / first
+    // point), so the flat run only fills the interior stations toward the other end.
+    const startZ = frontLayIn ? frontLayIn.z : frontWrap ? endWheels.front.z : Math.min(cF, zEnterF);
+    const endZ = rearLayIn ? rearLayIn.z : rearWrap ? endWheels.rear.z : Math.max(cR, zEnterR);
+    for (let step = frontWrap ? 1 : 0; step <= (rearWrap ? 4 : 5); step++) {
+      pts.push([startZ + (endZ - startZ) * (step / 5), botY]);
+    }
+  } else {
+    appendTrackGroundRun(pts, contact, cF, cR, zEnterF, zEnterR, zi, zs, botY);
+  }
+  if (rearLayIn && rearWrap) {
+    appendRoadWheelArc(pts, { z: rearLayIn.z, y: rearLayIn.y, r: endWheels!.rear.r }, rearWrap.wheelRadius, 180, rearLayIn.deg, 'start');
+  }
+  if (rearWrap && endWheels) {
+    appendRoadWheelArc(pts, endWheels.rear, rearWrap.wheelRadius, 180, rearWrap.deg, 'start');
+    appendTrackArc(pts, sprocket, rearWrap.deg, 360 + rearExit.angleDeg, rearArcSteps, wrap);
+  } else {
+    appendTrackArc(pts, sprocket, aR, 360 + rearExit.angleDeg, rearArcSteps, wrap);
+  }
   // drop duplicate closing point
   pts.pop();
   // ground clamp, kept as the last-resort safety net (pathological cfgs
@@ -2224,6 +3366,28 @@ function pruneTrackHitboxHull(hull: TrackPoint[], maxV: number): void {
   }
 }
 
+/**
+ * (gun-collar-281-fix, Main 2026-12-03) The running gear's hitbox in the combat hull frame: rig_hull's frame with its
+ * scale baked in and its position as the origin (tools/rigid-hull-frame.mjs, which the anatomy measures in). The gear's
+ * meshes are rig_hull's children and its receipts are in their numbers, so a builder that scales rig_hull after the gear
+ * (the Sheridan pair 0.928 x 0.965, the Merkava 4 Barak 0.972 wide, the Namer 0.95 x 1.012 x 0.976, the MBT-70 0.94 long)
+ * drew its tracks where the prisms were not: the Sheridan's stood 7-11 cm outboard of the drawn track. 258 baked that
+ * scale into the hull's cells, plates, modules and crew; this gives it to the track prisms, and replaces the conversions
+ * the Challenger 2/3 families, the KF51-U and the Leopard improved hull made by hand. A rig_hull at scale 1 returns the
+ * receipts as they are. A rotated rig_hull has no (z, y) prism to give, and fails loudly.
+ */
+function trackHitboxInHullFrame(hitbox: readonly TrackHitboxReceipt[], hull: THREE.Object3D): TrackHitboxReceipt[] {
+  const { x: sx, y: sy, z: sz } = hull.scale, q = hull.quaternion;
+  if (Math.abs(q.x) + Math.abs(q.y) + Math.abs(q.z) > 1e-9) throw new Error('trackHitboxInHullFrame: rig_hull is rotated');
+  if (sx === 1 && sy === 1 && sz === 1) return hitbox as TrackHitboxReceipt[];
+  const r = (v: number): number => Math.round(v * 1e6) / 1e6;
+  return hitbox.map((lane) => ({
+    x0: r(lane.x0 * sx),
+    x1: r(lane.x1 * sx),
+    poly: lane.poly.map(([z, y]) => [r(z * sz), r(y * sy)] as [number, number]),
+  }));
+}
+
 function trackHitboxHull(pts: readonly TrackPoint[], r: number, maxV = 12): TrackPoint[] {
   const cloud = expandedTrackHitboxCloud(pts, r);
   const hull = convexTrackHitboxHull(cloud);
@@ -2231,273 +3395,6 @@ function trackHitboxHull(pts: readonly TrackPoint[], r: number, maxV = 12): Trac
   return hull.map((p) => [Math.round(p[0] * 1000) / 1000, Math.round(p[1] * 1000) / 1000]);
 }
 
-// Road-wheel geometry per style. Returns { tire, disc } (tire may be null).
-// Every style gets a raised hub cap and a bolt ring so wheels stop reading as
-// flat painted discs at garage distance.
-function boltRing(discs: THREE.BufferGeometry[], r: number, w: number, n = 8): void {
-  for (let k = 0; k < n; k++) {
-    const a = (k / n) * Math.PI * 2 + 0.2;
-    discs.push(xform(cylX(r * 0.042, w * 1.16, 6), 0, Math.sin(a) * r * 0.4, Math.cos(a) * r * 0.4));
-  }
-}
-function radialRibs(
-  parts: THREE.BufferGeometry[],
-  r: number,
-  w: number,
-  count: number,
-  innerR = 0.20,
-  outerR = 0.75,
-  tangential = 0.13,
-  widthScale = 1.22,
-  phase = 0,
-): void {
-  const mid = r * (innerR + outerR) / 2;
-  const length = r * (outerR - innerR);
-  for (let k = 0; k < count; k++) {
-    const a = (k / count) * Math.PI * 2 + phase;
-    parts.push(xform(box(w * widthScale, r * tangential, length),
-      0, Math.sin(a) * mid, Math.cos(a) * mid, -a, 0, 0));
-  }
-}
-
-function steelWheelGeometry(
-  r: number,
-  w: number,
-  seg: number,
-  pattern: WheelPattern | null,
-  patternFasteners: number,
-): WheelGeometrySet {
-  const discs: THREE.BufferGeometry[] = [cylX(r, w, seg)];
-  radialRibs(discs, r, w, pattern?.pockets || 6, 0.18, 0.82, 0.18, 1.18, 0.1);
-  discs.push(cylX(r * 0.24, w * 1.3, 10));
-  discs.push(cylX(r * 0.14, w * 1.44, 8));
-  boltRing(discs, r, w, patternFasteners);
-  return { tire: null, disc: mergeAll(discs), dark: null };
-}
-
-function perforatedWheelGeometry(
-  r: number,
-  w: number,
-  seg: number,
-  pattern: WheelPattern | null,
-  patternFasteners: number,
-): WheelGeometrySet {
-  // T-34 Christie wheel (r7 rebuild): the painted dish spans nearly the
-  // full radius with a THIN rubber rim, and the six big stamped lightening
-  // holes are dark inserts — the "spider" face that makes the wheel read
-  // full-size instead of a small disc floating in shadow.
-  const tire = mergeAll([cylX(r, w, seg)]);
-  const discs: THREE.BufferGeometry[] = [
-    cylX(r * 0.86, w * 1.10, seg),
-    cylX(r * 0.28, w * 1.32, 12),
-    cylX(r * 0.15, w * 1.5, 8),
-  ];
-  boltRing(discs, r * 0.72, w, patternFasteners);
-  const dark: THREE.BufferGeometry[] = [];
-  const pocketCount = pattern?.pockets || 6;
-  for (let index = 0; index < pocketCount; index += 1) {
-    const angle = (index / pocketCount) * Math.PI * 2 + 0.3;
-    dark.push(xform(cylX(r * 0.185, w * 1.16, 10),
-      0, Math.sin(angle) * r * 0.55, Math.cos(angle) * r * 0.55));
-  }
-  return { tire, disc: mergeAll(discs), dark: mergeAll(dark) };
-}
-
-function dishedWheelGeometry(
-  r: number,
-  w: number,
-  seg: number,
-  patternFasteners: number,
-): WheelGeometrySet {
-  // Tiger/Panther Schachtellaufwerk wheel (r4 "poker chip" hard fix): the
-  // face is a real CONCAVE DISH — proud outer face ring, twin cones falling
-  // toward the hub, dark shadow annulus at the dish bottom, raised hub drum
-  // + cap, and a 16-bolt ring standing dark on the dish slope. Reads as a
-  // dished pressed-steel wheel at closeup instead of a flat painted disc.
-  // r7b ("flat pancake discs — no dish, no rubber/steel rim separation" on
-  // the judged Tiger closeup): the painted rim ring pulls in to 0.86 r so a
-  // REAL dark tire band (14% of radius) separates rubber from steel, the
-  // dish cones deepen (0.34 w -> 0.46 w span, proud of the face ring) and
-  // the dish-bottom shadow annulus widens so the concavity survives flat
-  // camo paint at closeup range.
-  const tire = mergeAll([
-    cylX(r, w, seg),
-    cylX(r * 0.92, w * 1.02, seg),
-  ]);
-  const discs: THREE.BufferGeometry[] = [cylX(r * 0.86, w * 1.06, seg)];
-  for (const side of [-1, 1]) {
-    discs.push(xform(
-      cylX(side < 0 ? r * 0.82 : r * 0.28, w * 0.46, seg,
-        side < 0 ? r * 0.28 : r * 0.82),
-      side * w * 0.42, 0, 0));
-  }
-  discs.push(cylX(r * 0.26, w * 1.34, 12));
-  discs.push(cylX(r * 0.15, w * 1.52, 10));
-  const dark = [cylX(r * 0.50, w * 0.52, seg)];
-  for (let index = 0; index < patternFasteners; index += 1) {
-    const angle = (index / patternFasteners) * Math.PI * 2 + 0.1;
-    dark.push(xform(cylX(r * 0.042, w * 1.12, 6),
-      0, Math.sin(angle) * r * 0.60, Math.cos(angle) * r * 0.60));
-  }
-  return { tire, disc: mergeAll(discs), dark: mergeAll(dark) };
-}
-
-function customFaceWheelGeometry(
-  r: number,
-  w: number,
-  seg: number,
-  dishR: number,
-): WheelGeometrySet {
-  const tire = mergeAll([
-    cylX(r, w, seg),
-    cylX(r * 0.30, w * 1.20, seg),
-  ]);
-  const discs: THREE.BufferGeometry[] = [
-    cylX(r * dishR, w * 1.14, seg),
-    cylX(r * 0.24, w * 1.38, 10),
-    cylX(r * 0.14, w * 1.54, 8),
-  ];
-  boltRing(discs, r * dishR / 0.9, w, 8);
-  const dark = [
-    cylX(r * 0.46, w * 1.08, seg),
-    cylX(r * 0.205, w * 1.40, 10),
-  ];
-  for (let index = 0; index < 12; index += 1) {
-    const angle = (index / 12) * Math.PI * 2 + 0.13;
-    dark.push(xform(cylX(r * 0.045, w * 1.20, 6),
-      0, Math.sin(angle) * r * dishR * 0.72, Math.cos(angle) * r * dishR * 0.72));
-  }
-  return { tire, disc: mergeAll(discs), dark: mergeAll(dark) };
-}
-
-function addWheelFaceMotif(
-  motif: WheelPattern['motif'],
-  discs: THREE.BufferGeometry[],
-  dark: THREE.BufferGeometry[],
-  r: number,
-  w: number,
-  seg: number,
-  dishR: number,
-  pattern: WheelPattern | null,
-): void {
-  switch (motif) {
-    case 'split-rim':
-      dark.push(cylX(r * 0.70, w * 1.17, seg));
-      discs.push(cylX(r * 0.53, w * 1.23, seg));
-      dark.push(cylX(r * 0.32, w * 1.27, 12));
-      return;
-    case 'rib':
-      dark.push(cylX(r * 0.67, w * 1.17, seg));
-      radialRibs(discs, r, w, pattern?.pockets || 8, 0.20, dishR * 0.84,
-        0.12, 1.24, 0.08);
-      return;
-    case 'spoke':
-    case 'solid-spoke':
-      dark.push(cylX(r * 0.69, w * 1.17, seg));
-      radialRibs(discs, r, w, pattern?.pockets || 5, 0.18, dishR * 0.86,
-        motif === 'solid-spoke' ? 0.24 : 0.20, 1.24, 0.06);
-      return;
-    case 'scalloped':
-    case 'perforated': {
-      const count = pattern?.pockets || 6;
-      dark.push(cylX(r * 0.39, w * 1.17, 14));
-      for (let index = 0; index < count; index += 1) {
-        const angle = (index / count) * Math.PI * 2 + 0.28;
-        dark.push(xform(cylX(r * (motif === 'perforated' ? 0.15 : 0.125), w * 1.21, 10),
-          0, Math.sin(angle) * r * 0.56, Math.cos(angle) * r * 0.56));
-      }
-      return;
-    }
-    case 'flanged':
-      dark.push(cylX(r * 0.61, w * 1.17, seg));
-      discs.push(cylX(r * 0.45, w * 1.23, 16));
-      dark.push(cylX(r * 0.29, w * 1.27, 12));
-      return;
-    case 'deep-dish':
-      dark.push(cylX(r * 0.57, w * 1.17, seg));
-      for (const side of [-1, 1]) {
-        discs.push(xform(cylX(
-          side < 0 ? r * 0.78 : r * 0.31,
-          w * 0.16, seg,
-          side < 0 ? r * 0.31 : r * 0.78,
-        ), side * w * 0.62, 0, 0));
-      }
-      return;
-    case 'armored-hub':
-      dark.push(cylX(r * 0.52, w * 1.17, seg));
-      discs.push(cylX(r * 0.38, w * 1.25, 14));
-      return;
-    default:
-      dark.push(cylX(r * 0.48, w * 1.17, seg));
-  }
-}
-
-function standardWheelGeometry(
-  r: number,
-  w: number,
-  seg: number,
-  dishR: number,
-  pattern: WheelPattern | null,
-  patternFasteners: number,
-): WheelGeometrySet {
-  // Rubber band + a dark hub-well ring: the well sits between dish and hub so
-  // the hub reads against shadow (r5: wheels merged into one flat plate).
-  // camo_spotting r3: tire rim <=10% of radius and hub well slimmed — the
-  // wide dark annuli rendered as high-contrast black/base BULLSEYE rings on
-  // the Tiger under every scheme ("toy targets" critique). The thin rim +
-  // recessed well + bolt ring keep the wheel reading as a wheel (the r6
-  // "body-green disc" concern) without the target-ring geometry.
-  const tire = mergeAll([
-    cylX(r, w, seg),
-    cylX(r * 0.94, w * 1.03, seg),
-  ]);
-  // Painted dish stands PROUD of the tire caps and covers `dishR` of the
-  // radius (default 90%) — real road wheels read as painted steel discs with
-  // a visible dark rubber rim, never as full-face painted circles (r3/r5)
-  // and never as wide-ringed bullseyes (camo_spotting r3). Russian/modern
-  // rigs pass a smaller dishR for their fat rubber tires (r5: "uniform green
-  // discs with no rubber/hub separation").
-  const discs: THREE.BufferGeometry[] = [cylX(r * dishR, w * 1.12, seg)];
-  const dark: THREE.BufferGeometry[] = [];
-  addWheelFaceMotif(pattern?.motif || 'split-rim', discs, dark, r, w, seg, dishR, pattern);
-  discs.push(cylX(r * 0.24, w * 1.34, 12));
-  discs.push(cylX(r * 0.14, w * 1.48, 10));
-  for (let index = 0; index < patternFasteners; index += 1) {
-    const angle = (index / patternFasteners) * Math.PI * 2 + 0.13;
-    dark.push(xform(cylX(r * 0.040, w * 1.40, 6),
-      0, Math.sin(angle) * r * dishR * 0.70, Math.cos(angle) * r * dishR * 0.70));
-  }
-  return { tire, disc: mergeAll(discs), dark: mergeAll(dark) };
-}
-
-function wheelGeo(
-  style: string,
-  r: number,
-  w: number,
-  seg: number,
-  dishR = 0.90,
-  pattern: WheelPattern | null = null,
-  customFace = false,
-): WheelGeometrySet {
-  const patternFasteners = pattern?.fasteners ?? 8;
-  if (style === 'steel') {
-    return steelWheelGeometry(r, w, seg, pattern, patternFasteners);
-  }
-  if (style === 'holes' && (!pattern || pattern.motif === 'perforated')) {
-    return perforatedWheelGeometry(r, w, seg, pattern, patternFasteners);
-  }
-  if (style === 'dished' && (!pattern || pattern.motif === 'deep-dish')) {
-    return dishedWheelGeometry(r, w, seg, patternFasteners);
-  }
-  // Recent profile builders already supply source-measured, suspension-bound
-  // face layers. Preserve their proven base stack so the shared fleet motif
-  // cannot sit proud of and occlude those authored rings/recesses. They still
-  // receive the family-specific idler, sprocket, roller, paint, and receipt.
-  if (customFace) {
-    return customFaceWheelGeometry(r, w, seg, dishR);
-  }
-  return standardWheelGeometry(r, w, seg, dishR, pattern, patternFasteners);
-}
 
 // Idler (r9 rework — judged-shot hard fail): the r8 stack buried its dished
 // cones INSIDE the rim band, so both end wheels rendered as featureless flat
@@ -2555,9 +3452,20 @@ function idlerGeo(
       0, Math.sin(a) * r * 0.48, Math.cos(a) * r * 0.48));
   }
   const boltCount = pattern?.endFasteners ?? 8;
+  // Keep the heads on the exposed dish, outside the raised hub's 0.26r
+  // footprint. A fixed 22 mm head crossed that edge on small idlers and
+  // competed with the hub cap in the same plane. Preserve the flush plane.
+  const boltRadius = Math.min(0.022, r * 0.035);
   for (let k = 0; k < boltCount; k++) {                  // dark bolt heads on the dish
     const a = (k / boltCount) * Math.PI * 2 + 0.2;
-    dark.push(xform(cylX(0.022, w + hD * 1.6, 6),
+    // Fleet lane round 1 (2026-10-07): the heads stand 6 mm proud of the hub drum's end face. Ending in its plane,
+    // each overlapped the drum's cap disc (r 0.26·r vs heads at 0.30·r ± 22 mm): two coplanar filled caps that fought
+    // in depth on every idler (the inherited fleetPass circularCapOverlap red, 157 hulls at LOW).
+    // and on a small idler (or a many-bolt pattern) the heads keep a gap: neighbours at 0.30·r used to overlap
+    // edge to edge in one plane (Leopard 2A6 UA's front idler).
+    // (push 7 RC: main's a28e4d8e6 bounds the head by the dish, boltRadius above; the head takes the smaller of the two)
+    const headR = Math.min(boltRadius, (Math.PI * 2 * r * 0.30 / boltCount) * 0.42);
+    dark.push(xform(cylX(headR, w + hD * 1.6 + 0.012, 6),
       0, Math.sin(a) * r * 0.30, Math.cos(a) * r * 0.30));
   }
   return { body: mergeAll(body), dark: mergeAll(dark) };
@@ -2630,7 +3538,7 @@ function sprocketGeo(
   r: number,
   w: number,
   seg: number,
-  teeth = 12,
+  _teeth = 12,
   toothOuter: number | null = null,
   linkM = 0.165,
   ringSpan: number | null = null,
@@ -2698,7 +3606,9 @@ function sprocketGeo(
   const boltCount = pattern?.endFasteners ?? 8;
   for (let k = 0; k < (stock ? 0 : boltCount); k++) {     // dark bolt ring on the hub boss
     const a = (k / boltCount) * Math.PI * 2;
-    dark.push(xform(cylX(0.02, w * 1.06, 6),
+    // fleet lane round 1: neighbouring heads never overlap in their shared end plane (see idlerGeo)
+    const headR = Math.min(0.02, (Math.PI * 2 * r * 0.44 / boltCount) * 0.42);
+    dark.push(xform(cylX(headR, w * 1.06, 6),
       0, Math.sin(a) * r * 0.44, Math.cos(a) * r * 0.44));
   }
   const mergedBody = mergeAll(body), mergedDark = mergeAll(dark);
@@ -2719,53 +3629,6 @@ function sprocketGeo(
 // Running gear: instanced road wheels + rollers, per-side sprocket/idler meshes,
 // and the two scrolling track bands.
 // ---------------------------------------------------------------------------
-// BoxGeometry face-group order is ±X, ±Y, ±Z. Track shoes are assemblies of
-// intersecting castings, so the mating face between two parts is never
-// visible. Omitting only those sealed faces preserves the exact exterior and
-// shadow silhouette while avoiding millions of rasterized internal triangles
-// across the fleet's instanced shoe courses.
-const SHOE_BOX_TOP = 2;
-const SHOE_BOX_BOTTOM = 3;
-function shoeBox(
-  w: number,
-  h: number,
-  d: number,
-  omittedFaceGroups: readonly number[] | null = null,
-): THREE.BoxGeometry {
-  const geometry = new THREE.BoxGeometry(w, h, d);
-  if (!omittedFaceGroups?.length) return geometry;
-  const omitted = new Set<number>(omittedFaceGroups);
-  const sourceIndex = geometry.index?.array;
-  if (!sourceIndex) return geometry;
-  const retained: number[] = [];
-  for (const group of geometry.groups) {
-    if (group.materialIndex != null && omitted.has(group.materialIndex)) continue;
-    for (let i = group.start; i < group.start + group.count; i++) {
-      retained.push(sourceIndex[i]);
-    }
-  }
-  geometry.setIndex(retained);
-  geometry.clearGroups();
-  return geometry;
-}
-
-function oneCappedCylinderX(
-  radius: number,
-  length: number,
-  segments: number,
-  outerSide: Side,
-): THREE.BufferGeometry {
-  const wall = xform(
-    new THREE.CylinderGeometry(radius, radius, length, segments, 1, true),
-    0, 0, 0, 0, 0, Math.PI / 2,
-  );
-  const cap = xform(
-    new THREE.CircleGeometry(radius, segments),
-    outerSide * length / 2, 0, 0, 0, outerSide * Math.PI / 2, 0,
-  );
-  return mergeAll([wall, cap]);
-}
-
 const TRACK_SHOE_SIMPLIFIED_DIST_M = 55;
 
 function simplifiedTrackShoeGeometry(
@@ -2800,143 +3663,6 @@ function simplifiedTrackShoeGeometry(
   if (radialScale !== 1) geometry.scale(1, radialScale, 1);
   if (widthScale !== 1) geometry.scale(widthScale, 1, 1);
   return geometry;
-}
-
-interface TrackShoeAssembly {
-  parts: THREE.BufferGeometry[];
-  trackW: number;
-  pitch: number;
-  padH: number;
-  grouserH: number;
-}
-
-function appendTrackShoeBox(
-  assembly: TrackShoeAssembly,
-  w: number,
-  h: number,
-  d: number,
-  x = 0,
-  y = 0,
-  z = 0,
-  ry = 0,
-  omittedFaces: readonly number[] | null = null,
-): void {
-  assembly.parts.push(xform(shoeBox(w, h, d, omittedFaces), x, y, z, 0, ry, 0));
-}
-
-function appendTrackShoeBar(
-  assembly: TrackShoeAssembly,
-  w: number,
-  d: number,
-  x = 0,
-  z = 0,
-  ry = 0,
-  height = assembly.grouserH,
-): void {
-  appendTrackShoeBox(assembly, w, height, d, x,
-    assembly.padH / 2 + height / 2, z, ry, [SHOE_BOX_BOTTOM]);
-}
-
-function appendTrackShoeChevron(
-  assembly: TrackShoeAssembly,
-  z: number,
-  direction = 1,
-  height = assembly.grouserH,
-): void {
-  const { trackW, pitch } = assembly;
-  appendTrackShoeBar(assembly, trackW * 0.47, pitch * 0.12,
-    -trackW * 0.225, z, direction * 0.28, height);
-  appendTrackShoeBar(assembly, trackW * 0.47, pitch * 0.12,
-    trackW * 0.225, z, -direction * 0.28, height);
-}
-
-function appendTrackShoePad(assembly: TrackShoeAssembly, pattern: DimensionedTrackPattern): void {
-  const { trackW, pitch, padH } = assembly;
-  if (pattern.surface !== 'paired-pad' && pattern.surface !== 'rubber-block'
-      && pattern.surface !== 'split-chevron') {
-    appendTrackShoeBox(assembly, trackW * 0.97, padH, pitch * pattern.padCoverage);
-    return;
-  }
-  const gap = trackW * 0.055;
-  const halfW = (trackW * 0.97 - gap) / 2;
-  appendTrackShoeBox(assembly, halfW, padH, pitch * pattern.padCoverage,
-    -(halfW + gap) / 2);
-  appendTrackShoeBox(assembly, halfW, padH, pitch * pattern.padCoverage,
-    (halfW + gap) / 2);
-}
-
-function appendTrackShoeSurface(assembly: TrackShoeAssembly, pattern: DimensionedTrackPattern): void {
-  const { trackW, pitch, grouserH } = assembly;
-  switch (pattern.surface) {
-    case 'triple-bar':
-      for (const z of [-0.28, 0, 0.28]) {
-        appendTrackShoeBar(assembly, trackW * 0.88, pitch * 0.10, 0, pitch * z);
-      }
-      return;
-    case 'cast-block':
-      appendTrackShoeBar(assembly, trackW * 0.86, pitch * 0.13, 0, pitch * 0.25);
-      appendTrackShoeBar(assembly, trackW * 0.86, pitch * 0.13, 0, -pitch * 0.25);
-      appendTrackShoeBar(assembly, trackW * 0.24, pitch * 0.34, 0, 0, 0, grouserH * 0.72);
-      return;
-    case 'chevron':
-      appendTrackShoeChevron(assembly, pitch * 0.17, 1);
-      appendTrackShoeChevron(assembly, -pitch * 0.17, -1);
-      return;
-    case 'paired-pad':
-      for (const x of [-trackW * 0.245, trackW * 0.245]) {
-        appendTrackShoeBar(assembly, trackW * 0.40, pitch * 0.12, x, pitch * 0.25);
-        appendTrackShoeBar(assembly, trackW * 0.40, pitch * 0.12, x, -pitch * 0.25);
-      }
-      return;
-    case 'heavy-chevron':
-      appendTrackShoeChevron(assembly, pitch * 0.18, 1, grouserH * 1.08);
-      appendTrackShoeChevron(assembly, -pitch * 0.18, -1, grouserH * 1.08);
-      appendTrackShoeBar(assembly, trackW * 0.22, pitch * 0.18,
-        0, 0, 0, grouserH * 0.72);
-      return;
-    case 'fine-rib':
-      for (const z of [-0.25, 0, 0.25]) {
-        appendTrackShoeBar(assembly, trackW * 0.86, pitch * 0.08, 0, pitch * z);
-      }
-      return;
-    case 'open-chevron':
-      appendTrackShoeChevron(assembly, pitch * 0.18, 1, grouserH * 1.04);
-      appendTrackShoeChevron(assembly, -pitch * 0.18, -1, grouserH * 1.04);
-      for (const side of [-1, 1]) {
-        appendTrackShoeBar(assembly, trackW * 0.18, pitch * 0.13,
-          side * trackW * 0.37, 0, 0, grouserH * 0.72);
-      }
-      return;
-    case 'rubber-block':
-      for (const x of [-trackW * 0.245, trackW * 0.245]) {
-        for (const z of [-pitch * 0.23, pitch * 0.23]) {
-          appendTrackShoeBar(assembly, trackW * 0.37, pitch * 0.25, x, z);
-        }
-      }
-      return;
-    case 'split-chevron':
-      appendTrackShoeChevron(assembly, pitch * 0.19, 1);
-      appendTrackShoeChevron(assembly, -pitch * 0.19, -1);
-      appendTrackShoeBar(assembly, trackW * 0.16, pitch * 0.16,
-        0, 0, 0, grouserH * 0.65);
-      return;
-    case 'staggered-rib':
-      for (let rib = 0; rib < 4; rib++) {
-        const side = rib % 2 ? 1 : -1;
-        appendTrackShoeBar(assembly, trackW * 0.53, pitch * 0.075,
-          side * trackW * 0.205, pitch * (-0.30 + rib * 0.20), side * 0.08);
-      }
-      return;
-    case 'dead-track':
-      appendTrackShoeBar(assembly, trackW * 0.90, pitch * 0.18);
-      appendTrackShoeBar(assembly, trackW * 0.76, pitch * 0.08,
-        0, pitch * 0.31, 0, grouserH * 0.65);
-      appendTrackShoeBar(assembly, trackW * 0.76, pitch * 0.08,
-        0, -pitch * 0.31, 0, grouserH * 0.65);
-      return;
-    default:
-      throw new Error('Unsupported track shoe surface');
-  }
 }
 
 function appendTrackShoeStructure(assembly: TrackShoeAssembly, pattern: DimensionedTrackPattern): void {
@@ -2997,6 +3723,46 @@ function appendTrackShoePins(
   }
 }
 
+// Fleet lane round 1 (2026-10-07; media wave m1 and the owner's X-standard track ask: "track runs drawn as smooth grey
+// slabs with no links"): one shoe colour per link made the run one tone, so links only separated where a shadow fell.
+// Each shoe now carries a worn-steel read in its own vertex colours, multiplied with the per-link palette: the link
+// ends that face the next shoe across the gap fall dark, the inner web and guide stay in shadow tone, and the outward
+// contact face is road-polished on all-steel shoes (crests a third brighter; round 2: the 1.7x crests read as pale
+// planks) or dark rubber on padded ones (steel shoulders brighter). Geometry and the instance palette are unchanged; the shoe material reads the colours (vertexColors).
+const RUBBER_PAD_SURFACES = new Set(['paired-pad', 'rubber-block', 'split-chevron', 'fine-rib', 'staggered-rib']);
+function bakeTrackShoeWear(geometry: THREE.BufferGeometry, pattern: { surface?: string }): void {
+  if (geometry.getAttribute('color')) return;
+  if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
+  const position = geometry.getAttribute('position'), normal = geometry.getAttribute('normal');
+  if (!position || !normal) return;
+  geometry.computeBoundingBox();
+  const box = geometry.boundingBox;
+  if (!box) return;
+  const y0 = box.min.y, span = Math.max(box.max.y - y0, 1e-6);
+  const halfW = Math.max(box.max.x, -box.min.x, 1e-6);
+  const rubber = RUBBER_PAD_SURFACES.has(String(pattern.surface || ''));
+  const colors = new Float32Array(position.count * 3);
+  for (let i = 0; i < position.count; i++) {
+    const h = (position.getY(i) - y0) / span; // 0 at the guide tips (inward), 1 at the crests (outward)
+    const ny = normal.getY(i), nx = Math.abs(normal.getX(i)), nz = Math.abs(normal.getZ(i));
+    const outer = Math.abs(position.getX(i)) / halfW;
+    let k = 0.62 + 0.38 * h;
+    let warm = 0;
+    if (ny > 0.55) {
+      const crest = Math.min(1, Math.max(0, (h - 0.55) / 0.45));
+      if (!rubber) { k *= 1 + 0.32 * crest * crest; warm = crest; }
+      else if (outer > 0.82) { k *= 1 + 0.35 * crest; warm = 0.5 * crest; }
+      else k *= 1 - 0.18 * crest;
+    }
+    if (nz > 0.55) k *= 0.58;
+    else if (nx > 0.55) k *= rubber && outer > 0.82 ? 1.08 : 0.86;
+    colors[i * 3] = k * (1 + 0.05 * warm);
+    colors[i * 3 + 1] = k;
+    colors[i * 3 + 2] = k * (1 - 0.06 * warm);
+  }
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+}
+
 function trackShoeGeometry(
   trackW: number,
   pitch: number,
@@ -3047,6 +3813,11 @@ function runningGearArmGeometry(
     0,0,0,0,0,0,[width,height,1]);
 }
 
+/**
+ * The span trackLoopPoints lays a generated loop's ground run over where an end has no road-wheel wrap (the profiles'
+ * contactZF/ZR, else half a road wheel's radius past the outer axles). It shapes the band and publishes nothing: the
+ * published contact is read off the drawn band (bandGroundContact).
+ */
 function runningGearContactPatch(
   wheelZs: readonly number[],
   wheelR: number,
@@ -3063,6 +3834,156 @@ function runningGearContactPatch(
   // around the last wheel before it climbs toward the final drive.
   if (cfg.containRearRoadWheel) zR = Math.min(zR, rearRoadZ - wheelR * 0.5);
   return { zF, zR };
+}
+
+/** The lowest height (y) of a closed band loop's centreline where it crosses `z`: its lower run, not its return run. */
+function trackBandLowestY(pts: readonly TrackPoint[], z: number): number {
+  let best = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const a = pts[i], b = pts[(i + 1) % pts.length];
+    if ((a[0] - z) * (b[0] - z) > 0) continue; // segment doesn't cross z
+    const dz = b[0] - a[0];
+    const y = Math.abs(dz) < 1e-6
+      ? Math.min(a[1], b[1])
+      : a[1] + (b[1] - a[1]) * ((z - a[0]) / dz);
+    if (y < best) best = y;
+  }
+  return best;
+}
+
+/**
+ * The band's ground contact (physics lane round 8; the coordinator's ruling of 2026-10-04 on the track contact): the
+ * published flat run ends where the drawn band leaves the ground, front and rear, read off the band's own loop. The loop
+ * is its centreline, the same on every render tier; its lowest line is the ground run, and each end of the contact is
+ * where the band past that run has risen BAND_GROUND_CONTACT_TOL_M above it (the loop's lower run, interpolated). The
+ * tolerance is the depth a loaded track presses into firm ground, and where the fleet's default span always ended: half
+ * an end road wheel's radius past its axle, the band 3.6-4.8 cm up the wheel there. The profiles' pinned contactZF/ZR
+ * defined the published run whatever the band became after its rebuilds: the T-90M's ran 0.75 m past its drawn ground
+ * contact at the front (the band 0.38 m up there) and 0.45 m at the rear, so the movement solve carried the hull on track
+ * that was not drawn; 27 tanks' runs reached more than 15 cm past theirs and 6 fell more than 15 cm short.
+ */
+const BAND_GROUND_CONTACT_TOL_M = 0.04;
+/** The step the band is read out along from its ground run before the crossing is bisected (m). */
+const BAND_GROUND_CONTACT_SCAN_M = 0.005;
+function bandGroundContact(pts: readonly TrackPoint[]): TrackContactSpan & { groundY: number } {
+  let groundY = Infinity, lowZ = Infinity, highZ = -Infinity;
+  for (const [z, y] of pts) {
+    if (y < groundY) groundY = y;
+    if (z < lowZ) lowZ = z;
+    if (z > highZ) highZ = z;
+  }
+  let runF = -Infinity, runR = Infinity;
+  for (const [z, y] of pts) {
+    if (y > groundY + 1e-6) continue;
+    if (z > runF) runF = z;
+    if (z < runR) runR = z;
+  }
+  const leaveHeight = groundY + BAND_GROUND_CONTACT_TOL_M;
+  return { zF: bandLeaveZ(pts, runF, highZ, leaveHeight), zR: bandLeaveZ(pts, runR, lowZ, leaveHeight), groundY };
+}
+
+/** From `from` out toward the loop's end at `to`: where the band's lower run first rises to `height`, bisected. */
+function bandLeaveZ(pts: readonly TrackPoint[], from: number, to: number, height: number): number {
+  const dir = to > from ? 1 : -1;
+  let inside = from;
+  while ((to - inside) * dir > 0) {
+    const next = (to - inside) * dir > BAND_GROUND_CONTACT_SCAN_M ? inside + dir * BAND_GROUND_CONTACT_SCAN_M : to;
+    if (trackBandLowestY(pts, next) >= height) {
+      let outside = next;
+      for (let step = 0; step < 24; step++) {
+        const mid = 0.5 * (inside + outside);
+        if (trackBandLowestY(pts, mid) >= height) outside = mid;
+        else inside = mid;
+      }
+      return 0.5 * (inside + outside);
+    }
+    inside = next;
+  }
+  return to;
+}
+
+/** The highest end rise the contact publishes, over the end-rise run it is read at (dzM): 0.35 m at the fleet's 0.4. */
+const BAND_END_RISE_MAX_PER_M = 0.35 / 0.4;
+const BAND_END_RISE_MIN_M = 0.02;
+/**
+ * The published track contact read off the bands as the finished build draws them (round 8): each running-gear band's
+ * ground contact (bandGroundContact on its course), moved with the side-station bake that re-lays that side's band about
+ * its own outer road wheels (their offsets from the course's stations, front and rear), then carried into the tank's
+ * frame through the band's own transform and every one above it. So a profile that moves, scales or replaces its running
+ * gear after building it publishes the contact it draws: the MBT-70 shifts its bands 0.14 m and shortens them 6 % after
+ * the build, the Namer scales them 2.4 % shorter, and the T-90M rebuilds its hull and gear with the replaced unit left in
+ * the gear's union, the old pinned span with it. The bands of both sides and of several units take their union, as
+ * registerGearUnit's contact does. The end rise is read off the bands at the gear's end-rise run past each end (dzM,
+ * scaled with the hull where a profile scales it).
+ */
+function drawnBandContact(
+  root: THREE.Object3D, endRiseRunM: number,
+): { halfLenM: number; zCenterM: number; endRise: { dzM: number; frontM: number; rearM: number }; support?: TrackSupportSpan } | null {
+  root.updateMatrixWorld(true);
+  const toRoot = new THREE.Matrix4();
+  const rootInverse = new THREE.Matrix4().copy(root.matrixWorld).invert();
+  const point = new THREE.Vector3();
+  const scale = new THREE.Vector3();
+  let front = -Infinity, rear = Infinity, groundY = Infinity;
+  let riseFront = Infinity, riseRear = Infinity, bands = 0;
+  // 279: the support span (TrackContactReceipt.support). A raised outer road wheel (endRoadWheels liftM) stands its foot
+  // above the ground run, so the contact ends short of it; its springs still carry the hull the moment the ground reaches
+  // it, so the support run reaches past it as far as past any seated end wheel: where the band rises the contact
+  // tolerance over that wheel's own foot.
+  let supportFront = -Infinity, supportRear = Infinity, supportRiseFront = Infinity, supportRiseRear = Infinity, raised = false;
+  root.traverse((object) => {
+    const pts = object.userData?.trackLoopPoints as readonly TrackPoint[] | undefined;
+    if (!Array.isArray(pts) || pts.length < 4) return;
+    toRoot.multiplyMatrices(rootInverse, object.matrixWorld);
+    scale.setFromMatrixScale(toRoot);
+    const offsets = object.userData.trackLoopEndOffsetsM as { front?: number; rear?: number } | undefined;
+    const contact = bandGroundContact(pts);
+    const runLocal = endRiseRunM / (scale.z || 1);
+    const riseAt = (z: number): number => (trackBandLowestY(pts, z) - contact.groundY) * scale.y;
+    riseFront = Math.min(riseFront, riseAt(contact.zF + runLocal));
+    riseRear = Math.min(riseRear, riseAt(contact.zR - runLocal));
+    point.set(0, contact.groundY, contact.zF + (offsets?.front ?? 0)).applyMatrix4(toRoot);
+    front = Math.max(front, point.z);
+    groundY = Math.min(groundY, point.y);
+    point.set(0, contact.groundY, contact.zR + (offsets?.rear ?? 0)).applyMatrix4(toRoot);
+    rear = Math.min(rear, point.z);
+    const raisedEnds = object.userData.trackLoopRaisedEndZs as { front: number | null; rear: number | null } | undefined;
+    let zF = contact.zF, zR = contact.zR;
+    if (raisedEnds) {
+      raised = true;
+      let lowZ = Infinity, highZ = -Infinity;
+      for (const [z] of pts) { if (z < lowZ) lowZ = z; if (z > highZ) highZ = z; }
+      const past = (z: number, to: number): number => bandLeaveZ(pts, z, to, trackBandLowestY(pts, z) + BAND_GROUND_CONTACT_TOL_M);
+      if (raisedEnds.front != null) zF = Math.max(zF, past(raisedEnds.front, highZ));
+      if (raisedEnds.rear != null) zR = Math.min(zR, past(raisedEnds.rear, lowZ));
+    }
+    supportRiseFront = Math.min(supportRiseFront, riseAt(zF + runLocal));
+    supportRiseRear = Math.min(supportRiseRear, riseAt(zR - runLocal));
+    point.set(0, contact.groundY, zF + (offsets?.front ?? 0)).applyMatrix4(toRoot);
+    supportFront = Math.max(supportFront, point.z);
+    point.set(0, contact.groundY, zR + (offsets?.rear ?? 0)).applyMatrix4(toRoot);
+    supportRear = Math.min(supportRear, point.z);
+    bands++;
+  });
+  if (!bands) return null;
+  const clampRise = (rise: number): number => (Number.isFinite(rise)
+    ? Math.min(BAND_END_RISE_MAX_PER_M * endRiseRunM, Math.max(BAND_END_RISE_MIN_M, rise))
+    : BAND_END_RISE_MAX_PER_M * endRiseRunM);
+  const drawn = {
+    halfLenM: (front - rear) / 2,
+    zCenterM: (front + rear) / 2,
+    endRise: { dzM: endRiseRunM, frontM: clampRise(riseFront), rearM: clampRise(riseRear) },
+  };
+  // published only where it differs: every tank whose outer road wheels sit at the common seat keeps one span
+  if (!raised || (Math.abs(supportFront - front) < 1e-4 && Math.abs(supportRear - rear) < 1e-4)) return drawn;
+  return {
+    ...drawn,
+    support: {
+      halfLenM: (supportFront - supportRear) / 2,
+      zCenterM: (supportFront + supportRear) / 2,
+      endRise: { dzM: endRiseRunM, frontM: clampRise(supportRiseFront), rearM: clampRise(supportRiseRear) },
+    },
+  };
 }
 
 function trackCourseSupports(
@@ -3084,7 +4005,7 @@ function trackCourseSupports(
   const maxOffset = layers ? Math.max(...layers.flat()) : 0;
   return wheelZs
     .map((z, index) => ({ z, y: (wheelYs?.[index] ?? wheelY) + wheelR + trackTh / 2 - 0.02 }))
-    .filter((point, index) => !layers || layers[index % layers.length].includes(maxOffset));
+    .filter((_point, index) => !layers || layers[index % layers.length].includes(maxOffset));
 }
 
 function orderedTrackEndpoints(
@@ -3094,8 +4015,8 @@ function orderedTrackEndpoints(
   const frontRaw = sprocket.z >= idler.z ? sprocket : idler;
   const rearRaw = sprocket.z >= idler.z ? idler : sprocket;
   return {
-    frontEnd: { ...frontRaw, r: frontRaw.trackR ?? frontRaw.r },
-    rearEnd: { ...rearRaw, r: rearRaw.trackR ?? rearRaw.r },
+    frontEnd: { ...frontRaw, r: frontRaw.trackR ?? frontRaw.r, rimR: frontRaw.rimR ?? frontRaw.r },
+    rearEnd: { ...rearRaw, r: rearRaw.trackR ?? rearRaw.r, rimR: rearRaw.rimR ?? rearRaw.r },
   };
 }
 
@@ -3129,11 +4050,44 @@ function loadedRunStations(
   const highZ = Math.max(segmentStartZ, segmentEndZ);
   const wheelMinZ = Math.min(...wheelZs);
   const wheelMaxZ = Math.max(...wheelZs);
-  return [...new Set([...wheelZs, wheelMinZ - 0.5, wheelMaxZ + 0.5])]
+  // 2026-09-17: flank stations every 0.05 m out to ±0.2 m around every axle. With one vertex per axle the
+  // loaded-run fit could only translate whole spans, so a drooping wheel dragged its neighbours' band down
+  // with it (4–6 cm of daylight under the Tiger's 0.3 m-spaced wheels); with 5 cm stations the band and
+  // the rigid shoes riding it can follow the tire circle (chord sagitta ≤ 1 mm on a 0.3 m tire).
+  const flank = wheelZs.flatMap((z) => [-0.2, -0.15, -0.1, -0.05, 0.05, 0.1, 0.15, 0.2].map((d) => z + d));
+  return [...new Set([...wheelZs, ...flank, wheelMinZ - 0.5, wheelMaxZ + 0.5].map((z) => Math.round(z * 1e5) / 1e5))]
     .filter((z) => z > lowZ + 1e-5 && z < highZ - 1e-5)
     .sort((first, second) => segmentEndZ > segmentStartZ
       ? first - second
       : second - first);
+}
+
+/**
+ * Ramp stations (2026-09-17): a straight ramp from the loaded run (or from a road-wheel wrap arc) up to an
+ * end-wheel wrap has no vertices, so when the outer road wheel droops the fixed-to-dropped chord slices
+ * through its tire (Challenger 3 at full droop: 11 mm; Type 10 X shoes 5 cm). Subdividing every long lower-half
+ * piece into ≤ 0.1 m stations lets the loaded-run fit bend the ramp around the tire. Straight pieces keep the
+ * loop length, so shoe counts do not move.
+ */
+function subdivideLoadedRamps(points: TrackPoint[], _botY: number, ceilingY: number, maxPieceM = 0.1): void {
+  for (let index = 0; index < points.length; index++) {
+    const point = points[index];
+    const next = points[(index + 1) % points.length];
+    // every long straight piece of the lower half (below the wheel tops): ramps from the flat run or from a
+    // road-wheel wrap arc up to the end-wheel wraps — the tangent ramp leaving a dropped tire must be able to
+    // bend further around it
+    if (point[1] > ceilingY && next[1] > ceilingY) continue;
+    const length = Math.hypot(next[0] - point[0], next[1] - point[1]);
+    if (length <= maxPieceM * 1.2) continue;
+    const pieces = Math.ceil(length / maxPieceM);
+    const inserted: TrackPoint[] = [];
+    for (let k = 1; k < pieces; k++) {
+      const t = k / pieces;
+      inserted.push([point[0] + (next[0] - point[0]) * t, point[1] + (next[1] - point[1]) * t]);
+    }
+    points.splice(index + 1, 0, ...inserted);
+    index += inserted.length;
+  }
 }
 
 function insertLoadedRunStations(
@@ -3152,6 +4106,29 @@ function insertLoadedRunStations(
     points.splice(index + 1, 0, ...stations.map((z): TrackPoint => [z, botY]));
     index += stations.length;
   }
+}
+
+/**
+ * 2026-10-23 (240; type10TrackReseat: the roller-carried sag lengthened the TK-X's upper run by 1.4 cm, the default
+ * phase slid one shoe off the end of the loaded run and 29 of its 30 stood on the ground): the rest-pose distance, in
+ * [0, pitch), at which the shoes the course's flat loaded run can carry sit centred on it, a half-pitch or more from
+ * each end. The loaded run is the longest stretch of segments at the course's lowest height.
+ */
+function loadedRunCentredPhase(segments: readonly TrackCourseSegment[], pitchM: number): number {
+  let lowY = Infinity;
+  for (const segment of segments) lowY = Math.min(lowY, segment.y);
+  let best: [number, number] | null = null, run: [number, number] | null = null;
+  for (let index = 0; index < segments.length; index++) {
+    const segment = segments[index], next = segments[(index + 1) % segments.length];
+    if (Math.abs(segment.y - lowY) > 1e-9 || Math.abs(next.y - lowY) > 1e-9) { run = null; continue; }
+    run = run ? [run[0], segment.c0 + segment.l] : [segment.c0, segment.c0 + segment.l];
+    if (!best || run[1] - run[0] > best[1] - best[0]) best = [run[0], run[1]];
+  }
+  if (!best) return 0;
+  const lengthM = best[1] - best[0];
+  const fit = Math.max(1, Math.floor(lengthM / pitchM + 1e-9));
+  const first = best[0] + (lengthM - (fit - 1) * pitchM) / 2;
+  return ((first % pitchM) + pitchM) % pitchM;
 }
 
 function trackCourseSegments(points: TrackPoint[]): {
@@ -3187,7 +4164,7 @@ function trackCourseSegments(points: TrackPoint[]): {
  */
 function buildTrackCourse({
   sprocket, idler, rollers, rollerR, trackTh, topY, botY,
-  wheelZs, wheelY, wheelR, layers, cfg,
+  wheelZs, wheelY, wheelR, wheelYs, layers, cfg,
 }: {
   sprocket: GearEndpoint;
   idler: GearEndpoint;
@@ -3199,28 +4176,37 @@ function buildTrackCourse({
   wheelZs: number[];
   wheelY: number;
   wheelR: number;
+  /** seated per-station heights (already shifted onto the band face) */
+  wheelYs?: readonly number[];
   layers: number[][] | null;
   cfg: RunningGearConfig;
 }): TrackCourse {
   const sag = rollers.length ? 0.022 : (cfg.deadSag ?? 0.085);
   const supports = trackCourseSupports(
-    rollers, rollerR, trackTh, wheelZs, wheelY, wheelR, layers, cfg.wheelYs,
+    rollers, rollerR, trackTh, wheelZs, wheelY, wheelR, layers, wheelYs,
   );
 
   // trackLoopPoints always receives the geometrically front (+Z) end first;
   // drive location is independent of course winding.
   const { frontEnd, rearEnd } = orderedTrackEndpoints(sprocket, idler);
   const contact = runningGearContactPatch(wheelZs, wheelR, cfg);
+  // Outer road wheels for the tangent wrap (2026-09-14). Interleaved rigs carry per-station
+  // heights; the wrap uses the real axle of each outer wheel. Opt out with wrapEndRoadWheels:false.
+  const endWheels = cfg.wrapEndRoadWheels === false ? null : endRoadWheels(wheelZs, wheelY, wheelR, wheelYs);
   const pts = Array.isArray(cfg.loopPoints) && cfg.loopPoints.length >= 4
     ? cfg.loopPoints.map((p): TrackPoint => [p[0], p[1]])
     : trackLoopPoints({
       idler: { ...frontEnd }, sprocket: { ...rearEnd },
-      botY, topY, sag, supports, contact,
+      botY, topY, sag, supports, contact, endWheels,
+      wrapClearanceM: trackWrapClearanceM(trackTh),
       frontArcSteps: cfg.frontArcSteps ?? 7,
       rearArcSteps: cfg.rearArcSteps ?? 7,
       tautFrontSpan: cfg.tautFrontSpan ?? false,
       tautRearSpan: cfg.tautRearSpan ?? false,
       smoothRearTopTangent: cfg.smoothRearTopTangent ?? false,
+      rollerSag: rollers.length > 0,
+      sagFloor: rollers.length ? wheelZs.map((z, index): TrackPoint => [
+        z, (wheelYs?.[index] ?? wheelY) + wheelR + trackTh / 2 + 0.02]) : null,
     });
 
   // Some high-resolution profile courses intentionally join a support point
@@ -3235,6 +4221,7 @@ function buildTrackCourse({
   // Add articulation vertices to the loaded run at every road-wheel station
   // and at the tension-fade shoulders.
   insertLoadedRunStations(pts, wheelZs, botY);
+  subdivideLoadedRamps(pts, botY, wheelY + wheelR);
   if(cfg.trackCarrierWidthStations) {
     validateCarrierSections(cfg.trackCarrierWidthStations,cfg.trackW);
     splitCarrierSections(pts,cfg.trackCarrierWidthStations);
@@ -3246,7 +4233,7 @@ function buildTrackCourse({
   return {
     pts, segments, loopLengthM, shoeCount, shoePitchM,
     textureRepeatM: shoePitchM * TRACK_TEXTURE_LINKS_PER_REPEAT,
-    frontEnd, rearEnd, contact,
+    frontEnd, rearEnd,
   };
 }
 
@@ -3323,9 +4310,9 @@ function sourceTrackCarrierWidth(cfg:RunningGearConfig):number {
   return width;
 }
 
-function sourceWheelSolids(cfg:RunningGearConfig,segments:number,pattern:WheelPattern) {
+function sourceWheelSolids(cfg:RunningGearConfig,segments:number,pattern:WheelPattern,detail:WheelDetail) {
   const originals=wheelGeo(cfg.style??'rubber',cfg.wheelR,cfg.wheelW,segments,
-    cfg.dishR??.90,pattern,(cfg.wheelFaceLayers||[]).length>0);
+    cfg.dishR??.90,pattern,(cfg.wheelFaceLayers||[]).length>0,detail);
   return replaceMeasuredWheelSolids(originals,cfg,cfg.wheelR,cfg.wheelW,segments);
 }
 
@@ -3426,6 +4413,116 @@ function runningGearShoeOuterReach(pattern: DimensionedTrackPattern, cfg: Runnin
   )) * radialScale;
 }
 
+/**
+ * Ground-datum band bottom (2026-09-17): the band centreline height at which the shoe soles of this
+ * running-gear recipe stand exactly on hull-local y = floorY (0). buildRunningGear applies it itself;
+ * profiles that author their whole loop through KIT.trackLoopPoints call this so their flat run,
+ * rounded contact and cfg.botY all sit on the same datum as the rest of the fleet.
+ */
+export function groundSeatBotY(spec: RunningGearBuilderPort['spec'], cfg: Partial<RunningGearConfig>): number {
+  const trackTh = Math.min(cfg.trackTh ?? TRACK_BAND_STANDARD_M, TRACK_BAND_STANDARD_M);
+  const wheelPattern = wheelPatternFor(spec, cfg.style ?? 'rubber', cfg.wheelPattern ?? null);
+  const trackPattern = trackPatternWithDimensions(
+    trackPatternFor(spec, wheelPattern, cfg.trackPattern ?? null), cfg.trackShoeDimensions,
+  );
+  const grouserPeakScale = trackPattern.surface === 'heavy-chevron' ? 1.08 : 1;
+  const reach = runningGearShoeOuterReach(trackPattern, cfg as RunningGearConfig, grouserPeakScale, cfg.shoeRadialScale ?? 1);
+  return (cfg.floorY ?? 0) + reach + TRACK_SHOE_BAND_GAP_M + trackTh / 2;
+}
+
+/** Seated road-wheel axle height for a band whose flat run is at botY: foot on the band's upper face. */
+export function seatedWheelY(botY: number, trackTh: number | undefined, wheelR: number): number {
+  return botY + Math.min(trackTh ?? TRACK_BAND_STANDARD_M, TRACK_BAND_STANDARD_M) / 2 + wheelR;
+}
+
+interface EndRelayPoint { index: number; a: number; rho: number }
+interface EndRelay {
+  side: 'front' | 'rear';
+  /** station index (into wheelZs) of the outer road wheel — the live wheel is found by station, not by z, because
+   * measured rigs seat each side's wheel on its own station (wheelZsLeftM / wheelZsRightM) */
+  wheelIndex: number;
+  wheelZ: number; wheelRestY: number; wheelRadius: number;
+  endZ: number; endY: number; endRadius: number; restDeg: number; farDeg: number;
+  wheelArc: EndRelayPoint[]; endArc: EndRelayPoint[]; ramp: { index: number; t: number }[];
+  vertices: Map<number, number[]>;
+  /** every vertex `vertices` lists, flat: the at-rest restore walks it without an iterator (relayEnds) */
+  allVertices: Uint32Array;
+}
+type BandPositions = ArrayLike<number> & { [index: number]: number };
+
+/** Move every duplicate of course point `index` by the centreline's move to (z, y) (the end-wheel re-lay, layRelay). */
+function writeRelayPoint(relay: EndRelay, arr: BandPositions, restPos: ArrayLike<number>, index: number, z: number, y: number): void {
+  const outer = (index * 24 + 2) * 3, inner = (index * 24 + 6) * 3;
+  const dz = z - (restPos[outer + 2] + restPos[inner + 2]) / 2, dy = y - (restPos[outer + 1] + restPos[inner + 1]) / 2;
+  const vertices = relay.vertices.get(index)!;
+  for (let k = 0; k < vertices.length; k++) {
+    const vi = vertices[k];
+    arr[vi * 3 + 1] = restPos[vi * 3 + 1] + dy; arr[vi * 3 + 2] = restPos[vi * 3 + 2] + dz;
+  }
+}
+
+/** A running-gear unit's suspension arms and their pivot and axle bosses (two instanced draws per unit). */
+interface SuspensionLinkRig {
+  suspensionEntries: SuspensionEntry[];
+  wheelR: number;
+  suspensionDimensions: Readonly<SuspensionDimensions> | undefined;
+  suspensionIM: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  suspensionJointIndices: { anchor: number; axle: number }[];
+  suspensionJointIM: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  /** Hydropneumatic pattern (hydro lane 274): the arm and bosses carry outboard detail, so the left side turns. */
+  sideTurned?: boolean;
+  hydraulic?: HydraulicUnitRig | null;
+}
+
+/** One link's pivot boss (axle false) or axle boss (axle true). It reads the seat off the link itself, so no double
+ * crosses the call (gear-alloc-279: V8 does not inline it, and two boxed seat numbers per boss were ~11 KB a frame). */
+function placeSuspensionBoss(rig: SuspensionLinkRig, index: number, link: SuspensionEntry, axle: boolean): void {
+  const { suspensionDimensions, suspensionJointIM } = rig;
+  _q.identity();
+  _s.set(1, 1, 1);
+  if (axle) _v.set(link.x, link.wheel.y + (link.wheel.off || 0), link.wheel.z);
+  else _v.set(link.x, link.anchorY, link.anchorZ);
+  if (suspensionDimensions) {
+    const width = axle ? suspensionDimensions.axleBossWidthM : suspensionDimensions.anchorBossWidthM;
+    const radius = axle ? suspensionDimensions.axleBossRadiusM : suspensionDimensions.anchorBossRadiusM;
+    const center = axle ? suspensionDimensions.axleBossCenterAbsXM : suspensionDimensions.anchorBossCenterAbsXM;
+    _s.set(width, radius, radius);
+    _v.x = link.side * center;
+  }
+  if (!axle && link.sharedAnchor) _s.set(0, 0, 0);
+  if (rig.sideTurned) turnForSide(link.side, _q);
+  _m.compose(_v, _q, _s);
+  suspensionJointIM.setMatrixAt(index, _m);
+}
+
+const sourceArmMirror=new THREE.Quaternion(0,0,1,0);
+/** Polished hydraulic rod steel (runningGearFinish.ts polished-steel). */
+const HYDRAULIC_ROD_HEX = RUNNING_GEAR_PALETTE.polishedRod;
+function updateSuspensionLinks(rig: SuspensionLinkRig): void {
+  const { suspensionEntries, wheelR, suspensionDimensions, suspensionIM, suspensionJointIndices, suspensionJointIM } = rig;
+  for (let i = 0; i < suspensionEntries.length; i++) {
+    const link = suspensionEntries[i];
+    const axleY = link.wheel.y + (link.wheel.off || 0);
+    const axleZ = link.wheel.z;
+    const dy = axleY - link.anchorY;
+    const dz = axleZ - link.anchorZ;
+    const length = Math.max(hypot2(dy, dz), wheelR * 0.25);
+    _v.set(link.x, (link.anchorY + axleY) * 0.5, (link.anchorZ + axleZ) * 0.5);
+    _q.setFromAxisAngle(_X, Math.atan2(-dy, dz));
+    if(suspensionDimensions?.armAxialShearM!==undefined&&link.side<0)_q.multiply(sourceArmMirror);
+    if (rig.sideTurned) turnForSide(link.side, _q);
+    _s.set(1, 1, length);
+    _m.compose(_v, _q, _s);
+    suspensionIM.setMatrixAt(i, _m);
+
+    placeSuspensionBoss(rig, suspensionJointIndices[i].anchor, link, false);
+    placeSuspensionBoss(rig, suspensionJointIndices[i].axle, link, true);
+  }
+  suspensionIM.instanceMatrix.needsUpdate = true;
+  suspensionJointIM.instanceMatrix.needsUpdate = true;
+  if (rig.hydraulic) updateHydraulicUnits(rig.hydraulic);
+}
+
 function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): RunningGearUnit {
   if (!P.spec || !P.disposables) {
     throw new TypeError('Running gear requires a vehicle spec and disposal registry');
@@ -3433,9 +4530,15 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   const builderSpec = P.spec;
   const disposables = P.disposables;
   const { mats, hullG, q } = P;
+  // Nation road-wheel standard (owner 2026-09-22, "standardize our wheels across NATIONS"): a non-donor
+  // hull's authored road-wheel face is replaced by its nation donor's construction at the hull's own radius,
+  // never narrower than its authored tire width nor wider than its standard cap envelope; donor, period and
+  // placeholder hulls keep their own wheel code.
+  const nationWheel: NationWheelResolution = resolveNationWheel(builderSpec);
+  const standardizedWheels = nationWheel.kind === 'standard';
   validateReturnRollerDimensions(cfg);
   validateNativeGearOverrides(cfg);
-  const { wheelYs, roadWheelOutsetM } = resolveRoadWheelStations(cfg);
+  const { wheelYs: authoredWheelYs, roadWheelOutsetM } = resolveRoadWheelStations(cfg);
   const {sideStations,sideStationReceipt,wheelOutsetForSide,sideOutsetReceipt}=
     sourceRoadPlacement(cfg,roadWheelOutsetM);
   const {
@@ -3443,12 +4546,18 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     wheelZScale = 1,                    // elliptical road-wheel profile in side elevation
     layers = null,                       // interleaved x offsets pattern, else null
     sprocket, idler, rollers = [], rollerR = 0.09,
-    trackW, trackTh = 0.09, topY, botY = 0.055, pinCapOuter = null,
+    trackW, trackTh: authoredTrackTh = TRACK_BAND_STANDARD_M, topY, botY: authoredBotY = 0.055, pinCapOuter = null,
     paintedEnds = false,                 // r5: sprocket/idler bodies in scheme
                                          // paint (modern MBTs paint the whole
                                          // wheel train; the bare-steel drums
                                          // read as blue die-cast toys)
   } = cfg;
+  // Fleet track standard (owner 2026-09-16/17: "same thickness across all tanks (x tanks set the standard) … thinner
+  // tracks and reseated wheels for all"): every band is the X-study thickness unless a profile authors a thinner one,
+  // and the road wheels are seated so their feet rest on the band's upper face (botY + trackTh/2) — authored wheelY
+  // values only survive through cfg.wheelSeat === 'authored' (measured studies that need them) or shift by wheelSinkM.
+  const trackTh = Math.min(authoredTrackTh, TRACK_BAND_STANDARD_M);
+
 
   // Some source-authored hulls carry a small left/right track-lane offset.
   // Keep one shared `xc` as the fleet default, while allowing a profile to
@@ -3459,19 +4568,38 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   const resolveRunningGearLayout = () => {
     const xcLeft = cfg.xcLeft ?? xc;
     const xcRight = cfg.xcRight ?? xc;
-    const wheelY = cfg.wheelY ?? wheelR + 0.10;
-    const hydraulicAim = builderSpec.hydropneumaticAim;
-    const suspensionDroopM = cfg.suspensionDroopM ?? hydraulicAim?.droopM ?? 0.22;
-    const suspensionCompressionM = cfg.suspensionCompressionM ?? hydraulicAim?.compressionM ?? 0.30;
     const wheelPattern = wheelPatternFor(builderSpec, style, cfg.wheelPattern ?? null);
     const trackPattern = trackPatternWithDimensions(
       trackPatternFor(builderSpec, wheelPattern, cfg.trackPattern ?? null), cfg.trackShoeDimensions,
     );
+    const shoeRadialScale = cfg.shoeRadialScale ?? 1;
+    const grouserPeakScale = trackPattern.surface === 'heavy-chevron' ? 1.08 : 1;
+    const shoeOuterReach = runningGearShoeOuterReach(trackPattern, cfg, grouserPeakScale, shoeRadialScale);
+    // GROUND DATUM (2026-09-17) — see groundSeatBotY (same law, exported for loop-authoring profiles): hull-local y = 0 is the ground for every tank. The shoe soles stand on it,
+    // the band centreline rides one shoe reach + the shoe gap + half a band above it, and every road wheel's
+    // foot rests on the band's upper face. Legacy profiles authored botY for the 0.09 m slab (soles buried
+    // 6 cm, wheels floating or sunk by as much as 9 cm — T-90MS); measured studies authored it for their own
+    // measured bands. Profiles that author the whole loop (cfg.loopPoints) or say bandSeat:'authored' keep
+    // their botY, since the loop already fixes where the run lies; floorY moves the datum for a hull that
+    // wants its soles above/below y = 0.
+    const groundSeat = cfg.bandSeat !== 'authored' && !(Array.isArray(cfg.loopPoints) && cfg.loopPoints.length >= 4);
+    const seatedBotY = groundSeatBotY(builderSpec, cfg);
+    if (Math.abs(seatedBotY - ((cfg.floorY ?? 0) + shoeOuterReach + TRACK_SHOE_BAND_GAP_M + trackTh / 2)) > 1e-12) {
+      throw new Error('groundSeatBotY disagrees with the running-gear layout');
+    }
+    const botY = groundSeat ? seatedBotY : authoredBotY;
+    const seatedWheelY = botY + trackTh / 2 + wheelR + (cfg.wheelSinkM ?? 0);
+    const wheelY = cfg.wheelSeat === 'authored' ? (cfg.wheelY ?? seatedWheelY) : seatedWheelY;
+    const hydraulicAim = builderSpec.hydropneumaticAim;
+    const suspensionDroopM = cfg.suspensionDroopM ?? hydraulicAim?.droopM ?? 0.22;
+    const suspensionCompressionM = cfg.suspensionCompressionM ?? hydraulicAim?.compressionM ?? 0.30;
     return {
       seg: q ? 26 : 12,
       xcLeft,
       xcRight,
+      botY,
       wheelY,
+      shoeOuterReach,
       suspensionDroopM,
       suspensionCompressionM,
       wheelPattern,
@@ -3479,17 +4607,19 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
       suspensionPattern: suspensionPatternFor(
         builderSpec, wheelPattern, cfg.suspensionPattern ?? null),
       runningGearUnitId: hullG.userData.runningGearUnitCount || 0,
-      shoeRadialScale: cfg.shoeRadialScale ?? 1,
+      shoeRadialScale,
       shoeWidthScale: cfg.shoeWidthScale ?? 1,
       shoeOutboardOffset: cfg.shoeOutboardOffset ?? 0,
-      grouserPeakScale: trackPattern.surface === 'heavy-chevron' ? 1.08 : 1,
+      grouserPeakScale,
     };
   };
   const {
     seg,
     xcLeft,
     xcRight,
+    botY,
     wheelY,
+    shoeOuterReach,
     suspensionDroopM,
     suspensionCompressionM,
     wheelPattern,
@@ -3501,6 +4631,10 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     shoeOutboardOffset,
     grouserPeakScale,
   } = resolveRunningGearLayout();
+  // interleaved / per-station heights keep their authored relative offsets around the seated height
+  const wheelYs = authoredWheelYs
+    ? authoredWheelYs.map((y) => y + (wheelY - (cfg.wheelY ?? (wheelR + 0.10))))
+    : undefined;
   const xcForSide = (side: Side): number => side < 0 ? xcLeft : xcRight;
   const buildRunningGearReceiptStage1 = (): void => {
     hullG.userData.runningGearUnitCount = runningGearUnitId + 1;
@@ -3511,20 +4645,24 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   buildRunningGearRunningGearStage3();
   const course = buildTrackCourse({
     sprocket, idler, rollers, rollerR, trackTh, topY, botY,
-    wheelZs, wheelY, wheelR, layers, cfg,
+    wheelZs, wheelY, wheelR, wheelYs, layers, cfg,
   });
   const {
     pts, segments: segsT, loopLengthM: loopLen, shoeCount: nLinks,
     shoePitchM: lp, textureRepeatM: trackTextureRepeatM,
-    frontEnd, rearEnd, contact,
+    frontEnd, rearEnd,
   } = course;
-  const shoeOuterReach = runningGearShoeOuterReach(trackPattern, cfg, grouserPeakScale, shoeRadialScale);
+  if (Math.abs(shoeOuterReach - runningGearShoeOuterReach(trackPattern, cfg, grouserPeakScale, shoeRadialScale)) > 1e-12) {
+    throw new Error('Running gear shoe reach drifted between the seat and the shoe build');
+  }
   const shoeDetailMode = 'family-integrated';
+  // the geometry-receipt record of this unit (stage 2), completed once its suspension bosses are counted (stage 6)
+  let runningGearReceipt = null as Record<string, unknown> | null;
   const buildRunningGearReceiptStage2 = (): void => {
     if (P.geometryReceipt) {
       const runningGearReceipts = hullG.userData.runningGearReceipts
         || (hullG.userData.runningGearReceipts = []);
-      runningGearReceipts.push({
+      runningGearReceipts.push(runningGearReceipt = {
         wheelZs: [...wheelZs],
         wheelR,
         wheelY,
@@ -3594,6 +4732,13 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     style,
     stations: wheelZs.length,
     wheelFaceLayers: (cfg.wheelFaceLayers || []).length,
+    // Road-wheel construction provenance (wheel audit 2026-09-22): which path drew the tire/dish
+    // solids, so tools/wheel-inventory.mjs can list it without re-deriving it from the geometry.
+    construction: cfg.roadWheelGeometry ? 'profile-solids'
+      : cfg.wheelCoreGeometry ? 'measured-core' : `generic-${style}`,
+    tireBands: cfg.wheelTireBands?.length ?? 0,
+    openAnnulus: cfg.wheelTireInnerRadiusM !== undefined,
+    ...(nationWheel.kind === 'donor' ? { nationDonor: nationWheel.donor } : {}),
   };
   const wheelReceipts = hullG.userData.wheelPatternReceipts
     || (hullG.userData.wheelPatternReceipts = []);
@@ -3643,22 +4788,22 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
         // view), burying the proud painted row. Offsets are outward-positive
         // on both sides now: x = side * (xc + o).
         for (const o of offs) {
-          entries.push({
-            x: side * (sideXc + o + wheelOutsetForSide(side)),
-            y: wheelYs?.[i] ?? wheelY, z:sideStations[side]?.[i]??z, r: wheelR, road: true, i, off: 0,
+          entries.push(wheelEntry(
+            side * (sideXc + o + wheelOutsetForSide(side)),
+            wheelYs?.[i] ?? wheelY, sideStations[side]?.[i] ?? z, wheelR, true, i,
             // only rows well behind the proud face bake shadow (middle rows of a
             // triple interleave keep paint). tank_models r4: cfg.recessDepth —
             // TWO-row interleaves (Panther, HVSS pairs) keep BOTH rows painted;
             // the shadow-dark inner row made them read as sparse single-row
             // gear ("5 evenly spaced wheels" / "no paired discs" critiques).
-            rec: layers ? o < maxOff - (cfg.recessDepth ?? 0.15) : false,
-          });
+            layers ? o < maxOff - (cfg.recessDepth ?? 0.15) : false,
+          ));
         }
       }
     });
     // Schachtellaufwerk depth cue: a near-black AO wall inside the wheel bay so
     // recessed rows separate from the hull side instead of camo-on-camo.
-    if (layers) {
+    if (layers && cfg.bayShadow !== false) {
       const z0 = Math.min(...wheelZs) - wheelR, z1 = Math.max(...wheelZs) + wheelR;
       // r4: cfg.bayShadowTop lets a raised-sponson hull (Tiger) extend the AO
       // wall up to its new sponson floor so the taller gear band never opens a
@@ -3680,10 +4825,10 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   const buildRunningGearAssemblyStage1 = (): void => {
     for (const rl of rollers) {
       for (const side of [-1, 1] as const) {
-        rollerEntries.push({
-          x: side * (xcForSide(side) - (cfg.returnRollerInsetM ?? 0) + (cfg.returnRollerOutsetM ?? 0)), y: rl.y, z: rl.z,
-          r: rl.r ?? rollerR, road: false, i: 0, off: 0,
-        });
+        rollerEntries.push(wheelEntry(
+          side * (xcForSide(side) - (cfg.returnRollerInsetM ?? 0) + (cfg.returnRollerOutsetM ?? 0)), rl.y, rl.z,
+          rl.r ?? rollerR, false, 0, false,
+        ));
       }
     }
   };
@@ -3692,7 +4837,39 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   };
   buildRunningGearRunningGearStage8();
 
-  let { tire, disc, dark } = cfg.roadWheelGeometry ?? sourceWheelSolids(cfg,seg,wheelPattern);
+  // Face layers this gear unit instances: the profile's own, or the nation construction's.
+  let faceLayers: WheelFaceLayer[] = [...(cfg.wheelFaceLayers ?? [])];
+  let nationLayers: NationWheelLayer[] = [];
+  let tire: THREE.BufferGeometry | null, disc: THREE.BufferGeometry, dark: THREE.BufferGeometry | null;
+  if (standardizedWheels && nationWheel.construction && nationWheel.donor) {
+    // Authored solids and dressing are not drawn: the hull keeps its radius, tire width and axle stations only.
+    for (const geometry of [cfg.roadWheelGeometry?.tire, cfg.roadWheelGeometry?.disc, cfg.roadWheelGeometry?.dark,
+      cfg.wheelCoreGeometry?.disc, cfg.wheelCoreGeometry?.dark]) geometry?.dispose();
+    for (const layer of faceLayers) layer.geometry.dispose();
+    faceLayers = [];
+    // The wheel may be as wide as the larger of its legacy disc-stack envelope and 0.90 × its track (round 40,
+    // owner 2026-09-22 axial-fit finding: the narrow authored tire bands squashed the Leclerc, Type 90 and
+    // Ariete donor faces to 0.57-0.63 of their proportion).
+    const stackCapM = wheelW * STANDARD_WHEEL_AXIAL_ENVELOPE, trackCapM = trackW * TRACK_WIDTH_WHEEL_CAP;
+    const maxWidthM = Math.max(stackCapM, trackCapM);
+    const built = buildNationWheel(nationWheel.construction, {
+      radiusM: wheelR, tireWidthM: wheelW, maxWidthM, high: Boolean(q), segments: seg,
+    });
+    ({ tire, disc, dark } = built);
+    nationLayers = built.layers;
+    Object.assign(wheelPatternReceipt, {
+      construction: `nation:${nationWheel.construction}`, tireBands: 0, openAnnulus: false,
+      nationStandard: {
+        donor: nationWheel.donor, construction: nationWheel.construction, reason: nationWheel.reason,
+        tireWidthM: +wheelW.toFixed(4), maxWidthM: +maxWidthM.toFixed(4), capSource: trackCapM > stackCapM ? 'track' : 'stack',
+        radialScale: +built.radialScale.toFixed(4), axialScale: +built.axialScale.toFixed(4),
+        axialFitRequested: +built.axialFitRequested.toFixed(4),
+        layers: nationLayers.length,
+      },
+    });
+  } else {
+    ({ tire, disc, dark } = cfg.roadWheelGeometry ?? sourceWheelSolids(cfg, seg, wheelPattern, q ? 'high' : 'low'));
+  }
   // Some modern pressed-steel wheel assemblies are measurably oval in the
   // normalized side reference (vertical tire diameter exceeds the fore/aft
   // diameter).  Scaling the authored wheel geometry, rather than faking the
@@ -3705,12 +4882,14 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
       tire?.scale(1, 1, wheelZScale);
       disc?.scale(1, 1, wheelZScale);
       dark?.scale(1, 1, wheelZScale);
+      for (const layer of nationLayers) layer.geometry.scale(1, 1, wheelZScale);
     }
     const faceDepth = cfg.wheelFaceDepthScale ?? 1;
     if (!Number.isFinite(faceDepth) || faceDepth <= 0 || faceDepth > 1.5) {
       throw new RangeError('Native wheel-face depth scale must be positive and no greater than 1.5');
     }
-    if (faceDepth !== 1) {
+    // A measured study's face-depth compression belongs to its own dish; the nation construction carries its own depth.
+    if (faceDepth !== 1 && !standardizedWheels) {
       disc.scale(faceDepth, 1, 1);
       dark?.scale(faceDepth, 1, 1);
     }
@@ -3727,7 +4906,10 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     appearanceRole?: string,
     name?: string,
   ): THREE.InstancedMesh<THREE.BufferGeometry, M> => {
-    const im = new THREE.InstancedMesh(geo, mat, list.length);
+    const isolated = (Array.isArray(mat)
+      ? mat.map((entry) => isolatedGearMaterial(entry, appearanceRole, disposables))
+      : isolatedGearMaterial(mat, appearanceRole, disposables)) as M;
+    const im = new THREE.InstancedMesh(geo, isolated, list.length);
     im.userData.runningGear = true;
     im.userData.runningGearUnitId = runningGearUnitId;
     im.userData.wheelPattern = wheelPattern.id;
@@ -3745,7 +4927,7 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     disposables.push(geo);
     return im;
   };
-  const addRoadWheelLayer = (
+  const addRoadWheelLayerUnchecked = (
     geometry: RuntimeValue,
     material: THREE.Material,
     layer: WheelLayerOptions = {},
@@ -3770,22 +4952,35 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     }
     const layerMesh = mkInst(geometry, material, roadEntries,
       layer.appearanceRole || 'wheelDish', layer.name || 'gearRoadWheelDetail');
+    // Profiles may add layers after the gear's first rest-pose update. Seed
+    // their actual seats before construction-time raycasts/culling cache bounds;
+    // identity instances would leave a tiny stale sphere at the hull origin.
+    for (let i = 0; i < roadEntries.length; i++) {
+      const entry = roadEntries[i];
+      _m.makeTranslation(entry.x, entry.y + (entry.suspensionSource?.off || 0), entry.z);
+      layerMesh.setMatrixAt(i, _m);
+    }
+    layerMesh.instanceMatrix.needsUpdate = true;
     layerMesh.userData.dynamicWheelFace = true;
     return layerMesh;
   };
-  // cfg.tireHex opt-in (merkava r12 order 5): per-tank tire tone — the stock
-  // rubber's steep-view read sat sub-45 where the 3D ref keeps its gear
-  // shade >=50. Clone re-attaches the family ambient hook (clone() drops
-  // onBeforeCompile). Default byte-identical.
-  let tireMat = mats.rubber;
-  const buildRunningGearAssemblyStage3 = (): void => {
-    if (cfg.tireHex) {
-      tireMat = mats.rubber.clone();
-      tireMat.color = new THREE.Color(cfg.tireHex);
-      tireMat.onBeforeCompile = vehicleAmbientFloorHook;
-      tireMat.customProgramCacheKey = () => 'veh-ambient-floor-v2';
-      disposables.push(tireMat);
+  const addRoadWheelLayer = (
+    geometry: RuntimeValue,
+    material: THREE.Material,
+    layer: WheelLayerOptions = {},
+  ): THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material> | null => {
+    if (standardizedWheels) {
+      // owner 2026-09-22: the nation construction owns this hull's road-wheel face; profile dressing is not stacked on it.
+      if (geometry instanceof THREE.BufferGeometry) geometry.dispose();
+      return null;
     }
+    return addRoadWheelLayerUnchecked(geometry, material, layer);
+  };
+  // RUNNING-GEAR FINISH (owner 2026-09-22, runningGearFinish.ts): tires are the fleet rubber and every painted
+  // face is the hull's one scheme wheel paint. The former per-hull `tireHex`/`wheelHex` clones (an arbitrary hex
+  // per profile, floored but otherwise free) left; the appearance normaliser re-seats any surviving clone.
+  const tireMat = mats.rubber;
+  const buildRunningGearAssemblyStage3 = (): void => {
     if (tire) mkInst(tire, tireMat, entries, 'wheelTire', 'gearRoadWheelTires');
   };
   const buildRunningGearRunningGearStage10 = (): void => {
@@ -3796,24 +4991,7 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   // camouflage-aware dusty wheel paint. Routing steel wheels through the
   // generic fitting material was the source of the older fleet's odd green,
   // tan, and glossy wheel rows.
-  let dishMat = mats.wheels;
-  // Per-profile painted wheel tone.  Modern demonstrators often carry
-  // deeply shadowed, scheme-painted dishes; using the fleet wheel material
-  // can turn them into a row of pale toy discs.  Undefined is exactly the
-  // historical path for every existing profile.
-  const buildRunningGearAssemblyStage4 = (): void => {
-    if (cfg.wheelHex) {
-      dishMat = dishMat.clone();
-      dishMat.color = new THREE.Color(cfg.wheelHex);
-      dishMat.onBeforeCompile = vehicleAmbientFloorHook;
-      dishMat.customProgramCacheKey = () => 'veh-ambient-floor-v2';
-      disposables.push(dishMat);
-    }
-  };
-  const buildRunningGearRunningGearStage11 = (): void => {
-    buildRunningGearAssemblyStage4();
-  };
-  buildRunningGearRunningGearStage11();
+  const dishMat = mats.wheels;
   const proudList = entries.filter((e) => !e.rec);
   const recList = entries.filter((e) => e.rec);
   const buildRunningGearAssemblyStage5 = (): void => {
@@ -3822,8 +5000,9 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     // wheel material (own InstancedMesh — one extra draw call on 2 tanks)
     if (recList.length) mkInst(disc, mats.wheelsRecessed || dishMat, recList,
       'wheelDish', 'gearRoadWheelDiscsRecessed');
-    // dark inserts (stamped lightening holes on the Christie 'holes' style)
-    if (dark) mkInst(dark, mats.rubber, entries, 'wheelInset', 'gearRoadWheelInsets');
+    // dark inserts (stamped lightening holes, hub wells, bolt heads): tire-rubber dark against a
+    // dish that carries the wheel-paint floor (wheelPaintFloor.ts), so the face never reads flat.
+    if (dark) mkInst(dark, wheelInsetMaterialFor(dishMat, mats), entries, 'wheelInset', 'gearRoadWheelInsets');
   };
   const buildRunningGearRunningGearStage12 = (): void => {
     buildRunningGearAssemblyStage5();
@@ -3839,9 +5018,12 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   // wheel's measured back face. Two instanced draws cover the complete unit;
   // there are still no per-wheel meshes or frame-loop allocations.
   const suspensionEntries: SuspensionEntry[] = [];
+  // A standardized hull's authored suspension dimensions were measured against the wheel the nation
+  // construction replaced (source-placed arm centres, receiving spindles into the old wheel back), so it
+  // takes the fleet arm, which seats itself against the wheel it actually carries (owner 2026-09-22).
   const { dimensions: suspensionDimensions, lift: suspensionLift, armWidth,
     assemblyHalfDepth: suspensionAssemblyHalfDepth, bossRadius, bossWidth,
-  } = resolveSuspensionShape(cfg.suspensionDimensions, wheelR, wheelW, suspensionPattern);
+  } = resolveSuspensionShape(standardizedWheels ? undefined : cfg.suspensionDimensions, wheelR, wheelW, suspensionPattern);
   const suspensionTrail = suspensionDimensions?.anchorTrailM ?? wheelR * suspensionPattern.trailRatio;
   const armHeight = Math.max(0.045, wheelR * suspensionPattern.armHeightRatio);
   let visibleWheelHalfDepth = wheelW * 0.5;
@@ -3865,8 +5047,8 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   // Source-owned paired wheels may have distinct inboard/outboard dishes.
   // Include their real face solids in the envelope; nominal wheelW alone
   // cannot certify suspension clearance. Legacy assemblies keep their path.
-  const sourceWheelBack=measuredWheelBackDepth(!!cfg.wheelCoreGeometry,visibleWheelHalfDepth,
-    {tire,disc,dark},cfg.wheelFaceLayers??[]);
+  const sourceWheelBack=measuredWheelBackDepth(!!cfg.wheelCoreGeometry||standardizedWheels,visibleWheelHalfDepth,
+    {tire,disc,dark},[...faceLayers,...nationLayers]);
   const suspensionWheelClearance = Math.max(0.012, wheelW * 0.055);
   const suspensionAbsX = (side: Side): number => sourceArmCenter(suspensionDimensions,side) ?? Math.max(
     0.04,
@@ -3914,12 +5096,31 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   };
   const buildRunningGearRunningGearStage14 = (): void => {
     buildRunningGearAssemblyStage7();
+    // Fleet lane round 1 (2026-10-07): paired bogies (Horstmann, Chieftain) hang two arms from one hull pivot. Each
+    // arm used to draw its own pivot boss at the same spot, two coincident forgings whose end caps fought in depth
+    // (the circularCapOverlap finding on chieftain3 / chieftain_mk9). The second arm's pivot boss now collapses.
+    for (let i = 0; i < suspensionEntries.length; i++) {
+      const link = suspensionEntries[i];
+      for (let j = 0; j < i; j++) {
+        const earlier = suspensionEntries[j];
+        if (earlier.side === link.side && !earlier.sharedAnchor && Math.abs(earlier.x - link.x) < 1e-3
+          && Math.abs(earlier.anchorY - link.anchorY) < 1e-3 && Math.abs(earlier.anchorZ - link.anchorZ) < 1e-3) {
+          link.sharedAnchor = true;
+          break;
+        }
+      }
+    }
   };
   buildRunningGearRunningGearStage14();
   // Local +Z points from the hull pivot to the wheel axle. A slightly wider
   // pivot end and an octagonal/dodecagonal cross-section read as a forged arm
   // instead of a prism, while remaining cheap enough for the full fleet.
-  const suspensionGeo = runningGearArmGeometry(suspensionDimensions,armWidth,armHeight,suspensionPattern);
+  // Hydro lane 274: a hydropneumatic hull on the fleet arm (no source-measured arm) draws the cast arm, bolted bosses
+  // and its family's hydraulic units (hydraulicSuspension.ts).
+  const hydraulicStyle = suspensionDimensions ? null : hydraulicUnitStyleFor(builderSpec, suspensionPattern);
+  const suspensionGeo = hydraulicStyle
+    ? hydraulicArmGeometry(armWidth, armHeight, suspensionPattern.wheelEndTaper, suspensionPattern.armSegments)
+    : runningGearArmGeometry(suspensionDimensions,armWidth,armHeight,suspensionPattern);
   const suspensionIM = new THREE.InstancedMesh(
     suspensionGeo,
     mats.wheelsRecessed || mats.dark || mats.spareTrack,
@@ -3967,11 +5168,35 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     cylX(bossRadius, bossWidth * 0.72, Math.max(8, suspensionPattern.armSegments)),
     cylX(bossRadius * 0.67, bossWidth, Math.max(8, suspensionPattern.armSegments)),
     cylX(bossRadius * 0.30, bossWidth * 1.12, 8),
+    // the hydropneumatic hub and pivot housings show their bolt circle on the outboard face (HIGH only)
+    ...(hydraulicStyle && q
+      ? bossBoltCircle(bossWidth * 0.36, bossRadius * 0.84, bossRadius * 0.085, bossWidth * 0.06, 8) : []),
   ]);
+  // Paired arms may share one fixed hull bearing. Emit that physical boss
+  // once; each moving axle still owns its independent instance.
+  const anchorBosses = new Map<string, number>();
+  let jointCount = 0;
+  const suspensionJointIndices = suspensionEntries.map(link => {
+    const x = suspensionDimensions ? link.side * suspensionDimensions.anchorBossCenterAbsXM : link.x;
+    const key = `${x},${link.anchorY},${link.anchorZ}`;
+    let anchor = anchorBosses.get(key);
+    if (anchor === undefined) {
+      anchor = jointCount++;
+      anchorBosses.set(key, anchor);
+    }
+    return { anchor, axle: jointCount++ };
+  });
+  // 2026-10-10 (the inherited joint reds, chieftain3 18 vs 24): the receipt counts the bosses this unit draws. A shared
+  // fixed bearing is one physical boss (a28e4d8e6 stopped drawing it twice), recorded apart so the wheel audit still
+  // reconciles two joints per arm.
+  if (runningGearReceipt) {
+    runningGearReceipt.suspensionJointCount = jointCount;
+    runningGearReceipt.suspensionSharedBearings = suspensionEntries.length * 2 - jointCount;
+  }
   const suspensionJointIM = new THREE.InstancedMesh(
     suspensionJointGeo,
     mats.dark || mats.spareTrack || mats.wheelsRecessed,
-    suspensionEntries.length * 2,
+    jointCount,
   );
   const buildRunningGearReceiptStage6 = (): void => {
     suspensionJointIM.name = 'gearSuspensionJointBosses';
@@ -3994,57 +5219,107 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   };
   buildRunningGearRunningGearStage16();
 
-  function placeSuspensionBoss(index: number, link: SuspensionEntry, axle: boolean, y: number, z: number): void {
-    _q.identity();
-    _s.set(1, 1, 1);
-    _v.set(link.x, y, z);
-    if (suspensionDimensions) {
-      const width = axle ? suspensionDimensions.axleBossWidthM : suspensionDimensions.anchorBossWidthM;
-      const radius = axle ? suspensionDimensions.axleBossRadiusM : suspensionDimensions.anchorBossRadiusM;
-      const center = axle ? suspensionDimensions.axleBossCenterAbsXM : suspensionDimensions.anchorBossCenterAbsXM;
-      _s.set(width, radius, radius);
-      _v.x = link.side * center;
+  // Hydro lane 274: each eligible station's unit, seated under the track's top run and the return rollers.
+  let hydraulicRig: HydraulicUnitRig | null = null;
+  if (hydraulicStyle) {
+    const upperRunY = (z: number): number => {
+      let best = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        if ((a[0] - z) * (b[0] - z) > 0) continue;
+        const dz = b[0] - a[0];
+        const y = Math.abs(dz) < 1e-6 ? Math.max(a[1], b[1]) : a[1] + (b[1] - a[1]) * ((z - a[0]) / dz);
+        if (y > best) best = y;
+      }
+      return best;
+    };
+    const slotOutboardAbsX = (side: Side): number =>
+      xcForSide(side) + wheelOutsetForSide(side) - sourceWheelBack[side] - suspensionWheelClearance;
+    // the band (and its shoes) only bound the slot where its inner edge reaches inboard of the slot's outboard limit
+    const bandOverSlot = (side: Side): boolean =>
+      xcForSide(side) - trackW * 0.5 * Math.max(1, shoeWidthScale) - 0.01 < slotOutboardAbsX(side);
+    const rollerHalfWidth = Math.max(cfg.returnRollerWidthM ?? 0, trackW * 0.69) * 0.5;
+    const ceilingY = (side: Side, z0: number, z1: number): number => {
+      let ceiling = Infinity;
+      if (bandOverSlot(side)) {
+        for (let k = 0; k <= 4; k++) ceiling = Math.min(ceiling, upperRunY(z0 + (z1 - z0) * k / 4) - trackTh * 0.5);
+      }
+      for (const roller of rollerEntries) {
+        if (Math.sign(roller.x) !== side || roller.z + roller.r < z0 || roller.z - roller.r > z1) continue;
+        // a roller body over the slot bounds it from its underside; one outboard of it only by its spindle
+        const overSlot = Math.abs(roller.x) - rollerHalfWidth < slotOutboardAbsX(side);
+        ceiling = Math.min(ceiling, overSlot ? roller.y - roller.r : roller.y - 0.035);
+      }
+      return ceiling;
+    };
+    const floorY = (side: Side, z0: number, z1: number): number => {
+      if (!bandOverSlot(side)) return -Infinity;
+      let floor = -Infinity;
+      for (let k = 0; k <= 4; k++) floor = Math.max(floor, trackBandLowestY(pts, z0 + (z1 - z0) * k / 4) + trackTh * 0.5);
+      // the ground run rises with the wheels (deformBand): a part fixed to the hull must clear it at full compression
+      return floor + suspensionCompressionM;
+    };
+    const ranked = [...wheelZs.keys()].sort((a, b) => wheelZs[b] - wheelZs[a]);
+    const links = suspensionEntries.filter((_, k) => hydraulicStationCarriesUnit(
+      hydraulicStyle, ranked.indexOf(Math.floor(k / 2)), wheelZs.length));
+    const bodyMaterial = mats.wheelsRecessed || mats.dark || mats.spareTrack;
+    // only an external strut shows a rod; its polished steel joins the vehicle set's registration
+    const rodMaterial = hydraulicStyle.kind === 'external-strut'
+      ? tagVehicleMaterial(cloneVehicleMaterial(mats.dark as THREE.MeshStandardMaterial, (m) => {
+        m.color.setHex(HYDRAULIC_ROD_HEX);
+        m.roughness = 0.3;
+        m.metalness = 0.85;
+      }), 'polishedSteel', 'hydraulic-rod')
+      : null;
+    const built = buildHydraulicUnits({
+      kind: hydraulicStyle.kind, links, wheelR, armWidth, armHeight, bossHalfWidth: bossWidth * 0.5,
+      compressionM: suspensionCompressionM, high: !!q,
+      slot: {
+        outboardAbsX: slotOutboardAbsX, ceilingY, floorY,
+        clearOfEnds: (y, z, r) => [sprocket, idler].every((end) => !end || Math.hypot(y - end.y, z - end.z)
+          > Math.max(end.r, end.trackR ?? 0, end.rimR ?? 0, end.toothTipRadiusM ?? 0) + r + 0.015),
+      },
+      bodyMaterial,
+      rodMaterial: rodMaterial ?? bodyMaterial,
+    });
+    hydraulicRig = built.rig;
+    if (runningGearReceipt) runningGearReceipt.hydraulicUnits = built.receipt;
+    if (hydraulicRig) {
+      for (const im of [hydraulicRig.bodyIM, hydraulicRig.rodIM]) {
+        if (!im) continue;
+        im.userData.runningGear = true;
+        im.userData.runningGearUnitId = runningGearUnitId;
+        im.userData.suspensionPattern = suspensionPattern.id;
+        lodWrap(hullG, im);
+        disposables.push(im.geometry);
+      }
     }
-    _m.compose(_v, _q, _s);
-    suspensionJointIM.setMatrixAt(index, _m);
+    if (rodMaterial) disposables.push(rodMaterial);
   }
-
-  const sourceArmMirror=new THREE.Quaternion(0,0,1,0);
-  function updateSuspensionLinks() {
-    for (let i = 0; i < suspensionEntries.length; i++) {
-      const link = suspensionEntries[i];
-      const axleY = link.wheel.y + (link.wheel.off || 0);
-      const axleZ = link.wheel.z;
-      const dy = axleY - link.anchorY;
-      const dz = axleZ - link.anchorZ;
-      const length = Math.max(Math.hypot(dy, dz), wheelR * 0.25);
-      _v.set(link.x, (link.anchorY + axleY) * 0.5, (link.anchorZ + axleZ) * 0.5);
-      _q.setFromAxisAngle(_X, Math.atan2(-dy, dz));
-      if(suspensionDimensions?.armAxialShearM!==undefined&&link.side<0)_q.multiply(sourceArmMirror);
-      _s.set(1, 1, length);
-      _m.compose(_v, _q, _s);
-      suspensionIM.setMatrixAt(i, _m);
-
-      placeSuspensionBoss(i * 2, link, false, link.anchorY, link.anchorZ);
-      placeSuspensionBoss(i * 2 + 1, link, true, axleY, axleZ);
-    }
-    suspensionIM.instanceMatrix.needsUpdate = true;
-    suspensionJointIM.instanceMatrix.needsUpdate = true;
-  }
+  const suspensionLinks: SuspensionLinkRig = {
+    suspensionEntries, wheelR, suspensionDimensions, suspensionIM, suspensionJointIndices, suspensionJointIM,
+    sideTurned: !!hydraulicStyle, hydraulic: hydraulicRig,
+  };
   const buildRunningGearAssemblyStage8 = (): void => {
-    updateSuspensionLinks();
+    updateSuspensionLinks(suspensionLinks);
     // Profile-specific dish/rim decoration must participate in the exact same
     // suspension matrices as the canonical road wheels. Historically several
     // builders added shallow cylinders/rings to hullG after this call; those
     // faces stayed parked while the real wheels travelled, producing a visible
     // second wheel row. Keep optional face anatomy as additional instanced
     // layers of this one wheel train instead.
-    for (const [layerIndex, layer] of (cfg.wheelFaceLayers || []).entries()) {
+    for (const [layerIndex, layer] of faceLayers.entries()) {
       if (!layer?.geometry || !layer?.material) continue;
-      addRoadWheelLayer(layer.geometry, layer.material, {
+      addRoadWheelLayerUnchecked(layer.geometry, layer.material, {
         ...layer,
         name: layer.name || `gearRoadWheelDetail${layerIndex + 1}`,
       });
+    }
+    // Nation construction face layers take this hull's own running-gear paints by role (runningGearFinish.ts).
+    for (const layer of nationLayers) {
+      const material = layer.paint === 'dish' ? dishMat : layer.paint === 'rubber' ? tireMat : mats.dark;
+      addRoadWheelLayerUnchecked(layer.geometry, material,
+        { side: layer.side, outset: layer.outset, appearanceRole: layer.role, name: layer.name });
     }
     if (rollerEntries.length) {
       if(cfg.returnRollerGeometry){
@@ -4103,21 +5378,24 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   // separate cleanly from the scheme-painted road wheels.
   const spinners: WheelSpinner[] = [];
   const spinnerInstances: SpinnerBatchRecord[] = [];
-  const bandOuterR = TRACK_WRAP_CLEARANCE_M + trackTh / 2;
+  const armFollowers: WheelArmFollower[] = [];
+  const sprocketWrap = endpointWrap(sprocket, trackWrapClearanceM(trackTh));
+  const idlerWrap = endpointWrap(idler, trackWrapClearanceM(trackTh));
+  const bandOuterR = sprocketWrap + trackTh / 2;
   // r5 track gate: end drums widened toward the band width — the old 0.7/0.62
   // drums left the outermost interleave row standing PROUD of the sprocket
   // face (the "non-concentric flat camo disc inside the wrap" read) and a
   // see-through slot between rim plates on the modern rigs.
   // r7b: the toothed carrier rings ride the BAND edges (ringSpan = trackW) so
   // the drive end reads toothed from the side; teeth spaced at the link pitch.
-  // cfg.endRingSpan opt-in (m48 r8, §F.2 — default byte-identical): the
+  // cfg.endRingSpan opt-in (m48a5_patton r8, §F.2 — default byte-identical): the
   // toothed carrier rings ride ringSpan = trackW (the r7b band-edge law),
-  // whose cluster reaches xc + ~0.553·trackW — on the m48's wide-track
+  // whose cluster reaches xc + ~0.553·trackW — on the m48a5_patton's wide-track
   // gear that authored past the committed W/2 and silently width-rescaled
-  // the whole build ×0.9921 (probe-frame law receipt in the m48 packet).
+  // the whole build ×0.9921 (probe-frame law receipt in the m48a5_patton packet).
   // Radial tooth reach is untouched; the rings pull inboard only.
   const resolveEndWheelGeometry = () => {
-    const sprocketEngagementR = (sprocket.trackR ?? sprocket.r) + TRACK_WRAP_CLEARANCE_M;
+    const sprocketEngagementR = (sprocket.trackR ?? sprocket.r) + sprocketWrap;
     const sg = sprocketGeo(sprocket.r, trackW * 0.80, seg, 12, sourceToothTip(sprocket,sprocket.r + bandOuterR),
       lp, cfg.endRingSpan ?? trackW, wheelPattern, cfg.sprocketTeeth !== false,
       sprocketEngagementR, cfg.sprocketStockGeometry);
@@ -4132,8 +5410,8 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
       idlerDepthScale: cfg.idlerDepthScale ?? cfg.endWheelDepthScale ?? 1,
       sprocketSpinR: sg.toothCount
         ? (cfg.sprocketStockGeometry ? sg.toothCount * lp / (Math.PI * 2) : sg.toothPitchRadius)
-        : (sprocket.trackR ?? sprocket.r) + TRACK_WRAP_CLEARANCE_M,
-      idlerSpinR: (idler.trackR ?? idler.r) + TRACK_WRAP_CLEARANCE_M,
+        : (sprocket.trackR ?? sprocket.r) + sprocketWrap,
+      idlerSpinR: (idler.trackR ?? idler.r) + idlerWrap,
     };
   };
   const {
@@ -4175,23 +5453,9 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   // End-wheel BODIES always take scheme paint (crews paint sprocket/idler
   // with the vehicle; the bare near-black drums were the r5 "hollow wrap" /
   // "track circles a void" read) — teeth, recess rings and bolts stay dark.
-  let steelMat = mats.wheels || (paintedEnds ? mats.detail : mats.trackLink);
-  // Source-specific pressed-steel end wheels may be substantially darker
-  // than the scheme-painted hull. Keep this opt-in material on the canonical
-  // spinning sprocket/idler meshes rather than layering static cover discs.
-  const buildRunningGearAssemblyStage11 = (): void => {
-    if (cfg.endWheelHex) {
-      steelMat = steelMat.clone();
-      steelMat.color = new THREE.Color(cfg.endWheelHex);
-      steelMat.onBeforeCompile = vehicleAmbientFloorHook;
-      steelMat.customProgramCacheKey = () => 'veh-ambient-floor-v2';
-      disposables.push(steelMat);
-    }
-  };
-  const buildRunningGearRunningGearStage20 = (): void => {
-    buildRunningGearAssemblyStage11();
-  };
-  buildRunningGearRunningGearStage20();
+  // (owner 2026-09-22 running-gear finish: the end-wheel bodies are the same scheme wheel paint as the road-wheel
+  // dishes beside them; the former `endWheelHex` clone left with the other per-hull wheel hexes.)
+  const steelMat = mats.wheels || (paintedEnds ? mats.detail : mats.trackLink);
   const darkMat = mats.spareTrack || mats.dark;
   const stockMirrors = sg.leftBody && sg.leftDark
     ? new Map([[sg.body, sg.leftBody], [sg.dark, sg.leftDark]]) : null;
@@ -4305,7 +5569,7 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
           for (const [gp, end] of endWheels) {
             // body + dark stay directly under hullG (never a wrapper Group:
             // modelLoader.applySwap hides procedural Mesh/LOD/InstancedMesh children
-            // on GLB swap — a Group would survive and leave orphaned wheels).
+            // on a mesh swap — a Group would survive and leave orphaned wheels).
             addEndWheel(gp, end);
           }
         };
@@ -4350,6 +5614,10 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   };
   buildRunningGearRunningGearStage23();
   const bandBasePos = tg.getAttribute('position').array.slice();
+  // The rest copy each deformation restores from. Profiles may add an inner lining to a native carrier AFTER the
+  // gear is built (Merkava X); the first active deformation captures the lined rest so the lining survives —
+  // bandBasePos stays the unlined carrier the fit and the shoe samplers measure from (2026-09-17).
+  const bandRestPos: Partial<Record<Side, Float32Array>> = {};
   const buildRunningGearAssemblyStage14 = (): void => {
     disposables.push(tgL, tgR);
   };
@@ -4368,7 +5636,7 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     if (cfg.trackBandHex == null
       && cfg.trackBandRoughness == null
       && cfg.trackBandEnvMapIntensity == null) return source;
-    const material = source.clone();
+    const material = cloneVehicleMaterial(source); // 2026-10-04: the band's cascade registration with it (materials.ts)
     if (cfg.trackBandHex != null) material.color.setHex(cfg.trackBandHex);
     if (cfg.trackBandRoughness != null) material.roughness = cfg.trackBandRoughness;
     if (cfg.trackBandEnvMapIntensity != null) {
@@ -4386,6 +5654,13 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     disposables.push(material);
     return material;
   };
+  const bandLoopPoints: readonly TrackPoint[] = Object.freeze(pts.map((point): TrackPoint => [point[0], point[1]]));
+  // the outer road wheels authored above the common seat (endRoadWheels liftM): the support span reaches past them
+  // (drawnBandContact); absent on every band whose end wheels sit at the seat
+  const liftedEnds = cfg.wrapEndRoadWheels === false ? null : endRoadWheels(wheelZs, wheelY, wheelR, wheelYs);
+  const raisedEndZs = liftedEnds && (liftedEnds.front.liftM || liftedEnds.rear.liftM)
+    ? Object.freeze({ front: liftedEnds.front.liftM ? liftedEnds.front.z : null, rear: liftedEnds.rear.liftM ? liftedEnds.rear.z : null })
+    : null;
   const tl = new THREE.Mesh(tgL, trackBandMaterial(mats.trackL));
   const buildRunningGearReceiptStage8 = (): void => {
     tl.name = 'gearTrackBandL';
@@ -4394,6 +5669,9 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     tl.userData.runningGearSide = -1;
     tl.userData.trackTextureRepeatM = trackTextureRepeatM;
     tl.userData.appearanceRole = 'trackBand';
+    // the band's own course: the published track contact is read off it where the finished build draws it
+    tl.userData.trackLoopPoints = bandLoopPoints;
+    if (raisedEndZs) tl.userData.trackLoopRaisedEndZs = raisedEndZs;
     tl.position.x = -xcLeft;
   };
   const buildRunningGearRunningGearStage25 = (): void => {
@@ -4408,6 +5686,8 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     tr.userData.runningGearSide = 1;
     tr.userData.trackTextureRepeatM = trackTextureRepeatM;
     tr.userData.appearanceRole = 'trackBand';
+    tr.userData.trackLoopPoints = bandLoopPoints;
+    if (raisedEndZs) tr.userData.trackLoopRaisedEndZs = raisedEndZs;
     tr.position.x = xcRight;
     tl.castShadow = tl.receiveShadow = tr.castShadow = tr.receiveShadow = true;
     hullG.add(tl, tr);
@@ -4436,6 +5716,8 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     trackW, lp, trackPattern, shoeRadialScale, shoeWidthScale,
     cfg.trackLinkCrossSection, pinCapOuter,
   );
+  bakeTrackShoeWear(integratedShoe, trackPattern);
+  bakeTrackShoeWear(simplifiedShoe, trackPattern);
   const buildRunningGearAssemblyStage15 = (): void => {
     if (cfg.trackShoeBuilder) {
       validateNativeGearSolid(integratedShoe, 'Native near shoe');
@@ -4451,18 +5733,21 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   // Family-specific neutral steel palettes keep the shoe constructions
   // readable without creating a pale second track. Per-instance colors are
   // assigned once below; this remains one InstancedMesh / one draw call.
-  const padMat=(mats.trackLink || mats.dark).clone();
+  // 2026-10-04 (the vehicle-look lane): the shoes join the link material's cascade registration, readability hook and
+  // program key (materials.ts cloneVehicleMaterial). Material.clone() drops onBeforeCompile and three's copy resets the
+  // defines, and the merkava r12 re-attach brought back the readability floor alone: the shoes lit with all four
+  // cascade suns at once (about four times the sun on a lit face, unshadowed outside the near cascade) and wrote no sun
+  // state or vehicle tag, so the aerial pass took them for ground cards (vehicleGroundOcclusion.ts).
+  const padMat = cloneVehicleMaterial(mats.trackLink || mats.dark);
   const buildRunningGearReceiptStage10 = (): void => {
     padMat.color=new THREE.Color(0xffffff);
+    // Shoes use instanceColor, which Three enables independently, multiplied by the worn-steel vertex colours both
+    // shoe streams carry (bakeTrackShoeWear, fleet lane round 1).
     padMat.vertexColors = true;
     padMat.roughness=0.97;
     padMat.metalness=0.08;
-    // cfg.gearFloor opt-in (merkava r12 order 2): Material.clone() drops
-    // onBeforeCompile, so the shoe clone silently lost the family ambient floor
-    // and rendered ambient-black in skirt shade. Re-attach on request.
-    padMat.onBeforeCompile = vehicleAmbientFloorHook;
-    padMat.customProgramCacheKey = () => 'veh-ambient-floor-v2';
-    padMat.userData = { ...(padMat.userData || {}), appearanceRole: 'trackPad' };
+    padMat.userData = { ...(padMat.userData || {}), appearanceRole: 'trackPad',
+      appearanceColorSource: 'instance-palette' };
     padMat.name = 'cot:track-pad';
     disposables.push(padMat);
   };
@@ -4474,7 +5759,8 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   const shadePalette = trackPattern.shadePalette;
   let shadePhase = 0;
   const buildRunningGearAssemblyStage16 = (): void => {
-    for (const ch of builderSpec.id) shadePhase = (shadePhase * 33 + ch.charCodeAt(0)) >>> 0;
+    // The schema-1 spelling (tankIdAliases.ts): an id rename keeps the track shade.
+    for (const ch of tankSeedId(builderSpec.id)) shadePhase = (shadePhase * 33 + ch.charCodeAt(0)) >>> 0;
   };
   const buildRunningGearRunningGearStage29 = (): void => {
     buildRunningGearAssemblyStage16();
@@ -4554,141 +5840,10 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     buildRunningGearReceiptStage12();
   };
   buildRunningGearRunningGearStage31();
-  // A covered return run is still a complete physical chain. Older builds
-  // collapsed its matrices to zero as a visibility workaround, leaving a
-  // real gap in the shoe/grouser course whenever a skirt angle exposed it.
-  // Bodywork now performs the occlusion; every shoe remains seated on the
-  // closed loop. `coveredTop` is retained only in authoring receipts so old
-  // profiles do not need a flag migration.
-  const findTrackSegment = (distance: number, fromIndex = 0): number => {
-    let index = fromIndex;
-    while (index < nP - 1 && distance >= segsT[index].c0 + segsT[index].l) index++;
-    return index;
-  };
-  const chordA=new THREE.Vector2(),chordB=new THREE.Vector2();
-  const sampleLiveShoeCourse=(attribute:THREE.BufferAttribute|THREE.InterleavedBufferAttribute,
-    distance:number,out:THREE.Vector2):void=>{
-    const d=((distance%loopLen)+loopLen)%loopLen,index=findTrackSegment(d),segment=segsT[index];
-    const base=index*24,t=(d-segment.c0)/segment.l;
-    const y0=cfg.trackCarrierFromOuterFace?attribute.getY(base+2)+(bandBasePos[(base+6)*3+1]-bandBasePos[(base+2)*3+1])/2:(attribute.getY(base+2)+attribute.getY(base+6))/2;
-    const z0=cfg.trackCarrierFromOuterFace?attribute.getZ(base+2)+(bandBasePos[(base+6)*3+2]-bandBasePos[(base+2)*3+2])/2:(attribute.getZ(base+2)+attribute.getZ(base+6))/2;
-    const y1=cfg.trackCarrierFromOuterFace?attribute.getY(base)+(bandBasePos[(base+8)*3+1]-bandBasePos[base*3+1])/2:(attribute.getY(base)+attribute.getY(base+8))/2;
-    const z1=cfg.trackCarrierFromOuterFace?attribute.getZ(base)+(bandBasePos[(base+8)*3+2]-bandBasePos[base*3+2])/2:(attribute.getZ(base)+attribute.getZ(base+8))/2;
-    const length=Math.max(Math.hypot(z1-z0,y1-y0),1e-6);
-    out.set(z0+(z1-z0)*t-(y1-y0)/length*rOut,
-      y0+(y1-y0)*t+(z1-z0)/length*rOut);
-  };
-  const writeTrackLinkMatrix = (
-    side: -1 | 1,
-    instanceIndex: number,
-    bandPosition: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
-    segmentIndex: number,
-    progress: number,
-  ): void => {
-    const vertexBase = segmentIndex * 24;
-    // Recover this LIVE belt segment's f0/f1 centerline directly from the
-    // deformed outer/inner face vertices. The visible casting belt is the
-    // shoe's sole position/tangent source, with only rOut along its normal.
-    // The opt-in uses the ORIGINAL nominal half-stock vector; native band
-    // conformance translates each cross-section without rotating its stock.
-    // Additional inner lining therefore cannot move either shoe sampler.
-    const y0 = cfg.trackCarrierFromOuterFace ? bandPosition.getY(vertexBase+2)
-      +(bandBasePos[(vertexBase+6)*3+1]-bandBasePos[(vertexBase+2)*3+1])/2 : (bandPosition.getY(vertexBase + 2)
-      + bandPosition.getY(vertexBase + 6)) / 2;
-    const z0 = cfg.trackCarrierFromOuterFace ? bandPosition.getZ(vertexBase+2)
-      +(bandBasePos[(vertexBase+6)*3+2]-bandBasePos[(vertexBase+2)*3+2])/2 : (bandPosition.getZ(vertexBase + 2)
-      + bandPosition.getZ(vertexBase + 6)) / 2;
-    const y1 = cfg.trackCarrierFromOuterFace ? bandPosition.getY(vertexBase)
-      +(bandBasePos[(vertexBase+8)*3+1]-bandBasePos[vertexBase*3+1])/2 : (bandPosition.getY(vertexBase)
-      + bandPosition.getY(vertexBase + 8)) / 2;
-    const z1 = cfg.trackCarrierFromOuterFace ? bandPosition.getZ(vertexBase)
-      +(bandBasePos[(vertexBase+8)*3+2]-bandBasePos[vertexBase*3+2])/2 : (bandPosition.getZ(vertexBase)
-      + bandPosition.getZ(vertexBase + 8)) / 2;
-    const y = y0 + (y1 - y0) * progress;
-    const z = z0 + (z1 - z0) * progress;
-    const inverseLength = 1 / Math.max(Math.hypot(z1 - z0, y1 - y0), 1e-6);
-    const tangentZ = (z1 - z0) * inverseLength;
-    const tangentY = (y1 - y0) * inverseLength;
-    _q.setFromAxisAngle(_X, Math.atan2(-tangentY, tangentZ));
-    _v.set(side * (xcForSide(side) + shoeOutboardOffset),
-      y + tangentZ * rOut, z - tangentY * rOut);
-    if(cfg.rigidLinkChords) {
-      // A real rigid shoe spans two pins. On a rounded loaded-run transition
-      // a tangent at its centre puts its corners below the ground; the chord
-      // of those live pin stations does not. Both samples come from this
-      // same deformed carrier, without a world-floor clamp or detached layer.
-      const distance=segsT[segmentIndex].c0+segsT[segmentIndex].l*progress;
-      sampleLiveShoeCourse(bandPosition,distance-lp/2,chordA);
-      sampleLiveShoeCourse(bandPosition,distance+lp/2,chordB);
-      _v.y=(chordA.y+chordB.y)/2;_v.z=(chordA.x+chordB.x)/2;
-      _q.setFromAxisAngle(_X,Math.atan2(chordA.y-chordB.y,chordB.x-chordA.x));
-    }
-      // The shoe stays on this exact deformed belt normal. A historical
-      // hull-local floor clamp moved only the gray shoe layer upward on
-      // slopes / turn roll, creating the visibly detached second course.
-      // Ground clearance now comes from the measured shoe underside in
-      // contactGeom, so no post-course transform is permitted here.
-      // r1 de-track: the band is REMOVED from a thrown side (bare wheels +
-      // ground ribbon carry the read) — collapse that side's pads to zero
-    const broken = side < 0 ? brokenL : brokenR;
-    _s.set(broken ? 0 : 1, broken ? 0 : 1, broken ? 0 : 1);
-    _m.compose(_v, _q, _s);
-    for(const mesh of linkMeshes) mesh.setMatrixAt(instanceIndex,_m);
-  };
-  const placeTrackSide = (side: -1 | 1, scroll: number): void => {
-    const baseIndex = side < 0 ? 0 : nLinks;
-    const bandPosition = (side < 0 ? tgL : tgR).getAttribute('position');
-    const startDistance = ((scroll % loopLen) + loopLen) % loopLen;
-    let segmentIndex = findTrackSegment(startDistance);
-    let previousDistance = startDistance;
-    for (let linkIndex = 0; linkIndex < nLinks; linkIndex++) {
-      let distance = startDistance + linkIndex * lp;
-      if (distance >= loopLen) distance -= loopLen;
-      if (linkIndex && distance < previousDistance) segmentIndex = 0;
-      segmentIndex = findTrackSegment(distance, segmentIndex);
-      previousDistance = distance;
-      const segment = segsT[segmentIndex];
-      const segmentDistance = distance - segment.c0;
-      const progress = Math.max(0, Math.min(
-        1, segmentDistance / Math.max(segment.l, 1e-6),
-      ));
-      writeTrackLinkMatrix(
-        side, baseIndex + linkIndex, bandPosition, segmentIndex, progress,
-      );
-    }
-  };
-  const placeLinks = (leftScroll: number, rightScroll: number): void => {
-    // Link distances are monotonic around each side's loop. Walk the segment
-    // cursor with them instead of restarting a linear search for every shoe.
-    placeTrackSide(-1, leftScroll);
-    placeTrackSide(1, rightScroll);
-    for(const mesh of linkMeshes) mesh.instanceMatrix.needsUpdate=true;
-  };
 
-  // ---- thrown-track ribbon (de-track destruction visual) --------------------
-  // A crumpled OPEN run of link pads draped off the rear of the running gear
-  // and trailing flat behind the last road wheel, with growing lateral wiggle
-  // so it reads as a violently shed band, not a straight plank. Hidden until
-  // setBroken(side, true) — and, since the INVISIBLE-LOD ENVELOPE law,
-  // not even BUILT until then: the kit used to be constructed eagerly and
-  // parked visible=false in rig_hull at its THROWN pose — 22+12 pads per
-  // side trailing ~2.4 m behind the rear wheel and whipping ~0.55 m
-  // outboard of the track guard. Invisible meshes still carry world AABBs,
-  // so every consumer that cannot skip them (THREE.Box3.setFromObject —
-  // icon framing, mesh probes, geometry hashers; killcam.fitXrayFrame
-  // already works around exactly this class) read a phantom envelope
-  // ~1.4 m longer and ~1.1 m wider than the visible tank, and headless
-  // AABB probes flagged out-of-envelope running-gear geometry fleet-wide.
-  // Building on the first actual throw keeps the rest scene graph inside
-  // the hull envelope; the thrown visual is byte-identical (same pad
-  // math, same seeds, same transforms). Only ribMat stays eager:
-  // material ids are a renderer draw-sort key — deferring the clone
-  // would renumber every material created after this point and reorder
-  // rest-pose draws (the LOD0 pixel-identity guarantee).
-  // r5 (critic: "lit-tan link slabs"): the thrown band renders in a DARKER
-  // rubber-steel derivative of the track material so the shed run reads as
-  // greased track iron on dirt, never lit lumber.
-  const ribMat = (mats.trackLink || mats.dark).clone();
+  // Loose shoes and wheels are created only after a break, preserving the
+  // undamaged fleet's geometry envelope and sharing its material ownership.
+  const ribMat = cloneVehicleMaterial(mats.trackLink || mats.dark); // 2026-10-04: in the cascade registration (materials.ts)
   // r7 (critic: the thrown band "reads as detached tan fence panels, not a
   // dark steel track ribbon"): FIXED dark tread-iron color — never derived
   // from a palette-tinted material, so a desert/tan scheme can never lighten
@@ -4703,147 +5858,6 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     buildRunningGearAssemblyStage17();
   };
   buildRunningGearRunningGearStage32();
-  const thrownRibbons: Partial<Record<Side, THREE.Mesh>> = {};
-  const slumpBands: Partial<Record<Side, THREE.Mesh>> = {};
-  let thrownKitBuilt = false;
-  function buildThrownKit(): void {
-    if (thrownKitBuilt) return;
-    thrownKitBuilt = true;
-    const rearIsSprocket = sprocket.z < idler.z;
-    const rearZ = Math.min(sprocket.z, idler.z);
-    const rearR = rearIsSprocket ? sprocket.r : idler.r;
-    const rearY = rearIsSprocket ? sprocket.y : idler.y;
-    const RIB_N = 16;
-    const ribPads: THREE.BufferGeometry[] = [];
-    // low drape start: the shed band slips off the LOWER rear wheel rim and
-    // lies nearly flat — the r4 probe showed a chest-high curl reading as a
-    // giant pale drum parked against the hull
-    // r5: +0.14 -> +0.06 — the ribbon lies FLATTER off the rim (r4: the curl
-    // still read as raised dominoes from the judged framing)
-    const dropY = Math.min(rearY, wheelY) + 0.06;
-    // r7 "laid dominoes": the run was a straight evenly-spaced row of flat
-    // plates floating behind the sprocket. Now: positions along a BENT spline
-    // (tail whips outboard in a decaying S), uneven clumped spacing, yaw
-    // following the curve tangent + jitter, random roll with the odd pad
-    // folded up on edge, and a 3-pad pile right at the breakpoint.
-    const rr = (k: number): number => {
-      const x = Math.sin(k * 127.1 + 311.7) * 43758.5453;
-      return x - Math.floor(x);
-    };
-    // r5 (critic: "chain of oversized flat lit-tan link slabs curling like
-    // dominoes"): pad plates HALVED in thickness (0.05 -> 0.026) with a slim
-    // center GUIDE HORN so each link carries the double-pin track silhouette
-    // instead of reading as a bare wooden plank.
-    const ribPad = (): THREE.BufferGeometry => mergeAll([
-      box(trackW * 0.96, 0.026, 0.17),
-      xform(box(trackW * 0.88, 0.022, 0.05), 0, 0.024, 0), // grouser bar
-      xform(box(0.045, 0.055, 0.05), 0, 0.04, 0.02),       // guide horn
-    ]);
-    // spline points first, so each pad's yaw can follow the local tangent
-    const ribPts: Array<[number, number, number, number, number]> = [];
-    for (let i = 0; i < RIB_N; i++) {
-      const t = i / (RIB_N - 1);
-      const drape = Math.exp(-t * 4.6);
-      const py = 0.045 + Math.max(0, dropY - 0.045) * drape + (rr(i + 41) - 0.5) * 0.025;
-      // r2 "die-straight row of planks" fix: the S-curve amplitude doubled
-      // (0.15 -> 0.34 with a second lower-frequency bend) and the along-run
-      // spacing is CLUMPED — pads bunch into overlapping runs of 2-3 with
-      // ragged gaps, the way a whipping band actually piles as it unspools.
-      const px = Math.pow(t, 1.5) * 0.72
-        + Math.sin(t * 8.4) * 0.34 * Math.min(1, t * 2.2)
-        + Math.sin(t * 3.1 + 1.2) * 0.18 * t;
-      const clump = Math.sin(t * 19.7 + rr(i) * 2.4) * 0.09;
-      const pz = rearZ + 0.1 - (t * 2.15 + clump + (rr(i * 3 + 7) - 0.5) * 0.16);
-      ribPts.push([px, py, pz, t, drape]);
-    }
-    // r1 continuous-ribbon rework (critique: "scattered rigid rectangle links
-    // plus two unexplained upright black stubs"): pads follow the spline as a
-    // CONNECTED band — tight tangent-following yaw, small roll, no on-edge
-    // pads, no vertical breakpoint pile. The unspooled band reads as one
-    // crumpled ribbon lying behind the bare wheel run.
-    for (let i = 0; i < RIB_N; i++) {
-      const [px, py, pz, t, drape] = ribPts[i];
-      const nb = ribPts[Math.min(i + 1, RIB_N - 1)];
-      const pb = ribPts[Math.max(i - 1, 0)];
-      const tanYaw = Math.atan2(nb[0] - pb[0], -(nb[2] - pb[2])) * -1;
-      const yaw = tanYaw + (rr(i * 7 + 3) - 0.5) * 0.14;
-      const pitch = Math.min(0.5, Math.atan2(Math.max(0, dropY - 0.045) * 4.6 * drape, 2.15))
-        + (rr(i * 11 + 5) - 0.5) * 0.10;
-      const roll = (rr(i * 17 + 1) - 0.5) * 0.22;
-      ribPads.push(xform(ribPad(), px, py, pz, pitch, yaw, roll));
-    }
-    // breakpoint: a FLAT overlapping pile of links right under the sprocket
-    // where the band tore off (r2: 3 -> 6 pads — the shed point must read as
-    // a heaped pile, not a continuation of the row), lies flat, never on end
-    for (let i = 0; i < 6; i++) {
-      ribPads.push(xform(ribPad(),
-        (rr(i + 21) - 0.5) * 0.30,
-        0.04 + i * 0.034,
-        rearZ + 0.16 - rr(i + 33) * 0.38,
-        (rr(i + 47) - 0.5) * 0.26,
-        (rr(i + 52) - 0.5) * 0.9,
-        (rr(i + 66) - 0.5) * 0.24));
-    }
-    const ribbonGeo = mergeAll(ribPads);
-    disposables.push(ribbonGeo);
-    // r4 SLUMPED PARTIAL BAND (critic detrack minor): the broken side is not
-    // just bare wheels + a ground ribbon — a torn stub of the band stays
-    // HUNG off the rear sprocket/idler, draping down its back face and
-    // piling on the ground in a catenary sag. Built once from the same pad
-    // kit; toggled with the ribbon in setBroken.
-    const slumpPads: THREE.BufferGeometry[] = [];
-    {
-      const cx = rearY, cz = rearZ; // rear wheel center (hull-local y/z)
-      const R = rearR + 0.055;
-      // over-the-wheel arc: from just past top-dead-center down the back face
-      for (let i = 0; i < 7; i++) {
-        const a = 1.35 - (i / 6) * 2.45; // rad, 1.35 (up-front) -> -1.1 (low-rear)
-        const py = cx + Math.sin(a) * R;
-        const pz = cz - Math.cos(a) * R;
-        slumpPads.push(xform(ribPad(), (rr(i + 81) - 0.5) * 0.05, py, pz,
-          -a + Math.PI / 2 + (rr(i + 91) - 0.5) * 0.12, (rr(i + 97) - 0.5) * 0.10, (rr(i + 87) - 0.5) * 0.12));
-      }
-      // catenary drop from the low-rear rim to the ground behind the wheel
-      const y0 = cx + Math.sin(-1.1) * R, z0 = cz - Math.cos(-1.1) * R;
-      for (let i = 0; i < 5; i++) {
-        const t = (i + 1) / 5;
-        const sag = 1 - (1 - t) * (1 - t);
-        const py = Math.max(0.05, y0 * (1 - sag) + 0.05 * sag);
-        const pz = z0 - t * 0.55 - (rr(i + 71) - 0.5) * 0.06;
-        slumpPads.push(xform(ribPad(), (rr(i + 61) - 0.5) * 0.07, py, pz,
-          0.9 * (1 - t) + (rr(i + 51) - 0.5) * 0.14, (rr(i + 55) - 0.5) * 0.16, (rr(i + 57) - 0.5) * 0.18));
-      }
-    }
-    const slumpGeo = mergeAll(slumpPads);
-    disposables.push(slumpGeo);
-    for (const side of [-1, 1] as const) {
-      const rm = new THREE.Mesh(ribbonGeo, ribMat);
-      rm.name = 'gearThrownRibbon';
-      rm.position.x = side * xcForSide(side);
-      // mirror + slight per-side yaw so L/R throws never read identical
-      rm.scale.x = side;
-      rm.rotation.y = side * 0.07;
-      rm.castShadow = false;
-      rm.receiveShadow = true;
-      rm.visible = false;
-      hullG.add(rm);
-      thrownRibbons[side] = rm;
-      const sm = new THREE.Mesh(slumpGeo, ribMat);
-      sm.name = 'gearSlumpBand';
-      sm.position.x = side * xcForSide(side);
-      sm.scale.x = side;
-      sm.castShadow = false;
-      sm.receiveShadow = true;
-      sm.visible = false;
-      hullG.add(sm);
-      slumpBands[side] = sm;
-    }
-  }
-
-  // de-track state: 0 = healthy, 1 = thrown (band slumps, links sag)
-  let brokenL = 0;
-  let brokenR = 0;
-  let throwCount = 0; // r4: seeds per-throw ribbon pose scatter
   const tlY0 = tl.position.y, trY0 = tr.position.y;
 
   // ---- movement-solve contact metadata (RUNTIME DATA ONLY — no geometry) ----
@@ -4876,13 +5890,15 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     buildRunningGearAssemblyStage18();
   };
   buildRunningGearRunningGearStage33();
-  const gearEndBotY = Math.min(
-    sprocket.y - (sprocket.r + bandOuterR),
-    idler.y - (idler.r + bandOuterR),
-  );
+  // 2026-09-17: the loop already wraps the end wheels at their real engagement radius and never dips below
+  // its ground run, so the band's lowest rendered face is the loop minimum minus half the band — the old
+  // analytic `y - (r + bandOuterR)` used the visual rim radius plus the wrap allowance and put a phantom
+  // contact plane 4 cm below the soles of every measured Abrams (the hull floated by that much).
+  const gearEndBotY = pts.reduce((low, point) => Math.min(low, point[1]), Infinity) - trackTh / 2;
+  const bandContact = bandGroundContact(pts);
   const gearContactGeom: GearContactGeometry = {
-    halfLenM: (contact.zF - contact.zR) / 2,
-    zCenterM: (contact.zF + contact.zR) / 2,
+    halfLenM: (bandContact.zF - bandContact.zR) / 2,
+    zCenterM: (bandContact.zF + bandContact.zR) / 2,
     halfWidM: Math.max(xcLeft, xcRight) + trackW / 2,
     bottomYM: Math.min(gearBandBotY, gearPadBotY, gearWheelBotY, gearEndBotY),
     endRise: { dzM: 0.4, frontM: 0.35, rearM: 0.35 },
@@ -4899,29 +5915,18 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
       // Interpolate the band centerline exactly at the guard z (loop points are
       // sparse — a whole approach tangent is two endpoints, and window-min
       // sampling caught upper-arc points on short overhangs). Min over all
-      // loop crossings picks the bottom run/ramp, not the return run.
-      const bandYAtZ = (zq: number): number => {
-        let best = Infinity;
-        for (let i = 0; i < pts.length; i++) {
-          const a = pts[i], b = pts[(i + 1) % pts.length];
-          if ((a[0] - zq) * (b[0] - zq) > 0) continue; // segment doesn't cross zq
-          const dz2 = b[0] - a[0];
-          const y = Math.abs(dz2) < 1e-6
-            ? Math.min(a[1], b[1])
-            : a[1] + (b[1] - a[1]) * ((zq - a[0]) / dz2);
-          if (y < best) best = y;
-        }
-        return best;
-      };
-      const yF = bandYAtZ(contact.zF + 0.4);
-      const yR = bandYAtZ(contact.zR - 0.4);
+      // loop crossings picks the bottom run/ramp, not the return run. The
+      // rise is read from the band's own ground run (round 8: past the ends
+      // bandGroundContact reads off the band, not the pinned span).
+      const yF = trackBandLowestY(pts, bandContact.zF + 0.4);
+      const yR = trackBandLowestY(pts, bandContact.zR - 0.4);
       // Clamped to the physical approach-rise band; no crossing (overhang past
       // the whole loop) keeps the guard near-inert at the max rise.
       const clampRise = (y: number): number => Math.min(0.35, Math.max(0.02, y));
       gearContactGeom.endRise = {
         dzM: 0.4,
-        frontM: Number.isFinite(yF) ? clampRise(yF - botY) : 0.35,
-        rearM: Number.isFinite(yR) ? clampRise(yR - botY) : 0.35,
+        frontM: Number.isFinite(yF) ? clampRise(yF - bandContact.groundY) : 0.35,
+        rearM: Number.isFinite(yR) ? clampRise(yR - bandContact.groundY) : 0.35,
       };
     }
   };
@@ -4936,17 +5941,6 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   // ±bottomYM terrain deviation at every wheel and float/sink the whole wheel
   // train by that same deviation at rest.
   const conformPlaneY = gearContactGeom.bottomYM;
-  // Reused on every conformance update. Keeping this frame outside the hot
-  // method avoids allocating a transform object per render cadence.
-  const wheelConformFrame: WheelConformFrame = {
-    cb: 1, sb: 0, ca: 1, sa: 0, cr: 1, sr: 0,
-    px: 0, py: 0, pz: 0,
-    hsx: 1, hsy: 1, hsz: 1,
-    hpx: 0, hpy: 0, hpz: 0,
-    invHsy: 1,
-    conformPlaneY,
-    wheelW,
-  };
 
   // r1 per-bogie articulation: per-side sorted PROUD road wheels drive a
   // piecewise-linear offset field the deformable band bottom run and the
@@ -4955,7 +5949,9 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   const suspWheels: Record<Side, WheelEntry[]> = { [-1]: [], [1]: [] };
   const buildRunningGearAssemblyStage20 = (): void => {
     for (const e of entries) {
-      if (!e.road || e.rec) continue;
+      // 2026-09-17: recessed (inner interleaved) wheels bear on the same band — leaving them out let a
+      // drooping inner Tiger wheel cut 5 cm through a band that only followed the proud layers.
+      if (!e.road) continue;
       suspWheels[e.x < 0 ? -1 : 1].push(e);
     }
     suspWheels[-1].sort((a, b) => a.z - b.z);
@@ -4985,7 +5981,11 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     0, 1, 1, 0, 1, 0,  // +X edge
     0, 0, 1, 0, 1, 1,  // -X edge
   ];
-  const loadedContact = cfg.fitLoadedRun ? loadedContactScratch(nP) : null;
+  // 2026-09-17: the loaded-run fit is the fleet default (owner: wheels glitching into the band on rough ground) —
+  // the influence-weighted deformation alone lets a drooping end wheel's tire pass through its own ramp/wrap.
+  const loadedContact = cfg.fitLoadedRun !== false ? loadedContactScratch(nP) : null;
+  // the top run's lift over risen tires (liftUpperRunOverWheels), one scratch per band side
+  const upperLift = { [-1]: upperRunScratch(nP), [1]: upperRunScratch(nP) } as Record<Side, ReturnType<typeof upperRunScratch>>;
   function buildBandInfluence(ws: WheelEntry[]) {
     const vertices: number[] = [];
     const wheelA: number[] = [];
@@ -5037,13 +6037,904 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     [1]: buildBandInfluence(suspWheels[1]),
   };
 
+  // END-WHEEL RE-LAY (owner 2026-09-18: "the tracks appear sticky to the wheels … morphing to stick onto the wheels").
+  // At rest each end of the loaded run leaves its outer road wheel on the common external tangent to the idler /
+  // sprocket wrap (roadWheelWrap). The influence field then moved the wrap-arc and ramp vertices by a fading share
+  // of the end wheel's travel and the loaded-run fit pushed whatever the moved tire intersected back onto the tire, so
+  // a drooping end wheel wore the band like a sock: the arc followed the wheel down and the band climbed almost
+  // vertically to rejoin a ramp that never pivoted (Bradley on the 18 m round course: 62 mm off the true tangent).
+  // A real track pivots that ramp about the fixed end wheel: every frame the tangent is re-solved from the LIVE end
+  // road-wheel seat circle to the fixed end-wheel wrap circle, and the road-wheel arc, the ramp stations and the
+  // end-wheel arc below its top exit are re-laid along it by their rest fractions. With the end wheel at rest the
+  // rest vertices stay byte for byte (garage reset, receipts).
+  /** Common external tangent of the wheel seat circle and the end-wheel wrap circle, as the radial angle (arc()
+   * convention: 0 = up, 90 = +z) shared by both tangent points — the same solve roadWheelWrap does for the authored
+   * course, on measured radii so authored loops (KIT.trackLoopPoints studies) take part too. */
+  // Per frame on every relay (layRelay), so nothing here allocates (gear-alloc-279): the circles come in and the angle
+  // goes out through tangentIo, not as arguments or a return V8 would box when it does not inline the call.
+  // tangentIo in: [0] endZ, [1] endY, [2] endRadius, [3] wheelZ, [4] wheelY (live), [5] wheelRadius; out: [6] the angle.
+  const tangentIo = new Float64Array(7);
+  const externalTangentDeg = (side: 'front' | 'rear'): boolean => {
+    const endZ = tangentIo[0], endY = tangentIo[1], endRadius = tangentIo[2];
+    const wheelZ = tangentIo[3], wheelYLive = tangentIo[4], wheelRadius = tangentIo[5];
+    // hypot2 is Math.hypot bit for bit, and the pick is the stable sort's: the minus-spread root wins only when strictly
+    // nearer the window's middle
+    const dz = wheelZ - endZ, dy = wheelYLive - endY, distance = hypot2(dz, dy);
+    if (distance <= Math.abs(endRadius - wheelRadius) + 1e-3) return false;
+    const phi = Math.atan2(dz, dy);
+    const spread = Math.acos(Math.max(-1, Math.min(1, (endRadius - wheelRadius) / distance)));
+    const lo = side === 'front' ? 90 : 180, hi = lo + 90;
+    const plus = ((((phi + spread) / D2R) % 360) + 360) % 360;
+    const minus = ((((phi - spread) / D2R) % 360) + 360) % 360;
+    const plusOk = plus > lo + 0.5 && plus < hi - 0.5, minusOk = minus > lo + 0.5 && minus < hi - 0.5;
+    if (plusOk && minusOk) tangentIo[6] = Math.abs(plus - (lo + hi) / 2) - Math.abs(minus - (lo + hi) / 2) > 0 ? minus : plus;
+    else if (plusOk) tangentIo[6] = plus;
+    else if (minusOk) tangentIo[6] = minus;
+    else return false;
+    return true;
+  };
+  const buildEndRelay = (): EndRelay[] => {
+    // the geometry is read off the authored course itself (a road-wheel arc down to the foot, a straight ramp, an
+    // end-wheel arc), so kit courses and authored loops with the same structure both take part; an end whose course
+    // does not carry that structure is left on the legacy law
+    const endWheels = cfg.wrapEndRoadWheels === false ? null : endRoadWheels(wheelZs, wheelY, wheelR, wheelYs);
+    if (!endWheels) return [];
+    const nP = bandBasePos.length / 72;
+    const restPoint = (index: number): [number, number] => {
+      // course point `index` = f0 of cell `index`: the centreline is the midpoint of its outer (vertex 2) and inner
+      // (vertex 6) duplicates — the same sample the loaded-run fit and the shoe sampler use
+      const outer = (index * 24 + 2) * 3, inner = (index * 24 + 6) * 3;
+      return [(bandBasePos[outer + 2] + bandBasePos[inner + 2]) / 2, (bandBasePos[outer + 1] + bandBasePos[inner + 1]) / 2];
+    };
+    const verticesOf = (index: number): number[] => {
+      const list: number[] = [];
+      const prev = (index - 1 + nP) % nP;
+      for (let k = 0; k < 24; k++) {
+        if (bandVertexUsesF1[k] === 1) list.push(prev * 24 + k); else list.push(index * 24 + k);
+      }
+      return list;
+    };
+    const angleAbout = (cz: number, cy: number, z: number, y: number): number => {
+      const a = Math.atan2(z - cz, y - cy) / D2R; return a < 0 ? a + 360 : a;
+    };
+    const points: [number, number][] = [];
+    for (let index = 0; index < nP; index++) points.push(restPoint(index));
+    const relays: EndRelay[] = [];
+    for (const side of ['front', 'rear'] as const) {
+      const wheel = endWheels[side];
+      const end = side === 'front' ? frontEnd : rearEnd;
+      const inQuadrant = (a: number): boolean => side === 'front' ? a >= 90 - 1e-3 && a <= 180 + 1e-3 : a >= 180 - 1e-3 && a <= 270 + 1e-3;
+      // the foot: the course point straight under the end road wheel's axle — the seated band centreline radius
+      let footIndex = -1, footErr = Infinity;
+      for (let index = 0; index < nP; index++) {
+        const [z, y] = points[index];
+        if (y >= wheel.y) continue;
+        const err = Math.abs(z - wheel.z);
+        if (err < footErr) { footErr = err; footIndex = index; }
+      }
+      if (footIndex < 0 || footErr > 1e-3) continue;
+      const wheelRadius = wheel.y - points[footIndex][1]; // measured off the course: authored seats keep their own radius
+      if (!(wheelRadius > 0.05 && wheelRadius < 1.0)) continue;
+      // the road-wheel arc: consecutive course points from the foot outward at the seat radius (graded chords sit
+      // on circumscribed radii up to R / cos 3°) inside the end's quadrant
+      // the course runs clockwise in (z, y); which index direction leads from the foot to the tangent point depends on
+      // the end, so both are tried and the longer run of seat-radius points wins
+      const collect = (direction: number): EndRelayPoint[] => {
+        const arc: EndRelayPoint[] = [{ index: footIndex, a: 180, rho: wheelRadius }];
+        for (let k = 1; k < 64; k++) {
+          const index = (footIndex + direction * k + nP * 64) % nP;
+          const [z, y] = points[index];
+          const rho = Math.hypot(z - wheel.z, y - wheel.y), a = angleAbout(wheel.z, wheel.y, z, y);
+          if (rho < wheelRadius - 1e-4 || rho > wheelRadius / Math.cos(3 * D2R) + 1e-4 || !inQuadrant(a)) break;
+          arc.push({ index, a, rho });
+        }
+        return arc;
+      };
+      const forward = collect(1), backward = collect(-1);
+      const wheelArc = forward.length >= backward.length ? forward : backward;
+      const direction = forward.length >= backward.length ? 1 : -1;
+      if (wheelArc.length < 3) continue;
+      const tangentPoint = wheelArc[wheelArc.length - 1];
+      const restDeg = tangentPoint.a;
+      // the end-wheel arc: the first course points past the ramp at one radius around the end centre, opening with the
+      // point at the shared tangent angle; the radius is read off that point
+      let cursor = (tangentPoint.index + direction + nP) % nP;
+      const ramp: { index: number; t: number }[] = [];
+      let endRadius = -1;
+      for (let k = 0; k < 64; k++, cursor = (cursor + direction + nP) % nP) {
+        const [z, y] = points[cursor];
+        const aE = angleAbout(end.z, end.y, z, y), dE = Math.hypot(z - end.z, y - end.y);
+        if (Math.abs(((aE - restDeg + 540) % 360) - 180) < 0.05 && dE > 0.05) { endRadius = dE; break; }
+        ramp.push({ index: cursor, t: 0 });
+      }
+      if (endRadius < 0) continue;
+      // the rest course must be the external tangent of the two measured circles
+      tangentIo[0] = end.z; tangentIo[1] = end.y; tangentIo[2] = endRadius;
+      tangentIo[3] = wheel.z; tangentIo[4] = wheel.y; tangentIo[5] = wheelRadius;
+      if (!externalTangentDeg(side) || Math.abs(tangentIo[6] - restDeg) > 0.05) continue;
+      const pW: [number, number] = [wheel.z + Math.sin(restDeg * D2R) * wheelRadius, wheel.y + Math.cos(restDeg * D2R) * wheelRadius];
+      const pE: [number, number] = [end.z + Math.sin(restDeg * D2R) * endRadius, end.y + Math.cos(restDeg * D2R) * endRadius];
+      const rampLen = Math.hypot(pE[0] - pW[0], pE[1] - pW[1]);
+      let collinear = true;
+      for (const station of ramp) {
+        const [z, y] = points[station.index];
+        station.t = ((z - pW[0]) * (pE[0] - pW[0]) + (y - pW[1]) * (pE[1] - pW[1])) / Math.max(rampLen * rampLen, 1e-9);
+        const offLine = Math.abs((z - pW[0]) * (pE[1] - pW[1]) - (y - pW[1]) * (pE[0] - pW[0])) / Math.max(rampLen, 1e-9);
+        if (offLine > 1.5e-3 || station.t <= 0 || station.t >= 1) collinear = false;
+      }
+      if (!collinear) continue;
+      // the end-wheel arc from the tangent point up to its far end (the top exit, which stays fixed): consecutive
+      // points at the end radius, angles unwrapped so a rear arc running through 360° rescales as one sweep
+      const endArc: EndRelayPoint[] = [];
+      let farDeg = restDeg, previous = restDeg;
+      for (let k = 0; k < 64; k++, cursor = (cursor + direction + nP) % nP) {
+        const [z, y] = points[cursor];
+        const dE = Math.hypot(z - end.z, y - end.y);
+        // subdivideLoadedRamps also splits the first long chord of a large wrap arc, leaving a station on the chord a
+        // sagitta (≤ 2 cm) inside the circle — it belongs to the arc and keeps its own radius when re-laid
+        if (dE > endRadius + 1.5e-3 || dE < endRadius - 0.02) break;
+        let a = angleAbout(end.z, end.y, z, y);
+        // unwrap toward the previous angle so the sweep is monotonic
+        while (a - previous > 180) a -= 360;
+        while (previous - a > 180) a += 360;
+        endArc.push({ index: cursor, a, rho: dE });
+        previous = a; farDeg = a;
+      }
+      if (endArc.length < 2) continue;
+      const vertices = new Map<number, number[]>();
+      for (const { index } of [...wheelArc, ...endArc, ...ramp]) vertices.set(index, verticesOf(index));
+      const wheelIndex = wheelZs.indexOf(side === 'front' ? Math.max(...wheelZs) : Math.min(...wheelZs));
+      const allVertices = Uint32Array.from([...vertices.values()].flat());
+      relays.push({ side, wheelIndex, wheelZ: wheel.z, wheelRestY: wheel.y, wheelRadius, endZ: end.z, endY: end.y, endRadius, restDeg, farDeg, wheelArc, endArc, ramp, vertices, allVertices });
+    }
+    hullG.userData.runningGearEndRelays = relays.map((relay) => ({
+      side: relay.side, restDeg: relay.restDeg, farDeg: relay.farDeg, wheelArc: relay.wheelArc.length, endArc: relay.endArc.length, ramp: relay.ramp.length,
+      wheelIndex: relay.wheelIndex,
+      wheelZ: relay.wheelZ, wheelRestY: relay.wheelRestY, wheelRadius: relay.wheelRadius, endZ: relay.endZ, endY: relay.endY, endRadius: relay.endRadius,
+      // course point indices (cell f0 = point) the re-lay moves — receipts and probes test exactly these stations
+      wheelArcIndices: relay.wheelArc.map((point) => point.index), endArcIndices: relay.endArc.map((point) => point.index), rampIndices: relay.ramp.map((station) => station.index),
+    }));
+    return relays;
+  };
+  const endRelays = buildEndRelay();
+  const relayPinned = (() => {
+    if (!endRelays.length) return null;
+    const mask = new Uint8Array(bandBasePos.length / 72);
+    for (const relay of endRelays) for (const index of relay.vertices.keys()) mask[index] = 1;
+    return mask;
+  })();
+  /** The outer road wheel of one side at a relay's STATION (interleaved layers share the travel; the canonical
+   * conformed entry wins over its face layers). Matching by station instead of by z is what lets a side whose wheels
+   * sit on their own measured stations (wheelZsLeftM / wheelZsRightM) take part — see the side-station bake below. */
+  const relayWheel = (relay: EndRelay, ws: WheelEntry[]): WheelEntry | null => {
+    let wheel: WheelEntry | null = null;
+    for (let k = 0; k < ws.length; k++) {
+      const w = ws[k];
+      if (w.i !== relay.wheelIndex) continue;
+      if (!wheel || (!w.suspensionSource && !!wheel.suspensionSource)
+        || (!w.suspensionSource === !wheel.suspensionSource && Math.abs(w.y - relay.wheelRestY) < Math.abs(wheel.y - relay.wheelRestY))) wheel = w;
+    }
+    return wheel;
+  };
+  /** Re-lay one end region about a wheel seat centred at (liveZ, liveY): the road-wheel arc rescales its sweep from
+   * the foot to the new common tangent, the end-wheel arc rescales from its fixed top exit, the ramp stations sit on
+   * the tangent by their rest fractions. Returns false for a degenerate pose (no external tangent). */
+  const layRelay = (relay: EndRelay, arr: BandPositions, restPos: ArrayLike<number>): boolean => {
+    // the live seat (z, y) comes in as tangentIo[3], tangentIo[4] (the callers write it: no boxed argument)
+    const liveZ = tangentIo[3], liveY = tangentIo[4];
+    tangentIo[0] = relay.endZ; tangentIo[1] = relay.endY; tangentIo[2] = relay.endRadius; tangentIo[5] = relay.wheelRadius;
+    if (!externalTangentDeg(relay.side)) return false;
+    const deg = tangentIo[6];
+    // every duplicate of a course point translates by the centreline's move, so the cross-section keeps its stock
+    // (the loaded-run fit moves cells the same way; the shoes sample the translated centreline); per frame on every
+    // relay, so indexed loops and writeRelayPoint, no closure or tuple (gear-alloc-279)
+    // road-wheel arc: rescale the sweep from the foot (180°) to the new tangent angle
+    const restSweep = relay.restDeg - 180, liveSweep = deg - 180;
+    for (let k = 0; k < relay.wheelArc.length; k++) {
+      const point = relay.wheelArc[k];
+      const a = Math.abs(restSweep) > 1e-9 ? 180 + (point.a - 180) * (liveSweep / restSweep) : point.a;
+      writeRelayPoint(relay, arr, restPos, point.index, liveZ + Math.sin(a * D2R) * point.rho, liveY + Math.cos(a * D2R) * point.rho);
+    }
+    // end-wheel arc: rescale from its fixed far end (the top exit) to the new tangent angle
+    const restEndSweep = relay.restDeg - relay.farDeg, liveEndSweep = deg - relay.farDeg;
+    for (let k = 0; k < relay.endArc.length; k++) {
+      const point = relay.endArc[k];
+      const a = Math.abs(restEndSweep) > 1e-9 ? relay.farDeg + (point.a - relay.farDeg) * (liveEndSweep / restEndSweep) : point.a;
+      writeRelayPoint(relay, arr, restPos, point.index, relay.endZ + Math.sin(a * D2R) * point.rho, relay.endY + Math.cos(a * D2R) * point.rho);
+    }
+    // ramp: the new common tangent between the two circles
+    const pW0 = liveZ + Math.sin(deg * D2R) * relay.wheelRadius, pW1 = liveY + Math.cos(deg * D2R) * relay.wheelRadius;
+    const pE0 = relay.endZ + Math.sin(deg * D2R) * relay.endRadius, pE1 = relay.endY + Math.cos(deg * D2R) * relay.endRadius;
+    for (let k = 0; k < relay.ramp.length; k++) {
+      const station = relay.ramp[k];
+      writeRelayPoint(relay, arr, restPos, station.index, pW0 + (pE0 - pW0) * station.t, pW1 + (pE1 - pW1) * station.t);
+    }
+    return true;
+  };
+  // SIDE-STATION BAKE (owner 2026-09-21: the TOS-1A "tracks have the improper wrapping issue around the front road wheel
+  // and back road wheel"). The course is laid once at the pair-midpoint stations (wheelZs) while measured rigs seat each
+  // side's wheels on their own stations (wheelZsLeftM / wheelZsRightM — the T-90MS X left axles run 75 mm aft of the
+  // right ones, the CV90s and ZTZ-100 X 90–124 mm). The shared course therefore wrapped a wheel that is not there: the
+  // band's inner face cut 16–23 mm into one end tire of each side and floated ~20 mm off the other, and the live re-lay
+  // never found a wheel at its station (it matched by exact z), so on rough ground the ends fell back to the influence
+  // field and wore the band like a sock. Each side's rest band is re-laid here about ITS outer road wheels with the same
+  // tangent law the live re-lay uses; a side whose stations equal the course stations is untouched, so the rest of the
+  // fleet stays byte-identical. The baked copy is the "authored" rest the contact fit measures its tire gaps from.
+  const SIDE_STATION_BAKE_MIN_M = 0.005;
+  const bandBase: Record<Side, ArrayLike<number>> = { [-1]: bandBasePos, [1]: bandBasePos };
+  const relayReceipts = hullG.userData.runningGearEndRelays as Array<{ sideOffsetM?: Record<'left' | 'right', number> }> | undefined;
+  for (const side of [-1, 1] as const) {
+    const geo = side < 0 ? tgL : tgR;
+    const attr = geo.getAttribute('position');
+    if (!(attr instanceof THREE.BufferAttribute)) continue;
+    const arr = attr.array as unknown as BandPositions;
+    let baked = false;
+    endRelays.forEach((relay, k) => {
+      const wheel = relayWheel(relay, suspWheels[side]);
+      const offset = wheel ? wheel.z - relay.wheelZ : 0;
+      const receipt = relayReceipts?.[k];
+      if (receipt) (receipt.sideOffsetM ??= { left: 0, right: 0 })[side < 0 ? 'left' : 'right'] = offset;
+      // a station within 5 mm of the course station is the same station (authoring noise, e.g. the Leclerc Classic X
+      // right side at 0.3–2.3 mm): its rest band stays byte-identical and the end-wrap check reads it within tolerance
+      if (!wheel || Math.abs(offset) <= SIDE_STATION_BAKE_MIN_M) return;
+      tangentIo[3] = wheel.z; tangentIo[4] = relay.wheelRestY;
+      if (layRelay(relay, arr, bandBasePos)) {
+        baked = true;
+        // the band's ground contact moves with its end wheel (drawnBandContact)
+        const band = side < 0 ? tl : tr;
+        const offsets = (band.userData.trackLoopEndOffsetsM ??= { front: 0, rear: 0 }) as { front: number; rear: number };
+        offsets[relay.side] = offset;
+      }
+    });
+    if (!baked) continue;
+    if (cfg.fitStaggeredGroundRun && sideStations[side]) {
+      seatStaggeredTrackGround(arr, bandBasePos, pts, wheelZs, sideStations[side], botY);
+    }
+    bandBase[side] = Float32Array.from(arr);
+    attr.needsUpdate = true;
+    recomputeTrackNormals(geo);
+  }
+
+  // 2026-11-04 (owner: "be careful of decorating wheels, they have to be part of and move with the actual wheels
+  // themselves. check all tanks for anything like this"): dressing a profile authored in the hull frame on one of this
+  // unit's wheels (a hub cap, a bolt ring, a face disc, a tyre band) rides that wheel. 43 hulls had it standing still in
+  // the hull buckets: the Pattons', M41s' and Osorios' road-wheel hub rings, the Challenger 2's, KV-2's, M1s' and
+  // AbramsX's sprocket and idler faces, rings and bolts (tools/wheel-dressing-audit.mjs). A part is a wheel's when every
+  // vertex lies within WHEEL_DRESSING_RIM_M of the wheel's rim, from its inner face to WHEEL_DRESSING_OUTBOARD_M past its
+  // outer face, it reaches that face (its innermost point at most WHEEL_DRESSING_FACE_GAP_M proud of it), on a road wheel
+  // or a roller it is also the hub's or on the outer face, and it touches nothing fixed to the hull. A sprocket's or an
+  // idler's dressing turns as a spinner of its own; a road wheel's or a return roller's is an instanced layer on its wheel
+  // (the same dressing on several wheels shares one), turning and riding the suspension with it. A suspension arm drawn
+  // from a road wheel's hub to a hull pivot turns on that pivot to follow the wheel's travel. Returns the rest.
+  const seatWheelDressing = (parts: readonly WheelDressingPart[]): WheelDressingPart[] => {
+    if (!parts.length) return [];
+    interface Seat {
+      side: Side; x: number; y: number; z: number; r: number; axIn: number; axOut: number;
+      entry?: WheelEntry; end?: { kind: 'sprocket' | 'idler'; spinR: number };
+    }
+    const seats: Seat[] = [];
+    const radialOf = (b: THREE.Box3): number => Math.max(b.max.y, -b.min.y, b.max.z, -b.min.z);
+    const span = (seat: Seat, minX: number, maxX: number, radial: number): void => {
+      seat.r = Math.max(seat.r, radial);
+      seat.axIn = Math.min(seat.axIn, seat.side > 0 ? minX : -maxX);
+      seat.axOut = Math.max(seat.axOut, seat.side > 0 ? maxX : -minX);
+    };
+    // road wheels and return rollers: every layer drawn on a wheel (its hub is the layer's frame; a layer's outset and
+    // offsets move it off the hub: addRoadWheelLayerUnchecked)
+    const bySource = new Map<WheelEntry, Seat>();
+    for (const { im, list } of made) {
+      if (/Spindles?$/.test(im.name)) continue;                     // a roller's fixed axle stock, not a wheel
+      if (!im.geometry.boundingBox) im.geometry.computeBoundingBox();
+      const b = im.geometry.boundingBox!;
+      for (const e of list) {
+        const source = e.suspensionSource || e;
+        let seat = bySource.get(source);
+        if (!seat) {
+          seat = { side: source.x < 0 ? -1 : 1, x: source.x, y: source.y, z: source.z, r: 0,
+            axIn: Infinity, axOut: -Infinity, entry: source };
+          bySource.set(source, seat);
+          seats.push(seat);
+        }
+        span(seat, e.x + b.min.x, e.x + b.max.x, radialOf(b) + Math.hypot(e.y - source.y, e.z - source.z));
+      }
+    }
+    // sprockets and idlers, where their spinners are seated
+    const ends = [[sg, sprocket, 'sprocket', sprocketSpinR], [ig, idler, 'idler', idlerSpinR]] as const;
+    for (const [gp, end, kind, spinR] of ends) {
+      for (const side of [-1, 1] as const) {
+        const x = side * (xcForSide(side) + endpointAxleOutset(end, side)), scaleX = endpointAxialScale(end, side);
+        const seat: Seat = { side, x, y: end.y, z: end.z, r: 0, axIn: Infinity, axOut: -Infinity, end: { kind, spinR } };
+        for (const stock of [gp.body, gp.dark]) {
+          const geometry = side < 0 ? stockMirrors?.get(stock) ?? stock : stock;
+          if (!geometry.boundingBox) geometry.computeBoundingBox();
+          const b = geometry.boundingBox!;
+          const x0 = x + b.min.x * scaleX, x1 = x + b.max.x * scaleX;
+          span(seat, Math.min(x0, x1), Math.max(x0, x1), radialOf(b));
+        }
+        seats.push(seat);
+      }
+    }
+    // The gear as it stands now (hull = gs * authored + gt). A profile may scale its whole build after the gear is made
+    // (applyAdvancedIfvScale: the Raiju, the CV90s and the Puma are authored at real size and published at 90 %), which
+    // scales the parts and every gear mesh but not the gear's own numbers the seats read: the seats are moved into the
+    // frame the parts and wheels stand in (the parts themselves are not touched), and what is made here is laid out in it.
+    const frameOf = made[0]?.im ?? spinnerInstances[0]?.batch ?? null;
+    const gs = frameOf ? frameOf.scale.y : 1, gt = frameOf ? frameOf.position : null;
+    if (gt && (gs !== 1 || gt.x !== 0 || gt.y !== 0 || gt.z !== 0)) for (const seat of seats) {
+      seat.x = gs * seat.x + gt.x; seat.y = gs * seat.y + gt.y; seat.z = gs * seat.z + gt.z; seat.r *= gs;
+      seat.axIn = gs * seat.axIn + seat.side * gt.x; seat.axOut = gs * seat.axOut + seat.side * gt.x;
+    }
+    const rest: WheelDressingPart[] = [];
+    const onSeat = new Map<Seat, WheelDressingPart[]>();
+    const chosen = new Map<WheelDressingPart, { seat: Seat; snap: boolean }>();
+    for (const part of parts) {
+      const position = part.geometry.getAttribute('position');
+      if (!position?.count) { rest.push(part); continue; }
+      if (!part.geometry.boundingBox) part.geometry.computeBoundingBox();
+      const pb = part.geometry.boundingBox!;
+      let best: Seat | null = null, bestD = Infinity, snap = false;
+      for (const seat of seats) {
+        const lo = seat.side > 0 ? pb.min.x : -pb.max.x, hi = seat.side > 0 ? pb.max.x : -pb.min.x;
+        const reach = seat.r + WHEEL_DRESSING_RIM_M;
+        if (lo < seat.axIn - WHEEL_DRESSING_INBOARD_M || hi > seat.axOut + WHEEL_DRESSING_OUTBOARD_M
+          || lo > seat.axOut + WHEEL_DRESSING_FACE_GAP_M || pb.min.y < seat.y - reach || pb.max.y > seat.y + reach
+          || pb.min.z < seat.z - reach || pb.max.z > seat.z + reach) continue;
+        // inside the rim. On a road wheel or a roller it is also the hub's (centred on the axle: a cap, a ring, an axle, a
+        // knuckle, a tyre band) or stands on the outer face (a bolt); a hull pivot seen through a deep dish is neither and
+        // stays the hull's (the Challenger 2's hydrogas pivots). A sprocket or an idler is open between its toothed rings:
+        // whatever lies in it turns with it (the Tamoyo's tooth crown).
+        let inside = true;
+        for (let i = 0; i < position.count && inside; i++) {
+          const dy = position.getY(i) - seat.y, dz = position.getZ(i) - seat.z;
+          inside = dy * dy + dz * dz <= reach * reach;
+        }
+        // its middle's distance off the axle (the box's: a lathe's or a torus's seam vertices bias a vertex mean)
+        const d = Math.hypot((pb.min.y + pb.max.y) / 2 - seat.y, (pb.min.z + pb.max.z) / 2 - seat.z);
+        // a ring or a cap about the axle authored off it — round (its box square across the axle), with the axle inside
+        // it — is the hub's: the Pattons' and M41s' hub rings sit 1.7 cm above the axle the gear seats, and the M48A5's
+        // left-side rings 10 cm behind its staggered left wheels; it is put on the axle so it turns true
+        const sy = pb.max.y - pb.min.y, sz = pb.max.z - pb.min.z;
+        const ring = d > 0 && Math.abs(sy - sz) <= 0.1 * Math.max(sy, sz)
+          && seat.y > pb.min.y && seat.y < pb.max.y && seat.z > pb.min.z && seat.z < pb.max.z;
+        const onFace = hi >= seat.axOut - WHEEL_DRESSING_FACE_DEPTH_M, onHub = d <= WHEEL_DRESSING_HUB_M || ring;
+        if (inside && (seat.end || onFace || onHub) && d < bestD) { best = seat; bestD = d; snap = ring; }
+      }
+      if (best) chosen.set(part, { seat: best, snap }); else rest.push(part);
+    }
+    // a suspension arm a profile drew from a road wheel's hub out to a hull pivot (the Challenger 2's hydrogas arms, the
+    // Bernardini X1's and Tamoyo 3's trailing bars): a bar at most WHEEL_ARM_SPAN_M along the axle that reaches the
+    // wheel, one end within WHEEL_ARM_HUB_M (or a quarter of the radius) of the axle and the other from 0.6 radius to
+    // WHEEL_ARM_REACH_M out. It is not fixed to the hull for the contact rule below: it travels with its wheel.
+    const armsOf = new Map<Seat, WheelDressingPart[]>();
+    for (let i = rest.length - 1; i >= 0; i--) {
+      const part = rest[i]!, position = part.geometry.getAttribute('position');
+      if (!position?.count) continue;
+      const pb = part.geometry.boundingBox!;
+      let best: Seat | null = null, bestNear = Infinity;
+      for (const seat of seats) {
+        if (!seat.entry?.road) continue;
+        const lo = seat.side > 0 ? pb.min.x : -pb.max.x, hi = seat.side > 0 ? pb.max.x : -pb.min.x;
+        if (hi > seat.axOut + WHEEL_ARM_FACE_M || hi < seat.axIn - WHEEL_ARM_INBOARD_M || hi - lo > WHEEL_ARM_SPAN_M) continue;
+        let near = Infinity, far = 0;
+        for (let v = 0; v < position.count; v++) {
+          const radial = Math.hypot(position.getY(v) - seat.y, position.getZ(v) - seat.z);
+          near = Math.min(near, radial); far = Math.max(far, radial);
+        }
+        if (near > Math.max(WHEEL_ARM_HUB_M, 0.25 * seat.r) || far < 0.6 * seat.r || far > WHEEL_ARM_REACH_M) continue;
+        if (near < bestNear) { best = seat; bestNear = near; }
+      }
+      if (!best) continue;
+      rest.splice(i, 1);
+      const list = armsOf.get(best);
+      if (list) list.push(part); else armsOf.set(best, [part]);
+    }
+    // what is fixed to the hull stays the hull's: a part touching a static part (a skirt's trim strip in front of the M1's
+    // sprocket, the swing arm a Challenger 2 pivot carries) is not a wheel's
+    const grown = new THREE.Box3();
+    const fixedToHull = (part: WheelDressingPart): boolean => {
+      grown.copy(part.geometry.boundingBox!).expandByScalar(WHEEL_DRESSING_CONTACT_M);
+      return rest.some((other) => {
+        const ob = other.geometry.boundingBox ?? (other.geometry.computeBoundingBox(), other.geometry.boundingBox!);
+        return ob.intersectsBox(grown) && geometryTouches(part.geometry, other.geometry, WHEEL_DRESSING_CONTACT_M, grown);
+      });
+    };
+    for (let changed = true; changed;) {                        // a bolt on a fixed strip is fixed too
+      changed = false;
+      for (const [part] of chosen) {
+        if (!fixedToHull(part)) continue;
+        chosen.delete(part);
+        rest.push(part);
+        changed = true;
+      }
+    }
+    for (const [part, { seat, snap }] of chosen) {
+      const pb = part.geometry.boundingBox!;
+      if (snap) part.geometry.translate(0, seat.y - (pb.min.y + pb.max.y) / 2, seat.z - (pb.min.z + pb.max.z) / 2);
+      const list = onSeat.get(seat);
+      if (list) list.push(part); else onSeat.set(seat, [part]);
+    }
+    // one geometry per wheel and finish, in the wheel's frame
+    const roadLayers = new Map<string, { geometry: THREE.BufferGeometry; part: WheelDressingPart; seats: Seat[] }>();
+    for (const [seat, list] of onSeat) {
+      const finishes = new Map<string, WheelDressingPart[]>();
+      for (const part of list) {
+        const key = `${part.material.uuid}|${part.appearanceRole ?? ''}|${part.name}`;
+        const same = finishes.get(key);
+        if (same) same.push(part); else finishes.set(key, [part]);
+      }
+      for (const [key, same] of finishes) {
+        const geometry = mergeAll(same.map((part) => part.geometry));
+        geometry.translate(-seat.x, -seat.y, -seat.z);
+        const { material, appearanceRole, name } = same[0]!;
+        if (seat.end) {
+          const mesh = new THREE.Mesh(geometry, material);
+          mesh.name = name;
+          mesh.userData.runningGear = true;
+          mesh.userData.runningGearUnitId = runningGearUnitId;
+          mesh.userData.wheelDressingOf = seat.end.kind;
+          if (appearanceRole) mesh.userData.appearanceRole = appearanceRole;
+          mesh.position.set(seat.x, seat.y, seat.z);
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          hullG.add(mesh);
+          disposables.push(geometry);
+          spinners.push({ mesh, r: seat.end.spinR, side: seat.side });
+          continue;
+        }
+        // the same dressing on several wheels (to the millimetre, in each wheel's frame) is one layer over them all
+        const position = geometry.getAttribute('position').array;
+        let hash = 2166136261;
+        for (let i = 0; i < position.length; i++) hash = Math.imul(hash ^ Math.round(position[i]! * 1000), 16777619);
+        const layerKey = `${key}|${seat.entry!.road}|${position.length}|${hash >>> 0}`;
+        const layer = roadLayers.get(layerKey);
+        if (layer) { layer.seats.push(seat); geometry.dispose(); } else roadLayers.set(layerKey, { geometry, part: same[0]!, seats: [seat] });
+      }
+    }
+    for (const { geometry, part, seats: on } of roadLayers.values()) {
+      const list = on.map((seat) => ({ ...seat.entry!, suspensionSource: seat.entry! }));
+      // its instances are the wheels' authored stations, so the layer takes the gear's frame (as the wheels' own layers)
+      if (gs !== 1) geometry.scale(1 / gs, 1 / gs, 1 / gs);
+      const im = mkInst(geometry, part.material, list, part.appearanceRole, part.name);
+      if (gt) { im.position.copy(gt); im.scale.setScalar(gs); }
+      for (let i = 0; i < list.length; i++) {
+        _m.makeTranslation(list[i]!.x, list[i]!.y + (list[i]!.suspensionSource.off || 0), list[i]!.z);
+        im.setMatrixAt(i, _m);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.userData.wheelDressing = true;
+      im.userData.wheelDressingOf = on[0]!.entry!.road ? 'road' : 'roller';
+      disposables.push(geometry);
+    }
+    // each wheel's arms turn on one pivot: the far end of its longest arm part (where its hull mount sits)
+    for (const [seat, list] of armsOf) {
+      let pivotY = seat.y, pivotZ = seat.z, longest = 0;
+      for (const part of list) {
+        const position = part.geometry.getAttribute('position');
+        const radial = (v: number): number => Math.hypot(position.getY(v) - seat.y, position.getZ(v) - seat.z);
+        let far = 0;
+        for (let v = 0; v < position.count; v++) far = Math.max(far, radial(v));
+        if (far <= longest) continue;
+        longest = far;
+        let y = 0, z = 0, n = 0;
+        for (let v = 0; v < position.count; v++) if (radial(v) >= 0.85 * far) { y += position.getY(v); z += position.getZ(v); n++; }
+        pivotY = y / n; pivotZ = z / n;
+      }
+      const finishes = new Map<string, WheelDressingPart[]>();
+      for (const part of list) {
+        const key = `${part.material.uuid}|${part.appearanceRole ?? ''}|${part.name}`;
+        const same = finishes.get(key);
+        if (same) same.push(part); else finishes.set(key, [part]);
+      }
+      for (const same of finishes.values()) {
+        // laid along local +Z from the pivot (the rest arm turned onto it), so a turn and a z stretch pose it
+        const geometry = mergeAll(same.map((part) => part.geometry));
+        geometry.translate(0, -pivotY, -pivotZ).rotateX(-Math.atan2(-(seat.y - pivotY), seat.z - pivotZ));
+        const { material, appearanceRole, name } = same[0]!;
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.name = name.replace('gearWheelDressing_', 'gearWheelArm_');
+        mesh.position.set(0, pivotY, pivotZ);
+        mesh.userData.runningGear = true;
+        mesh.userData.runningGearUnitId = runningGearUnitId;
+        mesh.userData.wheelArm = true;
+        mesh.userData.wheelArmLengthM = Math.hypot(seat.y - pivotY, seat.z - pivotZ);   // its axle end: local (x, 0, length)
+        mesh.userData.wheelArmRestDy = seat.y - pivotY;
+        mesh.userData.wheelArmRestDz = seat.z - pivotZ;
+        if (appearanceRole) mesh.userData.appearanceRole = appearanceRole;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        const arm: WheelArmFollower = { mesh, wheel: seat.entry!, pivotY, pivotZ, dy0: seat.y - pivotY, dz0: seat.z - pivotZ,
+          ...(gs !== 1 ? { travelScale: gs } : {}) };
+        poseWheelArm(arm);
+        hullG.add(mesh);
+        disposables.push(geometry);
+        armFollowers.push(arm);
+      }
+    }
+    return rest;
+  };
+  const gearUnit = createRunningGearRuntime({
+    cfg, disposables, hullG, mats, ribMat, entries, made, suspWheels, suspensionLinks, addRoadWheelLayer,
+    seatWheelDressing, xcForSide,
+    relayWheel, layRelay, tangentIo, xc, wheelY, wheelYs, wheelR, wheelW, wheelZs, roadWheelOutsetM, sideStationReceipt,
+    sideOutsetReceipt, runningGearUnitId, trackW, trackTh, sprocket, idler, suspensionDroopM, suspensionCompressionM,
+    shoeOutboardOffset, pts, nP, nLinks, loopLen, lp, segsT, rOut, trackTextureRepeatM, tl, tr, tgL, tgR, tlY0, trY0,
+    linkMeshes, spinners, spinnerInstances, armFollowers, bandBasePos, bandRestPos, bandBase, bandInfluence, loadedContact, upperLift,
+    endRelays, relayPinned, gearContactGeom, conformPlaneY,
+  });
+  // TRACK-HITBOX metadata (RUNTIME DATA ONLY — no geometry, same channel as
+  // contactGeom): the real band silhouette + lateral extent of this unit's
+  // tracks, derived from the exact loop the visual band was built from.
+  // createTank publishes it (tank.trackHitbox) for the anatomy generator, whose calibration hands it to
+  // specs.attachTrackShapes in finalizeCombatAnatomy (276), so hit resolution and the
+  // killcam x-ray follow the true \____/ trapezoid run instead of one AABB
+  // (owner order 2026-08-06). Expansion = half band thickness + 0.045 m shoe
+  // pad/grouser depth (family track shoes reach ~0.05-0.08 outward on
+  // the running faces; the old hand-authored boxes included none of it).
+  // Seat this unit's InstancedMesh matrices at rest NOW (scroll 0/0). The
+  // instanced wheels/link pads otherwise carry identity matrices — an origin
+  // blob reaching ~0.4 m below ground — until someone calls update(). The
+  // factory does call update(0,0) once after the profile builds, but through
+  // P.gear, which a LATER buildRunningGear call used to replace: on
+  // multi-unit rigs (t95 four-track) the earlier units never got seated and
+  // poisoned every silhouette/height measurement. Seating here is idempotent
+  // (the rest pose is exactly what the first syncFromState composes at 0/0),
+  // so profile-side warm-up calls and the factory's own remain harmless.
+  const buildRunningGearAssemblyStage21 = (): void => {
+    gearUnit.update(0, 0);
+    registerGearUnit(P, gearUnit);
+  };
+  const buildRunningGearRunningGearStage36 = (): void => {
+    buildRunningGearAssemblyStage21();
+  };
+  buildRunningGearRunningGearStage36();
+  return gearUnit;
+}
+
+/**
+ * What a built running-gear unit hands its runtime (createRunningGearRuntime: the wheel, band and shoe state and the
+ * update/conform/setBroken methods that drive them), under the names the runtime reads them by. A cloned visual
+ * (cloneTankVisual) runs the same runtime over its own copies of these.
+ */
+interface RunningGearRuntimeEnv {
+  cfg: RunningGearConfig;
+  disposables: DisposableVehicleResource[];
+  hullG: THREE.Group;
+  mats: TankMaterials;
+  ribMat: THREE.MeshStandardMaterial;
+  entries: WheelEntry[];
+  made: WheelInstanceLayer[];
+  suspWheels: Record<Side, WheelEntry[]>;
+  suspensionLinks: SuspensionLinkRig;
+  addRoadWheelLayer: RunningGearUnit['addRoadWheelLayer'];
+  seatWheelDressing: RunningGearUnit['seatWheelDressing'];
+  xcForSide: (side: Side) => number;
+  relayWheel: (relay: EndRelay, ws: WheelEntry[]) => WheelEntry | null;
+  /** re-lay one end about the live seat the caller wrote to the shared tangent scratch first (layRelay) */
+  layRelay: (relay: EndRelay, arr: BandPositions, restPos: ArrayLike<number>) => boolean;
+  tangentIo: Float64Array;
+  xc: number;
+  wheelY: number;
+  wheelYs: number[] | undefined;
+  wheelR: number;
+  wheelW: number;
+  wheelZs: number[];
+  roadWheelOutsetM: number;
+  sideStationReceipt: { wheelZsRightM?: number[]; wheelZsLeftM?: number[] };
+  sideOutsetReceipt: { roadWheelOutsetRightM?: number; roadWheelOutsetLeftM?: number };
+  runningGearUnitId: number;
+  trackW: number;
+  trackTh: number;
+  sprocket: GearEndpoint;
+  idler: GearEndpoint;
+  suspensionDroopM: number;
+  suspensionCompressionM: number;
+  shoeOutboardOffset: number;
+  pts: TrackPoint[];
+  nP: number;
+  nLinks: number;
+  loopLen: number;
+  lp: number;
+  segsT: TrackCourseSegment[];
+  rOut: number;
+  trackTextureRepeatM: number;
+  tl: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  tr: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
+  tgL: THREE.BufferGeometry;
+  tgR: THREE.BufferGeometry;
+  tlY0: number;
+  trY0: number;
+  linkMeshes: THREE.InstancedMesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[];
+  spinners: WheelSpinner[];
+  spinnerInstances: SpinnerBatchRecord[];
+  armFollowers: WheelArmFollower[];
+  bandBasePos: THREE.TypedArray;
+  bandRestPos: Partial<Record<Side, Float32Array>>;
+  bandBase: Record<Side, ArrayLike<number>>;
+  bandInfluence: Record<Side, BandInfluence>;
+  loadedContact: ReturnType<typeof loadedContactScratch> | null;
+  upperLift: Record<Side, ReturnType<typeof upperRunScratch>>;
+  endRelays: EndRelay[];
+  relayPinned: Uint8Array | null;
+  gearContactGeom: GearContactGeometry;
+  conformPlaneY: number;
+}
+
+/** One band side's suspension influence on its bottom-run vertices (buildBandInfluence). */
+interface BandInfluence {
+  vertices: Uint32Array; wheelA: Int16Array; wheelB: Int16Array; weightA: Float32Array; weightB: Float32Array;
+  triangles: Uint32Array;
+}
+
+export function createRunningGearRuntime(env: RunningGearRuntimeEnv): RunningGearUnit {
+  const {
+    cfg, disposables, hullG, mats, ribMat, entries, made, suspWheels, suspensionLinks, addRoadWheelLayer,
+    seatWheelDressing, xcForSide,
+    relayWheel, layRelay, tangentIo, xc, wheelY, wheelYs, wheelR, wheelW, wheelZs, roadWheelOutsetM, sideStationReceipt,
+    sideOutsetReceipt, runningGearUnitId, trackW, trackTh, sprocket, idler, suspensionDroopM, suspensionCompressionM,
+    shoeOutboardOffset, pts, nP, nLinks, loopLen, lp, segsT, rOut, trackTextureRepeatM, tl, tr, tgL, tgR, tlY0, trY0,
+    linkMeshes, spinners, spinnerInstances, armFollowers, bandBasePos, bandRestPos, bandBase, bandInfluence, loadedContact, upperLift,
+    endRelays, relayPinned, gearContactGeom, conformPlaneY,
+  } = env;
+  // A covered return run is still a complete physical chain. Older builds
+  // collapsed its matrices to zero as a visibility workaround, leaving a
+  // real gap in the shoe/grouser course whenever a skirt angle exposed it.
+  // Bodywork now performs the occlusion; every shoe remains seated on the
+  // closed loop. `coveredTop` is retained only in authoring receipts so old
+  // profiles do not need a flag migration.
+  const findTrackSegment = (distance: number, fromIndex = 0): number => {
+    let index = fromIndex;
+    while (index < nP - 1 && distance >= segsT[index].c0 + segsT[index].l) index++;
+    return index;
+  };
+  // (gear-alloc-279) Every shoe of every visible gear, every frame: nothing here allocates. The live band is read off its
+  // Float32Array (getY / getZ on a non-normalized itemSize-3 BufferAttribute return exactly these elements), and doubles
+  // pass between the steps through shoeIo, never as an argument or a return, so a step V8 declines to inline boxes
+  // nothing. shoeIo: [0] the distance to sample, [1] the sampled z, [2] the sampled y.
+  const shoeIo = new Float64Array(3);
+  /** The live carrier point at distance shoeIo[0] around the loop, rOut out along its normal, into shoeIo[1..2]. Its
+   * segment is searched from the shoe's own (local-fps-266): the segments' ends (c0 + l, cumulative and strictly
+   * increasing) walk back to the first end past the distance, then forward, the segment a search from 0 finds. */
+  const sampleLiveShoeCourse = (band: ArrayLike<number>, hint: number, fromOuterFace: boolean): void => {
+    const d = ((shoeIo[0] % loopLen) + loopLen) % loopLen;
+    let index = hint;
+    while (index > 0 && d < segsT[index - 1].c0 + segsT[index - 1].l) index--;
+    while (index < nP - 1 && d >= segsT[index].c0 + segsT[index].l) index++;
+    const segment = segsT[index];
+    const base = index * 24, t = (d - segment.c0) / segment.l;
+    const y0 = fromOuterFace ? band[(base + 2) * 3 + 1] + (bandBasePos[(base + 6) * 3 + 1] - bandBasePos[(base + 2) * 3 + 1]) / 2 : (band[(base + 2) * 3 + 1] + band[(base + 6) * 3 + 1]) / 2;
+    const z0 = fromOuterFace ? band[(base + 2) * 3 + 2] + (bandBasePos[(base + 6) * 3 + 2] - bandBasePos[(base + 2) * 3 + 2]) / 2 : (band[(base + 2) * 3 + 2] + band[(base + 6) * 3 + 2]) / 2;
+    const y1 = fromOuterFace ? band[base * 3 + 1] + (bandBasePos[(base + 8) * 3 + 1] - bandBasePos[base * 3 + 1]) / 2 : (band[base * 3 + 1] + band[(base + 8) * 3 + 1]) / 2;
+    const z1 = fromOuterFace ? band[base * 3 + 2] + (bandBasePos[(base + 8) * 3 + 2] - bandBasePos[base * 3 + 2]) / 2 : (band[base * 3 + 2] + band[(base + 8) * 3 + 2]) / 2;
+    shoeIo[0] = hypot2(z1 - z0, y1 - y0);
+    const length = Math.max(shoeIo[0], 1e-6);
+    shoeIo[1] = z0 + (z1 - z0) * t - (y1 - y0) / length * rOut;
+    shoeIo[2] = y0 + (y1 - y0) * t + (z1 - z0) / length * rOut;
+  };
+  const shoeRestPhaseM = cfg.shoeRestPhase === 'loadedRunCentred' ? loadedRunCentredPhase(segsT, lp) : 0;
+  const placeTrackSide = (side: -1 | 1, scroll: number): void => {
+    const baseIndex = side < 0 ? 0 : nLinks;
+    const attribute = (side < 0 ? tgL : tgR).getAttribute('position');
+    if (!(attribute instanceof THREE.BufferAttribute) || attribute.itemSize !== 3 || attribute.normalized) {
+      throw new TypeError('Track shoes ride a plain xyz position buffer');
+    }
+    const band = attribute.array;
+    const fromOuterFace = !!cfg.trackCarrierFromOuterFace;
+    // r1 de-track: the band is REMOVED from a thrown side (bare wheels + ground ribbon carry the read) — collapse that
+    // side's pads to zero
+    const broken = side < 0 ? brokenL : brokenR;
+    _s.set(broken ? 0 : 1, broken ? 0 : 1, broken ? 0 : 1);
+    const shoeX = side * (xcForSide(side) + shoeOutboardOffset);
+    const startDistance = (((scroll + shoeRestPhaseM) % loopLen) + loopLen) % loopLen;
+    let segmentIndex = findTrackSegment(startDistance);
+    let previousDistance = startDistance;
+    for (let linkIndex = 0; linkIndex < nLinks; linkIndex++) {
+      const instanceIndex = baseIndex + linkIndex;
+      let distance = startDistance + linkIndex * lp;
+      if (distance >= loopLen) distance -= loopLen;
+      if (linkIndex && distance < previousDistance) segmentIndex = 0;
+      while (segmentIndex < nP - 1 && distance >= segsT[segmentIndex].c0 + segsT[segmentIndex].l) segmentIndex++;
+      previousDistance = distance;
+      const segment = segsT[segmentIndex];
+      const segmentDistance = distance - segment.c0;
+      const progress = Math.max(0, Math.min(
+        1, segmentDistance / Math.max(segment.l, 1e-6),
+      ));
+      // 2026-09-17: rigid chords are the fleet default — a shoe tangent at its centre leaves the deformed course at its
+      // ends wherever the band bends (a kneeling Type 10 X put 3 cm of shoe into a raised tire); the chord between its
+      // two live pin stations never does. Profiles may still opt out with rigidLinkChords: false.
+      // A real rigid shoe spans two pins. On a rounded loaded-run transition
+      // a tangent at its centre puts its corners below the ground; the chord
+      // of those live pin stations does not. Both samples come from this
+      // same deformed carrier, without a world-floor clamp or detached layer.
+      // (local-fps-266) the chord sets the whole pose, so the centre tangent below is not computed for it.
+      if (cfg.rigidLinkChords !== false) {
+        const chordDistance = segment.c0 + segment.l * progress;
+        shoeIo[0] = chordDistance - lp / 2;
+        sampleLiveShoeCourse(band, segmentIndex, fromOuterFace);
+        const aZ = shoeIo[1], aY = shoeIo[2];
+        shoeIo[0] = chordDistance + lp / 2;
+        sampleLiveShoeCourse(band, segmentIndex, fromOuterFace);
+        const bZ = shoeIo[1], bY = shoeIo[2];
+        _v.set(shoeX, (aY + bY) / 2, (aZ + bZ) / 2);
+        _q.setFromAxisAngle(_X, Math.atan2(aY - bY, bZ - aZ));
+        _m.compose(_v, _q, _s);
+        for (let m = 0; m < linkMeshes.length; m++) linkMeshes[m].setMatrixAt(instanceIndex, _m);
+        continue;
+      }
+      const vertexBase = segmentIndex * 24;
+      // Recover this LIVE belt segment's f0/f1 centerline directly from the
+      // deformed outer/inner face vertices. The visible casting belt is the
+      // shoe's sole position/tangent source, with only rOut along its normal.
+      // The opt-in uses the ORIGINAL nominal half-stock vector; native band
+      // conformance translates each cross-section without rotating its stock.
+      // Additional inner lining therefore cannot move either shoe sampler.
+      const y0 = fromOuterFace ? band[(vertexBase + 2) * 3 + 1]
+        + (bandBasePos[(vertexBase + 6) * 3 + 1] - bandBasePos[(vertexBase + 2) * 3 + 1]) / 2 : (band[(vertexBase + 2) * 3 + 1]
+        + band[(vertexBase + 6) * 3 + 1]) / 2;
+      const z0 = fromOuterFace ? band[(vertexBase + 2) * 3 + 2]
+        + (bandBasePos[(vertexBase + 6) * 3 + 2] - bandBasePos[(vertexBase + 2) * 3 + 2]) / 2 : (band[(vertexBase + 2) * 3 + 2]
+        + band[(vertexBase + 6) * 3 + 2]) / 2;
+      const y1 = fromOuterFace ? band[vertexBase * 3 + 1]
+        + (bandBasePos[(vertexBase + 8) * 3 + 1] - bandBasePos[vertexBase * 3 + 1]) / 2 : (band[vertexBase * 3 + 1]
+        + band[(vertexBase + 8) * 3 + 1]) / 2;
+      const z1 = fromOuterFace ? band[vertexBase * 3 + 2]
+        + (bandBasePos[(vertexBase + 8) * 3 + 2] - bandBasePos[vertexBase * 3 + 2]) / 2 : (band[vertexBase * 3 + 2]
+        + band[(vertexBase + 8) * 3 + 2]) / 2;
+      const y = y0 + (y1 - y0) * progress;
+      const z = z0 + (z1 - z0) * progress;
+      shoeIo[0] = hypot2(z1 - z0, y1 - y0);
+      const inverseLength = 1 / Math.max(shoeIo[0], 1e-6);
+      const tangentZ = (z1 - z0) * inverseLength;
+      const tangentY = (y1 - y0) * inverseLength;
+      _q.setFromAxisAngle(_X, Math.atan2(-tangentY, tangentZ));
+      // The shoe stays on this exact deformed belt normal. A historical
+      // hull-local floor clamp moved only the gray shoe layer upward on
+      // slopes / turn roll, creating the visibly detached second course.
+      // Ground clearance now comes from the measured shoe underside in
+      // contactGeom, so no post-course transform is permitted here.
+      _v.set(shoeX, y + tangentZ * rOut, z - tangentY * rOut);
+      _m.compose(_v, _q, _s);
+      for (let m = 0; m < linkMeshes.length; m++) linkMeshes[m].setMatrixAt(instanceIndex, _m);
+    }
+  };
+  const placeLinks = (leftScroll: number, rightScroll: number): void => {
+    // Link distances are monotonic around each side's loop. Walk the segment
+    // cursor with them instead of restarting a linear search for every shoe.
+    placeTrackSide(-1, leftScroll);
+    placeTrackSide(1, rightScroll);
+    for(const mesh of linkMeshes) mesh.instanceMatrix.needsUpdate=true;
+  };
+
+  const detached: Partial<Record<Side, DetachedGear>> = {};
+  let brokenL = 0, brokenR = 0, throwCount = 0;
+  const debrisLastPosition = new THREE.Vector3();
+  const debrisVelocity = new THREE.Vector3();
+  const debrisPosition = new THREE.Vector3();
+  let debrisPositionKnown = false;
+  function buildDetached(side: Side, pick: WheelEntry): DetachedGear {
+    if (detached[side]) return detached[side];
+    const geometry = mergeAll([
+      box(trackW * .96, .026, .17),
+      xform(box(trackW * .88, .022, .05), 0, .024, 0),
+      xform(box(.045, .055, .05), 0, .04, .02),
+    ]);
+    disposables.push(geometry);
+    const kit = new DetachedGear(hullG, geometry, ribMat, Math.max(8, Math.min(28, Math.ceil(Math.abs(sprocket.z - idler.z) / .18))));
+    for (const { im, list } of made) for (const e of list) {
+      if ((e.suspensionSource || e) !== pick) continue;
+      kit.addWheelLayer(im.geometry, im.material, e.x - pick.x, e.y - pick.y, e.z - pick.z);
+    }
+    detached[side] = kit;
+    return kit;
+  }
+  // (local-fps-266) layers over the same wheel entries, in the same order (one set's tires, dishes and insets; the return
+  // rollers' tires and dishes), get the same matrices bit for bit from update(): the first such layer computes them and
+  // each later one copies its array. Profile dressing may add layers after the build, so a new layer count re-reads them.
+  let layerSources: Int16Array = new Int16Array(0), layerSourcesFor = -1;
+  const wheelLayerSources = (): Int16Array => {
+    if (layerSourcesFor === made.length) return layerSources;
+    layerSources = new Int16Array(made.length).fill(-1);
+    for (let layer = 1; layer < made.length; layer++) {
+      const list = made[layer].list, size = made[layer].im.instanceMatrix.array.length;
+      for (let source = 0; source < layer; source++) {
+        const other = made[source].list;
+        if (layerSources[source] >= 0 || other.length !== list.length
+          || made[source].im.instanceMatrix.array.length !== size) continue;
+        let same = true;
+        for (let i = 0; i < list.length && same; i++) same = list[i] === other[i];
+        if (same) { layerSources[layer] = source; break; }
+      }
+    }
+    layerSourcesFor = made.length;
+    return layerSources;
+  };
+  // The canonical road wheels conform() solves and their ground deviations, reused every update (round 8).
+  const conformWheels: WheelEntry[] = [];
+  const conformDevs: number[] = [];
+  /**
+   * The travel the track band gives wheel `k` between the nearest wheels fore and aft on its side that reach their
+   * ground (their travels, clamped as conform() clamps them, interpolated along the hull), or -Infinity without one on
+   * each side.
+   */
+  const supportedTrackLine = (k: number, count: number): number => {
+    const e = conformWheels[k];
+    const side = e.x < 0;
+    let fore = -1, aft = -1;
+    for (let j = 0; j < count; j++) {
+      if (j === k) continue;
+      const o = conformWheels[j];
+      if ((o.x < 0) !== side || !(conformDevs[j] >= -suspensionDroopM)) continue;
+      if (o.z > e.z && (fore < 0 || o.z < conformWheels[fore].z)) fore = j;
+      else if (o.z < e.z && (aft < 0 || o.z > conformWheels[aft].z)) aft = j;
+    }
+    if (fore < 0 || aft < 0) return -Infinity;
+    // each travel clamped as conform() clamps it (inline: a per-call closure here allocated, gear-alloc-279)
+    const devAft = conformDevs[aft], devFore = conformDevs[fore];
+    const t = (e.z - conformWheels[aft].z) / Math.max(conformWheels[fore].z - conformWheels[aft].z, 1e-4);
+    return (devAft > suspensionCompressionM ? suspensionCompressionM : devAft) * (1 - t)
+      + (devFore > suspensionCompressionM ? suspensionCompressionM : devFore) * t;
+  };
+  // The hull-local radius the canonical road wheels' footprints reach from the hull origin (measured on the first
+  // conform: the gear is complete by then): the sampler's standable-top query covers it once per conform.
+  let conformReachLocalM = -1;
+  const conformReachLocal = (): number => {
+    if (conformReachLocalM >= 0) return conformReachLocalM;
+    let reach = 0;
+    for (const { list } of made) {
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (!e.road) continue;
+        const r = Math.hypot(Math.abs(e.x) + 0.5 * wheelW, Math.abs(e.z) + e.r);
+        if (r > reach) reach = r;
+      }
+    }
+    conformReachLocalM = reach;
+    return reach;
+  };
+  // Reused on every conformance update. Keeping this frame outside the hot
+  // method avoids allocating a transform object per render cadence.
+  const wheelConformFrame: WheelConformFrame = {
+    cb: 1, sb: 0, ca: 1, sa: 0, cr: 1, sr: 0,
+    px: 0, py: 0, pz: 0,
+    hsx: 1, hsy: 1, hsz: 1,
+    hpx: 0, hpy: 0, hpz: 0,
+    invHsy: 1,
+    conformPlaneY,
+    wheelW,
+  };
+  const relayEnds = (arr: BandPositions, restPos: Float32Array, ws: WheelEntry[]): boolean => {
+    let moved = false;
+    for (let r = 0; r < endRelays.length; r++) {
+      const relay = endRelays[r];
+      // the live outer road wheel of this side at the relay's station (interleaved layers share the travel)
+      const wheel = relayWheel(relay, ws);
+      // A shared authored course may use the opposite side's station list.
+      // Without an actual wheel at this relay's station, preserve that side's
+      // existing influence/contact result instead of falsely resetting it.
+      if (!wheel) continue;
+      const voff = wheel.voff || 0;
+      if (Math.abs(voff) <= 1e-6) {
+        // at rest the side's rest band (already laid about its own station by the bake below) is restored byte for byte
+        const all = relay.allVertices;
+        for (let k = 0; k < all.length; k++) { const vi = all[k]; arr[vi * 3 + 1] = restPos[vi * 3 + 1]; arr[vi * 3 + 2] = restPos[vi * 3 + 2]; }
+        continue;
+      }
+      // the live seat: this side's own station (wheel.z) and its travelled height; a degenerate pose keeps the influence result
+      tangentIo[3] = wheel.z; tangentIo[4] = relay.wheelRestY + voff;
+      if (layRelay(relay, arr, restPos)) moved = true;
+    }
+    return moved;
+  };
+
   // deform one band's bottom run toward the wheel offset field (weight fades
   // to zero by the axle line so the top run / arcs never move)
   const bandDeformed = { [-1]: false, [1]: false };
+  // one box for the band's half stock, not one per deformBand call (gear-alloc-279)
+  const halfTrackTh = trackTh / 2;
   function deformBand(side: Side): void {
     const ws = suspWheels[side];
     let any = 0;
-    for (const w of ws) any = Math.max(any, Math.abs(w.voff || 0));
+    for (let k = 0; k < ws.length; k++) any = Math.max(any, Math.abs(ws[k].voff || 0));
     const active = any > 0.004;
     if (!active && !bandDeformed[side]) return;
     bandDeformed[side] = active;
@@ -5053,32 +6944,44 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
       throw new TypeError('Track deformation requires a mutable position buffer');
     }
     const arr = attr.array;
-    if (loadedContact) arr.set(bandBasePos);
+    const restPos = bandRestPos[side] ?? (bandRestPos[side] = Float32Array.from(arr as ArrayLike<number>));
+    // every pass below starts from the rest band (the top-run lift adds to what the others leave)
+    arr.set(restPos);
     const inf = bandInfluence[side];
     for (let k = 0; k < inf.vertices.length; k++) {
       const vi = inf.vertices[k];
       const a = inf.wheelA[k], b = inf.wheelB[k];
       const off = (ws[a].voff || 0) * inf.weightA[k] +
         (b >= 0 ? (ws[b].voff || 0) * inf.weightB[k] : 0);
-      arr[vi * 3 + 1] = bandBasePos[vi * 3 + 1] + off;
+      arr[vi * 3 + 1] = restPos[vi * 3 + 1] + off;
     }
-    if (loadedContact) fitLoadedTrackContact(arr,bandBasePos,ws,trackTh/2,loadedContact);
+    // the wrap arcs and ramps beyond the outer road wheels pivot about the fixed end wheels (2026-09-18); the contact
+    // fit then still clears any tire the re-laid ramp meets (an interleaved neighbour that drooped less than the outer wheel)
+    const relaid = relayEnds(arr as unknown as BandPositions, restPos, ws);
+    // the fit reads its authored tire gaps off this side's baked rest (a course wrapped about the wrong station read as a
+    // 16 mm cut it then "corrected" by lifting the parked band into the tire)
+    if (loadedContact) fitLoadedTrackContact(arr,bandBase[side],ws,halfTrackTh,loadedContact,cfg.trackCarrierFromOuterFace===true,relaid?relayPinned:null);
+    // the top run rides up over any tire that rose into it (hydro-arms-274, 2026-11-21)
+    const lifted = liftUpperRunOverWheels(arr, bandBase[side], ws, halfTrackTh, upperLift[side],
+      cfg.trackCarrierFromOuterFace === true);
     attr.needsUpdate = true;
     // Terrain flex changes the lower run's face direction. Keeping the rest-
     // pose normals made the bent belt shade like a flat plank even though its
     // silhouette moved. These bands are tiny (tens of vertices), so updating
     // their normals on the existing gear cadence is inexpensive and makes
     // each tensioned span read as actual articulated steel.
-    recomputeTrackNormals(geo, loadedContact ? undefined : inf.triangles);
+    recomputeTrackNormals(geo, loadedContact || relaid || lifted ? undefined : inf.triangles);
   }
 
   // Cheap phase lane used on frames where distant terrain conformance is
   // cadence-limited. Track UV motion and end-wheel spin stay continuous while
   // the expensive road-wheel/band/link matrix work waits for its next slot.
   function updateGearSurface(l: number, r: number): void {
-    for (const sp of spinners) sp.mesh.rotation.x = (sp.side < 0 ? l : r) / sp.r;
-    for (const record of spinnerInstances) {
-      for (const sp of record.entries) {
+    for (let k = 0; k < spinners.length; k++) { const sp = spinners[k]; sp.mesh.rotation.x = (sp.side < 0 ? l : r) / sp.r; }
+    for (let k = 0; k < spinnerInstances.length; k++) {
+      const record = spinnerInstances[k];
+      for (let j = 0; j < record.entries.length; j++) {
+        const sp = record.entries[j];
         _q.setFromAxisAngle(_X, (sp.side < 0 ? l : r) / sp.r);
         _v.set(sp.x, sp.y, sp.z);
         _s.set(sp.scaleX, 1, 1);
@@ -5091,7 +6994,34 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
   }
 
   let groundConformanceInitialized = false;
+  // Probe/receipt access to the live suspension state of the band's wheel set (hull-local rest y, travel).
+  hullG.userData.runningGearRoadWheels = (side: Side) => suspWheels[side].map((w) => ({
+    z: w.z, x: w.x, y: w.y, r: w.r, off: w.off || 0, voff: w.voff || 0, layer: w.i,
+    source: !!w.suspensionSource, rec: !!w.rec,
+  }));
+  // 2026-10-08 (the contact-shadow lane): the ground run as it is drawn this frame, without allocating — the side's road
+  // wheels in z order as (z, travel) pairs, hull-local metres, the travel the band's bottom run follows (deformBand; on
+  // distant gear updated at 15 or 30 Hz it holds between updates, as the drawn band does). The aerial pass's ground
+  // occlusion (vehicleGroundOcclusion.ts) reads it each frame so the darkening under a track follows where the run
+  // actually meets the ground. Returns the pairs written (out holds at most out.length / 2). Every unit on the hull joins
+  // in (the t95 four-track builds two a side on one hullG: each unit appends to the one before and the pairs are put back
+  // in z order), and a thrown track's side gives none of this unit's (its band is hidden: no run meets the ground there).
+  const priorGroundRun = hullG.userData.runningGearGroundRun as ((side: Side, out: Float32Array) => number) | undefined;
+  hullG.userData.runningGearGroundRun = (side: Side, out: Float32Array): number => {
+    const before = typeof priorGroundRun === 'function' ? priorGroundRun(side, out) : 0;
+    if (side < 0 ? brokenL : brokenR) return before;
+    const ws = suspWheels[side];
+    const n = Math.min(before + ws.length, out.length >> 1);
+    for (let i = before; i < n; i++) {
+      const w = ws[i - before], z = w.z, off = w.voff || 0;
+      let j = i;
+      for (; j > 0 && out[(j - 1) * 2] > z; j--) { out[j * 2] = out[(j - 1) * 2]; out[j * 2 + 1] = out[(j - 1) * 2 + 1]; }
+      out[j * 2] = z; out[j * 2 + 1] = off;
+    }
+    return n;
+  };
   const gearUnit: RunningGearUnit = {
+    unitId: runningGearUnitId,
     contactGeom: gearContactGeom,
     ...(cfg.continuousShoeFloorYM !== undefined ? {continuousShoeFloorYM: cfg.continuousShoeFloorYM} : {}),
     trackHitbox: [{
@@ -5100,6 +7030,7 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
       poly: trackHitboxHull(pts, trackTh / 2 + 0.045),
     }],
     addRoadWheelLayer,
+    seatWheelDressing,
     roadWheelLayout: {
       xc, wheelY, wheelR, wheelZs: [...wheelZs],
       ...sideStationReceipt,
@@ -5111,6 +7042,8 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     /** Restore the authored flat-ground running-gear pose for showroom use. */
     resetPose() {
       groundConformanceInitialized = false;
+      this.setBroken?.('trackL', false); this.setBroken?.('trackR', false);
+      debrisPositionKnown = false; debrisVelocity.set(0, 0, 0);
       for (const { list } of made) {
         for (const e of list) {
           const source = e.suspensionSource || e;
@@ -5121,22 +7054,21 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
       this.update(0, 0, 0);
     },
     update(l, r, _dt = SIM_STEP) {
-      for (const { im, list } of made) {
+      const copyFrom = wheelLayerSources();
+      for (let layer = 0; layer < made.length; layer++) {
+        const { im, list } = made[layer];
+        if (copyFrom[layer] >= 0) {
+          im.instanceMatrix.array.set(made[copyFrom[layer]].im.instanceMatrix.array);
+          im.instanceMatrix.needsUpdate = true;
+          continue;
+        }
         for (let i = 0; i < list.length; i++) {
           const e = list[i];
           const suspensionEntry = e.suspensionSource || e;
           if (suspensionEntry.thrown) {
-            // de-track scatter: this road wheel tore off. r5 (critic: "no
-            // scattered road wheel readable"): it used to land 0.9 m out —
-            // hidden in the hull's own shadow line. It now rolls a few
-            // meters CLEAR of the hull and lies nearly flat, unmistakably a
-            // shed wheel from the judged 11 m framing.
-            const side = e.x < 0 ? -1 : 1;
-            _E.set(0.10, side * 0.9, side * 1.42);
-            _q.setFromEuler(_E);
-            _v.set(e.x + side * 2.3, e.r * 0.30, e.z - 2.1);
-            _s.set(1, 1, 1);
-            _m.compose(_v, _q, _s);
+            // The original slot is hidden; its real layers now travel as one
+            // detached wheel in world coordinates.
+            _m.makeScale(0, 0, 0);
             im.setMatrixAt(i, _m);
             continue;
           }
@@ -5158,7 +7090,8 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
         im.instanceMatrix.needsUpdate = true;
       }
       updateGearSurface(l, r);
-      updateSuspensionLinks();
+      updateSuspensionLinks(suspensionLinks);
+      for (let k = 0; k < armFollowers.length; k++) poseWheelArm(armFollowers[k]);
       // band bottom run follows the wheels (skipped on a thrown side — the
       // band is gone there)
       if (!brokenL) deformBand(-1);
@@ -5175,7 +7108,7 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
      * @param {number} [pitchEff] effective RENDERED pitch (see below)
      * @param {number} [rollEff] effective RENDERED roll (see below)
      */
-    conform(state, sampler, pitchEff, rollEff, dt = 1 / 60) {
+    conform(state, sampler, pitchEff, rollEff, dt = 1 / 60, modeScale = 1) {
       // gameplay_feel r5: conform at the RENDERED attitude. syncFromState
       // draws the hull at -(visualPitch + suspP·VIS) + flinchP (and roll +
       // suspR·VIS + sway); computing the wheel's hull-plane point with the
@@ -5201,17 +7134,44 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
       // Wheel records remain in hullG-local space, so fold that persistent
       // transform into both the sampled station and its physical footprint.
       // The solved offset stays hullG-local and therefore divides by scaleY.
-      frame.hsx = hullG.scale.x;
-      frame.hsy = hullG.scale.y;
-      frame.hsz = hullG.scale.z;
-      frame.hpx = hullG.position.x;
-      frame.hpy = hullG.position.y;
-      frame.hpz = hullG.position.z;
+      // Juggernaut is a uniform presentation scale; sample its actual larger
+      // footprint and convert world-space displacement back into local travel.
+      frame.hsx = hullG.scale.x * modeScale;
+      frame.hsy = hullG.scale.y * modeScale;
+      frame.hsz = hullG.scale.z * modeScale;
+      frame.hpx = hullG.position.x * modeScale;
+      frame.hpy = hullG.position.y * modeScale;
+      frame.hpz = hullG.position.z * modeScale;
       frame.invHsy = 1 / Math.max(Math.abs(frame.hsy), 1e-6);
       let settling = false;
       const initializeContact = cfg.continuousShoeFloorYM !== undefined && !groundConformanceInitialized;
       const alpha = shoeConformanceAlpha(dt, initializeContact);
-      for (const { list } of made) {
+      // Every canonical road wheel's ground first (physics lane round 8, ruling 2 of 2026-10-04): a wheel whose ground
+      // lies past its droop (a trench, a ditch, an edge under it) is carried by the track band between the wheels on
+      // either side of it that reach their ground, not dropped to its full droop. The band runs taut between those
+      // supported wheels and the wheel rides on it, so it follows the line between their travels. Without a supported
+      // wheel on one side it keeps the droop, as before. Flat ground supports every wheel, so nothing at rest changes.
+      // One standable-top query for the whole wheel train (vehicle-contact lane, 2026-10-09): the footprints reach at
+      // most conformReachLocal() from the hull origin at the largest presentation scale, plus the hullG seat offset.
+      if (sampler.prepareHull) {
+        sampler.prepareHull(frame.px, frame.pz, conformReachLocal() * Math.max(Math.abs(frame.hsx), Math.abs(frame.hsz))
+          + hypot2(frame.hpx, frame.hpz) + 0.25);
+      }
+      let conformed = 0;
+      for (let layer = 0; layer < made.length; layer++) {
+        const list = made[layer].list;
+        for (let i = 0; i < list.length; i++) {
+          const e = list[i];
+          if (!e.road || e.suspensionSource) continue;
+          if (conformed >= conformWheels.length) { conformWheels.push(e); conformDevs.push(0); }
+          conformWheels[conformed] = e;
+          conformDevs[conformed] = sampleWheelGroundDeviation(e, sampler, frame);
+          conformed++;
+        }
+      }
+      let wheel = 0;
+      for (let layer = 0; layer < made.length; layer++) {
+        const list = made[layer].list;
         for (let i = 0; i < list.length; i++) {
           const e = list[i];
           if (!e.road) continue;
@@ -5219,6 +7179,7 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
           // their shifted copies here preserves the established damping
           // cadence while preventing concentric layers from drifting apart.
           if (e.suspensionSource) continue;
+          const k = wheel++;
           // world position of the CONTACT-plane point under this wheel (YXZ;
           // hull-local y = conformPlaneY — see the contact-metadata note)
           // gameplay_feel r5 (terrain-contact hard gate): the wheel is a DISC,
@@ -5228,7 +7189,7 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
           // hollows. Rest the wheel on the HIGHEST ground under its footprint:
           // rim edges across the width (±0.5 w along the axle, in hull-local
           // X) and half-radius fore/aft along the roll direction.
-          const dev = sampleWheelGroundDeviation(e, sampler, frame);
+          const dev = conformDevs[k];
           // Real suspension travel: wheels visibly drop into ruts
           // and ride crests instead of the r2 near-rigid ±7 cm creep.
           // Hydraulic siege vehicles opt into their larger physical envelope
@@ -5246,9 +7207,13 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
           // +10 cm crest moved the wheel/belt +13.5 cm and left daylight;
           // hollows overshot in the other direction. One-to-one displacement
           // is both physically correct and keeps the rendered contact honest.
-          const target = dev < -suspensionDroopM
+          let target = dev < -suspensionDroopM
             ? -suspensionDroopM
             : (dev > suspensionCompressionM ? suspensionCompressionM : dev);
+          if (dev < -suspensionDroopM) {
+            const line = supportedTrackLine(k, conformed);
+            if (line > target) target = line;
+          }
           // Frame-rate independent damping. Distant gear updates at 15/30 Hz,
           // so the caller accumulates skipped dt and lands the same response
           // as a near tank without doing extra terrain work.
@@ -5261,80 +7226,52 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
     },
 
     /**
-     * De-track visual (r6 rubric item): the band SLUMPS hard off the wheels
-     * (0.16 m drop + pitch, link pads riding it down via placeLinks), a
-     * crumpled thrown-track ribbon appears draped off the rear wheel and
-     * trailing on the ground, and the rearmost proud road wheel tears off
-     * and lies leaning beside the hull. Fully restored on repair.
+     * Hide the broken band and launch independent shoes and a road wheel.
+     * Debris retains world-space motion and settles against the surface.
+     * Repair restores the original assembly and retires its debris.
      * @param {'trackL'|'trackR'} module @param {boolean} broken
      */
     setBroken(module, broken) {
-      const side = module === 'trackL' ? -1 : 1;
-      // r1: a thrown track REMOVES the band from that side (bare road wheels
-      // + the continuous ground ribbon carry the read) — the old 0.16 m slump
-      // left the wheel run visibly still wearing a track (detrack.png).
-      const showBand = !broken;
-      if (side < 0) { brokenL = broken ? 1 : 0; tl.visible = showBand; tl.position.y = tlY0; tl.rotation.x = 0; }
-      else { brokenR = broken ? 1 : 0; tr.visible = showBand; tr.position.y = trY0; tr.rotation.x = 0; }
-      // INVISIBLE-LOD ENVELOPE law: the thrown kit exists only once a
-      // track has actually been thrown — repair calls before any throw
-      // have nothing to hide, and rest-state builds never carry the
-      // out-of-envelope ribbon AABBs.
-      if (broken) buildThrownKit();
-      if (thrownRibbons[side]) {
-        const rm = thrownRibbons[side];
-        rm.visible = !!broken;
-        // r4: per-throw pose scatter — repeated de-tracks never drop an
-        // identical zigzag; a small roll partially buries the tail run.
-        if (broken) {
-          throwCount++;
-          const j = Math.abs(Math.sin(throwCount * 12.9898 + side * 3.7)) % 1;
-          rm.rotation.y = side * 0.07 + (j - 0.5) * 0.5;
-          rm.rotation.z = (j * 7.13 % 1 - 0.5) * 0.12;
-          rm.position.y = -0.02 - (j * 3.71 % 1) * 0.03; // pads bite into soil
-        } else {
-          rm.rotation.y = side * 0.07; rm.rotation.z = 0; rm.position.y = 0;
-        }
-      }
-      // r4: the torn stub of the band stays HUNG off the rear wheel on the
-      // broken side (catenary drape built at construction)
-      if (slumpBands[side]) slumpBands[side].visible = !!broken;
-      // rearmost PROUD road wheel on that side scatters (interleaved recessed
-      // rows stay seated — the outer wheel is the one that visibly lets go)
-      let pick = null;
+      const side: Side = module === 'trackL' ? -1 : 1;
+      if (!!(side < 0 ? brokenL : brokenR) === broken) return;
+      if (side < 0) { brokenL = broken ? 1 : 0; tl.visible = !broken; tl.position.y = tlY0; }
+      else { brokenR = broken ? 1 : 0; tr.visible = !broken; tr.position.y = trY0; }
+      let pick: WheelEntry | null = null;
       for (const e of entries) {
         if (!e.road || e.rec || (e.x < 0) !== (side < 0)) continue;
         if (!pick || e.z < pick.z) pick = e;
       }
-      if (pick) pick.thrown = !!broken;
+      if (pick) {
+        pick.thrown = broken;
+        if (broken) buildDetached(side, pick).launch(side * xcForSide(side),
+          Math.max(.12, pick.y - pick.r), Math.min(sprocket.z, idler.z),
+          new THREE.Vector3(pick.x, pick.y + (pick.off || 0), pick.z), side, ++throwCount, debrisVelocity);
+      }
+      if (!broken) detached[side]?.reset();
+    },
+    updateDebris(dt, sampler) {
+      hullG.updateWorldMatrix(true, false);
+      debrisPosition.setFromMatrixPosition(hullG.matrixWorld);
+      if (debrisPositionKnown && dt > 0) {
+        debrisVelocity.copy(debrisPosition).sub(debrisLastPosition).divideScalar(dt);
+        debrisVelocity.clampLength(0, 25);
+      }
+      debrisLastPosition.copy(debrisPosition); debrisPositionKnown = true;
+      detached[-1]?.update(dt, sampler || undefined);
+      detached[1]?.update(dt, sampler || undefined);
     },
   };
-  // TRACK-HITBOX metadata (RUNTIME DATA ONLY — no geometry, same channel as
-  // contactGeom): the real band silhouette + lateral extent of this unit's
-  // tracks, derived from the exact loop the visual band was built from.
-  // createTank hands it to specs.attachTrackShapes so hit resolution and the
-  // killcam x-ray follow the true \____/ trapezoid run instead of one AABB
-  // (owner order 2026-08-06). Expansion = half band thickness + 0.045 m shoe
-  // pad/grouser depth (family track shoes reach ~0.05-0.08 outward on
-  // the running faces; the old hand-authored boxes included none of it).
-  // Seat this unit's InstancedMesh matrices at rest NOW (scroll 0/0). The
-  // instanced wheels/link pads otherwise carry identity matrices — an origin
-  // blob reaching ~0.4 m below ground — until someone calls update(). The
-  // factory does call update(0,0) once after the profile builds, but through
-  // P.gear, which a LATER buildRunningGear call used to replace: on
-  // multi-unit rigs (t95 four-track) the earlier units never got seated and
-  // poisoned every silhouette/height measurement. Seating here is idempotent
-  // (the rest pose is exactly what the first syncFromState composes at 0/0),
-  // so profile-side warm-up calls and the factory's own remain harmless.
-  const buildRunningGearAssemblyStage21 = (): void => {
-    gearUnit.update(0, 0);
-    registerGearUnit(P, gearUnit);
-  };
-  const buildRunningGearRunningGearStage36 = (): void => {
-    buildRunningGearAssemblyStage21();
-  };
-  buildRunningGearRunningGearStage36();
+  GEAR_RUNTIME_ENVS.set(gearUnit, env);
+  GEAR_OWN_METHODS.set(gearUnit, gearMethodsOf(gearUnit));
   return gearUnit;
+}
+
+/** Each running-gear unit's runtime record: what cloneTankVisual copies a clone's unit from. */
+export const GEAR_RUNTIME_ENVS = new WeakMap<RunningGearUnit, RunningGearRuntimeEnv>();
+/** The methods a unit or a registry was made with, to tell a profile's later patch of one (cloneRunningGear). */
+export const GEAR_OWN_METHODS = new WeakMap<RunningGearUnit, Map<string, unknown>>();
+function gearMethodsOf(gear: RunningGearUnit): Map<string, unknown> {
+  return new Map(Object.entries(gear).filter(([, value]) => typeof value === 'function'));
 }
 
 /**
@@ -5362,12 +7299,16 @@ function buildRunningGear(P: RunningGearBuilderPort, cfg: RunningGearConfig): Ru
 function registerGearUnit(P: RunningGearBuilderPort, unit: RunningGearUnit): void {
   const prev = P.gear;
   if (!prev) { P.gear = unit; return; }
-  const units = (prev.__units || [prev]).concat(unit);
+  P.gear = combineGearUnits((prev.__units || [prev]).concat(unit));
+}
+
+/** The registry P.gear becomes over two or more units (registerGearUnit; a clone's units, cloneTankVisual). */
+export function combineGearUnits(units: RunningGearUnit[]): RunningGearUnit {
   const cgs = units.map((u) => u.contactGeom);
   const zF = Math.max(...cgs.map((c) => c.zCenterM + c.halfLenM));
   const zR = Math.min(...cgs.map((c) => c.zCenterM - c.halfLenM));
   const continuousFloors = units.map(u => u.continuousShoeFloorYM).filter((y): y is number => y !== undefined);
-  P.gear = {
+  const registry: RunningGearUnit = {
     __units: units,
     ...(continuousFloors.length ? {continuousShoeFloorYM: Math.min(...continuousFloors, ...cgs.map(c => c.bottomYM))} : {}),
     addRoadWheelLayer(geometry, material, layer) {
@@ -5377,12 +7318,19 @@ function registerGearUnit(P: RunningGearBuilderPort, unit: RunningGearUnit): voi
       }
       return result;
     },
+    // each unit seats what lies on its own wheels; what none takes stays the hull's
+    seatWheelDressing(parts) {
+      let rest: WheelDressingPart[] = [...parts];
+      for (const unit of units) rest = unit.seatWheelDressing(rest);
+      return rest;
+    },
     update(l, r, dt) { for (const u of units) u.update(l, r, dt); },
+    updateDebris(dt, sampler) { for (const u of units) u.updateDebris?.(dt, sampler); },
     resetPose() { for (const u of units) u.resetPose?.(); },
-    conform(state, sampler, pitchEff, rollEff, dt) {
+    conform(state, sampler, pitchEff, rollEff, dt, modeScale) {
       let settling = false;
       for (const u of units) {
-        if (u.conform(state, sampler, pitchEff, rollEff, dt)) settling = true;
+        if (u.conform(state, sampler, pitchEff, rollEff, dt, modeScale)) settling = true;
       }
       return settling;
     },
@@ -5402,6 +7350,38 @@ function registerGearUnit(P: RunningGearBuilderPort, unit: RunningGearUnit): voi
       },
     },
   };
+  GEAR_OWN_METHODS.set(registry, gearMethodsOf(registry));
+  return registry;
+}
+
+/**
+ * Unregister every running-gear unit this hull has built, for a profile that rebuilds its chassis and gear.
+ *
+ * 2026-10-04 (the physics lane, on the T-90M): replaceT90MProryvHull cleared the hull group and built a new course, but
+ * the calibration-era unit stayed registered in P.gear's fan-out — its update and conform ran every frame on meshes no
+ * longer drawn, its track hitbox prisms stayed in the shared armour (shells could strike the old, longer track), and
+ * its span stayed in the contact union the movement solve reads. After this call nothing of the old units remains:
+ * P.gear no longer reaches them, their scene objects leave the hull (a caller that cleared the hull has none left),
+ * and the receipts they wrote leave its userData, so the next buildRunningGear registers alone.
+ */
+function discardRunningGear(builder: object): void {
+  if (!isRunningGearBuilderPort(builder)) throw new TypeError('Invalid procedural running-gear contract');
+  const P = builder;
+  const units = P.gear ? (P.gear.__units || [P.gear]) : [];
+  const ids = new Set(units.map((unit) => unit.unitId).filter((id): id is number => id !== undefined));
+  const owned: THREE.Object3D[] = [];
+  P.hullG.traverse((object) => {
+    if (object !== P.hullG && object.userData?.runningGear === true && ids.has(object.userData.runningGearUnitId)) {
+      owned.push(object);
+    }
+  });
+  for (const object of owned) object.removeFromParent();
+  P.gear = null;
+  for (const key of [
+    'runningGearReceipts', 'wheelPatternReceipts', 'trackPatternReceipts', 'nativeWheelPatterns',
+    'nativeTrackPatterns', 'nativeRoadWheelStations', 'runningGearEndRelays', 'runningGearRoadWheels',
+    'runningGearGroundRun',
+  ]) delete P.hullG.userData[key];
 }
 
 // ---------------------------------------------------------------------------
@@ -5412,6 +7392,33 @@ function buildGun(builder: object, config: object): void {
   buildGunStrict(builder, config);
 }
 
+const THERMAL_SLEEVES = [[0.16, 0.46], [0.52, 0.82]] as const;
+
+/** The bore evacuator's outer radius at gun-frame z, 0 off its span: the drum (radius x radiusScale) over the middle and
+ * a taper at each end down to radius x 1.16 (addBoreEvacuator's three parts). */
+function evacuatorRadiusAt(z: number, len: number, radius: number, evac: number | boolean, radiusScale: number): number {
+  const centre = (typeof evac === 'number' ? evac : 0) * len, half = Math.max(0.62, len * 0.13) * 0.59;
+  const d = Math.abs(z - centre), flat = half - Math.max(0.62, len * 0.13) * 0.32;
+  if (d > half) return 0;
+  if (d <= flat) return radius * radiusScale;
+  return radius * (radiusScale + (1.16 - radiusScale) * (d - flat) / (half - flat));
+}
+
+/**
+ * buildGun's thermal-sleeve bands (gun frame): a band at each sleeve's start (radius x 1.24, 45 mm) and end (x 1.31,
+ * 60 mm). gun-collar-fleet-280 (Main 2026-12-01, "judge what's drawn"): a band the gun's own bore evacuator encloses
+ * over its whole span (the evacuator wider than the band at both of its ends) can never be seen, so it is not built
+ * (kept: false). A band level with or proud of the evacuator stays.
+ */
+export function thermalSleeveBands(len: number, radius: number, evac: number | boolean | null, evacScale: number)
+  : { z: number; length: number; r: number; kept: boolean }[] {
+  const at = (z: number): number => (evac === null ? 0 : evacuatorRadiusAt(z, len, radius, evac, evacScale));
+  return THERMAL_SLEEVES.flatMap(([start, end]) => [
+    { z: start * len + 0.02, length: 0.045, r: radius * 1.24 },
+    { z: end * len + 0.03, length: 0.06, r: radius * 1.31 },
+  ]).map((b) => ({ ...b, kept: !(at(b.z - b.length / 2) > b.r + 1e-6 && at(b.z + b.length / 2) > b.r + 1e-6) }));
+}
+
 function addThermalSleeve(
   painted: THREE.BufferGeometry[],
   dark: THREE.BufferGeometry[],
@@ -5419,21 +7426,19 @@ function addThermalSleeve(
   radius: number,
   segments: number,
   paintBands: boolean,
+  bands: readonly { z: number; length: number; r: number; kept: boolean }[],
 ): void {
   const bandBucket = paintBands ? painted : dark;
-  for (const [start, end] of [[0.16, 0.46], [0.52, 0.82]]) {
+  THERMAL_SLEEVES.forEach(([start, end], i) => {
     const sleeveLength = (end - start) * len;
     painted.push(xform(
       cylZ(radius * 1.22, sleeveLength, segments),
       0, 0, start * len + sleeveLength / 2,
     ));
-    bandBucket.push(xform(
-      cylZ(radius * 1.24, 0.045, segments), 0, 0, start * len + 0.02,
-    ));
-    bandBucket.push(xform(
-      cylZ(radius * 1.31, 0.06, segments), 0, 0, end * len + 0.03,
-    ));
-  }
+    for (const band of bands.slice(2 * i, 2 * i + 2)) {
+      if (band.kept) bandBucket.push(xform(cylZ(band.r, band.length, segments), 0, 0, band.z));
+    }
+  });
 }
 
 function addBoreEvacuator(
@@ -5509,18 +7514,21 @@ function addMuzzleBrake(
 function buildGunStrict(builder: object, cfg: GunBuildConfig): void {
   const P = requireGeometryAddPort(builder);
   const { len, r, brake = null, sleeve = false, evac = null, collar = false,
-    baseR = r * 1.9, evacR = 1.62, paintSleeveBands = false } = cfg;
+    baseR = r * 1.9, evacR = 1.62, paintSleeveBands = false, tubeInset = 0, tubeBucket = 'gun' } = cfg;
   const seg = P.q ? 28 : 12;
   const g: THREE.BufferGeometry[] = [];
   const gd: THREE.BufferGeometry[] = [];                                     // dark fittings on the tube
   g.push(xform(cylZ(baseR, 0.55, seg, baseR * 1.15), 0, 0, 0.2));           // mantlet root / breech collar
-  const bLen = brake === 'double' ? len - 0.66 : brake ? len - 0.42 : len - 0.02;
+  // VH.04 (2026-10-14): a plain tube runs to the muzzle face. It stopped 20 mm short for the factory's old seated bore
+  // lip; since the carved cannon bores (a28e4d8e6) cut the aperture into the tube's own face and add no lip, every plain
+  // buildGun tube ended 20 mm short of its muzzle marker (the fleet census found 92 ids short by 3-25 mm).
+  const bLen = brake === 'double' ? len - 0.66 : brake ? len - 0.42 : len - tubeInset;
   g.push(xform(cylZ(r, bLen - 0.4, seg, r * 1.25), 0, 0, 0.4 + (bLen - 0.4) / 2));
-  if (sleeve) addThermalSleeve(g, gd, len, r, seg, paintSleeveBands);
+  if (sleeve) addThermalSleeve(g, gd, len, r, seg, paintSleeveBands, thermalSleeveBands(len, r, evac, evacR));
   if (evac !== null) addBoreEvacuator(g, len, r, seg, evac, evacR);
   if (collar) g.push(xform(cylZ(r * 1.35, 0.09, seg), 0, 0, len - 0.55));    // MRS collar
   if (brake) addMuzzleBrake(g, gd, len, r, seg, brake);
-  for (const geo of g) P.add('gun', geo);
+  for (const geo of g) P.add(tubeBucket, geo);
   for (const geo of gd) P.add('gunDark', geo);
   Object.assign(builder, { muzzleZ: len });
 }
@@ -5528,6 +7536,58 @@ function buildGunStrict(builder: object, cfg: GunBuildConfig): void {
 // ---------------------------------------------------------------------------
 // Small shared detail assemblies
 // ---------------------------------------------------------------------------
+// Fleet lane round 1 (2026-10-07; media wave m1 and the brief: sights read as "floating blue screen boxes" and
+// "desktop monitors"): a broad flat glass pane authored as a plain box sat proud on its housing like a screen. Every
+// such pane (window at least 8 x 7 cm, at most 35 mm thick, upright) is cut into an armoured frame and a window: four
+// painted bars in the housing's fitting bucket take the outer ring of the pane's own box, flush with both faces, and the
+// glass keeps the inner window. The frame is cut from the authored box rather than added round it (2026-10-08, the
+// watertight census: a lip standing proud of the glass or a hood over it formed exterior pockets the census reads as
+// leaks on 55 hulls, and a hood reaching past a hull side moved the census lattice under every generated interior
+// fill), so the vehicle's shell, silhouette and envelopes are exactly the authored box. Source-measured panes (not
+// BoxGeometry), horizontal panes and small slits are untouched.
+const GLASS_FRAME_W = 0.016;
+const GLASS_SURROUND_BUCKET: Readonly<Record<string, string>> = Object.freeze({
+  turretGlass: 'turretDetail', hullGlass: 'hullDetail', gunMountGlass: 'gunMount',
+});
+/** Insets a broad box pane (in place, before its placement transform) and returns the frame bars that take its outer
+ * ring in the pane's own box frame, or nothing for a pane that keeps its whole face. */
+function armouredGlassSurround(bucket: string, geometry: THREE.BufferGeometry): THREE.BufferGeometry[] {
+  const target = GLASS_SURROUND_BUCKET[bucket];
+  const params = (geometry as THREE.BufferGeometry & { parameters?: { width: number; height: number; depth: number } }).parameters;
+  // an aperture whose authored housing already frames it (a radar panel in its box) keeps its whole face
+  if (!target || geometry.type !== 'BoxGeometry' || !params || geometry.userData.apertureFrame === 'housing') return [];
+  const dims = [params.width, params.height, params.depth];
+  const thin = Math.min(...dims);
+  const thinAxis = dims.indexOf(thin);
+  if (thinAxis === 1) return [];
+  const faceW = dims[thinAxis === 0 ? 2 : 0], faceH = dims[1];
+  if (thin > 0.035 || faceW < 0.08 || faceH < 0.07) return [];
+  // only a pane still in its own box frame (a caller may have moved or turned the box before adding it)
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox;
+  if (!bb || Math.abs(bb.max.x + bb.min.x) > 1e-6 || Math.abs(bb.max.y + bb.min.y) > 1e-6
+    || Math.abs(bb.max.z + bb.min.z) > 1e-6 || Math.abs(bb.max.x - bb.min.x - params.width) > 1e-6
+    || Math.abs(bb.max.y - bb.min.y - params.height) > 1e-6 || Math.abs(bb.max.z - bb.min.z - params.depth) > 1e-6) return [];
+  const fw = Math.min(GLASS_FRAME_W, 0.18 * Math.min(faceW, faceH));
+  const innerW = faceW - 2 * fw, innerH = faceH - 2 * fw;
+  // (u across the window, v up, n through the pane) in the pane's own box frame
+  const part = (du: number, dv: number, su: number, sv: number): THREE.BufferGeometry => (thinAxis === 2
+    ? xform(new THREE.BoxGeometry(su, sv, thin), du, dv, 0)
+    : xform(new THREE.BoxGeometry(thin, sv, su), 0, dv, du));
+  const frames = [
+    part(0, faceH / 2 - fw / 2, faceW, fw),
+    part(0, -(faceH / 2 - fw / 2), faceW, fw),
+    part(faceW / 2 - fw / 2, 0, fw, innerH),
+    part(-(faceW / 2 - fw / 2), 0, fw, innerH),
+  ];
+  // the glass keeps the inner window (its parameters follow, so a rebuild from them stays inside the frame)
+  const scale: [number, number, number] = thinAxis === 2 ? [innerW / faceW, innerH / faceH, 1] : [1, innerH / faceH, innerW / faceW];
+  geometry.scale(...scale);
+  Object.assign(params, { width: params.width * scale[0], height: params.height * scale[1], depth: params.depth * scale[2] });
+  geometry.computeBoundingBox();
+  return frames;
+}
+
 function cupola(
   builder: object,
   bucket: string,
@@ -5577,7 +7637,14 @@ function headlight(
   P.add('hullDark', xform(box(0.02, r * 2.3, 0.02), 0, 0, r * 0.5), x, y, z, rx, 0, 0); // brush guard rib
 }
 
-// Lifting eye: small torus stood on a foot plate.
+/** A small fitting the builder's port seats on its stock (P.snapGroup, fittingSnap.ts) when it has one. */
+function seated(builder: object, label: string, build: () => void): void {
+  const port = builder as { snapGroup?: (label: string, build: () => void) => void };
+  if (typeof port.snapGroup === 'function') port.snapGroup(label, build);
+  else build();
+}
+
+// Lifting eye: small torus stood on a foot plate, seated on the plate it is welded to.
 function liftEye(
   builder: object,
   bucket: string,
@@ -5587,8 +7654,10 @@ function liftEye(
   ry = 0,
 ): void {
   const P = requireGeometryAddPort(builder);
-  P.add(bucket, xform(torus(0.045, 0.016, 12), 0, 0.04, 0, Math.PI / 2, 0, 0), x, y, z, 0, ry, 0);
-  P.add(bucket, box(0.09, 0.03, 0.06), x, y - 0.01, z, 0, ry, 0);
+  seated(builder, 'lift-eye', () => {
+    P.add(bucket, xform(torus(0.045, 0.016, 12), 0, 0.04, 0, Math.PI / 2, 0, 0), x, y, z, 0, ry, 0);
+    P.add(bucket, box(0.09, 0.03, 0.06), x, y - 0.01, z, 0, ry, 0);
+  });
 }
 
 // Fixed periscope block with glass slit (driver / roof optics).
@@ -5601,71 +7670,31 @@ function periscope(
   ry = 0,
 ): void {
   const P = requireModuleVisualBuilderPort(builder);
-  P.addModuleVisual('optics', bucket, box(0.14, 0.07, 0.1), x, y, z, 0, ry, 0);
-  const glassB = bucket.startsWith('turret') ? 'turretGlass' : 'hullGlass';
-  P.addModuleVisual('optics', glassB, box(0.11, 0.028, 0.102), x, y + 0.012, z, 0, ry, 0);
+  seated(builder, 'periscope', () => {
+    P.addModuleVisual('optics', bucket, box(0.14, 0.07, 0.1), x, y, z, 0, ry, 0);
+    const glassB = bucket.startsWith('turret') ? 'turretGlass' : 'hullGlass';
+    P.addModuleVisual('optics', glassB, box(0.11, 0.028, 0.102), x, y + 0.012, z, 0, ry, 0);
+  });
 }
 
 function pintleMG(builder: object, x: number, y: number, z: number, big = true): void {
   const P = requireGeometryAddPort(builder);
-  const s = big ? 1 : 0.75;
-  const trunnionY = y + 0.235 * s;
-  const receiverY = trunnionY + 0.035 * s;
-  const receiverZ = z + 0.055 * s;
-
-  // Compact Browning-derived fallback used by the generic profile builder.
-  // It deliberately mirrors the authored fitting's bearing -> bridge -> fork
-  // -> trunnion load path so no tank falls back to the old block-on-a-stick.
-  P.add('turretDark', cylY(0.040 * s, 0.050 * s, 0.022 * s, 12), x, y + 0.011 * s, z);
-  P.add('turretDark', torus(0.041 * s, 0.007 * s, 16), x, y + 0.024 * s, z);
-  P.add('turretDark', cylY(0.020 * s, 0.026 * s, 0.155 * s, 10), x, y + 0.1015 * s, z);
-  P.add('turretDark', box(0.125 * s, 0.040 * s, 0.130 * s), x, y + 0.196 * s, z + 0.012 * s);
-  for (const side of [-1, 1]) {
-    P.add('turretDark', box(0.020 * s, 0.085 * s, 0.095 * s),
-      x + side * 0.048 * s, y + 0.217 * s, z + 0.044 * s, side * 0.05, 0, 0);
-  }
-  P.add('turretDark', cylX(0.026 * s, 0.130 * s, 10), x, trunnionY, z + 0.060 * s);
-
-  P.add('turretDark', box(0.115 * s, 0.095 * s, 0.46 * s), x, receiverY, receiverZ);
-  P.add('turretDark', box(0.106 * s, 0.018 * s, 0.405 * s),
-    x, receiverY + 0.0565 * s, receiverZ + 0.004 * s);
-  P.add('turretDark', box(0.020 * s, 0.065 * s, 0.245 * s),
-    x + 0.068 * s, receiverY, receiverZ - 0.025 * s);
-  P.add('turretDark', box(0.052 * s, 0.017 * s, 0.075 * s),
-    x - 0.083 * s, receiverY + 0.018 * s, receiverZ - 0.018 * s);
-  for (const side of [-1, 1]) {
-    P.add('turretDark', box(0.018 * s, 0.024 * s, 0.095 * s),
-      x + side * 0.035 * s, receiverY - 0.018 * s, receiverZ - 0.29 * s,
-      side * 0.08, 0, 0);
-  }
-
-  const jacketZ = receiverZ + 0.300 * s;
-  P.add('turretDark', cylZ(0.034 * s, 0.16 * s, 12),
-    x, receiverY + 0.005 * s, jacketZ, -0.08, 0, 0);
-  for (let index = 0; index < 4; index++) {
-    P.add('turretDark', torus(0.0345 * s, 0.004 * s, 10),
-      x, receiverY + (0.010 + index * 0.003) * s,
-      jacketZ - 0.050 * s + index * 0.038 * s, -0.08, 0, 0);
-  }
-  P.add('turretDark', cylZ(0.020 * s, 0.54 * s, 10),
-    x, receiverY + 0.030 * s, receiverZ + 0.650 * s, -0.08, 0, 0);
-  P.add('turretDark', cylZ(0.034 * s, 0.080 * s, 12),
-    x, receiverY + 0.052 * s, receiverZ + 0.960 * s, -0.08, 0, 0);
-
-  if (big) {
-    const ammoX = x - 0.125 * s;
-    P.add('turretDark', box(0.115 * s, 0.120 * s, 0.230 * s),
-      ammoX, receiverY - 0.010 * s, receiverZ - 0.005 * s);
-    P.add('turretDark', box(0.120 * s, 0.015 * s, 0.240 * s),
-      ammoX, receiverY + 0.057 * s, receiverZ - 0.005 * s);
-    for (let index = 0; index < 5; index++) {
-      const t = index / 4;
-      P.add('turretDark', box(0.018 * s, 0.026 * s, 0.024 * s),
-        ammoX + (0.020 + t * 0.072) * s,
-        receiverY + (0.025 + t * 0.010) * s,
-        receiverZ + (0.075 + t * 0.070) * s, 0, 0, -0.10 + t * 0.15);
-    }
-  }
+  // The generic profile builder's roof gun (profiles/kit.ts addTurretAccessories,
+  // reached only by a profile with no authored builder that sets `mg`; no
+  // shipping profile does today) is the fleet's one Browning-family
+  // construction (machineGunGeometry.ts, 2026-10-05): bearing -> spindle ->
+  // fork -> trunnion, pressed receiver, feed cover, grips, jacket and muzzle
+  // device, and (heavy) the can and belt, all in the turret's gunmetal bucket.
+  const parts = {
+    add(_slot: string, geometry: THREE.BufferGeometry, gx = 0, gy = 0, gz = 0, rx = 0, ry = 0, rz = 0) {
+      P.add('turretDark', xform(geometry, gx, gy, gz, rx, ry, rz), x, y, z);
+    },
+  };
+  const layout = createPintleLayout({ cls: big ? 'heavy' : 'mag', scale: big ? 1 : 0.96, ammo: big }, parts);
+  addPintleMount(layout);
+  addPintleReceiver(layout);
+  addPintleBarrel(layout);
+  addPintleAmmo(layout);
 }
 
 function smokeCluster(
@@ -5682,7 +7711,7 @@ function smokeCluster(
     const f = k - (n - 1) / 2;
     const a = yaw + f * (arc / n);
     const dx = Math.cos(yaw) * f * 0.095, dz = -Math.sin(yaw) * f * 0.095;
-    P.add('turretDetail', cylZ(0.038, 0.24, 8), x + dx, y, z + dz, -0.5, a, 0);
+    P.add('turretDetail', markSmokeTube(cylZ(0.038, 0.24, 8)), x + dx, y, z + dz, -0.5, a, 0);
   }
 }
 
@@ -5749,109 +7778,94 @@ function openRackGrid(
   return geometry;
 }
 
-function stowageBody(style: number, width: number, height: number, depth: number): THREE.BufferGeometry {
-  const body = style === 0
-    ? box(width, height, depth)
-    : xform(sph(0.5, 12), 0, 0, 0, 0, 0, 0, [
-      width * (style === 1 ? 0.98 : 0.92),
-      height * 0.94,
-      depth * (style === 1 ? 0.96 : 0.90),
-    ]);
-  body.userData.designFamily = 'cot-soft-stowage-v2';
-  body.userData.fabricProfile = ['folded-canvas', 'duffel', 'field-ruck'][style];
-  return body;
+// 2026-10-05 (tank-accessories lane): the profiles' soft stowage in the sewn grammar of the newest equipment
+// (accessoryPrimitives.ts): a folded canvas bundle, a duffel or a field ruck built as a fabric loft inside the
+// authored w x h x d envelope, seated on the envelope's base, its webbing straps cinching the fabric. Random draws
+// and the authored seats are unchanged.
+const STOWAGE_PROFILES = ['folded-canvas', 'duffel', 'field-ruck'] as const;
+
+function stowageFabricSpec(style: number, width: number, height: number, depth: number, seg = 10): FabricSpec {
+  const len = Math.max(width, depth), cross = Math.min(width, depth);
+  const shape = style === 0
+    ? { exponent: 6, endScale: 0.86, endLength: 0.08, flatten: 0.5, wrinkle: 0.03, cinch: [-len * 0.28, len * 0.28], cinchDepth: 0.07 }
+    : style === 1
+      ? { exponent: 2.6, endScale: 0.6, endLength: 0.14, flatten: 0.3, wrinkle: 0.05, cinch: [-len * 0.28, len * 0.28] }
+      : { exponent: 3.6, endScale: 0.72, endLength: 0.14, flatten: 0.38, wrinkle: 0.04, cinch: [-len * 0.18, len * 0.22], cinchDepth: 0.06 };
+  // a fabric section stands (2 + wrinkle - 0.82 flatten) half-heights tall on its pressed base; fill the authored height
+  const crossFill = style === 2 ? cross - 2 * stowagePocketHalf(cross) * 0.9 : cross;
+  return { len, hw: crossFill / 2 / (1 + shape.wrinkle), hh: height / (2 + shape.wrinkle - 0.82 * shape.flatten),
+    seg, stations: 5, seed: 11 + style * 7, ...shape };
 }
 
-function addStowageFlap(
-  P: EquipmentBuilderPort,
-  bucket: string,
-  style: number,
-  x: number,
-  y: number,
-  z: number,
-  width: number,
-  height: number,
-  depth: number,
-  yaw: number,
-): void {
-  const isRuck = style === 2;
-  const flapDepth = isRuck ? depth * 0.64 : depth * 1.04;
-  P.addEquipment(
-    bucket,
-    box(width * (isRuck ? 0.76 : 1.04), height * 0.16, flapDepth),
-    x, y + height * 0.46, z + (isRuck ? depth * 0.08 : 0), 0, yaw, -0.025,
-  );
+function stowagePocketHalf(cross: number): number { return Math.min(0.05, cross * 0.11); }
+
+/** Orient a +Z fabric part to the envelope's long axis and lift it so the bag's base sits on the envelope's floor. */
+function seatStowagePart(geometry: THREE.BufferGeometry, alongX: boolean, lift: number): THREE.BufferGeometry {
+  if (alongX) place(geometry, 0, 0, 0, 0, Math.PI / 2, 0);
+  geometry.translate(0, lift, 0);
+  return geometry;
 }
 
-function addStowageStyleDetails(
-  P: EquipmentBuilderPort,
-  bucket: string,
-  darkBucket: string,
-  style: number,
-  x: number,
-  y: number,
-  z: number,
-  width: number,
-  height: number,
-  depth: number,
-  yaw: number,
-): void {
-  if (style === 2) {
-    for (const side of [-1, 1]) {
-      addEquipmentLocal(P, bucket, box(width * 0.18, height * 0.42, depth * 0.34),
-        x, y, z, yaw, side * width * 0.46, -height * 0.08, -depth * 0.02);
-    }
-  } else if (style === 1) {
-    P.addEquipment(darkBucket, box(width * 0.34, 0.026, 0.026),
-      x, y + height * 0.50, z - depth * 0.02, 0, yaw, 0);
-  }
+/**
+ * Soft goods never take the hull's camouflage projection (2026-10-07, tank-accessories round 4; wave 217 on the
+ * T-72B3M: "the bedrolls wear the hull's camo decal"): a pack, bedroll or tarp authored into a camouflaged bucket
+ * rides the owner's canvas bucket instead (FSP-06 cloth role); every other bucket is kept as authored.
+ */
+function softGoodsBucket(bucket: string): string {
+  if (!CAMO_BUCKETS.has(bucket)) return bucket;
+  return bucket.startsWith('turret') ? 'turretCloth' : bucket.startsWith('gun') ? 'gunMountCloth' : 'hullCloth';
 }
-
-function addStowageStraps(
-  P: EquipmentBuilderPort,
-  darkBucket: string,
-  x: number,
-  y: number,
-  z: number,
-  width: number,
-  height: number,
-  depth: number,
-  yaw: number,
-): void {
-  const along = depth >= width;
-  for (const fraction of [-0.28, 0.28]) {
-    const strap = along
-      ? box(width * 1.06, height * 1.04, 0.028)
-      : box(0.028, height * 1.04, depth * 1.06);
-    strap.userData.designFamily = 'cot-webbing-strap-v2';
-    addEquipmentLocal(P, darkBucket, strap, x, y + height * 0.02, z, yaw,
-      along ? 0 : fraction * width, 0, along ? fraction * depth : 0);
-    addEquipmentLocal(P, darkBucket, box(0.07, 0.018, 0.055),
-      x, y + height * 0.54, z, yaw,
-      along ? fraction * width * 0.10 : fraction * width,
-      0,
-      along ? fraction * depth : fraction * depth * 0.10);
-  }
-}
-
 function stowage(
   builder: object,
-  bucket: string,
+  authoredBucket: string,
   rngSource: RuntimeValue,
   spots: readonly StowageSpot[],
 ): void {
   const P = requireEquipmentBuilderPort(builder);
   const rng = requireRng(rngSource);
+  const bucket = softGoodsBucket(authoredBucket);
   // Shared soft-kit vocabulary. Seeded shape selection keeps fleet-wide
   // variation deterministic while preserving each authored cargo envelope.
   const dark = bucket.startsWith('turret') ? 'turretDark' : 'hullDark';
   for (const [x, y, z, w, h, d] of spots) {
     const yaw = (rng() - 0.5) * 0.12;
     const style = Math.min(2, Math.floor(rng() * 3));
-    P.addEquipment(bucket, stowageBody(style, w, h, d), x, y, z, 0, yaw, 0);
-    addStowageFlap(P, bucket, style, x, y, z, w, h, d, yaw);
-    addStowageStyleDetails(P, bucket, dark, style, x, y, z, w, h, d, yaw);
-    addStowageStraps(P, dark, x, y, z, w, h, d, yaw);
+    // 2026-10-07 (round 3): fourteen sides at full geometry quality (ten read as facets up close); the low tier keeps ten
+    const spec = stowageFabricSpec(style, w, h, d, P.q === false ? 10 : 14);
+    const alongX = w >= d;
+    const body = fabricBody(spec);
+    body.computeBoundingBox();
+    const lift = -h / 2 - body.boundingBox!.min.y;
+    const top = lift + body.boundingBox!.max.y;
+    seatStowagePart(body, alongX, lift);
+    body.userData.designFamily = 'cot-soft-stowage-v3';
+    body.userData.fabricProfile = STOWAGE_PROFILES[style];
+    P.addEquipment(bucket, body, x, y, z, 0, yaw, 0);
+    for (const station of spec.cinch ?? []) {
+      const strap = seatStowagePart(fabricStrap(spec, station), alongX, lift);
+      strap.userData.designFamily = 'cot-webbing-strap-v3';
+      P.addEquipment(dark, strap, x, y, z, 0, yaw, 0);
+    }
+    if (style === 2) {
+      // the ruck's lid: a thin pad over its top end; and two side pockets half sunk into its flanks
+      const flap: FabricSpec = { len: spec.hw * 1.8, hw: spec.len * 0.16, hh: h * 0.07, exponent: 3, endScale: 0.8,
+        endLength: 0.1, flatten: 0.6, wrinkle: 0.03, seg: 8, stations: 4, seed: spec.seed! + 3 };
+      const flapGeometry = place(fabricBody(flap), 0, top - 0.02, spec.len * 0.3, 0, Math.PI / 2, 0);
+      P.addEquipment(bucket, seatStowagePart(flapGeometry, alongX, 0), x, y, z, 0, yaw, 0);
+      const pocketHalf = stowagePocketHalf(Math.min(w, d));
+      for (const side of [-1, 1]) {
+        const pocket: FabricSpec = { len: spec.len * 0.36, hw: pocketHalf, hh: h * 0.24, exponent: 3.4,
+          endScale: 0.7, endLength: 0.2, flatten: 0.3, wrinkle: 0.03, seg: 6, stations: 3, seed: spec.seed! + 7 + side };
+        const pocketGeometry = place(fabricBody(pocket), side * (spec.hw + pocketHalf * 0.25), -h * 0.12, -spec.len * 0.02);
+        P.addEquipment(bucket, seatStowagePart(pocketGeometry, alongX, 0), x, y, z, 0, yaw, 0);
+      }
+    } else if (style === 1) {
+      // the duffel's carry handle: a flattened webbing loop on top
+      const span = spec.len * 0.3, foot = top - 0.012;
+      const handle = sweptTube([[0, foot, -span / 2], [0, foot + 0.022, -span * 0.3],
+        [0, foot + 0.022, span * 0.3], [0, foot, span / 2]], 0.006, 4, 6);
+      P.addEquipment(dark, seatStowagePart(handle, alongX, 0), x, y, z, 0, yaw, 0);
+    }
   }
 }
 
@@ -5888,94 +7902,111 @@ function jerryCan(
   // Fuel cans are issued and restrained as a close pair. Keep that invariant
   // in the lowest-level prop primitive so older hand-authored placements and
   // newer fitting/decor manifests cannot silently reintroduce a lone can.
+  // 2026-10-05: the fleet's one pressed 20 L can (accessoryKits.ts jerrycanParts: filleted body, the
+  // stamped X on the outer broad face, the three-grip handle comb, the spout) on two cradle rails; the
+  // same seats and footprint, inside the old shoulder line.
+  // 2026-10-07 (round 3): the low geometry tier takes the shared can's coarse level (body and handle block)
   for (const [pairIndex, localX] of [-0.095, 0.095].entries()) {
-    const body = box(0.16, 0.40, 0.34);
-    body.userData.designFamily = 'cot-field-jerry-can-v2';
-    body.userData.stampedRibs = 4;
-    body.userData.bridgeHandles = 3;
-    body.userData.threadedSpout = true;
-    body.userData.paired = true;
-    body.userData.pairSize = 2;
-    body.userData.pairIndex = pairIndex;
-    addEquipmentLocal(P, bucket, body, x, y - 0.02, z, yaw, localX, 0, 0);
-    addEquipmentLocal(P, bucket, box(0.145, 0.08, 0.29), x, y + 0.20, z, yaw,
-      localX, 0, 0);                                                          // pressed shoulder
-    for (const face of [-1, 1]) {
-      for (const diagonal of [-1, 1]) {
-        addEquipmentLocal(P, dark, box(0.026, 0.31, 0.014), x, y - 0.02, z, yaw,
-          localX, 0, face * 0.174, 0, 0, diagonal * 0.42);                    // stamped X ribs
-      }
+    const can = jerrycanParts(1, [localX < 0 ? -1 : 1], P.q !== false);
+    can.body.userData.designFamily = 'cot-field-jerry-can-v3';
+    can.body.userData.stampedRibs = 4;
+    can.body.userData.bridgeHandles = 3;
+    can.body.userData.threadedSpout = true;
+    can.body.userData.paired = true;
+    can.body.userData.pairSize = 2;
+    can.body.userData.pairIndex = pairIndex;
+    for (const part of [can.body, ...can.stamps, can.spine, ...can.grips]) {
+      // 2026-10-10 (fleet-weapons lane, round 3: "ammo cans and jerrycans in olive drab or green-grey, not mint, cream
+      // or khaki"): issue stowage takes the army's drab on rendered builds (mergeBucket), never the scheme's tint
+      part.userData.issueDrab = true;
+      addEquipmentLocal(P, bucket, part, x, y - 0.24, z, yaw, localX, 0, 0);
     }
-    for (const hx of [-0.048, 0.048]) {
-      addEquipmentLocal(P, dark, box(0.024, 0.075, 0.026), x, y, z, yaw,
-        localX + hx, 0.245, -0.015);
+    if (can.spout) addEquipmentLocal(P, dark, can.spout, x, y - 0.24, z, yaw, localX, 0, 0); // spout and cap
+    for (const rail of [-0.105, 0.105]) {
+      addEquipmentLocal(P, dark, block(0.19, 0.022, 0.045), x, y - 0.231, z, yaw, localX, 0, rail); // cradle rails
     }
-    addEquipmentLocal(P, dark, box(0.12, 0.024, 0.026), x, y, z, yaw,
-      localX, 0.282, -0.015);                                                 // bridge handle
-    addEquipmentLocal(P, dark, cylY(0.025, 0.028, 0.045, 10), x, y, z, yaw,
-      localX + 0.045, 0.275, 0.09);                                           // threaded cap
-    addEquipmentLocal(P, dark, box(0.18, 0.025, 0.22), x, y - 0.23, z, yaw,
-      localX, 0, 0);                                                          // retaining foot / cradle contact
   }
 }
 function tarpRoll(
-  builder: object, bucket: string, x: number, y: number, z: number,
+  builder: object, authoredBucket: string, x: number, y: number, z: number,
   len: number, r = 0.1, alongX = true, seg = 10,
 ): void {
   const P = requireEquipmentBuilderPort(builder);
-  const roll = alongX ? cylX(r, len, seg) : cylZ(r, len, seg);
-  roll.userData.designFamily = 'cot-rolled-fabric-v2';
+  const bucket = softGoodsBucket(authoredBucket);
+  // 2026-10-05: a firm rolled tarp loft (round sections, flat rolled ends) cinched by
+  // two webbing straps, the rolled spiral showing at each end; same axis and envelope.
+  // 2026-10-07 (tank-accessories round 3: "rolls with eight visible facets"): at full geometry quality a roll draws
+  // at least eighteen sides and its rolled ends wind as a spiral; the low tier keeps its authored count and layers.
+  const full = P.q !== false;
+  const spec: FabricSpec = { len, hw: r, hh: r, exponent: 2.1, endScale: 0.92, endLength: 0.04, flatten: 0,
+    wrinkle: 0.03, seg: full ? Math.max(18, seg) : Math.max(8, seg), stations: 4, cinch: [-len * 0.3, len * 0.3],
+    cinchDepth: 0.1, seed: 71 };
+  const orient = (geometry: THREE.BufferGeometry): THREE.BufferGeometry => (alongX ? place(geometry, 0, 0, 0, 0, Math.PI / 2, 0) : geometry);
+  const roll = orient(fabricBody(spec));
+  roll.userData.designFamily = 'cot-rolled-fabric-v3';
   roll.userData.endSeams = 2;
   roll.userData.cinchStraps = 2;
   P.addEquipment(bucket, roll, x, y, z);
   const dark = bucket.startsWith('turret') ? 'turretDark' : 'hullDark';
-  for (const f of [-0.3, 0.3]) {
-    P.addEquipment(dark, alongX
-      ? xform(cylX(r * 1.06, 0.03, seg), 0, 0, 0)
-      : xform(cylZ(r * 1.06, 0.03, seg), 0, 0, 0),
-      x + (alongX ? f * len : 0), y, z + (alongX ? 0 : f * len));    // straps
+  for (const station of spec.cinch ?? []) P.addEquipment(dark, orient(fabricStrap(spec, station)), x, y, z); // straps
+  if (full) {
+    for (const end of [-1, 1] as const) P.addEquipment(dark, orient(rolledEndSpiral(r * 0.92, end * len / 2, end, 20)), x, y, z);
+  } else {
+    for (const layer of rolledEndLayers(r, len)) P.addEquipment(dark, orient(layer), x, y, z);  // rolled layers at the ends
   }
-  for (const end of [-1, 1]) {
-    P.addEquipment(dark, alongX ? cylX(r * 0.80, 0.014, seg) : cylZ(r * 0.80, 0.014, seg),
-      x + (alongX ? end * len * 0.505 : 0), y,
-      z + (alongX ? 0 : end * len * 0.505));                                 // rolled end seam
-  }
-  P.addEquipment(dark, box(alongX ? len * 0.34 : 0.024, 0.018,
-    alongX ? 0.024 : len * 0.34), x, y + r * 0.88, z);                        // folded flap / tied edge
 }
 function ammoCan(
   builder: object, bucket: string, x: number, y: number, z: number, yaw = 0,
 ): void {
   const P = requireEquipmentBuilderPort(builder);
   const dark = bucket.startsWith('turret') ? 'turretDark' : 'hullDark';
-  const body = box(0.14, 0.20, 0.30);
-  body.userData.designFamily = 'cot-ammo-can-v2';
+  // 2026-10-05: a pressed can (filleted corners), gasketed lid, over-centre latches,
+  // hinge barrels, folding handle and pressed side ribs; same seat and footprint.
+  const body = moldedBox(0.14, 0.20, 0.30, 0.012, 1, 0.007);
+  body.userData.designFamily = 'cot-ammo-can-v3';
   body.userData.latches = 2;
   body.userData.hinges = 2;
   body.userData.carryHandle = true;
+  body.userData.issueDrab = true;
   P.addEquipment(bucket, body, x, y, z, 0, yaw, 0);
-  P.addEquipment(bucket, markEquipmentLid(box(0.155, 0.028, 0.315)), x, y + 0.11, z, 0, yaw, 0); // rolled lid lip
-  for (const side of [-1, 1]) {
-    addEquipmentLocal(P, dark, box(0.026, 0.075, 0.024), x, y, z, yaw,
-      side * 0.045, 0.035, 0.158);                                            // twin over-center latches
-    addEquipmentLocal(P, dark, cylX(0.014, 0.04, 8), x, y, z, yaw,
-      side * 0.045, 0.08, -0.158);                                            // rear hinge barrels
+  // The lid stays a plain box: equipment damage folds marked lids by a BoxGeometry's vertex layout (equipmentDamage.ts).
+  const lid = markEquipmentLid(box(0.155, 0.028, 0.315));
+  lid.userData.issueDrab = true;
+  P.addEquipment(bucket, lid, x, y + 0.11, z, 0, yaw, 0); // gasketed lid
+  // 2026-10-07 (round 3: the critics read flush latches and hinges as molded-on texture): the over-centre levers stand
+  // two centimetres off their base plates with keepers on the lid, and the hinge barrels ride on leaves; the low
+  // geometry tier keeps its lighter latch blocks and barrels
+  if (P.q === false) {
+    for (const side of [-1, 1]) {
+      addEquipmentLocal(P, dark, block(0.024, 0.072, 0.02), x, y, z, yaw, side * 0.045, 0.035, 0.158); // latches
+      addEquipmentLocal(P, dark, roundBar([-0.02, 0, 0], [0.02, 0, 0], 0.012, 6), x, y, z, yaw,
+        side * 0.045, 0.08, -0.158);                                                                  // hinge barrels
+      addEquipmentLocal(P, bucket, block(0.01, 0.15, 0.22), x, y, z, yaw, side * 0.072, -0.005, 0); // pressed side ribs
+    }
+  } else for (const side of [-1, 1]) {
+    addEquipmentLocal(P, dark, block(0.034, 0.05, 0.006), x, y, z, yaw, side * 0.045, 0.03, 0.153);    // latch plates
+    addEquipmentLocal(P, dark, moldedBox(0.024, 0.07, 0.016, 0.005, 0, 0.004), x, y, z, yaw,
+      side * 0.045, 0.04, 0.165);                                                                      // latch levers
+    addEquipmentLocal(P, dark, block(0.03, 0.02, 0.014), x, y, z, yaw, side * 0.045, 0.112, 0.163);    // lid keepers
+    addEquipmentLocal(P, dark, roundBar([-0.024, 0, 0], [0.024, 0, 0], 0.014, 8), x, y, z, yaw,
+      side * 0.045, 0.098, -0.166);                                                                    // hinge barrels
+    addEquipmentLocal(P, dark, block(0.042, 0.04, 0.005), x, y, z, yaw, side * 0.045, 0.072, -0.153); // hinge leaves
+    addEquipmentLocal(P, bucket, block(0.012, 0.15, 0.22), x, y, z, yaw, side * 0.073, -0.005, 0); // pressed side ribs
   }
-  for (const side of [-1, 1]) {
-    addEquipmentLocal(P, dark, box(0.018, 0.06, 0.018), x, y, z, yaw,
-      side * 0.046, 0.16, 0);
-  }
-  addEquipmentLocal(P, dark, box(0.11, 0.018, 0.018), x, y, z, yaw,
-    0, 0.19, 0);                                                              // folding carry handle
-  for (const side of [-1, 1]) {
-    addEquipmentLocal(P, dark, box(0.012, 0.17, 0.24), x, y, z, yaw,
-      side * 0.071, -0.005, 0);                                               // pressed side ribs
-  }
+  // 2026-10-19 (owner float sweep): the handle's feet stood 24 mm over the lid (offset 0.03); they now sit 3 mm into it
+  addEquipmentLocal(P, dark, sweptTube([[0, 0.125, -0.045], [0, 0.15, -0.03], [0, 0.15, 0.03], [0, 0.125, 0.045]], 0.007, 4, 6),
+    x, y, z, yaw, 0, 0.003, 0);                                                                      // folding carry handle
 }
 function shovelTool(builder: object, x: number, y: number, z: number, len = 0.95): void {
   const P = requireGeometryAddPort(builder);
-  P.add('hullWood', box(0.035, 0.025, len), x, y, z);
-  P.add('hullDark', box(0.11, 0.03, 0.22), x, y, z + len * 0.55);
+  // 2026-10-05: a round ash shaft ending in its D-grip and a dished, pointed blade; the same run and seat.
+  const grip = 0.075, gripEnd = -len / 2 + 0.02;
+  P.add('hullWood', roundBar([0, 0, gripEnd + grip], [0, 0, len / 2], 0.016, P.q ? 6 : 4), x, y, z);
+  P.add('hullWood', sweptTube([[-0.012, 0, gripEnd + grip], [-0.045, 0, gripEnd + grip * 0.55], [-0.04, 0, gripEnd],
+    [0.04, 0, gripEnd], [0.045, 0, gripEnd + grip * 0.55], [0.012, 0, gripEnd + grip]], 0.011, 4, 8), x, y, z);
+  const blade = latheY([[0.0005, 0], [0.055, 0.02], [0.058, 0.14], [0.036, 0.2], [0.0005, 0.22]], P.q ? 8 : 5);
+  blade.scale(1, 1, 0.14);
+  P.add('hullDark', place(blade, 0, 0.004, len * 0.55 - 0.11, Math.PI / 2, 0, 0), x, y, z);
 }
 function spareTrackStrip(
   builder: object, bucket: string, x: number, y: number, z: number,
@@ -5989,19 +8020,26 @@ function spareTrackStrip(
   const steel = bucket.startsWith('turret') ? 'turretTrack' : 'hullTrack';
   const detail = bucket.startsWith('turret') ? 'turretDetail' : 'hullDetail';
   const runDepth = (links - 1) * 0.165 + 0.15;
+  // VEH-13 (2026-10-15): the strip is one registered rigid run; the seat pass (spareTrackSeatPass.ts) measures it on
+  // the finished armour and re-seats or drops it there.
+  const run = spareTrackRunTag({ site: 'strip', source: 'strip', rotation: [rx, ry, 0] });
+  const tagged = (geometry: THREE.BufferGeometry): THREE.BufferGeometry => {
+    geometry.userData.spareTrackRun = run;
+    return geometry;
+  };
   for (const localX of [-0.16, 0.16]) {
-    P.addEquipment(detail, xform(box(0.03, 0.018, runDepth), localX, -0.0315, 0),
+    P.addEquipment(detail, tagged(xform(box(0.03, 0.018, runDepth), localX, -0.0315, 0)),
       x, y, z, rx, ry, 0);
     for (const localZ of [-runDepth * 0.4, runDepth * 0.4]) {
-      P.addEquipment(detail, xform(box(0.105, 0.019, 0.045), localX, -0.031, localZ),
+      P.addEquipment(detail, tagged(xform(box(0.105, 0.019, 0.045), localX, -0.031, localZ)),
         x, y, z, rx, ry, 0);
     }
   }
+  // VEH-13 (2026-10-15): each link is the fleet's one spare link (spareLinkGeometry.ts) over the old slab's envelope
+  // (y -0.0225..0.05), not a slab and a bar
   for (let k = 0; k < links; k++) {
     const localZ = (k - (links - 1) / 2) * 0.165;
-    P.addEquipment(steel, xform(box(0.5, 0.045, 0.15), 0, 0, localZ),
-      x, y, z, rx, ry, 0);
-    P.addEquipment(steel, xform(box(0.44, 0.06, 0.05), 0, 0.02, localZ),
+    P.addEquipment(steel, tagged(xform(spareLinkBlock(0.5, 0.0725, 0.156), 0, 0.01375, localZ)),
       x, y, z, rx, ry, 0);
   }
 }
@@ -6031,10 +8069,6 @@ function grilleIndices(
   return frozen;
 }
 
-function buildM1A2Public(builder: object): void {
-  Reflect.apply(buildM1A2, undefined, [builder]);
-}
-
 function buildCanonicalPublic(builder: object, id: string): void {
   Reflect.apply(buildCanonical, undefined, [builder, id]);
 }
@@ -6042,22 +8076,21 @@ function buildCanonicalPublic(builder: object, id: string): void {
 // ---------------------------------------------------------------------------
 // EXTENSION HOOK (HD modern roster): shared geometry/greeble kit for builder
 // modules (modern1.ts etc.). Everything here is the same battle-tested code
-// the core 8 builders use — extension builders must NOT fork these.
+// the core builders use — extension builders must NOT fork these.
 // ---------------------------------------------------------------------------
 export const KIT = {
   xform, box, cylX, cylY, cylZ, sph, torus, lathe, slab, frustum, polyTurret, polyLoft, polyMultiLoft,
   straightRidgeGunMask,
   boxUV, mergeAll, trackBandGeo, trackLoopPoints, trackShoeGeometry,
   simplifiedTrackShoeGeometry, trackHitboxHull,
-  runningGearContactPatch,
-  buildRunningGear: buildRunningGearPublic, buildGun,
+  runningGearContactPatch, endRoadWheels, groundSeatBotY, seatedWheelY, trackWrapClearanceM, endpointWrapClearanceM,
+  buildRunningGear: buildRunningGearPublic, discardRunningGear, buildGun,
   cupola, headlight, liftEye, periscope, pintleMG, smokeCluster, towCable,
   fenders, openRackGrid, stowage, jerryCan, tarpRoll, ammoCan, shovelTool, spareTrackStrip,
   grilleIndices,
-  // Exposed for the recovered Abrams family: those variants layer their own
-  // kits onto the detailed native Abrams rather than replacing it with a
-  // generic wedge profile.
-  buildM1A2: buildM1A2Public, buildCanonical: buildCanonicalPublic,
+  // Donor dispatch for profiles that start from a canonical family builder
+  // (profiles/kit.ts buildDonorVariant).
+  buildCanonical: buildCanonicalPublic,
   D2R,
 };
 
@@ -6065,1753 +8098,13 @@ export const KIT = {
 // Per-tank builders
 // ===========================================================================
 
-function buildM4A3E8(P: TankBuilderPort): void {
-  const { rng } = P;
-  // hull
-  P.add('hull', box(1.9, 0.67, 5.75), 0, 0.765, -0.125);                        // lower hull
-  // r4 (critic: "hull reads long-and-low; roster calls it the tallest-
-  // proportioned WWII tank"): sponson roof raised 1.93 -> 2.02 with all deck
-  // furniture; turret pivot rides up in specs.ts armorM4.
-  // tank_models r7 (the long-and-low read persisted): another +8% — roof
-  // 2.02 -> 2.18, all deck/glacis furniture re-seated on the taller plates.
-  P.add('hull', frustum(1.5, 3.02, -3.13, 1.5, 2.10, -3.13, 1.10, 2.18));       // sponson + steep glacis
-  // r7: the rounded cast transmission nose is a PRIMARY Sherman recognition
-  // feature — bigger capsule + the 3-piece bolted flange joints across it.
-  P.add('hull', cylX(0.50, 2.7, P.q ? 28 : 12), 0, 0.86, 2.74);                 // cast transmission nose
-  for (const s of [-0.7, 0.7]) {
-    P.add('hull', xform(cylX(0.515, 0.055, P.q ? 26 : 12), s, 0, 0), 0, 0.86, 2.74); // bolted flange rings
-  }
-  P.add('hull', box(1.9, 0.4, 0.5), 0, 0.63, 2.5);
-  // rear plate furniture (r6: "huge featureless rear plate"): exhaust
-  // deflector shelf, dark grille under it, taillights and a jack block
-  P.add('hull', box(1.7, 0.10, 0.55), 0, 0.62, -3.12, 0.5, 0, 0);               // exhaust deflector
-  P.add('hullDark', box(1.3, 0.26, 0.06), 0, 0.86, -3.02);                      // grille
-  for (const s of [-1, 1]) P.add('hullDark', box(0.14, 0.07, 0.05), s * 1.15, 1.62, -3.16);
-  P.add('hullWood', box(0.3, 0.14, 0.2), -0.9, 1.06, -3.1);                     // jack block
-  fenders(P, 0.92, 1.5, 1.13, -3.1, 3.05);
-  // rear deck hatches + grilles
-  P.add('hull', box(0.62, 0.05, 0.8), -0.4, 2.205, -2.3);
-  P.add('hull', box(0.62, 0.05, 0.8), 0.4, 2.205, -2.3);
-  for (const k of grilleIndices(P.q, 5, 3)) {
-    P.add('hullDark', box(1.2, 0.02, 0.06), 0, 2.215, -1.5 - k * 0.14);
-  }
-  // glacis details: headlights, siren, spare tracks, lifting eyes
-  // (re-seated on the steeper plate after the +0.16 roof raise)
-  headlight(P, -0.55, 1.80, 2.42, -0.82);
-  headlight(P, 0.55, 1.80, 2.42, -0.82);
-  P.add('hullDetail', cylY(0.05, 0.06, 0.08, 10), 0, 1.78, 2.46);
-  liftEye(P, 'hullDetail', -0.95, 1.68, 2.52);
-  liftEye(P, 'hullDetail', 0.95, 1.68, 2.52);
-  // .30cal bow MG ball mount (right of driver) + twin hatch bulges at the
-  // glacis top edge — the bare plate read as a blockout (r6 critique)
-  P.add('hull', sph(0.13, P.q ? 18 : 10), 0.55, 1.54, 2.64);
-  P.add('hullDark', cylZ(0.028, 0.3, 8), 0.55, 1.57, 2.80, -0.2, 0, 0);
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.5, 0.09, 0.55), s * 0.55, 2.19, 1.93, -0.35, 0, 0);   // hatch bulge
-    P.add('hull', cylY(0.19, 0.19, 0.05, 12), s * 0.55, 2.25, 1.88);          // hatch lid
-  }
-  periscope(P, 'hullDetail', -0.55, 2.21, 1.68);
-  periscope(P, 'hullDetail', 0.55, 2.21, 1.68);
-  P.add('hullTrack', box(0.5, 0.05, 0.24), -0.6, 1.42, 2.75, -0.82, 0, 0);      // spare track links
-  towCable(P, [[-1.1, 1.68, 2.34], [-0.5, 1.4, 2.62], [0.5, 1.4, 2.62], [1.1, 1.68, 2.34]]);
-  stowage(P, 'hullCloth', rng, [[-1.25, 2.28, -1.0, 0.4, 0.18, 1.2], [1.25, 2.28, -0.6, 0.4, 0.2, 1.6]]);
-  P.add('hullDetail', box(0.06, 0.5, 0.06), -1.35, 2.45, -2.9);                 // antenna base
-  // turret (T23): one smooth cast lathe body — flared base, curved walls
-  // rolling into the roof — instead of stacked cylinder slices
-  P.add('turret', lathe([
-    [0.84, 0.0], [0.86, 0.06], [0.84, 0.2], [0.80, 0.38], [0.76, 0.52],
-    [0.70, 0.62], [0.56, 0.67], [0.30, 0.695], [0.0, 0.70],
-  ], P.q ? 30 : 14, 1.18));
-  P.add('turret', box(1.0, 0.5, 0.7), 0, 0.28, -0.95);                          // bustle
-  liftEye(P, 'turretDetail', -0.55, 0.62, 0.35);
-  liftEye(P, 'turretDetail', 0.55, 0.62, 0.35);
-  cupola(P, 'turret', 0.42, 0.67, -0.25, 0.23, 0.15);
-  P.add('turret', cylY(0.21, 0.21, 0.05, 10), -0.42, 0.69, -0.3);               // loader hatch
-  // tank_models r7 (".50 cal on a bare pole"): the M2 rides a PINTLE ON THE
-  // CUPOLA RING — bracket clamped to the ring edge, short pintle post, no
-  // free-standing roof pole.
-  P.add('turretDark', torus(0.245, 0.018, P.q ? 22 : 12), 0.42, 0.84, -0.25);   // cupola ring rail
-  P.add('turretDark', box(0.06, 0.10, 0.10), 0.62, 0.84, -0.38);                // ring clamp bracket
-  pintleMG(P, 0.62, 0.80, -0.38);
-  P.add('turretDetail', box(0.05, 0.05, 0.3), 0.35, 0.4, 0.72);                 // coax MG stub
-  P.add('turretDetail', box(0.06, 0.8, 0.06), 0.6, 1.0, -1.15, 0, 0, 0.15);     // antenna
-  // wide flat mantlet moves with the gun
-  P.addGunExtra(box(1.28, 0.55, 0.15), 0, 0, 0.28);
-  buildGun(P, { len: 3.96, r: 0.07, brake: 'single' });
-  buildRunningGear(P, {
-    // r7: wheels up to the real ~0.66 m HVSS diameter (0.29 read toy-small)
-    style: 'rubber', wheelR: 0.33, wheelW: 0.13, xc: 1.21,
-    wheelZs: [2.32, 1.48, 0.62, -0.22, -1.08, -1.92],
-    // r4 (critic: "no paired side-by-side wheel discs"): the inner pair row
-    // rendered in the shadow material and vanished — HVSS pairs BOTH stay
-    // painted with the visible gap between the discs.
-    layers: [[-0.105, 0.105]], recessDepth: 0.5,
-    sprocket: { z: 2.85, y: 0.46, r: 0.34 }, idler: { z: -2.85, y: 0.44, r: 0.32 },
-    rollers: [1.05, 0.2, -0.65, -1.5, -2.3].map((z) => ({ z, y: 1.02, r: 0.08 })),
-    trackW: 0.58, topY: 1.1,
-  });
-  // HVSS bogies (r7 rebuild): each bogie is ONE connected assembly — hull
-  // bracket, inner+outer arm plates tying BOTH wheel hubs of the station
-  // pair, hub cross-shafts, and the horizontal volute spring pack lying
-  // across the bracket top (r6: floating slabs above six separate drums).
-  for (const [zc, z0, z1] of [[1.9, 2.32, 1.48], [0.2, 0.62, -0.22], [-1.5, -1.08, -1.92]]) {
-    for (const s of [-1, 1]) {
-      P.add('hullDetail', box(0.24, 0.34, 0.66), s * 1.16, 0.66, zc);           // hull bracket
-      P.add('hullDetail', box(0.06, 0.17, 1.34), s * 1.40, 0.43, zc);           // outer arm plate
-      P.add('hullDetail', box(0.06, 0.17, 1.34), s * 1.03, 0.43, zc);           // inner arm plate
-      P.add('hullDetail', cylX(0.06, 0.42, 8), s * 1.21, 0.43, z0);             // hub cross-shafts
-      P.add('hullDetail', cylX(0.06, 0.42, 8), s * 1.21, 0.43, z1);
-      P.add('hullDark', cylZ(0.095, 0.62, 10), s * 1.21, 0.89, zc);             // volute spring pack
-      P.add('hullDetail', box(0.2, 0.08, 0.46), s * 1.21, 0.83, zc);            // spring seat
-    }
-  }
-  P.decal('hull', 'star', null, 0.55, [1.51, 1.56, 0.6], Math.PI / 2);
-  P.decal('hull', 'star', null, 0.55, [-1.51, 1.56, 0.6], -Math.PI / 2);
-  P.decal('turret', 'number', '12', 0.3, [0.87, 0.32, -0.4], Math.PI / 2);
-  P.decal('hull', 'number', '3070512', 0.5, [1.51, 1.5, -1.8], Math.PI / 2);
-  P.topY = 0.72;
-}
-
-const TIGER_TURRET_HALF_WIDTH = 1.37;
-
-function buildTigerHull(P: TankBuilderPort): void {
-  P.add('hull', box(2.26, 0.68, 6.32), 0, 0.81, 0);                             // lower hull
-  // ONE continuous overhanging superstructure box reaching down to the track
-  // top run — the real Tiger side is a single flat plate from deck to tracks,
-  // never a stack of stepped slabs (r3 silhouette critique). Front face pulled
-  // back to 2.56 so the bow reads as THREE distinct plates (r5): 24° nose ->
-  // near-horizontal glacis shelf -> 9°-leaning full-width driver plate that
-  // stands proud of the superstructure with the fender line running under it.
-  // r9: superstructure bottom raised 1.05 -> 1.105 and the fender line lifted
-  // with it — the r8 sponson swallowed the whole track top run, so the new
-  // dead-track sag scallops (buildRunningGear r9) can actually show between
-  // the fender lip and the wheel tops.
-  // r10 (critic: hull side band too tall / wheels ~25% undersized): the
-  // road wheels grew to the real 0.94 m near-fender diameter, so the
-  // superstructure bottom + fender line rise with the wheel tops (1.165 /
-  // 1.175) and the visible side band shrinks to scale.
-  // tank_models r4 (critic: "no track return run visible riding the wheel
-  // tops"): the r10 sponson floor (1.165) sat flush ON the band's top face
-  // (1.15) and the 1.95-wide fender occluded the run from any camera above
-  // ~8 deg. Sponson floor raised to 1.24 — the real Tiger pannier floor
-  // clears the run — opening a 20 cm gear band (wheel tops 1.04 -> fender
-  // 1.25) where the dead-track sag scallops read; bayShadowTop closes the
-  // bay behind it and a rear lower lip closes the rear-face slot.
-  P.add('hull', box(3.71, 0.725, 5.72), 0, 1.6025, -0.30);
-  P.add('hull', box(3.60, 0.10, 0.08), 0, 1.20, -3.13);                         // rear lower lip
-  P.add('hull', box(3.60, 0.10, 0.08), 0, 1.20, 2.52);                          // front lower lip under driver plate
-  P.add('hull', frustum(1.5, 2.92, 2.7, 1.5, 3.16, 2.7, 0.47, 0.95));           // nose plate (24°)
-  P.add('hull', frustum(1.855, 3.16, 2.5, 1.855, 2.68, 2.5, 0.95, 1.17));       // glacis shelf (~78°)
-  P.add('hull', frustum(1.855, 2.68, 2.5, 1.855, 2.62, 2.5, 1.17, 1.96));       // driver plate (9°)
-  // sponson underside AO: dark occluded ceiling above the track run (r5)
-  for (const s of [-1, 1]) {
-    P.add('hullShadow', new THREE.BoxGeometry(0.7, 0.026, 5.7), s * 1.49, 1.226, -0.30);
-  }
-  // full-length mudguards AT THE (raised) SPONSON LINE with the track run
-  // visible in the open band below them (r4 return-run fix)
-  fenders(P, 1.16, 1.95, 1.25, -3.16, 3.16, 0.045);
-  for (const z of [3.11, -3.11]) {                                              // flared fender tips
-    P.add('hull', box(0.79, 0.04, 0.12), 1.555, 1.29, z, z > 0 ? -0.5 : 0.5, 0, 0);
-    P.add('hull', box(0.79, 0.04, 0.12), -1.555, 1.29, z, z > 0 ? -0.5 : 0.5, 0, 0);
-  }
-  // r10 (critic: "hollow black void under the front hull overhang"): close
-  // the lower bow with tow-shackle brackets + clevis pins seated on the 24°
-  // nose plate — the real Tiger's bolted shackle mounts fill exactly this
-  // corner of the silhouette.
-  for (const s of [-1, 1]) {
-    for (const off of [-0.09, 0.09]) {
-      P.add('hullDetail', box(0.055, 0.30, 0.16), s * 0.95 + off, 0.74, 3.055, -0.42, 0, 0);
-    }
-    P.add('hullDetail', cylX(0.038, 0.30, 8), s * 0.95, 0.76, 3.10);            // clevis pin
-    P.add('hullDetail', box(0.26, 0.07, 0.07), s * 0.95, 0.60, 3.02, -0.42, 0, 0); // shackle bow
-  }
-  // bow MG ball mount — r5 ("a shiny gold sphere sits where the ball MG
-  // should be"): the camo-canvas ball caught a bright warm UV patch and read
-  // as polished brass. Real Kugelblende: dark STEEL ball in a scheme-painted
-  // bolted collar, with a visible MG barrel stub and muzzle bore.
-  P.add('hullDark', sph(0.135, P.q ? 22 : 12), 0.55, 1.62, 2.72);
-  P.add('hullDark', cylZ(0.05, 0.16, 10), 0.55, 1.62, 2.85);      // barrel shroud
-  P.add('hullDark', cylZ(0.026, 0.34, 8), 0.55, 1.62, 2.94);      // MG barrel stub
-  P.add('hull', cylZ(0.19, 0.06, P.q ? 22 : 12), 0.55, 1.62, 2.68); // bolted collar
-  for (let k = 0; k < 8; k++) {
-    const a = (k / 8) * Math.PI * 2;
-    P.add('hullDark', cylZ(0.012, 0.07, 6), 0.55 + Math.sin(a) * 0.165, 1.62 + Math.cos(a) * 0.165, 2.70);
-  }
-  // driver's visor block: scheme-painted armored slab, dark slit only
-  P.add('hull', box(0.56, 0.22, 0.1), -0.5, 1.62, 2.72);
-  P.add('hullDark', box(0.42, 0.05, 0.04), -0.5, 1.59, 2.77);
-  P.add('hull', box(0.56, 0.06, 0.14), -0.5, 1.72, 2.73);
-  // TWO shrouded exhaust stacks on the rear plate — tank_models r1 (critic:
-  // "rear plate nearly bare, missing the signature twin shrouded stacks"):
-  // the old drums were undersized and camo-blended into the plate. Real
-  // Tiger stacks are ~40 cm mufflers rising well above the deck line with
-  // prominent sheet-metal shrouds and sooted tips — sized and toned to READ:
-  // fat drum from the lower plate, tall shroud box proud of the plate,
-  // heat-stained dark tip, mounting straps.
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', cylY(0.185, 0.195, 1.05, 14), s * 0.55, 1.85, -3.34);  // muffler drum
-    P.add('hull', box(0.50, 0.92, 0.24), s * 0.55, 1.90, -3.36);               // armored shroud box
-    P.add('hull', box(0.54, 0.07, 0.28), s * 0.55, 2.39, -3.35);               // shroud cap lip
-    P.add('hullDark', box(0.50, 0.05, 0.025), s * 0.55, 1.70, -3.475);         // strap low
-    P.add('hullDark', box(0.50, 0.05, 0.025), s * 0.55, 2.20, -3.475);         // strap high
-    P.add('hullDark', cylY(0.10, 0.115, 0.42, 12), s * 0.55, 2.62, -3.34);     // soot-black tip
-    P.add('hullDark', cylY(0.125, 0.125, 0.05, 12), s * 0.55, 2.46, -3.34);    // tip collar
-  }
-  // Bosch blackout headlight, center glacis — r5 ("shiny gold sphere"): the
-  // shared headlight's tilted mirror-glass lens fired a gold sun glint from
-  // the judged angle. The Tiger's Tarnscheinwerfer is a small hooded steel
-  // drum with only a dark slit — scheme drum, dark hood, no glass at all.
-  P.add('hullDetail', cylY(0.055, 0.065, 0.09, 12), 0, 1.27, 2.76);
-  P.add('hullDetail', box(0.13, 0.035, 0.10), 0, 1.325, 2.76);     // hood cap
-  P.add('hullDark', box(0.10, 0.018, 0.02), 0, 1.305, 2.815);      // slit
-  P.add('hullDark', cylY(0.02, 0.02, 0.06, 8), 0, 1.21, 2.74);     // stalk
-}
-
-function buildTigerDeck(P: TankBuilderPort): void {
-  // Feifel air-cleaner canisters flanking the exhaust stacks (roster §2.5 —
-  // r4 critic: "signature externals missing"): fat vertical drums on the
-  // rear plate corners with ribbed collars and piping up over the deck edge.
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', cylY(0.145, 0.15, 0.88, 14), s * 1.28, 1.62, -3.34);   // canister drum
-    P.add('hullDetail', cylY(0.16, 0.16, 0.06, 14), s * 1.28, 1.30, -3.34);    // base collar
-    P.add('hullDetail', cylY(0.16, 0.16, 0.06, 14), s * 1.28, 1.88, -3.34);    // top collar
-    P.add('hullDark', box(0.05, 0.86, 0.03), s * 1.28, 1.62, -3.485);          // retaining strap
-    P.add('hullDark', xform(cylX(0.045, 0.5, 8), 0, 0, 0), s * 0.98, 2.06, -3.30); // cross pipe to stack
-    P.add('hullDark', xform(cylY(0.045, 0.045, 0.18, 8), 0, 0, 0), s * 1.28, 2.10, -3.32); // riser elbow
-  }
-  // S-mine discharger drums on the four hull corners (roster §2.5) — the old
-  // 4.5 cm stubs were invisible at garage range (r4 "missing externals").
-  for (const s of [-1, 1]) {
-    for (const [zc, lean] of [[2.44, 0.18], [-2.9, -0.18]]) {
-      P.add('hullDetail', cylY(0.068, 0.075, 0.17, 10), s * 1.66, 2.045, zc, lean, 0, s * 0.22);
-      P.add('hullDark', cylY(0.052, 0.052, 0.03, 10), s * 1.665, 2.135, zc + lean * 0.05, lean, 0, s * 0.22);
-    }
-  }
-  // rear deck radiator grilles — r5 ("rear deck has no radiator grilles,
-  // just scattered small props"): the real Tiger deck is dominated by two
-  // big rectangular radiator intakes flanking the central engine hatch and
-  // two round fan grilles ahead of them. Recessed dark wells with proud
-  // louver slats + a ringed circular fan screen per side, engine hatch disc.
-  for (const s of [-1, 1]) {
-    P.add('hullDark', box(0.78, 0.02, 1.30), s * 1.14, 1.966, -2.30);          // radiator well
-    for (let k = 0; k < 6; k++) {
-      P.add('hullDetail', box(0.70, 0.028, 0.075), s * 1.14, 1.978, -1.78 - k * 0.20);
-    }
-    P.add('hull', box(0.045, 0.035, 1.34), s * (1.14 - 0.40), 1.972, -2.30);   // frame rails
-    P.add('hull', box(0.045, 0.035, 1.34), s * (1.14 + 0.40), 1.972, -2.30);
-    P.add('hullDark', cylY(0.26, 0.26, 0.018, P.q ? 22 : 12), s * 1.02, 1.968, -1.32); // fan well
-    P.add('hullDetail', torus(0.26, 0.022, P.q ? 20 : 12), s * 1.02, 1.975, -1.32);    // fan rim
-    P.add('hullDetail', box(0.46, 0.02, 0.05), s * 1.02, 1.978, -1.32);        // fan cross bars
-    P.add('hullDetail', box(0.05, 0.02, 0.46), s * 1.02, 1.978, -1.32);
-  }
-  P.add('hull', cylY(0.30, 0.30, 0.035, P.q ? 22 : 12), 0, 1.972, -2.05);      // engine hatch
-  P.add('hullDark', torus(0.30, 0.014, P.q ? 22 : 12), 0, 1.982, -2.05);
-  liftEye(P, 'hullDetail', -1.5, 2.02, 2.4);
-  liftEye(P, 'hullDetail', 1.5, 2.02, 2.4);
-  periscope(P, 'hullDetail', -0.5, 1.98, 2.3);                                  // driver roof periscope
-  towCable(P, [[-1.7, 1.9, -2.2], [-1.82, 1.95, 0], [-1.7, 1.9, 2.3]]);
-  towCable(P, [[1.7, 1.9, -2.2], [1.82, 1.95, 0], [1.7, 1.9, 2.3]]);
-  // spare links hung on the driver plate in a hull-color mounting frame —
-  // worn track steel, seated instead of floating black boxes (r5)
-  P.add('hull', box(0.62, 0.5, 0.04), 0.85, 1.30, 2.68);                        // mounting frame
-  for (let k = 0; k < 3; k++) {
-    P.add('hullTrack', box(0.16, 0.44, 0.05), 0.64 + k * 0.21, 1.30, 2.71);
-    P.add('hullTrack', box(0.05, 0.13, 0.07), 0.64 + k * 0.21, 1.30, 2.72);
-  }
-  // pioneer tools + jack on the deck (the Tiger carried its toolbox outside)
-  shovelTool(P, 1.05, 2.0, 1.4);
-  shovelTool(P, -1.05, 2.0, 0.2, 0.8);
-  P.add('hullWood', box(0.03, 0.03, 1.15), -1.45, 2.0, 1.0);                    // axe/pry bar
-  P.add('hullDark', box(0.1, 0.05, 0.28), -1.45, 2.0, 1.65);
-  P.add('hullDark', box(0.5, 0.14, 0.2), 1.30, 2.0, -3.02);                     // 20t jack (rear deck edge — clear of the r5 radiator grilles)
-  P.add('hullWood', box(0.28, 0.12, 0.30), 0.52, 2.0, -3.0);                    // jack block
-  P.add('hullDetail', cylZ(0.06, 0.4, 8), -0.95, 2.0, 2.25);                    // fire extinguisher
-  P.add('hullDark', box(0.6, 0.1, 0.14), 0.15, 2.0, -0.9);                      // wire cutters / crank
-  spareTrackStrip(P, 'hull', 1.55, 1.98, 0.0, 3);                               // deck-edge spare links
-}
-
-function buildTigerTurret(P: TankBuilderPort): void {
-  const { rng } = P;
-  // turret: the iconic horseshoe — ONE extruded profile: flat front plate,
-  // straight parallel side walls, continuous semicircular rear. Widened to
-  // ~2.5m so it no longer reads as a toy turret on the 3.7m hull (r3).
-  // tank_models r2 (critic: "turret reads ~60% hull width, should be ~75%"):
-  // widened again 1.26 -> 1.37 half-width (2.74 m on the 3.71 m hull ≈ 74%);
-  // the armor shell in specs.ts stays at 1.26 (visual sits a hair proud).
-  const TW = TIGER_TURRET_HALF_WIDTH, TH = 0.80, tZF = 0.62, tZR = -0.52;
-  const horseshoe = new THREE.Shape();
-  horseshoe.moveTo(-TW, -tZF);
-  horseshoe.lineTo(TW, -tZF);
-  horseshoe.lineTo(TW, -tZR);
-  horseshoe.absarc(0, -tZR, TW, 0, Math.PI, false);
-  horseshoe.closePath();
-  const hsSeg = P.q ? 44 : 18;
-  P.add('turret', new THREE.ExtrudeGeometry(horseshoe,
-    { depth: TH, bevelEnabled: false, curveSegments: hsSeg }), 0, 0, 0, -Math.PI / 2, 0, 0);
-  P.add('turret', new THREE.ExtrudeGeometry(horseshoe,                          // overhanging roof plate
-    { depth: 0.045, bevelEnabled: false, curveSegments: hsSeg }),
-    0, TH, 0, -Math.PI / 2, 0, 0, [0.985, 0.985, 1]);
-  // drum cupola with vision slits (left) + loader hatch (right)
-  cupola(P, 'turret', -0.62, TH + 0.04, -0.48, 0.3, 0.24, 5);
-  P.add('turret', cylY(0.21, 0.21, 0.05, 12), 0.55, TH + 0.06, -0.55);
-  P.add('turret', sph(0.11, 14, Math.PI / 2), 0.05, TH + 0.03, 0.1);            // ventilator dome
-  liftEye(P, 'turretDetail', -0.9, TH + 0.05, -0.9);
-  liftEye(P, 'turretDetail', 0.9, TH + 0.05, -0.9);
-  // side pistol port (r9): a round scheme-painted plug proud of the wall with
-  // a small dark bore — the old dark box read as a black decal pasted on the
-  // flat side (r8 "papercraft" critique).
-  P.add('turret', xform(cylX(0.105, 0.06, 12), 0, 0, 0), TW + 0.015, 0.52, -0.2);
-  P.add('turret', xform(cylX(0.075, 0.10, 10), 0, 0, 0), TW + 0.02, 0.52, -0.2);
-  P.add('turretDark', xform(cylX(0.032, 0.13, 8), 0, 0, 0), TW + 0.02, 0.52, -0.2);
-  // spare track links hung on the turret side walls (late-war signature) —
-  // worn track steel with a scheme-painted hanger rail. r9: per-link hang
-  // jitter + a pin-boss edge cylinder so they read as stacked cast links with
-  // depth instead of flat black rectangles pasted on the wall.
-  for (const s of [-1, 1]) {
-    P.add('turret', box(0.05, 0.06, 0.72), s * (TW + 0.02), 0.58, -0.30);       // hanger rail
-    // TWO spaced links per side (was 3 abutting — they merged into one black
-    // checkerboard rectangle at closeup, the "black decals" critique).
-    // tank_models r2 ("flat black painted-on rectangles"): links stand PROUD
-    // of the wall on hanger stubs — thicker slab, raised grouser bar and a
-    // guide-horn tooth so each reads as a hung cast link with real depth.
-    for (let k = 0; k < 2; k++) {
-      const jr = (rng() - 0.5) * 0.07;
-      const z = -0.08 - k * 0.36;
-      P.add('turret', box(0.09, 0.05, 0.05), s * (TW + 0.03), 0.56, z, jr, 0, s * jr);   // hanger stub
-      P.add('turretTrack', box(0.09, 0.44, 0.16), s * (TW + 0.055), 0.34, z, jr, 0, s * jr);
-      P.add('turretTrack', box(0.15, 0.13, 0.055), s * (TW + 0.09), 0.34, z, jr, 0, s * jr);  // grouser bar
-      P.add('turretTrack', box(0.06, 0.10, 0.10), s * (TW + 0.115), 0.20, z, jr, 0, s * jr);  // guide horn
-      P.add('turretTrack', xform(cylY(0.028, 0.028, 0.44, 8), 0, 0, 0),
-        s * (TW + 0.10), 0.34, z + 0.085, jr, 0, s * jr);                       // pin-boss edge
-    }
-  }
-  // rear Gepaeckkasten (r5 — critic: the bin only kissed the horseshoe apex,
-  // leaving the curved rear wall bare from every 3/4 view): three segments
-  // wrap the FULL rear arc like the real full-width rounded bin, each with a
-  // rounded lid strip and dark retaining straps.
-  for (const [ang, wseg] of [[0, 1.15], [0.72, 1.0], [-0.72, 1.0]]) {
-    const br2 = TW + 0.23;
-    const bx = Math.sin(ang) * br2, bz = -0.52 - Math.cos(ang) * br2;
-    P.add('turret', box(wseg, 0.44, 0.42), bx, 0.40, bz, 0, -ang, 0);
-    P.add('turret', box(wseg * 0.9, 0.10, 0.34), bx, 0.645, bz, 0, -ang, 0);    // rounded lid strip
-    for (const f of [-0.3, 0.3]) {
-      P.add('turretDark', box(0.03, 0.47, 0.44), bx + Math.cos(ang) * f * wseg, 0.40,
-        bz + Math.sin(ang) * f * wseg, 0, -ang, 0);                             // straps
-    }
-  }
-  // Mantlet (r9 rework): the real Tiger mantlet is a FULL-WIDTH curved cast
-  // shield spanning the horseshoe face — the old narrow block + pipe read as
-  // a cardboard-kit rectangle (r8 critique). One horizontal partial-cylinder
-  // shield (front arc only, ends buried in the trunnion cheeks), a sealing
-  // backplate, cast trunnion cheek bosses at both ends, and a stepped collar
-  // where the 8.8 emerges. Sight/coax bores poke through the curved face.
-  const msg = P.q ? 30 : 14;
-  P.addGunExtra(box(2.48, 0.78, 0.14), 0, 0, 0.12);                             // sealing backplate (r2: follows the widened horseshoe)
-  P.addGunExtra(xform(cylY(0.37, 0.37, 2.46, msg, false, -1.25, 2.5),
-    0, 0, 0, 0, 0, Math.PI / 2), 0, 0, 0.13);                                   // curved shield (front arc)
-  for (const s of [-1, 1]) {
-    P.addGunExtra(xform(cylX(0.16, 0.18, 12), 0, 0, 0), s * 1.15, 0, 0.30);     // trunnion cheek bosses
-  }
-  P.addGunExtra(cylZ(0.24, 0.30, msg, 0.215), 0, 0, 0.52);                      // stepped gun collar
-  P.addGunExtra(cylZ(0.185, 0.26, msg, 0.165), 0, 0, 0.74);                     // collar taper to tube
-  P.addGunExtraDark(cylZ(0.035, 0.14, 8), 0.34, -0.06, 0.44);                   // coax MG bore
-  P.addGunExtraDark(cylZ(0.03, 0.12, 8), -0.32, 0.14, 0.44);                    // TZF9b sight L
-  P.addGunExtraDark(cylZ(0.03, 0.12, 8), -0.44, 0.14, 0.44);                    // TZF9b sight R
-  // 8.8cm L/56: muzzle at ~5.3m from hull center = 8.45m overall (the old
-  // 4.93m tube read as the Tiger II's L/71 — r3 gun critique)
-  buildGun(P, { len: 4.5, r: 0.085, brake: 'double' });
-}
-
-function buildTigerRunningGear(P: TankBuilderPort): void {
-  const { rng } = P;
-  const TW = TIGER_TURRET_HALF_WIDTH;
-  // Schachtellaufwerk: 16 axles/side at half pitch cycling through THREE
-  // interleave rows (proud / recessed / middle, >=0.13 m between rows) — the
-  // recessed rows render with the shadowed wheel material and a near-black AO
-  // wall sits behind the stack so the layers read as depth (r5 hard gate).
-  // Sprocket/idler raised + enlarged for a readable front wrap and rear rise.
-  // r6 wheel density: 0.44 m radius (real 0.8 m dia wheels nearly touch along
-  // the proud row), middle row pulled forward to 0.10 so it renders in scheme
-  // paint, and only the deepest row takes the shadowed material — the old
-  // 0.4 m wheels left black gaps that read as missing wheels at closeup.
-  // r10 (critic: wheels ~25% undersized + wheelless stretch before the
-  // sprocket): road wheels up to the real 0.94 m diameter — tops now ride
-  // just under the (raised) fender line — and the drive sprocket grows to
-  // road-wheel scale (real 0.84 m) and moves closer to the first axle so the
-  // approach run rises straight off the last wheel instead of crossing a
-  // bare flat stretch.
-  buildRunningGear(P, {
-    // r4: 'dished' faces + 16-bolt rings (the "poker chip" hard fix), deeper
-    // dead-track sag + raised bay shadow so the return run reads in the new
-    // 20 cm band under the fenders.
-    style: 'dished', wheelR: 0.485, wheelW: 0.12, xc: 1.42,
-    deadSag: 0.105, bayShadowTop: 1.24,
-    wheelZs: [2.58, 2.24, 1.90, 1.56, 1.22, 0.88, 0.54, 0.20,
-      -0.14, -0.48, -0.82, -1.16, -1.50, -1.84, -2.18, -2.52],
-    // r5 ("wheels read as one spaced row with gaps over a shadow row"): the
-    // proud wheels grow to near-touching (0.97 m on the 1.02 m proud pitch)
-    // and the MIDDLE row steps out to 0.17 — its painted rim now fills each
-    // gap as an overlapping scale instead of hiding in the bay shadow.
-    // Only the deepest row keeps the shadowed material.
-    layers: [[0.22], [0.02], [0.17]],
-    // tank_models r2 (critic major: "rear idler wheel is visibly LARGER than
-    // the road wheels — real Tiger idler is smaller than the 80 cm road
-    // wheels"): idler shrunk well under road-wheel diameter, lowered so the
-    // band's bottom line stays level; the rear rise reads over a small idler
-    // like the reference now.
-    sprocket: { z: 2.95, y: 0.55, r: 0.44 }, idler: { z: -2.98, y: 0.525, r: 0.355 },
-    trackW: 0.725, trackTh: 0.13, topY: 1.03,
-  });
-  // idler mount bracket closing the last daylight between the idler hub and
-  // the sponson underside (tank_models r1)
-  // r3 (critic major: "rear idler is a track-wrapped drum ... no spokes, hub
-  // bolts, or swing arm — floating with a visible gap off the hull rear
-  // plate"): the spokes/bolts now come from the reworked idlerGeo (dark
-  // recess + radial slots + bolt heads on worn steel); here the mount gets a
-  // real CRANK ARM — axle housing on the hull rear corner, angled tensioner
-  // arm dropping to the hub, and a fat stub axle INTO the wheel face — so
-  // the idler visibly hangs off its adjuster like the real Tiger.
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', box(0.16, 0.50, 0.34), s * 1.30, 0.92, -2.90);
-    P.add('hullDetail', cylX(0.16, 0.26, 12), s * 1.30, 0.72, -3.05);           // adjuster housing
-    P.add('hullDetail', box(0.13, 0.16, 0.42), s * 1.34, 0.62, -2.86, 0.62, 0, 0); // crank arm to hub
-    P.add('hullDetail', cylX(0.085, 0.42, 10), s * 1.36, 0.525, -2.98);         // stub axle into the hub
-    P.add('hullDark', xform(cylX(0.115, 0.05, 10), 0, 0, 0), s * 1.56, 0.525, -2.98); // outer hub nut
-  }
-  stowage(P, 'hullCloth', rng, [[0, 2.02, -2.6, 1.6, 0.16, 0.7]]);
-  tarpRoll(P, 'hullCloth', -1.5, 2.06, -1.6, 1.0, 0.09, false);
-  jerryCan(P, 'hullCloth', 1.62, 2.06, -1.4, 0.1);
-  jerryCan(P, 'hullCloth', 1.62, 2.06, -1.05, -0.06);
-  P.decal('hull', 'cross', null, 0.5, [1.86, 1.6, 0.8], Math.PI / 2);
-  P.decal('hull', 'cross', null, 0.5, [-1.86, 1.6, 0.8], -Math.PI / 2);
-  P.decal('turret', 'number', '212', 0.42, [TW + 0.05, 0.42, 0.3], Math.PI / 2);
-  P.decal('turret', 'number', '212', 0.42, [-TW - 0.05, 0.42, 0.3], -Math.PI / 2);
-  // exhaust soot streaking up the rear plate behind both stacks
-  P.decal('hull', 'soot', null, 0.85, [0.5, 1.75, -3.18], Math.PI);
-  P.decal('hull', 'soot', null, 0.85, [-0.5, 1.75, -3.18], Math.PI);
-  P.topY = 1.05;
-}
-
-function buildTiger(P: TankBuilderPort): void {
-  buildTigerHull(P);
-  buildTigerDeck(P);
-  buildTigerTurret(P);
-  buildTigerRunningGear(P);
-}
-
-function buildT34(P: TankBuilderPort): void {
-  const { rng } = P;
-  P.add('hull', box(2.0, 0.65, 5.4), 0, 0.725, -0.15);                          // lower hull
-  // r8 upper-hull rework: the r7 frustum's top ring overhung the bottom at
-  // the rear (top -2.9 vs bottom -2.55), reading as a raised hopper over the
-  // engine deck. Roof now ends FORWARD of the hull rear and a proper 47°
-  // sloping rear plate closes the hull down to the lower box.
-  P.add('hull', frustum(1.45, 2.95, -2.62, 0.96, 1.30, -2.08, 0.7, 1.70));      // all-sloped upper hull
-  P.add('hull', frustum(1.45, 2.55, 2.2, 1.45, 2.95, 2.2, 0.4, 0.7));           // lower glacis wedge
-  P.add('hull', box(0.5, 0.06, 0.45), -0.5, 1.44, 2.06, -1.05, 0, 0);           // driver hatch on glacis
-  P.add('hullDetail', sph(0.08, 10), 0.5, 1.35, 2.24);                          // bow MG ball
-  // r4 (critic: "oversized flat fender wings float past the hull line like
-  // diving boards"): main run shortened to the hull body, DOWN-ANGLED end
-  // flaps past the taper, and visible support brackets tying the fender
-  // underside to the hull side.
-  fenders(P, 1.0, 1.5, 1.09, -2.7, 2.72, 0.03);
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.5, 0.028, 0.55), s * 1.25, 1.055, 2.97, -0.14, 0, 0);   // front flap, angled down
-    P.add('hull', box(0.5, 0.028, 0.5), s * 1.25, 1.06, -2.92, 0.13, 0, 0);     // rear flap
-    for (const zb of [-2.3, -0.8, 0.7, 2.2]) {
-      P.add('hullDetail', box(0.30, 0.035, 0.05), s * 1.18, 1.062, zb);         // support brackets
-    }
-  }
-  // rear: round transmission hatch ON the sloping rear plate + deck louvers
-  P.add('hull', xform(cylY(0.30, 0.30, 0.06, P.q ? 18 : 12), 0, 0, 0), 0, 1.17, -2.385, -1.08, 0, 0);
-  P.add('hullDark', xform(torus(0.30, 0.014, P.q ? 18 : 12), 0, 0, 0), 0, 1.185, -2.375, -1.08, 0, 0);
-  for (const k of grilleIndices(P.q, 5, 3)) {
-    P.add('hullDark', box(1.5, 0.018, 0.09), 0, 1.705, -1.15 - k * 0.17);       // radiator louvers on roof
-  }
-  P.add('hullDetail', box(1.55, 0.03, 0.95), 0, 1.70, -1.5);                    // engine access deck plate
-  // fuel drums LYING along the sloped rear hull flanks (r8 — the r7 near-
-  // vertical drums poked above the deck like water heaters). r5: splay
-  // straightened + end caps so they read as strapped drums, not stray pipes.
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', cylY(0.155, 0.155, 0.88, 12), s * 1.22, 1.10, -2.35, -0.95, 0, s * 0.04);
-    P.add('hullDetail', cylY(0.162, 0.162, 0.05, 12), s * 1.22, 1.30, -2.20, -0.95, 0, s * 0.04); // cap ring
-    P.add('hullDark', box(0.03, 0.32, 0.02), s * 1.22, 1.12, -2.32);            // retaining strap
-  }
-  // r5 (§3.5): flush ARMORED EXHAUST louver plates on the sloping rear plate
-  // flanking the transmission hatch — the bare plate made the fuel drums
-  // read as protruding exhaust pipes (critic minor).
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.36, 0.07, 0.46), s * 0.68, 1.245, -2.36, -1.08, 0, 0);  // armored cover
-    P.add('hullDark', box(0.28, 0.075, 0.11), s * 0.68, 1.31, -2.29, -1.08, 0, 0); // louver slot upper
-    P.add('hullDark', box(0.28, 0.075, 0.11), s * 0.68, 1.175, -2.44, -1.08, 0, 0); // louver slot lower
-  }
-  // handrails
-  for (const s of [-1, 1]) {
-    towCable(P, [[s * 1.28, 1.35, 1.2], [s * 1.3, 1.42, 0.0], [s * 1.28, 1.35, -1.4]], 0.018);
-  }
-  stowage(P, 'hullDetail', rng, [[-1.2, 1.2, 0.6, 0.35, 0.25, 1.1]]);
-  headlight(P, -0.62, 1.5, 2.1, -1.0);                                          // single left headlight
-  liftEye(P, 'hullDetail', -1.15, 1.62, 1.15);
-  liftEye(P, 'hullDetail', 1.15, 1.62, 1.15);
-  // r8 turret scale-up: the r7 hex cast was an undersized bowl (0.60 m tall
-  // on a 2.72 m-height spec — the Wei He CAD three tiles away beat it).
-  // Fat hexagonal cast turret at real proportions: ~2.1 m plan width,
-  // 0.88 m tall, roof furniture riding the new roof plane.
-  P.add('turret', polyTurret([
-    [0.40, 0.97], [0.92, 0.51], [1.06, 0.05], [0.80, -0.55], [0.38, -0.85],
-    [-0.38, -0.85], [-0.80, -0.55], [-1.06, 0.05], [-0.92, 0.51], [-0.40, 0.97],
-  ], 0.88, 1.10, 0.76), 0, 0, 0.02);
-  P.add('turret', box(0.95, 0.40, 0.36), 0, 0.26, -0.98);                       // rear bustle overhang
-  for (const z of [-0.30, -0.54]) P.add('turret', sph(0.13, 12, Math.PI / 2), 0, 0.88, z); // mushroom vents
-  cupola(P, 'turret', -0.40, 0.87, 0.05, 0.23, 0.19, 5);
-  P.add('turretDetail', box(0.12, 0.08, 0.12), 0.38, 0.91, 0.24);               // gunner periscope
-  P.add('turret', box(0.36, 0.04, 0.55), 0.34, 0.895, -0.15);                   // flat roof plate seam
-  for (const s of [-1, 1]) {
-    towCable(P, [[s * 0.90, 0.40, 0.45], [s * 0.99, 0.46, -0.1], [s * 0.88, 0.40, -0.58]], 0.016);
-  }
-  // Mantlet group seated proud of the hex face (r7 — the r6 collar sat buried
-  // inside the casting and the 85 mm emerged from a bare pencil collar): a
-  // broad bolted collar, the rounded cast rocking block over it, and the
-  // narrow S-53 rocking plate with a tapered root sleeve.
-  P.addGunExtra(box(0.86, 0.64, 0.34), 0, 0.02, 0.44);                          // bolted collar
-  P.addGunExtra(xform(cylX(0.31, 0.68, 12), 0, 0, 0), 0, 0.05, 0.62);           // cast rocking block
-  P.addGunExtra(box(0.44, 0.50, 0.24), 0, 0, 0.74);                             // inner mantlet plate
-  P.addGunExtra(cylZ(0.135, 0.6, 12, 0.165), 0, 0, 0.96);                       // tapered gun root sleeve
-  P.addGunExtraDark(cylZ(0.028, 0.1, 8), 0.26, 0.1, 0.66);                      // sight port
-  buildGun(P, { len: 4.64, r: 0.075 });
-  buildRunningGear(P, {
-    style: 'holes', wheelR: 0.415, wheelW: 0.2, xc: 1.25,
-    wheelZs: [2.28, 1.2, 0.38, -0.44, -1.26],
-    sprocket: { z: -2.7, y: 0.5, r: 0.32 }, idler: { z: 2.72, y: 0.48, r: 0.3 },
-    trackW: 0.5, topY: 1.0, arms: true,
-  });
-  P.decal('turret', 'number', '312', 0.42, [0.99, 0.42, -0.12], Math.PI / 2, 0, 0.30);
-  P.decal('turret', 'number', '312', 0.42, [-0.99, 0.42, -0.12], -Math.PI / 2, 0, -0.30);
-  P.topY = 1.10;
-}
-
-function buildIS2(P: TankBuilderPort): void {
-  const { rng } = P;
-  P.add('hull', box(1.56, 0.65, 5.72), 0, 0.775, 0.05);                         // closed inter-track lower hull
-  // r7 hull rework: the sponson band starts at the FENDER LINE (1.22), not at
-  // the track top — the full-height 1.10-1.80 slab wall read as a German
-  // sponson barn. A dark AO ceiling closes the gap over the track run.
-  // Closed inter-track body plus raised outer shoulders.  The roof and side
-  // silhouette stay full-width; only the concealed track-lane soffits rise.
-  P.add('hull', frustum(0.78, 1.85, -2.85, 0.78, 1.85, -2.85, 1.10, 1.80));
-  for (const s of [-1, 1]) {
-    const xi = s * 0.78, xb = s * 1.545, xt = s * 1.42;
-    P.add('hull', s > 0 ? slab(
-      [xi, 1.31, 1.85], [xb, 1.31, 1.85], [xb, 1.31, -2.85], [xi, 1.31, -2.85],
-      [xi, 1.80, 1.85], [xt, 1.80, 1.85], [xt, 1.80, -2.85], [xi, 1.80, -2.85]) : slab(
-      [xb, 1.31, 1.85], [xi, 1.31, 1.85], [xi, 1.31, -2.85], [xb, 1.31, -2.85],
-      [xt, 1.80, 1.85], [xi, 1.80, 1.85], [xi, 1.80, -2.85], [xt, 1.80, -2.85]));
-  }
-  for (const s of [-1, 1]) {
-    P.add('hullRunningGearDark', new THREE.BoxGeometry(0.62, 0.026, 4.7), s * 1.23, 1.305, -0.5);
-  }
-  // 60° upper glacis with a PLAN TAPER to the prow — the model-1944
-  // "straightened nose" narrows toward the bow instead of running the full
-  // hull width (r7: full-width glacis + slab sides read as a barn).
-  P.add('hull', slab(
-    [-0.76, 0.95, 3.30], [0.76, 0.95, 3.30], [0.78, 0.95, 1.90], [-0.78, 0.95, 1.90],
-    [-0.76, 1.80, 1.83], [0.76, 1.80, 1.83], [0.78, 1.80, 1.86], [-0.78, 1.80, 1.86]));
-  // Raised, closed glacis shoulders preserve the broad straightened-nose
-  // silhouette while keeping their concealed lower faces above the shoes.
-  for (const s of [-1, 1]) {
-    const xi = s * 0.76, xo = s * 1.45, xt = s * 1.42;
-    P.add('hull', s > 0 ? slab(
-      [xi, 1.31, 3.30], [xi, 1.31, 3.30], [xo, 1.31, 1.90], [s * 0.78, 1.31, 1.90],
-      [xi, 1.80, 1.83], [xi, 1.80, 1.83], [xt, 1.80, 1.86], [s * 0.78, 1.80, 1.86]) : slab(
-      [xi, 1.31, 3.30], [xi, 1.31, 3.30], [s * 0.78, 1.31, 1.90], [xo, 1.31, 1.90],
-      [xi, 1.80, 1.83], [xi, 1.80, 1.83], [s * 0.78, 1.80, 1.86], [xt, 1.80, 1.86]));
-  }
-  P.add('hull', slab(                                                            // 30° lower glacis, tapered
-    [-0.72, 0.45, 3.01], [0.72, 0.45, 3.01], [0.78, 0.45, 2.35], [-0.78, 0.45, 2.35],
-    [-0.76, 0.95, 3.30], [0.76, 0.95, 3.30], [0.78, 0.95, 1.95], [-0.78, 0.95, 1.95]));
-  // sloped rear — top-ring zF/zR were swapped (zF -3.38 < zR -3.0 inverted
-  // the slab ring => inside-out since authorship; §5.03 sweep item 1)
-  P.add('hull', frustum(1.4, -2.86, -2.86, 1.4, -3.0, -3.38, 1.31, 1.8));
-  P.addEquipment('hull', box(0.3, 0.12, 0.3), 0, 1.85, 1.6);                    // driver periscope hump
-  // r4 diving-board fix (worst at the IS-2 bow): main fender run pulled back
-  // from the tapered prow, sawtooth tips angle DOWN right off the run's end,
-  // and support brackets tie the shelf to the hull side.
-  fenders(P, 0.9, 1.545, 1.32, -2.95, 2.75, 0.03);
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', box(0.35, 0.25, 1.0), s * 1.25, 1.95, -1.6);            // flat fuel tanks
-    P.add('hullDetail', cylY(0.16, 0.16, 0.8, 12), s * 1.3, 1.42, -2.9, 0, 0, s * 0.25); // drums
-    // sawtooth fender tips (front + rear) — Soviet ID detail
-    P.add('hull', box(0.62, 0.03, 0.42), s * 1.20, 1.32, 2.94, -0.26, 0, 0);
-    P.add('hull', box(0.62, 0.03, 0.38), s * 1.20, 1.32, -3.10, 0.26, 0, 0);
-    for (const zb of [-2.5, -1.0, 0.6, 2.1]) {
-      P.add('hullDetail', box(0.34, 0.04, 0.05), s * 1.10, 1.31, zb);           // support brackets
-    }
-  }
-  towCable(P, [[-1.5, 1.75, -2.0], [-1.58, 1.8, 0.2], [-1.5, 1.75, 2.2]]);
-  towCable(P, [[1.5, 1.75, -2.0], [1.58, 1.8, 0.2], [1.5, 1.75, 2.2]]);
-  P.add('hullTrack', box(0.6, 0.05, 0.3), -0.6, 1.35, 3.05, -1.05, 0, 0);       // spare links on glacis
-  // r7 turret rebuild: flattened ELONGATED cast turret — a low wide frustum
-  // skirt flowing into a shallow domed roof, egg-shaped in plan and clearly
-  // longer than tall, with the rear bustle overhanging the ring. The old
-  // hemispherical beach-ball dome failed every IS-2 silhouette check.
-  // tank_models r7 second pass ("turret reads too small and hemispherical"):
-  // cast body widened 0.97 -> 1.09 (2.18 m plan width), stretched to a
-  // longer egg (sz 1.40) and the crown flattened into a broad plateau — the
-  // profile now reads as the low LONG IS-2 casting, not a dome.
-  P.add('turret', xform(lathe([
-    [1.09, 0.0], [1.08, 0.11], [1.04, 0.24], [0.96, 0.36], [0.83, 0.46],
-    [0.67, 0.54], [0.48, 0.60], [0.26, 0.64], [0.0, 0.66],
-  ], P.q ? 32 : 14, 1.40), 0, 0, -0.12));
-  // rear bustle: cast overhang box with a rounded lower chamfer + pistol port
-  // (r7: widened with the bigger casting)
-  P.add('turret', box(1.40, 0.44, 0.66), 0, 0.245, -1.36);
-  P.add('turret', xform(cylX(0.21, 1.32, 12), 0, 0, 0), 0, 0.10, -1.66);
-  P.add('turretDark', cylZ(0.035, 0.06, 8), 0, 0.23, -1.70);                    // pistol port
-  liftEye(P, 'turretDetail', -0.62, 0.58, -0.5);
-  liftEye(P, 'turretDetail', 0.62, 0.58, -0.5);
-  cupola(P, 'turret', -0.4, 0.64, -0.35, 0.24, 0.16, 5);
-  // DShK AA MG on loader ring
-  P.add('turretDetail', torus(0.26, 0.025, P.q ? 22 : 10), 0.42, 0.68, -0.25);
-  pintleMG(P, 0.42, 0.68, -0.25);
-  for (const s of [-1, 1]) {
-    towCable(P, [[s * 0.85, 0.28, 0.4], [s * 0.95, 0.33, -0.2], [s * 0.85, 0.28, -0.6]], 0.016);
-  }
-  // Mantlet group seated ON the (longer) cast face, not buried inside it:
-  // broad cast cradle, rounded rocking roll, and the bulge under the barrel
-  // root that defines the D-25T mount.
-  P.addGunExtra(box(0.74, 0.60, 0.34), 0, 0.02, 0.60);                          // cast cradle
-  P.addGunExtra(xform(cylX(0.30, 0.68, 12), 0, 0, 0), 0, 0.04, 0.78);           // rounded mantlet roll
-  P.addGunExtra(cylX(0.17, 0.46, 10), 0, -0.16, 0.88);                          // bulge under barrel root
-  buildGun(P, { len: 5.85, r: 0.095, brake: 'discs', baseR: 0.2 });
-  // IS running gear architecture (r6): SMALL 0.55 m steel wheels low on the
-  // hull, three return rollers carrying the top run high, and the signature
-  // open gap under the sponson between wheel tops and the raised track.
-  buildRunningGear(P, {
-    style: 'steel', wheelR: 0.275, wheelW: 0.17, xc: 1.22, wheelY: 0.36,
-    wheelZs: [2.3, 1.38, 0.46, -0.46, -1.38, -2.3],
-    sprocket: { z: -2.95, y: 0.44, r: 0.32 }, idler: { z: 2.95, y: 0.40, r: 0.27 },
-    rollers: [1.55, 0.05, -1.55].map((z) => ({ z, y: 1.02, r: 0.09 })),
-    trackW: 0.65, topY: 1.08, arms: true,
-  });
-  headlight(P, -0.6, 1.9, 1.75, -0.5);
-  stowage(P, 'hullDetail', rng, [[1.25, 1.35, 1.4, 0.3, 0.24, 0.9]]);
-  P.decal('turret', 'number', '432', 0.38, [1.02, 0.28, -0.3], Math.PI / 2, 0, 0.20);
-  P.decal('turret', 'number', '432', 0.38, [-1.02, 0.28, -0.3], -Math.PI / 2, 0, -0.20);
-  P.topY = 0.72;
-}
-
-function buildPantherHull(P: TankBuilderPort): void {
-  // §5.247 ww2-wave FULL REDESIGN (photo-class, no oracle — FALSE-0 law).
-  // Panther Ausf. G, late 1944 (ambush-scheme era, zimmerit discontinued):
-  // published dims proven in the authored world — hull 6.87 m = shoe run
-  // z ±3.435, width 3.42 m = track outer faces ±1.71 (armor-married; the
-  // spaced schuerzen ride the armor model's own 1.72 plane), height 2.99 m
-  // = cupola crest, overall 8.86 m = muzzle +5.425 over the -3.435 tail.
-  // Armor-married lines: glacis y0.80/z3.30 -> y1.85/z1.80 (55°); sponson
-  // sides 1.71@1.17 -> 1.32@1.85 (29°) spanning to the tail; rear plate
-  // 30° UNDERCUT y0.55/z-2.68 -> y1.85/z-3.43; turret per turretPlates
-  // (front face ±0.45..±0.60 at z0.57..0.72 world, sides 0.95 -> 0.62,
-  // roof ±0.62 at +0.75).
-  // ---- lower hull tub + lower glacis (between the track lanes ±1.02)
-  P.add('hull', box(2.04, 0.64, 6.00), 0, 0.84, -0.10);                        // tub y 0.52..1.16, z -3.10..2.90
-  P.add('hull', slab(                                                          // lower glacis 55° (armor lower_glacis)
-    [-1.02, 0.52, 2.88], [1.02, 0.52, 2.88], [1.02, 0.52, 2.62], [-1.02, 0.52, 2.62],
-    [-1.02, 0.82, 3.30], [1.02, 0.82, 3.30], [1.02, 0.82, 3.04], [-1.02, 0.82, 3.04]));
-
-  // ---- UPPER GLACIS: one full-width 55° plane (the G identity — no driver
-  // visor). Two coplanar slabs: the full-width sheet stops at the fender
-  // line (y 1.17 — §B4: the sprocket orbit tops at 1.085 in the track lane)
-  // and only the center strip (±1.02, inboard of the 1.05 lane) runs down
-  // to the lower-glacis joint — the real Panther's notched glacis corners.
-  P.add('hull', slab(
-    [-1.49, 1.20, 2.905], [1.49, 1.20, 2.905], [1.49, 1.20, 2.729], [-1.49, 1.20, 2.729],
-    [-1.32, 1.85, 1.98], [1.32, 1.85, 1.98], [1.32, 1.85, 1.80], [-1.32, 1.85, 1.80]));
-  P.add('hull', slab(
-    [-1.02, 0.79, 3.305], [1.02, 0.79, 3.305], [1.02, 0.79, 3.13], [-1.02, 0.79, 3.13],
-    [-1.02, 1.21, 2.897], [1.02, 1.21, 2.897], [1.02, 1.21, 2.722], [-1.02, 1.21, 2.722]));
-  // interlock weld seams at the glacis top / toe joints
-  P.add('hullDark', box(2.58, 0.018, 0.03), 0, 1.842, 1.83);
-  P.add('hullDark', box(2.04, 0.018, 0.03), 0, 0.82, 3.27);
-
-  // ---- sloped sponson SIDE PLATES (29°): front edge follows the glacis
-  // joint diagonally; run to the tail where end caps close the sponsons.
-  P.add('hull', slab(                                                          // right
-    [1.64, 1.17, 2.77], [1.70, 1.17, 2.77], [1.70, 1.17, -3.43], [1.64, 1.17, -3.43],
-    [1.26, 1.85, 1.80], [1.32, 1.85, 1.80], [1.32, 1.85, -3.43], [1.26, 1.85, -3.43]));
-  P.add('hull', slab(                                                          // left (mirrored corner order)
-    [-1.70, 1.17, 2.77], [-1.64, 1.17, 2.77], [-1.64, 1.17, -3.43], [-1.70, 1.17, -3.43],
-    [-1.32, 1.85, 1.80], [-1.26, 1.85, 1.80], [-1.26, 1.85, -3.43], [-1.32, 1.85, -3.43]));
-  // pannier floor / full-length fender plane (§B4: underside 1.17 over the
-  // 1.165 shoe crest; the G's sloped floor is documented as a residual —
-  // the certified track height owns this line) + front/rear tips at ±3.42.
-  P.add('hull', slab(
-    [1.02, 1.17, 3.42], [1.73, 1.17, 3.42], [1.73, 1.17, -3.42], [1.02, 1.17, -3.42],
-    [1.02, 1.195, 3.42], [1.73, 1.195, 3.42], [1.73, 1.195, -3.42], [1.02, 1.195, -3.42]));
-  P.add('hull', slab(
-    [-1.73, 1.17, 3.42], [-1.02, 1.17, 3.42], [-1.02, 1.17, -3.42], [-1.73, 1.17, -3.42],
-    [-1.73, 1.195, 3.42], [-1.02, 1.195, 3.42], [-1.02, 1.195, -3.42], [-1.73, 1.195, -3.42]));
-  // sponson end closures (§B2): rear caps at the tail, front bulkheads under
-  // the glacis wings.
-  P.add('hull', slab(
-    [1.02, 1.19, -3.37], [1.70, 1.19, -3.37], [1.70, 1.19, -3.43], [1.02, 1.19, -3.43],
-    [1.02, 1.85, -3.37], [1.32, 1.85, -3.37], [1.32, 1.85, -3.43], [1.02, 1.85, -3.43]));
-  P.add('hull', slab(
-    [-1.70, 1.19, -3.37], [-1.02, 1.19, -3.37], [-1.02, 1.19, -3.43], [-1.70, 1.19, -3.43],
-    [-1.32, 1.85, -3.37], [-1.02, 1.85, -3.37], [-1.02, 1.85, -3.43], [-1.32, 1.85, -3.43]));
-  P.add('hull', slab(
-    [1.02, 1.19, 2.48], [1.70, 1.19, 2.48], [1.70, 1.19, 2.45], [1.02, 1.19, 2.45],
-    [1.02, 1.40, 2.48], [1.57, 1.40, 2.48], [1.57, 1.40, 2.45], [1.02, 1.40, 2.45]));
-  P.add('hull', slab(
-    [-1.70, 1.19, 2.48], [-1.02, 1.19, 2.48], [-1.02, 1.19, 2.45], [-1.70, 1.19, 2.45],
-    [-1.57, 1.40, 2.48], [-1.02, 1.40, 2.48], [-1.02, 1.40, 2.45], [-1.57, 1.40, 2.45]));
-
-  // ---- hull ROOF at the ratified 1.85 ring plane, z -3.43..1.80
-  P.add('hull', box(2.64, 0.045, 5.23), 0, 1.8275, -0.815);
-  P.add('hullDark', box(0.018, 0.02, 5.20), -1.30, 1.852, -0.82);               // roof edge weld seams
-  P.add('hullDark', box(0.018, 0.02, 5.20), 1.30, 1.852, -0.82);
-
-  // ---- 30° UNDERCUT rear plate — two coplanar slabs: constant ±1.02
-  // through the idler band window (§B4: its widening corner slivers were
-  // measured at 12 rear voxels), then the sponson-taper widening above it.
-  P.add('hull', slab(
-    [-1.02, 0.55, -2.62], [1.02, 0.55, -2.62], [1.02, 0.55, -2.68], [-1.02, 0.55, -2.68],
-    [-1.02, 0.96, -2.857], [1.02, 0.96, -2.857], [1.02, 0.96, -2.917], [-1.02, 0.96, -2.917]));
-  P.add('hull', slab(
-    [-1.02, 0.955, -2.854], [1.02, 0.955, -2.854], [1.02, 0.955, -2.914], [-1.02, 0.955, -2.914],
-    [-1.32, 1.83, -3.37], [1.32, 1.83, -3.37], [1.32, 1.83, -3.43], [-1.32, 1.83, -3.43]));
-}
-
-function buildPantherForwardDeck(P: TankBuilderPort): void {
-  // ---- bow furniture on the glacis plane (n = (0, .819, .574))
-  P.add('hullDark', sph(0.135, P.q ? 20 : 12), 0.60, 1.476, 2.369);             // Kugelblende ball
-  P.add('hull', cylZ(0.165, 0.055, P.q ? 18 : 10), 0.60, 1.462, 2.395, -0.61, 0, 0); // cast collar ring
-  P.add('hullDark', cylZ(0.023, 0.30, 8), 0.60, 1.52, 2.52, -0.12, 0, 0);       // MG34 barrel
-  P.add('hull', box(0.22, 0.032, 0.09), 0.60, 1.628, 2.17, -0.61, 0, 0);        // rain strip over the ball
-  headlight(P, -1.16, 1.885, 1.90, -0.20);                                      // single Bosch lamp, roof lip left
-  P.add('hullDark', box(0.016, 0.016, 0.72), -1.16, 1.335, 2.545, 0.611, 0, 0); // lamp conduit down the plate
-  // glacis-foot shackle horns + shackles (the G's interlocked plate ears)
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.09, 0.15, 0.20), s * 0.88, 0.66, 3.10, 0.611, 0, 0);
-    P.add('hullDark', cylX(0.026, 0.11, 8), s * 0.88, 0.70, 3.17);
-    P.add('hullDark', torus(0.048, 0.013, 10), s * 0.88, 0.635, 3.19, 0.35, 0, 0);
-  }
-  periscope(P, 'hullDetail', -0.55, 1.87, 1.86);                                // driver periscope (roof — no visor)
-  periscope(P, 'hullDetail', 0.55, 1.87, 1.86);                                 // radio-op periscope
-  // crew hatch discs (flush pivoting pair) + hinge tabs
-  for (const s of [-1, 1]) {
-    P.add('hull', cylY(0.25, 0.25, 0.028, P.q ? 22 : 12), s * 0.55, 1.864, 1.38);
-    P.add('hullDetail', box(0.09, 0.026, 0.06), s * 0.55, 1.872, 1.13);
-    P.add('hullDark', box(0.12, 0.018, 0.03), s * 0.55, 1.874, 1.55);
-  }
-
-  // ---- engine deck (the G grammar: center access hatch, one round fan per
-  // side between two louvre fields, fillers) — the r8 deck was EMPTY.
-  P.add('hull', box(0.74, 0.035, 1.00), 0, 1.862, -2.42);                       // engine access hatch
-  P.add('hullDetail', box(0.08, 0.028, 0.06), -0.26, 1.878, -2.87);
-  P.add('hullDetail', box(0.08, 0.028, 0.06), 0.26, 1.878, -2.87);
-  P.add('hullDark', box(0.16, 0.02, 0.035), 0, 1.882, -2.02);                   // hatch handle
-  for (const s of [-1, 1]) {
-    P.add('hullDark', cylY(0.235, 0.235, 0.02, P.q ? 22 : 12), s * 0.82, 1.858, -2.35); // fan well
-    P.add('hullDetail', torus(0.235, 0.02, P.q ? 20 : 12), s * 0.82, 1.866, -2.35);     // armored fan ring
-    P.add('hullDetail', box(0.42, 0.018, 0.05), s * 0.82, 1.868, -2.35);
-    P.add('hullDetail', box(0.05, 0.018, 0.42), s * 0.82, 1.868, -2.35);
-    for (const zc of [-1.72, -2.98]) {                                          // louvre fields
-      P.add('hullDark', box(0.52, 0.018, 0.40), s * 0.82, 1.856, zc);
-      for (let k = 0; k < 4; k++) {
-        P.add('hullDetail', box(0.46, 0.024, 0.055), s * 0.82, 1.868, zc - 0.135 + k * 0.09);
-      }
-    }
-    P.add('hullDetail', cylY(0.05, 0.056, 0.022, 10), s * 0.44, 1.86, -1.62);   // fuel fillers
-  }
-  P.add('hullDark', box(2.60, 0.016, 0.03), 0, 1.856, 1.79);                    // glacis/roof joint seam
-  liftEye(P, 'hullDetail', -1.22, 1.868, 1.35);
-  liftEye(P, 'hullDetail', 1.22, 1.868, 1.35);
-  liftEye(P, 'hullDetail', -1.22, 1.868, -3.05);
-  liftEye(P, 'hullDetail', 1.22, 1.868, -3.05);
-}
-
-function buildPantherRearSides(P: TankBuilderPort): void {
-  const { rng } = P;
-  // ---- rear plate furniture ON the 30° lean (plate point p(y): z = -2.68
-  // - 0.577(y-0.55); outward n = (0, -0.5, -0.867)).
-  for (const s of [-1, 1]) {
-    // exhaust shroud hugging the plate + vertical stack in its mouth with
-    // the G's dark Flammvernichter tip
-    P.add('hull', box(0.34, 0.72, 0.16), s * 0.55, 1.41, -3.27, -0.523, 0, 0);
-    P.add('hullDetail', cylY(0.072, 0.078, 0.55, 12), s * 0.55, 2.10, -3.33);
-    P.add('hullDark', cylY(0.048, 0.062, 0.30, 10), s * 0.55, 2.50, -3.33);
-    P.add('hullDark', box(0.30, 0.05, 0.03), s * 0.55, 1.60, -3.395, -0.523, 0, 0); // shroud strap
-    // Gepaeckkasten stowage bins on the plate outer thirds
-    P.add('hull', box(0.60, 0.50, 0.18), s * 1.15, 1.25, -3.20, -0.523, 0, 0);
-    P.add('hull', box(0.62, 0.10, 0.19), s * 1.15, 1.50, -3.345, -0.523, 0, 0);
-    for (const f of [-0.19, 0.19]) {
-      P.add('hullDark', box(0.045, 0.52, 0.19), s * 1.15 + f, 1.25, -3.205, -0.523, 0, 0);
-    }
-    // rear tow coupling horns under the undercut + rubber mudflaps
-    P.add('hull', box(0.10, 0.18, 0.24), s * 0.85, 0.62, -2.78);
-    P.add('hullDark', cylX(0.028, 0.12, 8), s * 0.85, 0.64, -2.86);
-    P.add('hullRubber', box(0.64, 0.30, 0.024), s * 1.375, 1.02, -3.41);
-  }
-  P.decal('hull', 'soot', null, 0.7, [0.55, 2.05, -3.40], Math.PI);
-  P.decal('hull', 'soot', null, 0.7, [-0.55, 2.05, -3.40], Math.PI);
-  // vertical 20t jack (right of the right stack) + wood jack block (left)
-  P.add('hullDark', box(0.13, 0.60, 0.11), 0.80, 1.115, -3.09, -0.523, 0, 0);
-  P.add('hullDetail', box(0.15, 0.05, 0.12), 0.80, 1.40, -3.255, -0.523, 0, 0);
-  P.add('hullDetail', box(0.15, 0.06, 0.12), 0.80, 0.84, -2.935, -0.523, 0, 0);
-  P.add('hullWood', box(0.30, 0.14, 0.11), -0.82, 1.10, -3.085, -0.523, 0, 0);
-  P.add('hullDark', box(0.05, 0.04, 0.04), 0, 1.70, -3.35, -0.523, 0, 0);       // convoy light
-  P.add('hullDetail', cylZ(0.045, 0.06, 8), 0.30, 1.62, -3.315, -0.523, 0, 0);  // starter-crank port
-
-  // ---- schuerzen: hanger rail under the pannier lip, six plates per side —
-  // top edge TIGHT to the lip (the r8 air band is gone). The course hangs
-  // at inner face 1.745: the AUDITED moving-shoe envelope reaches x 1.732
-  // (strict-sweep receipt), so the armor model's 1.72 spaced plane cannot
-  // hold a rigid plate; width residual (3.53 over skirts vs 3.42 published,
-  // forced by the armor's 3.42 track gauge — real 3.27) is packet-flagged
-  // for the §E armor true-up lane. Plate #5 right missing, #3 left bent
-  // (unit-wear receipts, kept from the r8 read).
-  for (const s of [-1, 1]) {
-    P.add('hullDark', box(0.02, 0.05, 4.95), s * 1.748, 1.145, -0.05);
-    for (let k = 0; k < 6; k++) {
-      if (s > 0 && k === 4) continue;
-      const bent = s < 0 && k === 2 ? 0.06 : 0;
-      // course ends at -2.52 — clear of the idler wrap window like the
-      // photo class (the real G run stops at the last roadwheel).
-      P.add('hull', box(0.02, 0.44, 0.82), s * (1.755 + bent * 0.4), 0.945, 2.19 - k * 0.86, bent, -s * bent, 0);
-    }
-  }
-
-  // ---- sponson-slope tool rows (29° plane: n = (±0.867, 0.497, 0), items
-  // rotated rz = ∓1.05 so their thickness rides the plate normal).
-  // LEFT: gun-cleaning-rod tube + shovel; RIGHT: axe + starter crank.
-  P.add('hullDetail', cylZ(0.052, 1.95, 10), -1.585, 1.46, 0.35);               // cleaning tube
-  P.add('hullDark', torus(0.056, 0.012, 10), -1.585, 1.46, 1.10);
-  P.add('hullDark', torus(0.056, 0.012, 10), -1.585, 1.46, -0.40);
-  P.add('hullDark', cylZ(0.02, 0.06, 8), -1.585, 1.46, 1.34);                   // end cap
-  P.add('hullWood', box(0.028, 0.02, 0.70), -1.60, 1.415, -1.35, 0, 0, 1.05);   // shovel helve
-  P.add('hullDark', box(0.13, 0.026, 0.24), -1.598, 1.412, -1.82, 0, 0, 1.05);  // shovel blade
-  P.add('hullWood', box(0.025, 0.02, 0.62), 1.60, 1.415, 0.95, 0, 0, -1.05);    // axe helve
-  P.add('hullDark', box(0.11, 0.034, 0.13), 1.598, 1.412, 1.32, 0, 0, -1.05);   // axe head
-  P.add('hullDark', cylZ(0.02, 0.72, 8), 1.545, 1.545, -0.75);                  // starter crank tube
-  P.add('hullDark', box(0.05, 0.03, 0.06), 1.545, 1.545, -0.36, 0, 0, -1.05);   // clamp
-  // spare-link pairs flat on both sponson slopes, rear quarter (§I census)
-  for (const s of [-1, 1]) {
-    const st = tankFittings().spareTrackLinks({
-      mats: P.mats, links: 2, width: 0.15, pitch: 0.18, seed: s < 0 ? 4 : 8,
-      rotation: [0, 0, s * -1.05],
-    });
-    st.position.set(s * 1.545, 1.53, -2.45);
-    P.hullG.add(st);
-  }
-  // tow cable runs along the roof edges, bow shackles to the tail
-  towCable(P, [[-1.26, 1.87, 1.55], [-1.335, 1.90, -0.5], [-1.26, 1.87, -2.6]]);
-  towCable(P, [[1.26, 1.87, 1.55], [1.335, 1.90, -0.5], [1.26, 1.87, -2.6]]);
-  for (const s of [-1, 1]) {
-    P.add('hullDark', torus(0.04, 0.012, 10), s * 1.26, 1.875, 1.62, Math.PI / 2, 0, 0);
-    P.add('hullDark', box(0.06, 0.05, 0.09), s * 1.26, 1.878, -2.64);
-  }
-  // 2 m rod antenna, right rear deck (census; raked so the tip stays under
-  // the 2.99 cupola-crest height law)
-  {
-    const aw = tankFittings().antennaWhip({ mats: P.mats, h: 1.05, rake: 0.35, seed: 3 });
-    aw.position.set(1.12, 1.87, -2.15);
-    P.hullG.add(aw);
-  }
-  stowage(P, 'hullCloth', rng, [[-1.10, 1.93, -3.18, 0.36, 0.15, 0.44]]);
-  tarpRoll(P, 'hullCloth', -1.14, 1.90, -1.32, 0.85, 0.075, false);
-}
-
-function buildPantherTurret(P: TankBuilderPort): void {
-  // ---- TURRET: armor-true trapezoid loft — base ±0.95 rear / ±0.60 front,
-  // roof ±0.62/±0.44, h 0.75, 12° front plate (z0.97 -> 0.82 local), 6°
-  // leaning rear. One slab, §B1 planar walls.
-  P.add('turret', slab(
-    [-0.60, 0, 0.97], [0.60, 0, 0.97], [0.95, 0, -0.67], [-0.95, 0, -0.67],
-    [-0.44, 0.75, 0.82], [0.44, 0.75, 0.82], [0.62, 0.75, -0.75], [-0.62, 0.75, -0.75]));
-  P.add('turret', slab(                                                         // roof lip plate
-    [-0.43, 0.75, 0.80], [0.43, 0.75, 0.80], [0.61, 0.75, -0.74], [-0.61, 0.75, -0.74],
-    [-0.42, 0.78, 0.79], [0.42, 0.78, 0.79], [0.60, 0.78, -0.73], [-0.60, 0.78, -0.73]));
-  P.add('turret', cylY(0.84, 0.87, 0.05, P.q ? 26 : 14), 0, 0.025, -0.05);      // ring debris collar
-  // cast cupola LEFT with seven hooded periscopes, AA ring rail + the
-  // census MG34 low on the ring (tiger fitting-sink precedent)
-  cupola(P, 'turret', -0.27, 0.78, -0.35, 0.27, 0.28, 7);
-  P.add('turretDetail', torus(0.30, 0.016, P.q ? 22 : 12), -0.27, 1.02, -0.35); // AA rail
-  {
-    const mg = tankFittings().pintleMG({
-      mats: P.mats, cls: 'mag', tone: 'two-tone', seed: 7,
-      elev: 0.24, ammo: false, rotation: [0, -2.35, 0],
-    });
-    mg.position.set(-0.05, 0.96, -0.56);
-    P.turretG.add(mg);
-  }
-  P.add('turret', sph(0.10, P.q ? 14 : 10, Math.PI / 2), 0.28, 0.775, -0.55);   // ventilator dome
-  P.add('turretDark', torus(0.105, 0.014, 12), 0.28, 0.782, -0.55);
-  periscope(P, 'turretDetail', 0.30, 0.80, 0.02);                               // loader periscope
-  P.add('turretDark', box(0.16, 0.035, 0.10), -0.30, 0.785, 0.42);              // gunner sight aperture
-  P.addEquipment('turret', box(0.20, 0.028, 0.13), -0.30, 0.815, 0.46);                  // sight rain guard
-  liftEye(P, 'turretDetail', -0.50, 0.79, 0.55);
-  liftEye(P, 'turretDetail', 0.50, 0.79, 0.55);
-  liftEye(P, 'turretDetail', 0, 0.79, -0.68);
-  // rear wall round escape/communication hatch (signature G tell)
-  P.add('turret', cylZ(0.20, 0.05, P.q ? 20 : 12), 0.10, 0.38, -0.735, -0.107, 0, 0);
-  P.add('turretDark', torus(0.205, 0.012, P.q ? 18 : 12), 0.10, 0.38, -0.742, -0.107, 0, 0);
-  P.add('turretDetail', box(0.05, 0.09, 0.05), -0.14, 0.38, -0.72, -0.107, 0, 0);
-  P.add('turretDark', box(0.10, 0.03, 0.045), 0.10, 0.22, -0.745, -0.107, 0, 0);
-
-  // ---- KwK 42 L/70 with the SIGNATURE rolling-pin mantlet: full-width
-  // r0.30 cylinder half-embedded in the 12° face, FLAT disc ends (the r8
-  // squashed-sphere caps read as a ball), cast collar, TZF12a left, coax
-  // right. Muzzle +5.425 = published 8.86 overall (armor 5.25 proxy delta
-  // 0.075 flagged in the packet).
-  P.addGunExtra(box(1.18, 0.62, 0.10), 0, 0.02, 0.30);                          // sealing backplate
-  P.addGunExtra(xform(cylX(0.30, 1.20, P.q ? 26 : 14), 0, 0, 0), 0, 0.03, 0.40);
-  P.addGunExtraDark(xform(cylX(0.272, 0.015, P.q ? 26 : 14), 0, 0, 0), -0.594, 0.03, 0.40);
-  P.addGunExtraDark(xform(cylX(0.272, 0.015, P.q ? 26 : 14), 0, 0, 0), 0.594, 0.03, 0.40);
-  P.addGunExtra(cylZ(0.115, 0.12, P.q ? 18 : 12, 0.095), 0, 0, 0.72);           // cast bore collar
-  P.addGunExtraDark(cylZ(0.030, 0.10, 8), -0.40, 0.16, 0.68);                   // TZF12a sight
-  P.addGunExtraDark(cylZ(0.032, 0.10, 8), 0.42, -0.02, 0.70);                   // coax MG port
-  buildGun(P, { len: 5.175, r: 0.07, brake: 'double', baseR: 0.15 });
-  // §B3.1 muzzle bore through the exit collar
-  P.add('gunDark', cylZ(0.044, 0.02, 14), 0, 0, 5.1665);
-
-  // ---- Schachtellaufwerk: 8 axles, two painted interleave rows (recess
-  // shading off — the r4 sparse-row read), 16-bolt dished faces. Orbits:
-  // sprocket 2.90+0.36+0.175 = idler 2.91+0.35+0.175 = ±3.435 shoe run =
-  // published 6.87 EXACT (the r8 sprocket overshot to +3.485).
-  buildRunningGear(P, {
-    style: 'dished', wheelR: 0.43, wheelW: 0.14, xc: 1.38,
-    wheelZs: [2.55, 1.82, 1.09, 0.36, -0.37, -1.1, -1.83, -2.56],
-    layers: [[0.15], [0.03]], recessDepth: 0.5,
-    sprocket: { z: 2.90, y: 0.55, r: 0.36 }, idler: { z: -2.91, y: 0.50, r: 0.35 },
-    trackW: 0.66, topY: 0.99, deadSag: 0.095,
-    bayShadowBucket: 'hullRunningGearDark',
-  });
-  // AO-WALL END-FACE FIX (banked tiger-class law; baseline measured band
-  // 2/4 + shoe 12/12 on the auto wall): re-author the bay walls ending at
-  // ±2.45 — outside both wrap-disc windows (sprocket 2.54..3.26, idler
-  // -2.56..-3.26). -> clip --exact 0/0 + 0/0.
-  P.clear('hullRunningGearDark');
-  for (const s of [-1, 1]) {
-    P.add('hullRunningGearDark', new THREE.BoxGeometry(0.02, 1.10, 4.90), s * 1.10, 0.60, 0);
-  }
-
-  // ---- markings: crosses on the skirts, '435' on the leaning turret walls
-  P.decal('hull', 'cross', null, 0.42, [1.768, 0.95, 0.85], Math.PI / 2);
-  P.decal('hull', 'cross', null, 0.42, [-1.768, 0.95, 0.85], -Math.PI / 2);
-  P.decal('turret', 'number', '435', 0.34, [0.82, 0.33, -0.10], Math.PI / 2, 0, 0.415);
-  P.decal('turret', 'number', '435', 0.34, [-0.82, 0.33, -0.10], -Math.PI / 2, 0, -0.415);
-  P.topY = 1.10;
-}
-
-function buildPanther(P: TankBuilderPort): void {
-  buildPantherHull(P);
-  buildPantherForwardDeck(P);
-  buildPantherRearSides(P);
-  buildPantherTurret(P);
-}
-
-function buildM1A2(P: TankBuilderPort): void {
-  const { rng } = P;
-  P.add('hull', box(2.38, 0.6, 7.6), 0, 0.75, -0.1);                            // lower hull
-  P.add('hull', box(3.66, 0.42, 5.56), 0, 1.26, -1.18);                         // upper hull slab (low profile)
-  P.add('hull', frustum(1.78, 3.90, 1.60, 1.78, 1.60, 1.60, 1.0, 1.47));        // near-horizontal glacis
-  P.add('hull', frustum(1.78, 3.50, 3.6, 1.78, 3.90, 3.6, 0.45, 1.0));          // blunt lower front
-  // rear turbine grille
-  P.add('hull', box(3.5, 0.92, 0.1), 0, 0.96, -3.93);
-  for (const k of grilleIndices(P.q, 6, 3)) {
-    P.add('hullDark', box(3.3, 0.05, 0.04), 0, 0.62 + k * 0.14, -3.99);
-  }
-  // side skirts: 7 panels, front 3 heavy. Bottom edge rides HIGH enough that
-  // the lower run of road wheels and track clearly show beneath (r3 critique:
-  // skirts to the ground made the tank hover on a black strip).
-  for (const s of [-1, 1]) {
-    for (let k = 0; k < 7; k++) {
-      const heavy = k < 3;
-      const z = 3.35 - k * 1.06;
-      P.add('hull', box(heavy ? 0.09 : 0.05, 0.5, 0.99), s * 1.86, 0.82, z);
-      if (P.q && heavy) P.add('hullDark', box(0.03, 0.08, 0.3), s * 1.92, 0.97, z);
-    }
-  }
-  towCable(P, [[-1.2, 1.24, 2.66], [0, 1.34, 2.2], [1.2, 1.24, 2.66]]);
-  towCable(P, [[-1.0, 1.28, -3.8], [0, 1.38, -3.97], [1.0, 1.28, -3.8]]);
-  // glacis furniture: V splash guard, fuel filler caps, driver periscopes
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', box(0.95, 0.055, 0.07), s * 0.44, 1.38, 2.35, -0.2, s * 0.42, 0);
-    P.add('hullDetail', cylY(0.09, 0.09, 0.04, 12), s * 1.15, 1.475, 0.9);      // filler caps
-  }
-  periscope(P, 'hullDetail', -0.25, 1.49, 1.52);
-  periscope(P, 'hullDetail', 0.25, 1.49, 1.52);
-  for (const s of [-1, 1]) P.add('hullRubber', box(0.62, 0.4, 0.03), s * 1.35, 0.5, 3.62, -0.15, 0, 0); // mud flaps
-  for (const s of [-1, 1]) {
-    P.add('hullDark', box(0.16, 0.08, 0.05), s * 1.45, 1.12, -3.99);            // taillights
-    P.add('hullDark', box(0.2, 0.09, 0.09), s * 1.35, 1.18, 2.98);              // headlight clusters
-    P.add('hullGlass', markVehicleNightLens(box(0.16, 0.06, 0.02), 'headlight'), s * 1.35, 1.18, 3.032); // lens strip
-    P.add('hullDetail', torus(0.05, 0.016, 12), s * 1.1, 1.44, 1.9);            // lifting eyes
-    liftEye(P, 'hullDetail', s * 1.5, 1.49, -2.6);
-  }
-  // turret: near-hull-width flat-faceted body + the long rear bustle that
-  // defines the Abrams silhouette (~91% hull width; body+rack ≈ 45% of hull
-  // length behind the ring — matched against SEPv3 plan proportions, r3)
-  const TW = 1.66;
-  P.add('turret', frustum(TW, 0.26, -2.62, TW, 0.12, -2.62, 0.0, 0.85));        // main body
-  P.add('turret', slab(                                                          // right cheek wedge
-    [0.24, 0, 1.12], [TW, 0, 0.26], [TW, 0, -0.10], [0.24, 0, 0.74],
-    [0.24, 0.85, 0.98], [TW, 0.85, 0.12], [TW, 0.85, -0.24], [0.24, 0.85, 0.6]));
-  P.add('turret', slab(                                                          // left cheek wedge
-    [-TW, 0, 0.26], [-0.24, 0, 1.12], [-0.24, 0, 0.74], [-TW, 0, -0.10],
-    [-TW, 0.85, 0.12], [-0.24, 0.85, 0.98], [-0.24, 0.85, 0.6], [-TW, 0.85, -0.24]));
-  P.add('turret', box(0.6, 0.64, 0.55), 0, 0.32, 0.92);                         // gun embrasure block
-  // bustle stowage rack: LONG slatted basket hanging over the engine deck —
-  // the signature Abrams rear. Frame rails + vertical slats + packed gear.
-  const rkZ = -3.34, rkT = 0.76, rkB = 0.22;
-  P.add('turretDetail', box(3.24, 0.05, 0.05), 0, rkT, rkZ);                    // rear top rail
-  P.add('turretDetail', box(3.24, 0.05, 0.05), 0, rkB, rkZ);                    // rear bottom rail
-  for (const s of [-1, 1]) {
-    P.add('turretDetail', box(0.05, 0.05, 0.72), s * 1.60, rkT, -2.98);         // side rails
-    P.add('turretDetail', box(0.05, 0.05, 0.72), s * 1.60, rkB, -2.98);
-  }
-  for (let k = 0; k < 14; k++) {                                                // rear slats
-    P.add('turretDetail', box(0.035, rkT - rkB, 0.035), -1.56 + k * 0.24, (rkT + rkB) / 2, rkZ);
-  }
-  for (const s of [-1, 1]) for (let k = 0; k < 3; k++) {                        // side slats
-    P.add('turretDetail', box(0.035, rkT - rkB, 0.035), s * 1.60, (rkT + rkB) / 2, -2.72 - k * 0.22);
-  }
-  P.add('turretDark', openRackGrid(3.16, 0.66, 0.020, 6, 14),
-    0, rkB + 0.03, -2.98);                                                      // open welded floor lattice
-  stowage(P, 'turretCloth', rng, [
-    [-1.15, 0.52, -2.98, 0.6, 0.46, 0.6], [-0.35, 0.58, -2.96, 0.72, 0.56, 0.62],
-    [0.55, 0.52, -2.98, 0.55, 0.44, 0.6], [1.25, 0.46, -2.96, 0.42, 0.34, 0.55],
-  ]);
-  jerryCan(P, 'turretCloth', -1.48, 0.5, -2.92, 0.12);
-  jerryCan(P, 'turretCloth', 0.95, 0.48, -3.0, -0.15);
-  ammoCan(P, 'turretDark', 1.45, 0.42, -2.8, 0.3);
-  tarpRoll(P, 'turretCloth', 0, 0.88, -2.8, 1.6, 0.11, true);
-  // roof furniture: CITV (fwd-left), GPS doghouse (roof right), CROWS, hatches
-  P.add('turretDetail', cylY(0.14, 0.16, 0.24, 16), -0.72, 0.96, 0.5);
-  P.add('turretDark', box(0.26, 0.24, 0.28), -0.72, 1.18, 0.5);                 // CITV head
-  P.add('turretGlass', box(0.18, 0.13, 0.02), -0.72, 1.18, 0.65);               // CITV mirror window
-  P.addEquipment('turret', box(0.55, 0.34, 0.6), 0.78, 1.0, 0.42);                       // GPS doghouse
-  P.add('turretDark', box(0.48, 0.16, 0.06), 0.78, 0.98, 0.74);                 // GPS window frame
-  P.add('turretGlass', box(0.42, 0.11, 0.02), 0.78, 0.98, 0.775);               // GPS lens
-  // CROWS-LP RWS: pedestal ring, sensor cradle, elevated .50cal with a real
-  // receiver + barrel + ammo box (not an anonymous black slab stack)
-  P.add('turretDetail', cylY(0.16, 0.19, 0.08, 12), 0.48, 0.9, -0.55);          // base ring
-  P.add('turretDetail', cylY(0.08, 0.1, 0.16, 10), 0.48, 1.0, -0.55);           // pedestal
-  P.add('turretDetail', box(0.3, 0.3, 0.36), 0.48, 1.2, -0.55);                 // cradle body
-  P.add('turretDark', box(0.2, 0.12, 0.05), 0.48, 1.16, -0.35);                 // optics window
-  P.add('turretDark', box(0.1, 0.12, 0.5), 0.58, 1.38, -0.41);                  // M2 receiver
-  P.add('turretDark', cylZ(0.026, 0.66, 8), 0.58, 1.38, 0.15);                  // M2 barrel
-  P.add('turretDark', cylZ(0.04, 0.14, 8), 0.58, 1.38, 0.45);                   // barrel shroud step
-  P.add('turretDetail', box(0.12, 0.16, 0.24), 0.34, 1.34, -0.49);              // ammo box
-  P.add('turret', cylY(0.24, 0.24, 0.06, 12), -0.75, 0.87, -0.5);               // loader hatch
-  pintleMG(P, -0.75, 0.87, -0.65, false);
-  P.add('turret', cylY(0.2, 0.2, 0.05, 12), 0.72, 0.87, -0.15);                 // commander hatch
-  // Blow-off panel: olive-drab detail material, NOT gunmetal `dark` — a 1.25 m
-  // dark slab dead-center of the chase camera read as an unlit black rectangle
-  // (r2 lighting critique). Detail shades like the surrounding armor.
-  P.add('turretDetail', box(1.3, 0.02, 1.0), 0, 0.856, -1.8);                   // blow-off panel seam
-  for (const s of [-1.52, 1.52]) P.add('turretDark', box(0.02, 0.9, 0.02), s, 1.28, -2.5, 0, 0, s * 0.05);
-  P.add('turretDetail', box(0.035, 0.55, 0.035), -1.2, 1.1, -1.4);              // wind sensor mast
-  smokeCluster(P, 1.44, 0.56, 0.5, 6, 0.55);
-  smokeCluster(P, -1.44, 0.56, 0.5, 6, -0.55);
-  // sponson stowage rails + gear along the turret sides
-  for (const s of [-1, 1]) {
-    P.add('turretDetail', box(0.04, 0.26, 1.5), s * 1.71, 0.42, -1.5);
-    stowage(P, 'turretCloth', rng, [[s * 1.70, 0.44, -1.45, 0.15, 0.2, 0.85]]);
-    ammoCan(P, 'turretDark', s * 1.69, 0.4, -0.6, s * 0.1);
-    tarpRoll(P, 'turretCloth', s * 1.70, 0.62, -1.85, 0.55, 0.07, false, 8);
-  }
-  P.addGunExtra(box(0.95, 0.56, 0.36), 0, 0.02, 0.3);                           // boxy mantlet housing
-  P.addGunExtra(box(0.6, 0.44, 0.2), 0, 0, 0.54);
-  buildGun(P, { len: 5.28, r: 0.085, sleeve: true, evac: 0.55, collar: true, baseR: 0.17 });
-  buildRunningGear(P, {
-    style: 'rubber', wheelR: 0.33, wheelW: 0.23, xc: 1.5,
-    wheelZs: [2.9, 1.93, 0.96, 0.0, -0.97, -1.94, -2.9],
-    sprocket: { z: -3.5, y: 0.44, r: 0.33 }, idler: { z: 3.45, y: 0.42, r: 0.31 },
-    trackW: 0.635, topY: 0.9, paintedEnds: true, coveredTop: true,
-  });
-  P.decal('hull', 'number', 'B-24', 0.4, [1.92, 0.82, 2.9], Math.PI / 2);
-  P.decal('hull', 'number', 'B-24', 0.4, [-1.92, 0.82, 2.9], -Math.PI / 2);
-  P.decal('turret', 'number', 'B24', 0.36, [1.67, 0.42, -1.0], Math.PI / 2);
-  P.decal('turret', 'number', 'B24', 0.36, [-1.67, 0.42, -1.0], -Math.PI / 2);
-  // turbine exhaust staining across the rear grille doors
-  P.decal('hull', 'soot', null, 1.1, [0.7, 1.0, -4.02], Math.PI);
-  P.decal('hull', 'soot', null, 1.1, [-0.7, 1.0, -4.02], Math.PI);
-  P.topY = 0.88;
-}
-
-function addT90MRearSlatCage(P: TankBuilderPort): void {
-  for (const side of [-1, 1]) {
-    // Side rails and vertical bars wrap the rear third of each skirt.
-    P.add('hullDetail', box(0.03, 0.045, 1.05), side * 1.99, 1.08, -2.72);
-    P.add('hullDetail', box(0.03, 0.045, 1.05), side * 1.99, 0.64, -2.72);
-    for (let slat = 0; slat < 9; slat++) {
-      P.add('hullDark', box(0.024, 0.40, 0.032),
-        side * 1.99, 0.86, -2.24 - slat * 0.12);
-    }
-    for (const z of [-2.35, -3.15]) {
-      P.add('hullDetail', box(0.12, 0.05, 0.05), side * 1.93, 1.08, z);
-    }
-    // Corner rails turn the cage onto the rear plate.
-    P.add('hullDetail', box(0.42, 0.045, 0.03), side * 1.78, 1.08, -3.68);
-    P.add('hullDetail', box(0.42, 0.045, 0.03), side * 1.78, 0.64, -3.68);
-    for (let slat = 0; slat < 4; slat++) {
-      P.add('hullDark', box(0.032, 0.40, 0.026),
-        side * (1.94 - slat * 0.12), 0.86, -3.68);
-    }
-  }
-  P.add('hullDetail', box(2.9, 0.045, 0.03), 0, 1.08, -3.74);
-  P.add('hullDetail', box(2.9, 0.045, 0.03), 0, 0.64, -3.74);
-  for (let slat = 0; slat < 20; slat++) {
-    P.add('hullDark', box(0.024, 0.40, 0.026), -1.33 + slat * 0.14, 0.86, -3.74);
-  }
-  for (const side of [-1, 1]) {
-    P.add('hullDetail', box(0.05, 0.05, 0.14), side * 1.1, 1.08, -3.62);
-  }
-}
-
-function buildT90M(P: TankBuilderPort): void {
-  const { rng } = P;
-  // r7 hull rebuild (barge-hull critical): the real T-90M side is essentially
-  // TRACKS + SKIRTS — no meter-tall sponson wall. Lower hull narrows to sit
-  // inside the tracks, the deck is a shallow band from the fender line
-  // (1.10) to the 1.40 roof, and the glacis drops with it. Height to turret
-  // roof ≈ 2.14 m — reads a full head shorter than the NATO tanks.
-  P.add('hull', box(2.4, 0.57, 6.6), 0, 0.715, -0.1);                           // lower hull
-  // r5 (critic: "hull far too tall and slab-sided"): the deck band tapers
-  // inward from the fender line to the roof like the real T-72/90 curved
-  // deck edge — the old full-width 0.30 m box read as a second hull wall
-  // standing on the skirts.
-  P.add('hull', frustum(1.73, 3.02, -3.32, 1.48, 2.96, -3.28, 1.10, 1.40));     // tapered deck band
-  fenders(P, 1.31, 1.91, 1.085, -3.4, 3.25, 0.035);                             // fender line over the tracks
-  // r5 ("the bow is an exaggerated faceted ship-prow beak"): the crest of
-  // the glacis pulled back 3.35 -> 3.26 and the lower plate stands nearer
-  // vertical (3.10 -> 3.16 at the floor), flattening the jutting beak
-  // profile toward the real T-90M nose line.
-  P.add('hull', frustum(1.64, 3.26, 1.95, 1.70, 1.90, 1.95, 0.85, 1.40));       // 68° glacis
-  P.add('hull', frustum(1.64, 3.16, 3.02, 1.64, 3.26, 3.02, 0.43, 0.85));       // lower front
-  // fender-underside AO so the running gear reads against a shadowed pocket
-  for (const s of [-1, 1]) {
-    P.add('hullShadow', new THREE.BoxGeometry(0.55, 0.026, 6.3), s * 1.55, 1.075, -0.1);
-  }
-  // driver hatch strip on the glacis center between the ERA rows
-  P.add('hull', box(0.5, 0.05, 0.45), 0, 1.30, 2.18, -1.19, 0, 0);
-  // V splash board — r5: rides PROUD across the Relikt tile field (the real
-  // T-90M board crosses the ERA courses), wider and standing off the plane
-  for (const s of [-1, 1]) P.add('hullDetail', box(1.0, 0.06, 0.09), s * 0.46, 1.13, 2.72, -1.19, s * 0.5, 0);
-  // skirts (r6 proportion fix): the panel hangs from the sponson line down to
-  // 0.66 m ONLY — the 0.75 m road wheels show clearly beneath it instead of
-  // the old full-depth slab wall that swallowed half the vehicle height.
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.04, 0.42, 6.45), s * 1.88, 0.87, -0.08);
-    // rubber flap seams over the rear (un-bricked) end
-    for (let k = 0; k < 3; k++) {
-      P.add('hullDark', box(0.048, 0.34, 0.022), s * 1.88, 0.83, -2.12 - k * 0.42);
-    }
-    // lower dust flap lip
-    P.add('hullRubber', box(0.03, 0.1, 6.4), s * 1.88, 0.62, -0.08);
-  }
-  // unditching log — tank_models r1 (critic: "no unditching log ... rear
-  // identity is empty"): the tucked log was invisible behind the deck lip.
-  // Strapped PROUD across the upper rear plate, slightly canted, with end
-  // grain discs and retaining straps (roster §7.5 rear kit).
-  P.add('hullWood', cylX(0.135, 2.35, 12), 0, 1.16, -3.46, 0, 0, 0.045);
-  for (const s of [-1, 1]) {
-    P.add('hullWood', xform(cylX(0.14, 0.03, 12), 0, 0, 0), s * 1.16, 1.16 + s * 0.05, -3.46); // end grain
-    P.add('hullDark', box(0.06, 0.34, 0.04), s * 0.72, 1.14 + s * 0.03, -3.50); // retaining straps
-  }
-  // rear long-range fuel drums on the back plate (T-90 signature)
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', cylY(0.14, 0.14, 1.05, 12), s * 0.85, 0.85, -3.52, 0, 0, s * 0.10);
-    P.add('hullDark', box(0.05, 0.4, 0.03), s * 0.85, 0.85, -3.64);             // retaining strap
-  }
-  // rear plate service detail (r1: "featureless rear plate"): round
-  // transmission access caps + louvred oil-cooler strip between the drums
-  P.add('hullDark', box(1.05, 0.30, 0.03), 0, 0.72, -3.44);
-  for (let k = 0; k < 4; k++) P.add('hullDetail', box(0.95, 0.045, 0.045), 0, 0.62 + k * 0.075, -3.455);
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', cylZ(0.14, 0.04, 12), s * 0.45, 1.12, -3.42);           // access caps
-    P.add('hullDark', xform(torus(0.14, 0.014, 12), 0, 0, 0, Math.PI / 2, 0, 0), s * 0.45, 1.12, -3.43);
-  }
-  // engine deck grille + intake hump on the new flat band — louvre banks are
-  // ALWAYS built (r1: "featureless engine deck" — they were q-gated away)
-  P.add('hullDark', box(1.6, 0.02, 0.9), 0, 1.405, -2.15);
-  for (let k = 0; k < 5; k++) P.add('hullDetail', box(1.5, 0.025, 0.06), 0, 1.415, -1.85 - k * 0.16);
-  P.add('hullDark', box(0.9, 0.02, 0.55), 0.42, 1.406, -2.95);                  // radiator outlet
-  for (let k = 0; k < 3; k++) P.add('hullDetail', box(0.8, 0.025, 0.055), 0.42, 1.415, -3.1 + k * 0.14);
-  P.add('hull', box(0.9, 0.08, 0.7), -0.55, 1.44, -1.35);                       // intake hump
-  // right-fender flat fuel/stowage boxes (T-72/90 family signature)
-  P.add('hull', box(0.42, 0.20, 1.35), 1.62, 1.20, -1.3);
-  P.add('hullDark', box(0.43, 0.02, 0.03), 1.62, 1.20, -1.02);                  // lid seam
-  P.add('hull', box(0.42, 0.18, 0.95), 1.62, 1.19, 0.25);
-  headlight(P, -1.5, 1.15, 3.12, -0.2, 0.05);                                   // fender headlight
-  liftEye(P, 'hullDetail', -1.2, 1.42, 1.55);
-  liftEye(P, 'hullDetail', 1.2, 1.42, 1.55);
-  towCable(P, [[-1.3, 1.05, 2.95], [-0.4, 0.98, 3.12], [0.5, 1.03, 3.02]]);     // bow tow cable
-  spareTrackStrip(P, 'hull', 1.3, 1.18, 2.42, 2, -1.15, 0);                     // spare links on glacis edge
-  // slat-armor cage around the engine rear corners — tank_models r1 (critic:
-  // "the armor model HAS a slat_cage plate with no visual counterpart"):
-  // proper standoff cage — top/bottom rails on standoff arms with dense
-  // vertical slat bars, wrapping the rear plate and both rear corners.
-  addT90MRearSlatCage(P);
-  // turret (r5 FULL REBUILD — critic critical: "turret ~40% under-scale,
-  // nearly flush with the deck on a fictional plinth, zero Relikt ERA on the
-  // cheeks — not recognizable as a T-90M"). Per roster §7.5: a WELDED
-  // FLAT-FACETED shell (~2.35 m plan, near-vertical walls, flat roof) that
-  // reads compact-but-massive, completely cloaked in angular ERA: chunky
-  // wedge BLOCK clusters on both front cheeks meeting in the Relikt V, tile
-  // rows along the sides, squared bustle box with snorkel, and the full roof
-  // set (Sosna-U doors left of gun, pano stalk, Kord RWS, met mast).
-  const T90H = 0.72;                                                            // wall top / flat roof
-  P.add('turret', polyTurret([
-    [0.36, 1.04], [0.86, 0.76], [1.10, 0.30], [1.12, -0.18], [0.94, -0.60],
-    [0.52, -0.88], [-0.52, -0.88], [-0.94, -0.60], [-1.12, -0.18], [-1.10, 0.30],
-    [-0.86, 0.76], [-0.36, 1.04],
-  ], T90H, 1.05, 0.90), 0, 0, 0);
-  // Relikt cheek clusters: two-course chunky wedge BLOCKS angling back from
-  // the gun embrasure — the V nose that IS the Proryv's visual identity.
-  // The strippable instanced tiles below ride these faces.
-  for (const s of [-1, 1]) {
-    P.add('turret', box(1.00, 0.48, 0.30), s * 0.55, 0.30, 0.78, -0.10, s * 0.55, 0);   // main wedge course
-    P.add('turret', box(0.84, 0.20, 0.26), s * 0.52, 0.60, 0.68, -0.34, s * 0.55, 0);   // chamfered top course
-    P.add('turret', box(0.62, 0.42, 0.26), s * 1.02, 0.26, 0.10, -0.06, s * 1.15, 0);   // side shoulder cluster
-  }
-  // squared bustle box (new-for-the-M ammo/APU bin) + slat screen + snorkel
-  P.add('turret', box(1.72, 0.46, 0.80), 0, 0.26, -1.28);                       // bustle box
-  P.add('turretDetail', box(1.58, 0.04, 0.74), 0, 0.51, -1.28);                 // lid rail
-  for (let k = 0; k < 10; k++) {                                                // bustle slat screen
-    P.add('turretDetail', box(0.02, 0.40, 0.05), -0.9 + k * 0.2, 0.26, -1.72);
-  }
-  // snorkel tube stowed transversely on the bustle (§7.5 classic Russian ID)
-  // — r5 ("the snorkel is a fat drum that reads as a WWII fuel barrel"):
-  // slimmed to real OPVT tube proportions (~13 cm dia), longer than the
-  // bustle so both ends overhang, thin end rings + clamp straps.
-  P.add('turretDetail', cylX(0.062, 1.98, 12), 0, 0.60, -1.46);
-  for (const s of [-1, 1]) {
-    P.add('turretDark', box(0.05, 0.13, 0.04), s * 0.55, 0.55, -1.46);          // clamp straps
-    P.add('turretDark', xform(cylX(0.068, 0.03, 12), 0, 0, 0), s * 0.98, 0.60, -1.46); // end rings
-  }
-  // roof set on the flat crown: Sosna-U gunner sight with armored DOORS left
-  // of the gun, commander's pano periscope, T05BV-1 RWS with Kord, met mast
-  P.add('turret', box(0.52, 0.34, 0.44), -0.44, T90H + 0.13, 0.42);             // Sosna-U housing
-  P.add('turret', box(0.56, 0.10, 0.10), -0.44, T90H + 0.32, 0.60);             // brow
-  P.add('turretDark', box(0.44, 0.24, 0.05), -0.44, T90H + 0.12, 0.645);        // door recess
-  P.add('turret', box(0.20, 0.24, 0.03), -0.57, T90H + 0.12, 0.67, 0, 0.5, 0);  // left door (swung)
-  P.add('turretGlass', box(0.18, 0.14, 0.02), -0.36, T90H + 0.12, 0.665);       // Sosna-U lens
-  P.add('turretDetail', cylY(0.06, 0.065, 0.28, 10), 0.24, T90H + 0.10, -0.40); // pano stalk
-  P.add('turretDark', cylY(0.115, 0.115, 0.20, 12), 0.24, T90H + 0.32, -0.40);  // pano head
-  P.add('turretGlass', box(0.12, 0.06, 0.02), 0.24, T90H + 0.34, -0.29);
-  // T05BV-1 RWS: ring + pedestal + cradle + Kord with ammo box
-  P.add('turretDetail', cylY(0.17, 0.19, 0.07, 12), 0.55, T90H + 0.03, 0.0);
-  P.add('turretDetail', cylY(0.07, 0.09, 0.20, 10), 0.55, T90H + 0.16, 0.0);
-  P.add('turretDetail', box(0.26, 0.24, 0.34), 0.55, T90H + 0.35, 0.0);
-  P.add('turretDark', box(0.16, 0.1, 0.05), 0.55, T90H + 0.32, 0.19);           // RWS optics
-  P.add('turretDark', box(0.09, 0.1, 0.44), 0.63, T90H + 0.51, 0.07);           // Kord receiver
-  P.add('turretDark', cylZ(0.024, 0.6, 8), 0.63, T90H + 0.51, 0.60);            // Kord barrel
-  P.add('turretDetail', box(0.11, 0.14, 0.2), 0.43, T90H + 0.47, 0.03);         // ammo box
-  P.add('turretDetail', box(0.025, 0.4, 0.025), -0.62, T90H + 0.18, -0.70);     // met mast
-  P.add('turretDetail', box(0.03, 0.55, 0.03), -0.80, T90H + 0.14, -1.05, 0, 0, 0.12); // whip antenna
-  // commander/gunner hatch rings on the flat roof
-  P.add('turret', cylY(0.23, 0.23, 0.04, 14), 0.42, T90H + 0.02, -0.52);
-  P.add('turret', cylY(0.21, 0.21, 0.04, 14), -0.42, T90H + 0.02, -0.42);
-  // grab rails along the bustle sides
-  for (const s of [-1, 1]) {
-    P.add('turretDetail', box(0.025, 0.025, 0.7), s * 0.90, 0.48, -1.15);
-    P.add('turretDetail', box(0.025, 0.08, 0.025), s * 0.90, 0.44, -0.85);
-    P.add('turretDetail', box(0.025, 0.08, 0.025), s * 0.90, 0.44, -1.45);
-  }
-  // 902B dischargers: 2x6 angled off the turret front corners (§7.5)
-  smokeCluster(P, 1.06, 0.44, 0.40, 6, 0.85, 0.6);
-  smokeCluster(P, -1.06, 0.44, 0.40, 6, -0.85, 0.6);
-  P.addGunExtra(box(0.44, 0.44, 0.30), 0, 0.02, 0.55);                          // embrasure block
-  P.addGunExtra(cylZ(0.14, 0.34, 12, 0.17), 0, 0, 0.80);                        // mantlet collar
-  buildGun(P, { len: 6.0, r: 0.068, sleeve: true, evac: 0.5, baseR: 0.15 });
-  // r8: sprocket/idler raised + shrunk — at road-wheel height and size they
-  // read as a 7th road wheel per side (roster doc is emphatic: SIX), and the
-  // raised ends give the run its approach/departure rises.
-  buildRunningGear(P, {
-    style: 'rubber', wheelR: 0.375, wheelW: 0.2, xc: 1.6, dishR: 0.76,
-    wheelZs: [2.55, 1.53, 0.51, -0.51, -1.53, -2.55],
-    sprocket: { z: -3.08, y: 0.54, r: 0.27 }, idler: { z: 3.04, y: 0.52, r: 0.25 },
-    rollers: [1.5, 0, -1.5].map((z) => ({ z, y: 0.95, r: 0.09 })),
-    // r3 (critic major: "track guide horns silhouette above the fender line
-    // the full hull length — on the real T-90M the top run is fully
-    // covered"): suppress return-run link pads under the fender/skirt line.
-    trackW: 0.58, topY: 0.88, arms: true, paintedEnds: true, coveredTop: true,
-  });
-  // ---- Relikt ERA bricks (instanced, strippable per armor plate name) ----
-  // Glacis rows seated on the r5 glacis plane z(y) = 1.90 + (1.40-y)*2.473.
-  const t90GlacisZ = (y: number): number => 1.90 + (1.40 - y) * 2.473 + 0.04;
-  // r5 ("glacis reads as smooth wide panels instead of a grid of Relikt
-  // tiles with visible gaps"): a DARK mounting bed sits behind the field and
-  // the courses spread to a 0.325/0.15 pitch, so every tile stands as a
-  // proud block with recessed seam gaps on all four sides.
-  for (const s of [-1, 1]) {
-    P.add('hullDark', box(1.56, 0.60, 0.03), s * 0.85, 1.15, t90GlacisZ(1.15) - 0.055, -68 * D2R, 0, 0);
-  }
-  // r3: alternate rows pitch ±9° off the glacis plane so consecutive brick
-  // courses catch the key light differently — the sawtooth chevron SECTION
-  // of real Relikt glacis panels, not one co-planar sticker sheet.
-  P.eraCluster('glacis_era_R', (put) => {
-    for (let row = 0; row < 4; row++) for (let c = 0; c < 5; c++) {
-      const y = 0.93 + row * 0.15;
-      put(0.17 + c * 0.325, y, t90GlacisZ(y) + (row % 2 ? 0.012 : 0),
-        (-68 + (row % 2 ? 9 : -9)) * D2R, 0, 0);
-    }
-  });
-  P.eraCluster('glacis_era_L', (put) => {
-    for (let row = 0; row < 4; row++) for (let c = 0; c < 5; c++) {
-      const y = 0.93 + row * 0.15;
-      put(-0.17 - c * 0.325, y, t90GlacisZ(y) + (row % 2 ? 0.012 : 0),
-        (-68 + (row % 2 ? 9 : -9)) * D2R, 0, 0);
-    }
-  });
-  // Turret cheek tiles ride ON the rebuilt chunky wedge-course faces — 2 rows
-  // x 5 cols per side, parallel to the 0.55 rad plan wedge angle (r5).
-  const t90Cheek = (put: EraPlacement, s: Side): void => {
-    const dx = Math.cos(0.55), dz = -Math.sin(0.55);
-    const nx = Math.sin(0.55), nz = Math.cos(0.55);
-    for (let row = 0; row < 2; row++) for (let c = 0; c < 5; c++) {
-      const t = -0.40 + c * 0.20;
-      put(s * (0.55 + dx * t + nx * 0.185), 1.59 + row * 0.185,
-        0.78 + dz * t + nz * 0.185, -0.10, s * 0.55, 0);
-    }
-  };
-  P.eraCluster('turret_era_R', (put) => t90Cheek(put, 1), true);
-  P.eraCluster('turret_era_L', (put) => t90Cheek(put, -1), true);
-  // side rows on the shoulder clusters (1.15 rad plan angle)
-  const t90Side = (put: EraPlacement, s: Side): void => {
-    const dx = Math.cos(1.15), dz = -Math.sin(1.15);
-    const nx = Math.sin(1.15), nz = Math.cos(1.15);
-    for (let row = 0; row < 2; row++) for (let c = 0; c < 4; c++) {
-      const t = -0.22 + c * 0.15;
-      put(s * (1.02 + dx * t + nx * 0.165), 1.56 + row * 0.18,
-        0.10 + dz * t + nz * 0.165, -0.06, s * 1.15, 0);
-    }
-  };
-  P.eraCluster('side_era_R', (put) => t90Side(put, 1), true);
-  P.eraCluster('side_era_L', (put) => t90Side(put, -1), true);
-  // Skirt tiles run (nearly) the FULL skirt length in two rows on the raised
-  // panel; the last metre stays rubber flaps (r6: tiles stopped mid-hull).
-  // r3 (critic major: "skirt ERA is uniform minecraft slabs with deep black
-  // gaps"): the 0.44 m column pitch left 0.16 m voids between 0.28 m tiles.
-  // Real Relikt skirt panels are contiguous — tiles now butt at a 0.295 m
-  // pitch with a 0.055 m row gap, reading as one plated run with seam lines.
-  P.eraCluster('skirt_era_R', (put) => {
-    for (let c = 0; c < 17; c++) for (let row = 0; row < 2; row++)
-      put(1.92, 0.77 + row * 0.185, 3.05 - c * 0.295, 0, Math.PI / 2, 0);
-  });
-  P.eraCluster('skirt_era_L', (put) => {
-    for (let c = 0; c < 17; c++) for (let row = 0; row < 2; row++)
-      put(-1.92, 0.77 + row * 0.185, 3.05 - c * 0.295, 0, -Math.PI / 2, 0);
-  });
-  // r5: numbers on the rebuilt faceted side walls, ahead of the bustle box
-  // r1: number pushed proud of the faceted wall (was buried inside it) and
-  // enlarged — the roster's white tactical number has to read at garage range
-  P.decal('turret', 'number', '527', 0.38, [1.10, 0.30, -0.35], Math.PI / 2, 0, 0.12);
-  P.decal('turret', 'number', '527', 0.38, [-1.10, 0.30, -0.35], -Math.PI / 2, 0, -0.12);
-  P.topY = 0.95;
-}
-
-function buildLeo2A7HullShell(P: TankBuilderPort): void {
-  // r7 hull rework (barge critique): the full-width 0.64-tall sponson slab
-  // and its long rear overhang are gone — the upper hull is a shallow band
-  // whose rear face sits flush over the tracks, the heavy skirts climb to
-  // the fender line, and the deck carries the fan/grille furniture.
-  P.add('hull', box(2.16, 0.58, 7.5), 0, 0.79, 0);                              // lower hull between native courses
-  // r4 BOW IDENTITY REBUILD (critic major — the front read as a fictional
-  // REAR: "long bare downward-sloping engine deck with a huge stern
-  // overhang"). Root cause: the beak sat at y 1.0, stretching the glacis
-  // into a 2.8 m 14-deg ramp over a dropped fender shelf. Real Leo 2: HIGH
-  // prow (~1.45 m), big steeply-raked lower plate, SHORT near-horizontal
-  // glacis (81 deg) meeting the flat FULL-WIDTH deck at a crease ~1.8 m
-  // behind the nose. Deck band widened back to hull width and extended to
-  // the crease; the low fender shelf is gone (the real deck spans the
-  // sponsons in one plane with a thin edge lip).
-  P.add('hull', box(3.66, 0.42, 5.75), 0, 1.51, -0.845);                        // full-width deck band (1.30-1.72)
-  fenders(P, 1.70, 1.88, 1.705, -3.72, 2.0, 0.035);                             // deck-edge lip strip
-  // glacis spans the FULL deck width at the crease (a narrower plate left the
-  // band corners overhanging as bare ledges) and tapers to the beak
-  P.add('hull', frustum(1.72, 3.83, 2.03, 1.83, 2.13, 2.03, 1.45, 1.72));       // short 81-deg glacis
-  // Keep the complete lower bow, but form real terminal-wheel pockets below
-  // the shoulder flare.  The former single full-width frustum occupied both
-  // native track lanes from y=.50-.84; visually the end shoes passed through
-  // solid glacis.  A narrow load-bearing chin now stays between the courses
-  // until y=1.08, then the original full-width shoulder returns above them.
-  P.add('hull', frustum(1.08, 3.42, 3.55, 1.08, 3.67, 3.55, 0.5, 1.08));         // lower chin between tracks
-  P.add('hull', frustum(1.08, 3.67, 3.55, 1.72, 3.83, 3.55, 1.08, 1.45));       // preserved full shoulder flare
-  P.add('hull', box(3.44, 0.38, 1.62), 0, 1.27, 2.80);                          // nose interior fill above pockets
-  // front mud flaps hang off the heavy-skirt leading edge (grounds the nose)
-  for (const s of [-1, 1]) {
-    P.add('hullRubber', box(0.34, 0.42, 0.035), s * 1.68, 0.78, 4.08);
-  }
-  // vertical rear plate flush with the hull end — no overhang box.
-  // tank_models r2 (critic major: "rear hull reads as a bare sloped slab —
-  // real Leo 2 rear plate is near-vertical with two cooling-fan circles and
-  // exhaust grilles"): the plate now runs deck-to-track-line as one visibly
-  // VERTICAL face (upper full-width band + lower between-the-tracks plate),
-  // and carries the Leopard's signature pair of big circular cooling-fan
-  // grilles in relief — dark disc, proud rim ring, radial slat bars.
-  P.add('hull', box(3.1, 0.64, 0.12), 0, 1.40, -3.70);
-  P.add('hull', box(2.12, 0.62, 0.10), 0, 0.80, -3.72);
-  for (const s of [-1, 1]) {
-    const fseg = P.q ? 26 : 14;
-    P.add('hullDark', xform(cylZ(0.335, 0.03, fseg), 0, 0, 0), s * 0.86, 1.26, -3.775);   // fan disc
-    P.add('hullDetail', xform(torus(0.335, 0.032, fseg), 0, 0, 0, Math.PI / 2, 0, 0), s * 0.86, 1.26, -3.79); // proud rim
-    P.add('hullDetail', xform(cylZ(0.07, 0.05, 10), 0, 0, 0), s * 0.86, 1.26, -3.80);     // hub
-    for (let k = 0; k < 4; k++) {                                               // radial slat bars
-      const a = (k / 4) * Math.PI;
-      P.add('hullDetail', box(0.62, 0.052, 0.04),
-        s * 0.86, 1.26, -3.792, 0, 0, a + s * 0.2);
-    }
-    P.add('hullDetail', xform(torus(0.19, 0.02, 12), 0, 0, 0, Math.PI / 2, 0, 0), s * 0.86, 1.26, -3.788); // inner ring
-  }
-}
-
-function buildLeo2A7Deck(P: TankBuilderPort): void {
-  // rear DECK (r10 rework — critic: "completely flat engine deck with zero
-  // grilles, blank rear plate, unrecognizable from behind"): twin circular
-  // cooling fans with ALWAYS-ON radial slat bars, a full-width transverse
-  // radiator louver inset across the rearmost deck, torsion-bar access caps
-  // along the side strips, and a rear plate carrying exhaust louvres, tow
-  // shackles, taillights and a convoy-light cluster.
-  for (const s of [-1, 1]) {
-    P.add('hullDark', cylY(0.40, 0.40, 0.025, P.q ? 28 : 14), s * 0.80, 1.725, -2.55);
-    P.add('hullDetail', torus(0.40, 0.035, P.q ? 26 : 14), s * 0.80, 1.735, -2.55);
-    P.add('hullDetail', torus(0.24, 0.02, P.q ? 22 : 12), s * 0.80, 1.732, -2.55); // inner ring
-    P.add('hullDetail', cylY(0.07, 0.08, 0.05, 10), s * 0.80, 1.74, -2.55);        // hub cap
-    P.add('hullDetail', box(0.76, 0.02, 0.05), s * 0.80, 1.74, -2.55);          // fan cross brace
-    P.add('hullDetail', box(0.05, 0.02, 0.76), s * 0.80, 1.74, -2.55);
-    for (let k = 0; k < 5; k++) {                                               // fan slat bars
-      P.add('hullDetail', box(0.66 - Math.abs(k - 2) * 0.14, 0.018, 0.05),
-        s * 0.80, 1.737, -2.75 + k * 0.10);
-    }
-    // r2: rectangular grille replaced by the circular fan pair on the rear
-    // plate (added above) + a low horizontal exhaust louvre strip under it
-    P.add('hullDark', box(0.66, 0.16, 0.04), s * 0.86, 0.80, -3.775);
-    for (let k = 0; k < 3; k++) {
-      P.add('hullDetail', box(0.62, 0.035, 0.05), s * 0.86, 0.735 + k * 0.065, -3.79);
-    }
-    // torsion-bar / fuel access caps along the exposed side deck strips
-    // (r5: rearmost cap dropped — the longitudinal radiator grilles own
-    // that stretch of the strip now)
-    for (const zc of [-1.15, -0.35]) {
-      P.add('hullDetail', cylY(0.10, 0.10, 0.028, 12), s * 1.44, 1.728, zc);
-      P.add('hullDark', torus(0.10, 0.012, 12), s * 1.44, 1.733, zc);
-    }
-    // rear tow shackle brackets + clevis bows on the lower plate
-    for (const off of [-0.08, 0.08]) {
-      P.add('hullDetail', box(0.05, 0.24, 0.14), s * 1.12 + off, 0.98, -3.82);
-    }
-    P.add('hullDetail', cylX(0.034, 0.26, 8), s * 1.12, 1.0, -3.87);
-    P.add('hullDetail', box(0.24, 0.06, 0.06), s * 1.12, 0.86, -3.84);
-    P.add('hullDark', box(0.16, 0.09, 0.05), s * 1.38, 1.32, -3.775);           // taillight clusters
-    P.add('hullRubber', box(0.56, 0.34, 0.03), s * 1.5, 0.52, -4.08, 0.12, 0, 0); // rear mud flaps beyond terminal wrap
-  }
-  // full-width transverse radiator louver inset across the rearmost deck
-  P.add('hullDark', box(2.9, 0.022, 0.56), 0, 1.717, -3.32);
-  for (let k = 0; k < 5; k++) {
-    P.add('hullDetail', box(2.74, 0.032, 0.07), 0, 1.732, -3.52 + k * 0.10);
-  }
-  // r5 ("rear two-thirds of the hull roof is a featureless flat tabletop"):
-  // the power-pack deck gets its LONGITUDINAL rectangular radiator grilles —
-  // deep dark wells with proud crossbar louvres and frame rails — running
-  // along both deck-side strips beside the fan pair (the real 2A7 layout),
-  // plus bolted anti-slip panel plates on the exposed forward deck zone.
-  for (const s of [-1, 1]) {
-    P.add('hullDark', box(0.42, 0.024, 0.95), s * 1.44, 1.718, -2.27);         // radiator well
-    for (let k = 0; k < 5; k++) {
-      P.add('hullDetail', box(0.36, 0.034, 0.07), s * 1.44, 1.732, -1.92 - k * 0.17);
-    }
-    P.add('hull', box(0.05, 0.038, 1.0), s * (1.44 - 0.22), 1.734, -2.27);     // frame rails
-    P.add('hull', box(0.05, 0.038, 1.0), s * (1.44 + 0.22), 1.734, -2.27);
-  }
-}
-
-function buildLeo2A7DeckFixtures(P: TankBuilderPort): void {
-  // anti-slip deck panels (2A7 signature texture zones): the r5 first pass
-  // used the scheme-tinted detail tone and vanished into the paint — real
-  // Leo 2A7 anti-slip sheeting is DARK grey-brown matte, clearly offset from
-  // the CARC green. Rubber-dark plates with a slim painted border frame.
-  for (const [ax, az, aw, ad] of [
-    [-1.05, 1.35, 0.95, 1.05], [-0.2, 1.55, 0.6, 0.7], [1.25, 0.9, 0.75, 1.3],
-    [-1.45, -0.5, 0.55, 1.5], [1.45, -0.5, 0.55, 1.5],
-  ]) {
-    P.add('hullRubber', box(aw, 0.014, ad), ax, 1.727, az);
-    P.add('hullDetail', box(aw + 0.05, 0.008, ad + 0.05), ax, 1.723, az);      // border frame
-  }
-  // GLACIS anti-slip walkway patches — the tank_closeup framing stares at
-  // the bare glacis slope ("featureless flat tabletop"); the real 2A7 bow
-  // carries two large dark tread zones flanking the driver centreline.
-  for (const s of [-1, 1]) {
-    P.add('hullRubber', box(0.98, 0.014, 1.35), s * 0.95, 1.607, 2.85, -0.15, 0, 0);
-  }
-  // glacis-top LED light clusters in brush-guard frames (2A7 bow identity,
-  // visible from above unlike the beak headlights)
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.30, 0.10, 0.18), s * 1.45, 1.72, 2.28, -0.15, 0, 0);
-    P.add('hullDark', box(0.24, 0.05, 0.06), s * 1.45, 1.735, 2.36, -0.15, 0, 0);
-    P.add('hullGlass', markVehicleNightLens(box(0.07, 0.035, 0.02), 'headlight'), s * 1.52, 1.74, 2.40, -0.15, 0, 0);
-    P.add('hullDetail', box(0.02, 0.10, 0.20), s * (1.45 - 0.17), 1.75, 2.30, -0.15, 0, 0); // guard rib
-    P.add('hullDetail', box(0.02, 0.10, 0.20), s * (1.45 + 0.17), 1.75, 2.30, -0.15, 0, 0);
-  }
-  // hull ammo-hatch ring (left, mirrors the driver hatch) + NBC intake box
-  // (r7: hatches ride forward with the turret-ring shift — the ring now owns
-  // the old hatch spot)
-  P.add('hull', cylY(0.26, 0.26, 0.035, P.q ? 22 : 12), -0.62, 1.74, 1.15);
-  P.add('hullDark', torus(0.26, 0.014, P.q ? 22 : 12), -0.62, 1.745, 1.15);
-  P.add('hull', box(0.34, 0.10, 0.5), -1.35, 1.77, 1.6);
-  P.add('hullDark', box(0.28, 0.05, 0.42), -1.35, 1.83, 1.6);
-  P.add('hullDark', box(0.16, 0.10, 0.05), 0, 1.55, -3.77);                     // convoy light
-  P.add('hullDetail', box(0.20, 0.03, 0.07), 0, 1.62, -3.79);                   // convoy light hood
-  // r2: jack block tucked low between the fan grilles (it perched on the
-  // fender edge as a floating orange cube after the rear-plate rebuild)
-  P.add('hullWood', box(0.26, 0.12, 0.10), 0, 0.92, -3.79);
-}
-
-function buildLeo2A7SideArmor(P: TankBuilderPort): void {
-  // deck-underside AO pocket over the running gear — r5: narrowed + tucked
-  // inboard, and a scheme-painted sponson chamfer strip closes the outboard
-  // slot between the deck-band side and the skirt top (the "continuous black
-  // void band between skirt top and sponson" critique).
-  for (const s of [-1, 1]) {
-    P.add('hullShadow', new THREE.BoxGeometry(0.34, 0.026, 7.0), s * 1.48, 1.26, -0.2);
-    P.add('hull', box(0.10, 0.17, 7.35), s * 1.862, 1.335, -0.18);             // sponson chamfer strip
-  }
-  // skirts (r7): the heavy sculpted front skirt now runs fender-deep
-  // (0.68-1.30) like the real 2A7 armor modules — hull side above it is a
-  // shallow band, not a wall; thinner recessed rubber skirt aft.
-  // r3 (critic critical: the garage pedestal leo2a7 read as an "unskirted
-  // ~9-wheel hull" — the skirt bottoms sat at ~0.65 m with wheel tops at
-  // 0.80 m, so from the raised garage camera the wheel band dominated the
-  // whole flank): both skirt runs now drop to ~0.50 m — just above the wheel
-  // axle line like the real 2A7 armor modules — and the wheels read as
-  // half-hidden running gear under one continuous flat-skirt line.
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.10, 0.80, 3.25), s * 1.945, 0.90, 2.18);                // heavy front skirt (0.50-1.30), outside pins
-    P.add('hull', box(0.10, 0.14, 3.2), s * 1.945, 0.50, 2.18, 0, 0, -s * 0.28); // chamfered lower lip
-    if (P.q) for (let k = 0; k < 4; k++) {                                      // panel split seams
-      P.add('hullDark', box(0.104, 0.74, 0.016), s * 1.945, 0.90, 3.6 - k * 0.8);
-    }
-    // r8: rear rubber skirt pushed OUTBOARD of the track run (the old x1.80
-    // panel hid behind the 1.87 track edge, leaving the rear wheels bare) and
-    // deepened so the flat-skirt line runs the full hull like the real 2A7
-    P.add('hull', box(0.035, 0.72, 3.42), s * 1.91, 0.86, -1.28);               // rear rubber skirt (0.50-1.22), outside pins
-    P.add('hullRubber', box(0.028, 0.12, 3.4), s * 1.91, 0.49, -1.28);          // dangling rubber lip
-    for (let k = 0; k < 4; k++) {
-      P.add('hullDark', box(0.042, 0.66, 0.02), s * 1.91, 0.86, -0.3 - k * 0.7);
-    }
-  }
-  // tank_models r2 (critic: "huge empty rear deck with a floating wire-thin
-  // tow cable"): proper tow rope — fat tube LYING ON the deck plane, seated
-  // in scheme-painted clamp blocks, with cast eye loops at both ends.
-  towCable(P, [[-1.35, 1.755, -2.85], [-0.6, 1.775, -3.15], [0.55, 1.775, -3.15], [1.35, 1.755, -2.85]], 0.042);
-  for (const [cx, cz, cy] of [[-1.0, -3.0, 1.75], [0, -3.15, 1.77], [1.0, -3.0, 1.75]]) {
-    P.add('hullDetail', box(0.10, 0.09, 0.14), cx, cy, cz);                     // cable clamps
-  }
-  for (const s of [-1, 1]) {
-    P.add('hullDark', xform(torus(0.075, 0.028, 12), 0, 0, 0, Math.PI / 2, 0, 0), s * 1.42, 1.75, -2.85); // eye loops
-  }
-  headlight(P, -1.3, 1.02, 3.62, -0.5);
-  headlight(P, 1.3, 1.02, 3.62, -0.5);
-  liftEye(P, 'hullDetail', -1.4, 1.75, -0.5);
-  liftEye(P, 'hullDetail', 1.4, 1.75, -0.5);
-  // r8 glacis furniture: the bare 2.6 m deck between nose and turret read as
-  // a featureless Tiger II plate. V splash board, driver hatch + periscopes
-  // (front-right station), weld crease seam, tow cable and filler caps give
-  // the shallow glacis its Leopard read.
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', box(1.05, 0.045, 0.07), s * 0.45, 1.70, 2.35, -0.15, s * 0.42, 0);
-  }
-  P.add('hullDark', box(0.02, 0.012, 1.85), -1.66, 1.615, 2.9, -0.15, 0, 0);    // glacis edge weld L
-  P.add('hullDark', box(0.02, 0.012, 1.85), 1.66, 1.615, 2.9, -0.15, 0, 0);     // glacis edge weld R
-  // crease seam where the glacis meets the deck (the Leo 2 "center step")
-  P.add('hullDark', box(3.30, 0.014, 0.025), 0, 1.725, 2.05);
-  P.add('hull', cylY(0.30, 0.30, 0.035, P.q ? 22 : 12), 0.62, 1.74, 1.15);      // driver hatch ring
-  P.add('hullDark', torus(0.30, 0.015, P.q ? 22 : 12), 0.62, 1.745, 1.15);      // hatch seam
-  periscope(P, 'hullDetail', 0.40, 1.76, 1.48);
-  periscope(P, 'hullDetail', 0.62, 1.76, 1.51);
-  periscope(P, 'hullDetail', 0.84, 1.76, 1.48, 0.3);
-  // glacis tow cable LYING on the plate with clamp blocks at both ends
-  // (r4: the old cable ends floated in mid-air over the fender shelf;
-  // r5: lifted onto the new anti-slip tread plates)
-  towCable(P, [[-1.15, 1.62, 2.85], [0, 1.70, 2.15], [1.15, 1.62, 2.85]], 0.03);
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', box(0.10, 0.075, 0.13), s * 1.15, 1.63, 2.86, -0.15, 0, 0);
-  }
-  for (const s of [-1, 1]) P.add('hullDetail', cylY(0.085, 0.085, 0.03, 12), s * 1.28, 1.735, 1.42); // filler caps
-}
-
-function buildLeo2A7Turret(P: TankBuilderPort): void {
-  const { rng } = P;
-  // turret (r5 FULL REBUILD — critic critical: "towering slab-sided casemate
-  // ~1.5x correct height, floating inverted-pyramid beside the gun, no
-  // spaced-armor wedge pair, no EMES cutout, not recognizable as a Leopard
-  // 2A7"). Per roster §8.5: a FLAT-ROOFED BOX turret ~0.9 m above the ring,
-  // fronted by TWO thin spaced-armor wedge SHELLS standing proud of the base
-  // with a visible shadow gap, meeting in a plan-view arrow ahead of a flat
-  // plate mantlet. The old build fused body and wedges into one 3.2 m-wide
-  // full-height monolith whose center notch read as a hanging pyramid.
-  // r5 ("turret reads ~55% hull width pushed far forward"): base box widened
-  // 2.44 -> 2.60 m (~70% of the 3.75 m hull, the real 2A7 plan ratio) with
-  // the wedge shells following outboard — the turret now owns the deck.
-  // tank_models r7b FULL TURRET REBUILD (contract-shot critical): the r5
-  // turret failed two ways. (1) PROPORTION — the base box ended at z -2.05,
-  // leaving a 2.67 m turret on a 7.6 m hull (35%); with the ring at z 0.12
-  // the bow deck read as an enormous bare "engine deck" and the whole
-  // vehicle as rear-engined. (2) FORM — the base box FRONT FACE (z 0.62)
-  // poked laterally PAST the thin wedge shells (the wedge front line crosses
-  // z 0.62 at |x|~0.92), so from any 3/4 view the front corners showed as
-  // vertical slab walls with a small wedge appliqué by the gun. Now: the
-  // base box front pulls back to z 0.10 (fully behind the wedge planes), the
-  // box runs aft to -2.50 (turret 3.2 m ≈ 42% of hull, ~46% with the rack),
-  // and the wedge pair spans the WHOLE front — apex sweep under the gun,
-  // full-height outer shells reaching x ±1.46 and cresting the roofline —
-  // so the front 3/4 silhouette is nothing but the two big wedge planes,
-  // exactly the 2A5/A7 arrow. specs.ts moves the ring forward (0.12 ->
-  // 0.30) so the bow deck drops to ~25% of hull length.
-  const LTW = 1.34;                    // base turret half-width (2.68 m box)
-  const LTH = 0.88;                    // roofline: 1.72 + 0.88 = 2.60 m ≈ spec 2.64
-  P.add('turret', frustum(LTW, 0.10, -2.50, LTW * 0.95, 0.06, -2.46, 0.0, LTH));
-  P.add('turret', slab(                                                          // R wedge, apex tier
-    [0.03, 0.04, 1.58], [1.46, 0.04, 0.10], [1.46, 0.04, -0.06], [0.03, 0.04, 1.42],
-    [0.03, 0.20, 1.50], [1.46, 0.20, 0.02], [1.46, 0.20, -0.14], [0.03, 0.20, 1.34]));
-  P.add('turret', slab(                                                          // R wedge, upper tier
-    [0.34, 0.20, 1.18], [1.46, 0.20, 0.02], [1.46, 0.20, -0.14], [0.34, 0.20, 1.02],
-    [0.34, 0.94, 0.72], [1.46, 0.94, -0.44], [1.46, 0.94, -0.60], [0.34, 0.94, 0.56]));
-  P.add('turret', slab(                                                          // L wedge, apex tier
-    [-1.46, 0.04, 0.10], [-0.03, 0.04, 1.58], [-0.03, 0.04, 1.42], [-1.46, 0.04, -0.06],
-    [-1.46, 0.20, 0.02], [-0.03, 0.20, 1.50], [-0.03, 0.20, 1.34], [-1.46, 0.20, -0.14]));
-  P.add('turret', slab(                                                          // L wedge, upper tier
-    [-1.46, 0.20, 0.02], [-0.34, 0.20, 1.18], [-0.34, 0.20, 1.02], [-1.46, 0.20, -0.14],
-    [-1.46, 0.94, -0.44], [-0.34, 0.94, 0.72], [-0.34, 0.94, 0.56], [-1.46, 0.94, -0.60]));
-  // spaced-armor GAP: near-black filler wall behind the upper shells so the
-  // standoff from the base turret reads as real shadow depth
-  P.add('turretDark', slab(
-    [0.32, 0.30, 0.92], [1.40, 0.30, -0.18], [1.40, 0.30, -0.26], [0.32, 0.30, 0.84],
-    [0.32, 0.90, 0.62], [1.40, 0.90, -0.48], [1.40, 0.90, -0.56], [0.32, 0.90, 0.54]));
-  P.add('turretDark', slab(
-    [-1.40, 0.30, -0.18], [-0.32, 0.30, 0.92], [-0.32, 0.30, 0.84], [-1.40, 0.30, -0.26],
-    [-1.40, 0.90, -0.48], [-0.32, 0.90, 0.62], [-0.32, 0.90, 0.54], [-1.40, 0.90, -0.56]));
-  // mantlet slot: painted back wall + dark cheek walls so the gun emerges
-  // from a real rectangular slot between the wedge inner ends
-  P.add('turret', box(0.76, 0.66, 0.06), 0, 0.42, 0.50);
-  for (const s of [-1, 1]) {
-    P.add('turretDark', box(0.05, 0.64, 0.80), s * 0.37, 0.42, 0.85);
-  }
-  // side armor modules: proud slabs continuing the wedge mass around the
-  // corner along the front half of the side walls (the r5 bare box side made
-  // the wedge read as a pasted-on appliqué from 3/4 views)
-  for (const s of [-1, 1]) {
-    P.add('turret', box(0.10, 0.56, 1.35), s * (LTW + 0.05), 0.40, -0.85);
-    P.add('turretDark', box(0.02, 0.50, 0.025), s * (LTW + 0.105), 0.40, -0.85);// module seam
-  }
-  // EMES 15 gunner's sight: rectangular CUTOUT recessed into the right wedge
-  // roof edge (§8.5 weak spot): dark well sunk below the wedge top line, the
-  // armored head inside it, shutter face + brow
-  P.add('turretDark', box(0.62, 0.22, 0.52), 0.74, 0.82, 0.28);                 // recess well
-  P.addEquipment('turret', box(0.50, 0.26, 0.40), 0.74, 0.86, 0.26);                     // sight head
-  P.add('turretDetail', box(0.54, 0.05, 0.44), 0.74, 1.005, 0.24);              // brow lid
-  P.add('turretDark', box(0.38, 0.18, 0.04), 0.74, 0.86, 0.475);                // shutter plate
-  P.add('turretGlass', box(0.30, 0.11, 0.02), 0.74, 0.86, 0.50);                // EMES lens
-  // PERI R17 panoramic periscope on its stalk — tallest point, CENTER-RIGHT
-  // roof behind the commander's hatch (§8.5; the old build had it left).
-  P.add('turretDetail', cylY(0.055, 0.065, 0.30, 12), 0.38, LTH + 0.15, -1.18);
-  P.add('turretDetail', cylY(0.08, 0.08, 0.07, 12), 0.38, LTH + 0.33, -1.18);   // rotary collar
-  P.add('turretDark', box(0.18, 0.20, 0.20), 0.38, LTH + 0.46, -1.18);          // PERI head
-  P.add('turretGlass', box(0.12, 0.11, 0.02), 0.38, LTH + 0.48, -1.075);        // PERI window
-  // commander (right, ahead of PERI) + loader (left) hatch rings
-  P.add('turret', cylY(0.24, 0.24, 0.045, 14), 0.62, LTH + 0.02, -0.72);
-  P.add('turret', cylY(0.22, 0.22, 0.045, 14), -0.68, LTH + 0.02, -0.55);
-  periscope(P, 'turretDetail', 0.62, LTH + 0.06, -0.38);                        // cdr periscope
-  liftEye(P, 'turretDetail', -1.08, LTH + 0.03, 0.05);
-  liftEye(P, 'turretDetail', 1.08, LTH + 0.03, -0.6);
-  // FLW 200 RWS on the roof centerline behind the gun
-  P.add('turretDetail', cylY(0.09, 0.11, 0.09, 10), -0.22, LTH + 0.045, -1.28);
-  P.add('turretDark', box(0.16, 0.18, 0.26), -0.22, LTH + 0.18, -1.28);
-  P.add('turretDark', cylZ(0.022, 0.5, 8), -0.16, LTH + 0.21, -0.98);
-  // full-width slatted bustle stowage rack across the rear (2A7 signature)
-  const lrkT = 0.78, lrkB = 0.14, lrkZ = -2.72;
-  P.add('turretDetail', box(2 * LTW + 0.3, 0.05, 0.05), 0, lrkT, lrkZ);
-  P.add('turretDetail', box(2 * LTW + 0.3, 0.05, 0.05), 0, lrkB, lrkZ);
-  for (let k = 0; k < 14; k++) {
-    P.add('turretDetail', box(0.035, lrkT - lrkB, 0.035), -LTW - 0.07 + k * 0.2, (lrkT + lrkB) / 2, lrkZ);
-  }
-  for (const s of [-1, 1]) {
-    P.add('turretDetail', box(0.05, 0.05, 0.55), s * (LTW + 0.1), lrkT, -2.42);
-    P.add('turretDetail', box(0.05, 0.05, 0.55), s * (LTW + 0.1), lrkB, -2.42);
-  }
-  P.add('turretDark', openRackGrid(2 * LTW + 0.16, 0.5, 0.020, 5, 10),
-    0, lrkB + 0.03, -2.45);                                                     // open rack floor lattice
-  stowage(P, 'turretCloth', rng, [
-    [-0.8, 0.42, -2.45, 0.75, 0.44, 0.4], [0.2, 0.38, -2.47, 0.65, 0.38, 0.38],
-    [0.95, 0.40, -2.44, 0.55, 0.42, 0.36],
-  ]);
-  jerryCan(P, 'turretCloth', -1.22, 0.38, -2.47, 0.15);
-  tarpRoll(P, 'turretCloth', 0.62, 0.60, -2.44, 1.15, 0.10, true);
-  ammoCan(P, 'turretDark', 1.18, 0.34, -2.47, 0.22);
-  spareTrackStrip(P, 'turret', -0.42, 0.62, -2.46, 2, 0, 0);
-  // mesh stowage baskets wrapping the turret rear sides (§8.5)
-  for (const s of [-1, 1]) {
-    P.add('turretDetail', box(0.05, 0.05, 1.35), s * (LTW + 0.12), 0.62, -1.32);
-    P.add('turretDetail', box(0.05, 0.05, 1.35), s * (LTW + 0.12), 0.20, -1.32);
-    for (let k = 0; k < 6; k++) {
-      P.add('turretDetail', box(0.03, 0.42, 0.03), s * (LTW + 0.12), 0.41, -0.72 - k * 0.24);
-    }
-    stowage(P, 'turretCloth', rng, [[s * (LTW + 0.05), 0.40, -1.3, 0.16, 0.3, 1.05]]);
-  }
-  // 2x8 smoke dischargers: two CURVED rows on each rear side (§8.5 — more
-  // tubes than anything else in the roster)
-  // tank_models r1 (critic: "missing the 2x8 smoke-discharger rows"): the
-  // banks sat buried inside the side-basket stowage zone. Two curved rows of
-  // four per side now ride a visible mount plate on the upper rear wall,
-  // above the basket rail (§8.5 — "more tubes than any other tank here").
-  for (const s of [-1, 1]) {
-    P.add('turret', box(0.06, 0.30, 0.72), s * (LTW + 0.05), 0.62, -1.42, 0, s * 0.28, 0); // mount plate
-    smokeCluster(P, s * (LTW + 0.10), 0.74, -1.24, 4, s * 1.05, 0.9);
-    smokeCluster(P, s * (LTW + 0.12), 0.56, -1.44, 4, s * 1.2, 0.9);
-  }
-  P.add('turretDetail', box(0.03, 0.45, 0.03), -1.02, LTH + 0.3, -1.9);         // crosswind mast
-  P.add('turretDetail', box(0.03, 0.55, 0.03), 1.02, LTH + 0.32, -1.95, 0, 0, 0.1); // whip antenna
-  // flat plate mantlet in the arrow notch (§8.5): plate + yoke collar
-  P.addGunExtra(box(0.56, 0.46, 0.30), 0, 0.02, 0.52);
-  P.addGunExtra(box(0.84, 0.34, 0.16), 0, 0, 0.32);
-  P.addGunExtra(cylZ(0.13, 0.3, 12, 0.155), 0, 0, 0.72);                        // gun root collar
-  // r9: tube up to a credible Rh-120 L/55-with-sleeve diameter — the 0.068
-  // tube read as a bare thin pipe ("no thermal-sleeve steps" critique); the
-  // sleeve/evac/MRS steps in buildGun scale off r so they thicken with it.
-  buildGun(P, { len: 6.6, r: 0.079, sleeve: true, evac: 0.62, collar: true, baseR: 0.16 });
-  buildRunningGear(P, {
-    style: 'rubber', wheelR: 0.35, wheelW: 0.22, xc: 1.55,
-    wheelZs: [2.95, 2.0, 1.25, 0.28, -0.69, -1.66, -2.63],
-    sprocket: { z: -3.5, y: 0.46, r: 0.34 }, idler: { z: 3.45, y: 0.44, r: 0.32 },
-    // r3: skirts cover the real 2A7's return run — no horn comb above the
-    // fender line (same fix as the T-90M).
-    trackW: 0.635, topY: 0.92, paintedEnds: true, coveredTop: true,
-  });
-  // r5: crosses re-seated on the rebuilt (narrower) turret side wall, ahead
-  // of the stowage baskets — at the old ±1.61 they floated in mid-air.
-  P.decal('turret', 'crossgrey', null, 0.38, [1.23, 0.44, -0.22], Math.PI / 2);
-  P.decal('turret', 'crossgrey', null, 0.38, [-1.23, 0.44, -0.22], -Math.PI / 2);
-  // r1: Y-plate moved off the engine deck onto the vertical hull rear plate
-  // (roster: "black Y- registration plate on hull front/rear")
-  P.decal('hull', 'number', 'Y-124', 0.30, [0.62, 1.44, -3.775], Math.PI, 0);
-  P.decal('hull', 'number', 'Y-124', 0.26, [-1.0, 0.90, 3.63], 0, -0.41);
-  P.topY = 1.08;
-}
-
-function buildLeo2A7(P: TankBuilderPort): void {
-  buildLeo2A7HullShell(P);
-  buildLeo2A7Deck(P);
-  buildLeo2A7DeckFixtures(P);
-  buildLeo2A7SideArmor(P);
-  buildLeo2A7Turret(P);
-}
-
-const BUILDERS: TankBuilderRecord = {
-  m4a3e8: buildM4A3E8, tiger1: buildTiger, t34_85: buildT34, is2: buildIS2,
-  panther_g: buildPanther, m1a2_legacy: buildM1A2, t90m: buildT90M, leo2a7: buildLeo2A7,
-};
+// Round 46 (docs/CLEANUP-2026-09-22.md §4.2) removed the five shadowed core
+// builders (m4a3e8, tiger1, t34_85, m1a2_legacy, t90am); their archived hulls
+// and the profiles/ww2.ts pack left on 2026-09-25 with is2 and panther_g
+// (owner: delete the archived WWII / casemate tanks that are not in
+// production). The last one, leo2a7 (a donor row, never playable), left on
+// 2026-10-01: every builder now arrives through a canonical pack or a profile.
+const BUILDERS: TankBuilderRecord = {};
 const CANONICAL_BUILDERS: TankBuilderRecord = { ...BUILDERS };
 
 function collectCanonicalBuilderEntries(
@@ -7889,19 +8182,6 @@ export function configureTankFactory({
   const profileEntries = collectProfileBuilderEntries(profiledBuilders);
   requireFactoryFittings(fittings);
   registerConfiguredBuilders(canonicalEntries, profileEntries);
-  const fitting = (name: 'spareTrackLinks' | 'antennaWhip' | 'pintleMG') =>
-    (options: object): THREE.Object3D => {
-      const result = Reflect.apply(fittings[name], undefined, [options]);
-      if (!(result instanceof THREE.Object3D)) {
-        throw new TypeError(`Tank fitting ${name} did not return an Object3D`);
-      }
-      return result;
-    };
-  KIT_FITTINGS = {
-    spareTrackLinks: fitting('spareTrackLinks'),
-    antennaWhip: fitting('antennaWhip'),
-    pintleMG: fitting('pintleMG'),
-  };
   factoryConfigured = true;
 }
 
@@ -7957,7 +8237,7 @@ function buildCanonical(P: TankBuilderPort, id: string): void {
 }
 
 // Recovered variants should fall back to the closest articulated family
-// model, not the generic box placeholder, when their candidate GLB fails the
+// model, not the generic box placeholder, when their own build fails the
 // quality gate. Follow visualBase/variantOf chains with cycle protection.
 function resolveBuilder(specId: string, spec: FactoryTankSpec): TankBuilder | null {
   const seen = new Set<string>();
@@ -7974,11 +8254,9 @@ function resolveBuilder(specId: string, spec: FactoryTankSpec): TankBuilder | nu
   return null;
 }
 
-// COMMUNITY TANKS: cheap generic stand-in for GLB-sourced vehicles with no
-// hand-built procedural model. Rough hull slab + turret box + gun tube sized
-// off the spec so the silhouette is sane for the frames before the GLB swap
-// lands (modelLoader hides these meshes on success; on failure the vehicle
-// still reads as a tank).
+// PLACEHOLDER TANKS: cheap generic stand-in for vehicles with no hand-built
+// procedural model. Rough hull slab + turret box + gun tube sized off the
+// spec so the silhouette is sane and the vehicle still reads as a tank.
 function buildCommunityPlaceholder(P: TankBuilderPort): void {
   const d = P.spec.dims;
   const a = P.spec.armor;
@@ -8005,7 +8283,16 @@ function buildCommunityPlaceholder(P: TankBuilderPort): void {
 const BUCKET_DEF: Record<string, BucketDefinition> = {
   hull: ['hullG', 'hull'], hullCupola: ['hullG', 'hull'], hullHatch: ['hullG', 'hull'],
   hullExternalArmor: ['hullG', 'hull'], hullEquipment: ['hullG', 'hull'],
-  hullDetail: ['hullG', 'detail'], hullDark: ['hullG', 'dark'],
+  // Fleet paint standard (2026-09-11): bolt-on painted steel (decks, fenders,
+  // bins, cases, fuel drums, sights housings) carries the vehicle camouflage
+  // like the hull it is welded to. The former flat fitting tone read as bare
+  // grey primer beside every camouflaged plate on the X studies. The buckets
+  // keep their detail LOD, non-armor hit role and disposal ownership.
+  hullDetail: ['hullG', 'hull'], hullDark: ['hullG', 'dark'],
+  // VEH-13 (2026-10-15): a main gun fixed in the hull (the Strv 103 family's printed L74) draws into its own buckets,
+  // same materials, armour role and LOD as `hull`/`hullDark` had: the spare-link seat solver and its receipt read it as
+  // the gun (the Strv 103A's decor run had seated on its barrel's crown facet as if on armour).
+  hullGun: ['hullG', 'hull'], hullGunDark: ['hullG', 'dark'],
   // Fixed painted hull fittings retain their detail LOD and non-armor role.
   hullPaintedDetail: ['hullG', 'hull'],
   // Fixed painted fender skins retain silhouette coverage, not detail LOD.
@@ -8014,30 +8301,55 @@ const BUCKET_DEF: Record<string, BucketDefinition> = {
   // continuous body skin. Separate buckets preserve ordinary material,
   // disposal, LOD, attachment and track-clearance ownership while allowing
   // the body-continuity raster to retain their intentional exterior air.
-  hullOpenLattice: ['hullG', 'detail'], hullOpenLatticeDark: ['hullG', 'dark'],
+  hullOpenLattice: ['hullG', 'hull'], hullOpenLatticeDark: ['hullG', 'dark'],
   hullRubber: ['hullG', 'rubber'], hullWood: ['hullG', 'wood'], hullCloth: ['hullG', 'canvasCloth'],
   hullGlass: ['hullG', 'glass'],
+  // FSP-06 material roles (owner 2026-09-25): pale sand canvas for desert / IDF soft kit, and solid scheme
+  // fitting paint for small painted steel accessories (jerry cans) that a projected camouflage tile would
+  // splash at hull scale. Greeble-class like the other cloth buckets.
+  hullCanvasPale: ['hullG', 'canvasPale'], hullFittingPaint: ['hullG', 'detail'],
+  // Round 4 (2026-10-07): unditching logs in their own vertex-coloured wood (bark, sawn ends and rings in one draw).
+  hullBark: ['hullG', 'bark'],
   turret: ['turretG', 'hull'], turretCupola: ['turretG', 'hull'], turretHatch: ['turretG', 'hull'],
   turretExternalArmor: ['turretG', 'hull'], turretEquipment: ['turretG', 'hull'],
-  turretDetail: ['turretG', 'detail'], turretDark: ['turretG', 'dark'],
+  turretDetail: ['turretG', 'hull'], turretDark: ['turretG', 'dark'],
+  // a gun's static cradle cast into the turret, in the gun mount's own steel (242: the Challenger 1's L11 collar)
+  turretWeaponSteel: ['turretG', 'weaponSteel'],
+  // Fixed painted turret fittings (stowage cases, carriers, basket floors)
+  // keep their detail LOD and non-armor role while carrying camouflage.
+  turretPaintedDetail: ['turretG', 'hull'],
   // Explicit fixed equipment surfaces may carry paint without becoming
   // structural armor. Never put detachable ERA or open cage bars here.
   turretPermanentMarkingSurface: ['turretG', 'detail'],
-  turretOpenLattice: ['turretG', 'detail'], turretOpenLatticeDark: ['turretG', 'dark'],
+  // Slat cages and basket frames are painted steel on the real vehicles;
+  // the flat detail tone read as bare grey primer on every X study.
+  turretOpenLattice: ['turretG', 'hull'], turretOpenLatticeDark: ['turretG', 'dark'],
   turretCloth: ['turretG', 'canvasCloth'], turretGlass: ['turretG', 'glass'],
-  gun: ['recoilG', 'barrel'], gunDark: ['recoilG', 'dark'], gunMount: ['gunG', 'hull'],
-  gunMountDark: ['gunG', 'dark'], gunMountCloth: ['gunG', 'canvasCloth'],
+  turretCanvasPale: ['turretG', 'canvasPale'], turretFittingPaint: ['turretG', 'detail'], turretBark: ['turretG', 'bark'],
+  // Fleet-weapons lane 2026-10-09: the gun's bare steel (muzzle devices, bore mouths, coax barrels, cradle hardware)
+  // is weapon steel (weaponFinish.ts), not the flat hardware gunmetal.
+  gun: ['recoilG', 'barrel'], gunDark: ['recoilG', 'weaponSteel'], gunMount: ['gunG', 'hull'],
+  // a gun floodlight's drum and bracket in the mount's paint, as their own draw (gunFloodlight.ts seat.bucket): a mount that
+  // is a measured source part keeps its own stock (the Type 96B's boot, type96GunOwnership.selftest.mjs)
+  gunMountLamp: ['gunG', 'hull'],
+  gunMountDark: ['gunG', 'weaponSteel'], gunMountCloth: ['gunG', 'canvasCloth'],
+  // a pale canvas mantlet cover that turns with the gun (the M41 DK-1's)
+  gunMountCanvasPale: ['gunG', 'canvasPale'],
+  // the Leopard 2A7 DK's cover wrap on the recoiling tube (release 265)
+  gunCanvasPale: ['recoilG', 'canvasPale'],
   // Continuous mantlet boots are silhouette skin, not distant-LOD stowage.
   gunMountCanvasSkin: ['gunG', 'canvasCloth'],
   gunMountGlass: ['gunG', 'glass'],
   // Opt-in independent twin-gun tubes. Only authored multi-muzzle profiles
   // use these buckets; the rest of the fleet retains the merged recoilG path.
-  gunBarrel0: ['barrel0G', 'barrel'], gunBarrel0Dark: ['barrel0G', 'dark'],
-  gunBarrel1: ['barrel1G', 'barrel'], gunBarrel1Dark: ['barrel1G', 'dark'],
+  gunBarrel0: ['barrel0G', 'barrel'], gunBarrel0Dark: ['barrel0G', 'weaponSteel'],
+  gunBarrel1: ['barrel1G', 'barrel'], gunBarrel1Dark: ['barrel1G', 'weaponSteel'],
   // spare track links (dark oily track steel, r6) + baked-shadow AO panels
   hullTrack: ['hullG', 'spareTrack'], turretTrack: ['turretG', 'spareTrack'],
+  // VEH-13: every built spare-link run's links (the seat pass moves them here from hull/turretTrack), weathered steel
+  hullTrackLinks: ['hullG', 'spareLink'], turretTrackLinks: ['turretG', 'spareLink'],
   hullShadow: ['hullG', 'shadow'],
-  // Per-SIDE in-lane track trim (russia §B4 t72b3m round, opt-in — no other
+  // Per-SIDE in-lane track trim (russia §B4 t72b3m_2022 round, opt-in — no other
   // caller): gear-fade strips / wrap chord fans / ramp joint fills are
   // running-gear dressing living INSIDE the track x-band. Merged into the
   // center-spanning hullDark bucket they defeat track-clip-audit's designed
@@ -8053,7 +8365,7 @@ const BUCKET_DEF: Record<string, BucketDefinition> = {
   // hullDetail bucket they defeat the same lane-local skip as the trim
   // class above. Same material slot + LOD path as hullDetail — renders
   // byte-identical; /track/i name carries the §B4 trackBucket tag.
-  hullTrackDetailL: ['hullG', 'detail'], hullTrackDetailR: ['hullG', 'detail'],
+  hullTrackDetailL: ['hullG', 'hull'], hullTrackDetailR: ['hullG', 'hull'],
   // Wheel-bay recess/backing geometry belongs to the suspension assembly,
   // not the hull skin.  A dedicated bucket lets strict swept-track lint
   // exclude it by authored ownership instead of the old positional
@@ -8063,7 +8375,10 @@ const BUCKET_DEF: Record<string, BucketDefinition> = {
   // the dark wheel-bay recesses above.  Keep a material-correct detail
   // bucket so strict swept-track lint does not misclassify concentric wheel
   // furniture as armor penetrating its own shoe course.
-  hullRunningGearDetail: ['hullG', 'detail'],
+  // 2026-09-12 fleet wheel standard: the pressed dish is scheme-painted like
+  // every authored wheel face layer (real crews paint the wheels with the
+  // hull); the flat detail tone read as an all-rubber wheel on every study.
+  hullRunningGearDetail: ['hullG', 'wheels'],
   // Track-owned rails/grousers that are part of the native running-gear
   // assembly but need the oily spare-track material.  Keeping this separate
   // from `hullTrack` prevents strict containment lint from mistaking the
@@ -8075,19 +8390,35 @@ const BUCKET_DEF: Record<string, BucketDefinition> = {
   hullTrackGuardL: ['hullG', 'hull'], hullTrackGuardR: ['hullG', 'hull'],
 };
 const CAMO_BUCKETS = new Set([
-  'hullPaintedDetail',
+  'hullDetail', 'turretDetail', 'hullTrackDetailL', 'hullTrackDetailR',
+  'hullPaintedDetail', 'turretPaintedDetail',
+  'hullOpenLattice', 'turretOpenLattice',
   'hullFixedPaintedBodywork',
-  'hull', 'hullCupola', 'hullHatch', 'hullExternalArmor', 'hullEquipment',
+  'hull', 'hullCupola', 'hullHatch', 'hullExternalArmor', 'hullEquipment', 'hullGun',
   'hullTrackGuardL', 'hullTrackGuardR',
   'turret', 'turretCupola', 'turretHatch', 'turretExternalArmor',
-  'turretEquipment', 'gun', 'gunMount',
+  'turretEquipment', 'gun', 'gunMount', 'gunMountLamp',
+  // The opt-in independent twin-gun tubes take the same camouflaged barrel paint as `gun`, so they need its projection
+  // and its vertex-colour bake (2026-10-10: without them the BMPT's twin 30 mm tubes rendered black).
+  'gunBarrel0', 'gunBarrel1',
 ]);
+/** Round 4 (2026-10-07): the matte fitting-paint bucket a smoke discharger tube in a paint-only camo bucket rides. */
+const SMOKE_TUBE_PAINT_BUCKET: Readonly<Record<string, string>> = Object.freeze({
+  hullDetail: 'hullFittingPaint', hullPaintedDetail: 'hullFittingPaint',
+  turretDetail: 'turretFittingPaint', turretPaintedDetail: 'turretFittingPaint',
+});
+/** FSP-06 (tools/material-roles-audit.mjs): the material key a bucket merges into, or null for an unknown bucket.
+ * `hull`/`barrel` carry the camouflage map; `wheels`/`detail`/`canvasCloth` are scheme-tinted solids; the rest are
+ * fixed non-camouflage finishes. Read-only view of BUCKET_DEF for diagnostics. */
+export function bucketMaterialKey(bucket: string): TankMaterialKey | null {
+  return BUCKET_DEF[bucket]?.[1] ?? null;
+}
 // Buckets that survive past LOD1 — everything else is greeble-class and
 // disappears at range behind the silhouette shells.
 const LOD0_KEEP = new Set([
-  'hull', 'hullCupola', 'hullTrackGuardL', 'hullTrackGuardR',
+  'hull', 'hullCupola', 'hullTrackGuardL', 'hullTrackGuardR', 'hullGun',
   'hullFixedPaintedBodywork',
-  'turret', 'turretCupola', 'gun', 'gunDark', 'gunMount', 'hullRubber',
+  'turret', 'turretCupola', 'gun', 'gunDark', 'gunMount', 'gunMountLamp', 'hullRubber',
   'gunMountCanvasSkin',
 ]);
 
@@ -8102,8 +8433,8 @@ const LOD0_KEEP = new Set([
 // the official critic pairs (round record in the packet):
 //  - HEM/DUST equalization (cap 0.85->0.8, *1.12->*1.05, tint -> ref) ships
 //    GLOBAL: held windows m47 A1 66.6/70.5, N1 r/g 1.005, t84 letterbox
-//    67.8, leo2a5 hull-side 71.4 all inside +-1.5L, graduate spot meds
-//    inside the 1.5L bar. It carries the t84 2b pale-reach and the leo2a5
+//    67.8, leo2a4_v hull-side 71.4 all inside +-1.5L, graduate spot meds
+//    inside the 1.5L bar. It carries the t84 2b pale-reach and the leo2a4_v
 //    1c BASE-class hem share (G 0.66 -> 0.696 at ground).
 //  - UP-FACE deck equalization (drop the *0.84) is OPT-IN per spec
 //    (visual.bakeDirtDeckEq): global removal moved graduate TOP-view medians
@@ -8111,7 +8442,7 @@ const LOD0_KEEP = new Set([
 //    OVERSHOOT their refs, which never took the proc deck penalty ONLY
 //    shared-canvas refs did). Knob-on closes the m47 B3 top census
 //    2189 -> 1561 vs ref 1160 with A1/N1 held exact — consumers (m46 R1
-//    re-baseline, m47 top view, leo2a5) flip it in their own lanes with
+//    re-baseline, m47 top view, leo2a4_v) flip it in their own lanes with
 //    re-cert bundled.
 // Down-face AO 0.28 (ref 0.26) and jitter 0.09 (ref 0.08) intentionally
 // kept — cited by no window.
@@ -8156,94 +8487,6 @@ function bakeDirt(
  *   resolution (materials.js QUALITY_SIZES); 'high' is hero-grade.
  * @returns {object} TankVisual (ARCHITECTURE §3.3.2)
  */
-// ---------------------------------------------------------------------------
-// Rest-pose contact scan (movement-solve metadata — reads geometry, never
-// writes it). Runs once per createTank, after the gear instances are seated
-// at rest: strided vertices of every visible color-writing Mesh plus every
-// live InstancedMesh instance, in root-local (= hull) space. Returns the
-// SURFACE floor (robust low quantile — see below) and the 5 cm low-band
-// footprint. The whole-visual floor matters because mask-sovereign rebuilds
-// may sink a hull keel BELOW the gear line (m1a2_sepv2: keel +0.055 vs gear
-// +0.10) — the support solve must seat whatever actually renders lowest.
-//
-// FLOOR = FIRST DENSE SHELL, NOT MIN: the absolute lowest vertex is
-// routinely a single tilted approach-ramp pad corner grazing ~1.6 cm under
-// the flat run (its center clamps to y ≥ 0.078, the rotated grouser corner
-// swings below) — seating THAT on the terrain would float the entire visible
-// contact run to protect one grouser tip. A load-bearing surface shows up as
-// a DENSE shell of samples, so the floor is the lowest level where 12
-// samples fit inside a 1.5 cm band. (A global percentile fails both ways:
-// vertex counts follow tessellation, not area — a huge keel plate is 4
-// corner verts, a pad field is thousands.)
-const _rcM = new THREE.Matrix4();
-const _rcM2 = new THREE.Matrix4();
-const _rcV = new THREE.Vector3();
-const _floorHeap: number[] = [];
-const FLOOR_DENSE_SAMPLES = 12;
-const FLOOR_DENSE_BAND_M = 0.015;
-
-function maxHeapPush(heap: number[], value: number): void {
-  let index = heap.length;
-  heap.push(value);
-  while (index > 0) {
-    const parent = (index - 1) >> 1;
-    if (heap[parent] >= value) break;
-    heap[index] = heap[parent];
-    index = parent;
-  }
-  heap[index] = value;
-}
-
-function maxHeapReplaceRoot(heap: number[], value: number): void {
-  const length = heap.length;
-  let index = 0;
-  for (;;) {
-    const left = index * 2 + 1;
-    if (left >= length) break;
-    const right = left + 1;
-    const child = right < length && heap[right] > heap[left] ? right : left;
-    if (heap[child] <= value) break;
-    heap[index] = heap[child];
-    index = child;
-  }
-  heap[index] = value;
-}
-
-function stridedValueCount(values: ArrayLike<number>, offset: number, stride: number): number {
-  return values.length <= offset
-    ? 0 : Math.floor((values.length - 1 - offset) / stride) + 1;
-}
-
-function lowestStridedValue(
-  values: ArrayLike<number>, offset: number, stride: number,
-): number {
-  let lowest = values[offset];
-  for (let index = offset + stride; index < values.length; index += stride) {
-    if (values[index] < lowest) lowest = values[index];
-  }
-  return lowest;
-}
-
-function collectLowestFloorSamples(
-  values: ArrayLike<number>, offset: number, stride: number, limit: number,
-): void {
-  _floorHeap.length = 0;
-  for (let index = offset; index < values.length; index += stride) {
-    const value = values[index];
-    if (_floorHeap.length < limit) maxHeapPush(_floorHeap, value);
-    else if (value < _floorHeap[0]) maxHeapReplaceRoot(_floorHeap, value);
-  }
-  _floorHeap.sort((a, b) => a - b);
-}
-
-function denseFloorSample(limit: number): number | undefined {
-  for (let index = 0; index + FLOOR_DENSE_SAMPLES - 1 < limit; index++) {
-    const bandTop = _floorHeap[index + FLOOR_DENSE_SAMPLES - 1];
-    if (bandTop - _floorHeap[index] <= FLOOR_DENSE_BAND_M) return _floorHeap[index];
-  }
-  return undefined;
-}
-
 /**
  * Exact lowest dense rest-contact shell without sorting every sampled vertex.
  *
@@ -8258,33 +8501,6 @@ function denseFloorSample(limit: number): number | undefined {
  * @param {number[]} ys root-local vertical samples
  * @returns {number|undefined} exact robust floor sample
  */
-function robustFloorYStrided(
-  values: ArrayLike<number>, offset = 0, stride = 1,
-): number | undefined {
-  const length = stridedValueCount(values, offset, stride);
-  if (!length) return undefined;
-  if (length < FLOOR_DENSE_SAMPLES) return lowestStridedValue(values, offset, stride);
-  let limit = Math.min(64, length);
-  for (;;) {
-    collectLowestFloorSamples(values, offset, stride, limit);
-    const sample = denseFloorSample(limit);
-    if (sample !== undefined) return sample;
-    if (limit === length) return _floorHeap[0];
-    limit = Math.min(length, limit * 4);
-  }
-}
-
-export function robustFloorY(ys: ArrayLike<number>): number | undefined {
-  return robustFloorYStrided(ys);
-}
-
-// Presentation surfaces are rigid, unlike the terrain support solve. Track
-// approach/departure pads can rotate one outer corner up to ~24 mm below the
-// analytic flat-run contact plane, so seating only bottomYM visibly buries
-// those corners in the gallery/garage floor. Keep the battle contact plane
-// exact and publish a separate conservative envelope for static presentation.
-const PRESENTATION_TRACK_TIP_ALLOWANCE_M = 0.025;
-
 /**
  * Exact +Z-most intersection of a local-space Z ray with a BufferGeometry.
  * Muzzle seating needs one centerline hit, but THREE.Raycaster pays generic
@@ -8293,77 +8509,6 @@ const PRESENTATION_TRACK_TIP_ALLOWANCE_M = 0.025;
  * visible cold-garage frame. This tight typed-array walk performs the same XY
  * barycentric triangle test without allocations or subtree traversal.
  */
-interface AxisGeometryCapProfile {
-  z: number;
-  outerRadiusM: number;
-}
-
-function axisPositionAttribute(
-  geometry: THREE.BufferGeometry,
-): THREE.BufferAttribute | null {
-  const position = geometry && geometry.getAttribute && geometry.getAttribute('position');
-  if (!position || position.itemSize < 3
-    || position instanceof THREE.InterleavedBufferAttribute) return null;
-  return position;
-}
-
-function barycentricWeightsContainPoint(
-  wa: number,
-  wb: number,
-  wc: number,
-  epsilon: number,
-): boolean {
-  return wa >= -epsilon && wb >= -epsilon && wc >= -epsilon;
-}
-
-function axisGeometryCapProfile(
-  geometry: THREE.BufferGeometry,
-  x: number,
-  y: number,
-  minZ: number,
-  maxZ: number,
-): AxisGeometryCapProfile | null {
-  const position = axisPositionAttribute(geometry);
-  if (!position) return null;
-  const vertices = position.array;
-  const stride = position.itemSize;
-  const index = geometry.index && geometry.index.array;
-  const triangleCount = Math.floor((index ? index.length : position.count) / 3);
-  let bestZ = -Infinity;
-  let bestRadius = 0;
-  const eps = 1e-8;
-  for (let t = 0; t < triangleCount; t++) {
-    const ia = (index ? index[t * 3] : t * 3) * stride;
-    const ib = (index ? index[t * 3 + 1] : t * 3 + 1) * stride;
-    const ic = (index ? index[t * 3 + 2] : t * 3 + 2) * stride;
-    const ax = vertices[ia], ay = vertices[ia + 1];
-    const bx = vertices[ib], by = vertices[ib + 1];
-    const cx = vertices[ic], cy = vertices[ic + 1];
-    const den = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy);
-    if (Math.abs(den) < eps) continue;
-    const wa = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / den;
-    const wb = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / den;
-    const wc = 1 - wa - wb;
-    if (!barycentricWeightsContainPoint(wa, wb, wc, eps)) continue;
-    const z = wa * vertices[ia + 2] + wb * vertices[ib + 2] + wc * vertices[ic + 2];
-    if (z < minZ || z > maxZ) continue;
-    const outerRadiusM = Math.max(
-      Math.hypot(ax - x, ay - y),
-      Math.hypot(bx - x, by - y),
-      Math.hypot(cx - x, cy - y),
-    );
-    if (z > bestZ + eps) {
-      bestZ = z;
-      bestRadius = outerRadiusM;
-    } else if (Math.abs(z - bestZ) <= eps) {
-      bestRadius = Math.max(bestRadius, outerRadiusM);
-    }
-  }
-  return Number.isFinite(bestZ)
-    ? { z: bestZ, outerRadiusM: bestRadius }
-    : null;
-}
-
 /**
  * Open tubes have no triangle across the centerline for the cap test above.
  * Recover their terminal edge from the nearest vertex course outside the
@@ -8371,294 +8516,17 @@ function axisGeometryCapProfile(
  * from becoming a mouth support, while the caliber floor rejects center pins
  * and triangulation seams.
  */
-function axisGeometryMouthEdgeProfile(
-  geometry: THREE.BufferGeometry,
-  x: number,
-  y: number,
-  centerZ: number,
-  caliberRadiusM: number,
-): AxisGeometryCapProfile | null {
-  const position = axisPositionAttribute(geometry);
-  if (!position) return null;
-  const minimumSupportR = Math.max(0.006, caliberRadiusM * 1.15);
-  const maximumSupportR = Math.max(0.24, caliberRadiusM * 2.8);
-  let outerRadiusM = Infinity;
-  for (let index = 0; index < position.count; index++) {
-    const z = position.getZ(index);
-    if (Math.abs(z - centerZ) > 0.12) continue;
-    const radius = Math.hypot(position.getX(index) - x, position.getY(index) - y);
-    if (radius < minimumSupportR || radius > maximumSupportR) continue;
-    outerRadiusM = Math.min(outerRadiusM, radius);
-  }
-  if (!Number.isFinite(outerRadiusM)) return null;
-  const courseToleranceM = Math.max(0.004, outerRadiusM * 0.08);
-  let bestZ = -Infinity;
-  for (let index = 0; index < position.count; index++) {
-    const z = position.getZ(index);
-    if (Math.abs(z - centerZ) > 0.12) continue;
-    const radius = Math.hypot(position.getX(index) - x, position.getY(index) - y);
-    if (Math.abs(radius - outerRadiusM) <= courseToleranceM) bestZ = Math.max(bestZ, z);
-  }
-  return Number.isFinite(bestZ) ? { z: bestZ, outerRadiusM } : null;
-}
-
+/**
+ * Deepest counterbore a visible muzzle may keep behind its tube edge. Deeper
+ * center-spanning caps belong to inner bore tubes or sleeve floors, not to the
+ * mouth the player sees.
+ */
 /**
  * Radial extent of one authored muzzle part in another object's local frame.
  * Legacy profiles already carry carefully sized bore rims; when their merged
  * barrel has no center-spanning end cap, that hidden rim remains the best
  * deterministic evidence for the terminal tube diameter.
  */
-function objectRadialRadiusInFrame(
-  object: THREE.Object3D,
-  frame: THREE.Object3D,
-  x: number,
-  y: number,
-): number | null {
-  if (!isVehicleMesh(object)) return null;
-  const position = object.geometry.getAttribute('position');
-  if (!position || position.itemSize < 3) return null;
-  const toFrame = new THREE.Matrix4().copy(frame.matrixWorld).invert()
-    .multiply(object.matrixWorld);
-  const point = new THREE.Vector3();
-  let radius = 0;
-  for (let index = 0; index < position.count; index++) {
-    point.fromBufferAttribute(position, index).applyMatrix4(toFrame);
-    radius = Math.max(radius, Math.hypot(point.x - x, point.y - y));
-  }
-  return Number.isFinite(radius) && radius > 0 ? radius : null;
-}
-
-interface RestContactReceipt {
-  bottomYM: number;
-  absMinYM: number;
-  panYM: number | null;
-  halfLenM: number | null;
-  halfWidM: number | null;
-  zCenterM: number | null;
-}
-
-function materialWritesColor(material: THREE.Material | THREE.Material[]): boolean {
-  const materials = Array.isArray(material) ? material : [material];
-  return materials.some((entry) => entry.colorWrite !== false);
-}
-
-function centerSpanningMeshBottomY(
-  mesh: VehicleMesh,
-  invRoot: THREE.Matrix4,
-): number | null {
-  if (isVehicleInstancedMesh(mesh)) return null;
-  if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-  const bounds = mesh.geometry.boundingBox;
-  if (!bounds) return null;
-  _rcM2.multiplyMatrices(invRoot, mesh.matrixWorld);
-  let minX = Infinity;
-  let maxX = -Infinity;
-  let minY = Infinity;
-  for (let corner = 0; corner < 8; corner++) {
-    const x = corner & 1 ? bounds.max.x : bounds.min.x;
-    const y = corner & 2 ? bounds.max.y : bounds.min.y;
-    const z = corner & 4 ? bounds.max.z : bounds.min.z;
-    _rcV.set(x, y, z).applyMatrix4(_rcM2);
-    if (_rcV.x < minX) minX = _rcV.x;
-    if (_rcV.x > maxX) maxX = _rcV.x;
-    if (_rcV.y < minY) minY = _rcV.y;
-  }
-  return minX < -0.2 && maxX > 0.2 ? minY : null;
-}
-
-interface RestContactSamples {
-  points: number[];
-  absMinYM: number;
-  panYM: number | null;
-}
-
-function isVisibleBelowRoot(object: THREE.Object3D, root: THREE.Object3D): boolean {
-  for (let current: THREE.Object3D | null = object;
-    current && current !== root; current = current.parent) {
-    if (!current.visible) return false;
-  }
-  return true;
-}
-
-function appendInstancedRestContactSamples(
-  mesh: VehicleInstancedMesh,
-  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
-  invRoot: THREE.Matrix4,
-  samples: RestContactSamples,
-): void {
-  const stride = Math.max(1, Math.floor(position.count / 48));
-  for (let instance = 0; instance < mesh.count; instance++) {
-    mesh.getMatrixAt(instance, _rcM);
-    const elements = _rcM.elements;
-    // Covered-top pads and thrown gear use collapsed instances.
-    if (Math.abs(elements[0]) + Math.abs(elements[5]) + Math.abs(elements[10]) < 1e-5) {
-      continue;
-    }
-    _rcM2.multiplyMatrices(mesh.matrixWorld, _rcM);
-    _rcM2.premultiply(invRoot);
-    for (let vertex = 0; vertex < position.count; vertex += stride) {
-      _rcV.fromBufferAttribute(position, vertex).applyMatrix4(_rcM2);
-      samples.points.push(_rcV.x, _rcV.y, _rcV.z);
-      if (_rcV.y < samples.absMinYM) samples.absMinYM = _rcV.y;
-    }
-  }
-}
-
-function appendMeshRestContactSamples(
-  mesh: VehicleMesh,
-  position: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
-  invRoot: THREE.Matrix4,
-  samples: RestContactSamples,
-): void {
-  _rcM2.multiplyMatrices(invRoot, mesh.matrixWorld);
-  const stride = Math.max(1, Math.floor(position.count / 20000));
-  for (let vertex = 0; vertex < position.count; vertex += stride) {
-    _rcV.fromBufferAttribute(position, vertex).applyMatrix4(_rcM2);
-    samples.points.push(_rcV.x, _rcV.y, _rcV.z);
-    if (_rcV.y < samples.absMinYM) samples.absMinYM = _rcV.y;
-  }
-}
-
-function collectRestContactSamples(
-  object: THREE.Object3D,
-  root: THREE.Object3D,
-  invRoot: THREE.Matrix4,
-  samples: RestContactSamples,
-): void {
-  if (!isVehicleMesh(object) && !isVehicleInstancedMesh(object)) return;
-  if (!materialWritesColor(object.material)) return;
-  if (!isVisibleBelowRoot(object, root)) return;
-  const position = object.geometry.getAttribute?.('position');
-  if (!position?.count) return;
-  if (isVehicleMesh(object)) {
-    const meshBottomY = centerSpanningMeshBottomY(object, invRoot);
-    if (meshBottomY !== null
-      && (samples.panYM === null || meshBottomY < samples.panYM)) {
-      samples.panYM = meshBottomY;
-    }
-  }
-  if (isVehicleInstancedMesh(object)) {
-    appendInstancedRestContactSamples(object, position, invRoot, samples);
-  } else {
-    appendMeshRestContactSamples(object, position, invRoot, samples);
-  }
-}
-
-function measureRestContact(root: THREE.Object3D): RestContactReceipt | null {
-  try {
-    root.updateMatrixWorld(true);
-    const invRoot = _rcM2.copy(root.matrixWorld).invert().clone();
-    const samples: RestContactSamples = {
-      points: [],
-      absMinYM: Infinity,
-      panYM: null,
-    };
-    // Hull-pan floor candidates: lowest root-local bbox bottom over
-    // non-instanced meshes whose bbox SPANS the centerline (vertex sampling
-    // cannot see a wide belly plate — a 1.9 m box face crossing the center
-    // strip has all its vertices at the ±corners, outside any strip). Track
-    // bands/skirts sit one-sided; wheels/pads are instanced — excluded.
-    root.traverse((object) => {
-      collectRestContactSamples(object, root, invRoot, samples);
-    });
-    if (!samples.points.length) return null;
-    const bottomYM = robustFloorYStrided(samples.points, 1, 3);
-    if (bottomYM === undefined) return null;
-    // Hull-pan floor (see panConsider above). The movement belly guard used a
-    // fixed 0.34 m line on the premise every pan sits ≥ 0.40 m — stale on the
-    // rebuilt profiles (soviet-heavy/sepv2 bellies at 0.30): sharing the fan
-    // yield there let ridge crests clip a parked pan ~15 cm. With the real
-    // pan height the guard clamps HARD at the measured plate. Floored just
-    // above the contact plane so keel-seated defects (sepv2) cannot collapse
-    // the guard below the seated floor.
-    if (samples.panYM !== null) {
-      samples.panYM = Math.max(samples.panYM, bottomYM + 0.05);
-    }
-    const band = bottomYM + 0.05;
-    let zMin = Infinity, zMax = -Infinity, xMin = Infinity, xMax = -Infinity, n = 0;
-    for (let i = 0; i < samples.points.length; i += 3) {
-      if (samples.points[i + 1] > band) continue;
-      const x = samples.points[i], z = samples.points[i + 2];
-      if (z < zMin) zMin = z;
-      if (z > zMax) zMax = z;
-      if (x < xMin) xMin = x;
-      if (x > xMax) xMax = x;
-      n++;
-    }
-    if (n < 8) {
-      return {
-        bottomYM,
-        absMinYM: samples.absMinYM,
-        panYM: samples.panYM,
-        halfLenM: null,
-        halfWidM: null,
-        zCenterM: null,
-      };
-    }
-    return {
-      bottomYM,
-      absMinYM: samples.absMinYM,
-      panYM: samples.panYM,
-      halfLenM: (zMax - zMin) / 2,
-      halfWidM: (xMax - xMin) / 2,
-      zCenterM: (zMax + zMin) / 2,
-    };
-  } catch (e) {
-    return null; // best-effort: the solve falls back to spec fractions
-  }
-}
-
-// Exact conservative lower bound of the attached, color-writing rest-pose
-// subtree in root-local space. This is intentionally lazy: battle actors do
-// not need a rigid presentation seat, while a garage/gallery hero pays this
-// cheap bounding-box walk once when seatOnFloor is first called.
-const _pfM = new THREE.Matrix4();
-const _pfM2 = new THREE.Matrix4();
-const _pfV = new THREE.Vector3();
-function measurePresentationFloor(root: THREE.Object3D): number | null {
-  try {
-    root.updateMatrixWorld(true);
-    const invRoot = _pfM2.copy(root.matrixWorld).invert().clone();
-    let minY = Infinity;
-    const considerBox = (box: THREE.Box3, matrix: THREE.Matrix4): void => {
-      for (const x of [box.min.x, box.max.x]) {
-        for (const y of [box.min.y, box.max.y]) {
-          for (const z of [box.min.z, box.max.z]) {
-            _pfV.set(x, y, z).applyMatrix4(matrix);
-            minY = Math.min(minY, _pfV.y);
-          }
-        }
-      }
-    };
-    root.traverse((object) => {
-      if (!isVehicleMesh(object) && !isVehicleInstancedMesh(object)) return;
-      if (!materialWritesColor(object.material)) return;
-      for (let current: THREE.Object3D | null = object;
-        current && current !== root; current = current.parent) {
-        if (!current.visible) return;
-      }
-      if (!object.geometry.boundingBox) object.geometry.computeBoundingBox();
-      const box = object.geometry.boundingBox;
-      if (!box || box.isEmpty()) return;
-      _pfM2.multiplyMatrices(invRoot, object.matrixWorld);
-      if (!isVehicleInstancedMesh(object)) {
-        considerBox(box, _pfM2);
-        return;
-      }
-      for (let instance = 0; instance < object.count; instance++) {
-        object.getMatrixAt(instance, _pfM);
-        const elements = _pfM.elements;
-        if (Math.abs(elements[0]) + Math.abs(elements[5]) + Math.abs(elements[10]) < 1e-5) continue;
-        _pfM.multiplyMatrices(_pfM2, _pfM);
-        considerBox(box, _pfM);
-      }
-    });
-    return Number.isFinite(minY) ? minY : null;
-  } catch (_) {
-    return null;
-  }
-}
-
 /**
  * Material-shape adapter for consumers that need production geometry but
  * never render the temporary tank. It deliberately supplies the same typed
@@ -8667,7 +8535,7 @@ function measurePresentationFloor(root: THREE.Object3D): number | null {
  * Geometry receipts and static world-wreck bakes share this adapter; only the
  * former enables P.geometryReceipt and its additional metrology bookkeeping.
  */
-function createNonRenderingTankMaterials(camoUvScale = 0.34): TankMaterials {
+function createNonRenderingTankMaterials(camoUvScale = CAMO_UV_REPEATS_PER_M): TankMaterials {
   const owned: Array<THREE.Material | THREE.Texture> = [];
   const make = (
     color: THREE.ColorRepresentation,
@@ -8702,10 +8570,13 @@ function createNonRenderingTankMaterials(camoUvScale = 0.34): TankMaterials {
     shadow: make(0x181a17),
     trackLink: make(0x2d302b),
     spareTrack: make(0x292c27),
+    spareLink: make(0x292c27),
     glass: make(0x243e49, { transparent: true, opacity: 0.7 }),
     barrel: make(0x555d49),
     canvasCloth: make(0x41452f),
+    canvasPale: make(0x66604a),
     wood: make(0x5b4732),
+    bark: make(0x4a3c2e),
     burnt: make(0x171713),
     trackL: make(0x2d302b),
     trackR: make(0x2d302b),
@@ -8717,6 +8588,9 @@ function createNonRenderingTankMaterials(camoUvScale = 0.34): TankMaterials {
   };
   tagVehicleMaterial(mats.wheels, 'wheelPaint', 'wheel-paint-non-rendering');
   tagVehicleMaterial(mats.wheelsRecessed, 'wheelPaint', 'wheel-paint-recessed-non-rendering');
+  // The running-gear finish audit reads the scheme stamp on both wheel paints (runningGearFinish.ts).
+  stampSchemeFinish(mats.wheels);
+  stampSchemeFinish(mats.wheelsRecessed);
   tagVehicleMaterial(mats.rubber, 'tireRubber', 'tire-rubber-non-rendering');
   tagVehicleMaterial(mats.trackLink, 'trackSteel', 'track-steel-non-rendering');
   tagVehicleMaterial(mats.spareTrack, 'trackSteel', 'spare-track-steel-non-rendering');
@@ -8730,753 +8604,11 @@ function createNonRenderingTankMaterials(camoUvScale = 0.34): TankMaterials {
   return mats;
 }
 
-const MARKING_ARMOR_MESH_NAMES = Object.freeze({
-  hull: new Set(['hull', 'hullTrackGuardL', 'hullTrackGuardR']),
-  turret: new Set(['turret', 'turretPermanentMarkingSurface']),
-});
-
-function markingObjectVisibleInTree(object: THREE.Object3D, root: THREE.Object3D): boolean {
-  for (let current: THREE.Object3D | null = object; current; current = current.parent) {
-    if (!current.visible) return false;
-    if (current === root) return true;
-  }
-  return false;
-}
-
-function markingArmorMeshes(owner: THREE.Object3D, ownerName: VehicleOwner): VehicleMesh[] {
-  const names = MARKING_ARMOR_MESH_NAMES[ownerName];
-  const meshes: VehicleMesh[] = [];
-  owner.traverse((object) => {
-    if (!isVehicleMesh(object) || isVehicleInstancedMesh(object) || !names.has(object.name)
-        || object.userData.materialOnlyPaintMigration === true
-        || !markingObjectVisibleInTree(object, owner)) return;
-    if (!object.geometry?.attributes?.position) return;
-    meshes.push(object);
-  });
-  return meshes;
-}
-
-function markingLocalBounds(owner: THREE.Object3D, meshes: readonly VehicleMesh[]): THREE.Box3 {
-  const bounds = new THREE.Box3();
-  const localPoint = new THREE.Vector3();
-  const worldPoint = new THREE.Vector3();
-  const corners = new Array(8).fill(null).map(() => new THREE.Vector3());
-  owner.updateWorldMatrix(true, true);
-  for (const mesh of meshes) {
-    if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
-    const box3 = mesh.geometry.boundingBox;
-    if (!box3 || box3.isEmpty()) continue;
-    let index = 0;
-    for (const x of [box3.min.x, box3.max.x]) {
-      for (const y of [box3.min.y, box3.max.y]) {
-        for (const z of [box3.min.z, box3.max.z]) corners[index++].set(x, y, z);
-      }
-    }
-    for (const corner of corners) {
-      worldPoint.copy(corner).applyMatrix4(mesh.matrixWorld);
-      localPoint.copy(worldPoint);
-      owner.worldToLocal(localPoint);
-      bounds.expandByPoint(localPoint);
-    }
-  }
-  return bounds;
-}
-
-function markingHitNormalLocal(
-  hit: THREE.Intersection<VehicleMesh>,
-  owner: THREE.Object3D,
-): THREE.Vector3 | null {
-  const position = hit.object.geometry.attributes.position;
-  const face = hit.face;
-  if (!position || !face) return null;
-  const a = new THREE.Vector3().fromBufferAttribute(position, face.a).applyMatrix4(hit.object.matrixWorld);
-  const b = new THREE.Vector3().fromBufferAttribute(position, face.b).applyMatrix4(hit.object.matrixWorld);
-  const c = new THREE.Vector3().fromBufferAttribute(position, face.c).applyMatrix4(hit.object.matrixWorld);
-  owner.worldToLocal(a); owner.worldToLocal(b); owner.worldToLocal(c);
-  return b.sub(a).cross(c.sub(a)).normalize();
-}
-
-function raySeatMarking(
-  owner: THREE.Object3D,
-  meshes: VehicleMesh[],
-  originLocal: THREE.Vector3,
-  directionLocal: THREE.Vector3,
-  maxDistance = 1.0,
-): MarkingHit | null {
-  owner.updateWorldMatrix(true, true);
-  const originWorld = owner.localToWorld(originLocal.clone());
-  const directionWorld = directionLocal.clone().transformDirection(owner.matrixWorld).normalize();
-  const raycaster = new THREE.Raycaster(originWorld, directionWorld, 0, maxDistance);
-  const hit = raycaster.intersectObjects<VehicleMesh>(meshes, false)[0];
-  if (!hit) return null;
-  const pointLocal = owner.worldToLocal(hit.point.clone());
-  const normalLocal = markingHitNormalLocal(hit, owner);
-  if (!normalLocal) return null;
-  // The decal normal must face back toward the ray origin, even when an old
-  // profile supplied inward-wound triangles.
-  if (normalLocal.dot(directionLocal) > 0) normalLocal.multiplyScalar(-1);
-  return { pointLocal, normalLocal, distance: hit.distance, object: hit.object };
-}
-
-function markingQuaternion(
-  normalLocal: THREE.Vector3,
-  preferredTangent: THREE.Vector3 | null = null,
-): THREE.Quaternion {
-  let tangent = preferredTangent?.clone() || new THREE.Vector3(0, 0, 1);
-  tangent.addScaledVector(normalLocal, -tangent.dot(normalLocal));
-  if (tangent.lengthSq() < 1e-6) {
-    tangent.set(0, 1, 0).addScaledVector(normalLocal, -normalLocal.y);
-  }
-  tangent.normalize();
-  const bitangent = new THREE.Vector3().crossVectors(normalLocal, tangent).normalize();
-  const basis = new THREE.Matrix4().makeBasis(tangent, bitangent, normalLocal);
-  return new THREE.Quaternion().setFromRotationMatrix(basis);
-}
-
-const MARKING_VISIBILITY_SAMPLE_GRID = Object.freeze([
-  [0, 0],
-  [-0.28, -0.28], [0, -0.28], [0.28, -0.28],
-  [-0.28, 0], [0.28, 0],
-  [-0.28, 0.28], [0, 0.28], [0.28, 0.28],
-]);
-
-function markingOccluderMeshes(root: THREE.Object3D): VehicleMesh[] {
-  const meshes: VehicleMesh[] = [];
-  root.traverse((object) => {
-    if (!isVehicleMesh(object)
-        || object.userData?.vehicleMarking
-        || !markingObjectVisibleInTree(object, root)
-        || !object.geometry?.attributes?.position) return;
-    meshes.push(object);
-  });
-  return meshes;
-}
-
-function doubleSidedMarkingRaycastScope(meshes: readonly VehicleMesh[]): () => void {
-  const originalSides = new Map<THREE.Material, THREE.Side>();
-  for (const mesh of meshes) {
-    const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    for (const material of materials) {
-      if (!material || originalSides.has(material)) continue;
-      originalSides.set(material, material.side);
-      material.side = THREE.DoubleSide;
-    }
-  }
-  return () => {
-    for (const [material, side] of originalSides) material.side = side;
-  };
-}
-
-function markingVisibilityReceipt(
-  owner: THREE.Object3D,
-  position: THREE.Vector3,
-  quaternion: THREE.Quaternion,
-  size: number,
-  occluders: VehicleMesh[],
-): MarkingVisibilityReceipt {
-  owner.updateWorldMatrix(true, true);
-  const centerWorld = owner.localToWorld(position.clone());
-  const worldQuaternion = owner.getWorldQuaternion(new THREE.Quaternion()).multiply(quaternion);
-  const tangentWorld = new THREE.Vector3(1, 0, 0).applyQuaternion(worldQuaternion).normalize();
-  const bitangentWorld = new THREE.Vector3(0, 1, 0).applyQuaternion(worldQuaternion).normalize();
-  const normalWorld = new THREE.Vector3(0, 0, 1).applyQuaternion(worldQuaternion).normalize();
-  const expectedDistance = SURFACE_MARKING_STYLE.visibilityRayLengthM
-    + SURFACE_MARKING_STYLE.surfaceLiftM;
-  let clearSamples = 0;
-  let maximumSurfaceErrorM = 0;
-  for (const [u, v] of MARKING_VISIBILITY_SAMPLE_GRID) {
-    const sample = centerWorld.clone()
-      .addScaledVector(tangentWorld, u * size)
-      .addScaledVector(bitangentWorld, v * size);
-    const origin = sample.clone().addScaledVector(
-      normalWorld, SURFACE_MARKING_STYLE.visibilityRayLengthM);
-    const raycaster = new THREE.Raycaster(
-      origin,
-      normalWorld.clone().multiplyScalar(-1),
-      0,
-      expectedDistance + SURFACE_MARKING_STYLE.visibilityToleranceM,
-    );
-    const hit = raycaster.intersectObjects(occluders, false)[0];
-    if (!hit) {
-      maximumSurfaceErrorM = Infinity;
-      continue;
-    }
-    const surfaceOffsetM = hit.distance - expectedDistance;
-    const surfaceErrorM = Math.abs(surfaceOffsetM);
-    maximumSurfaceErrorM = Math.max(maximumSurfaceErrorM, surfaceErrorM);
-    if (surfaceOffsetM >= -SURFACE_MARKING_STYLE.visibilityOcclusionToleranceM
-        && surfaceOffsetM <= SURFACE_MARKING_STYLE.visibilityToleranceM) clearSamples += 1;
-  }
-  return {
-    visibilitySamples: MARKING_VISIBILITY_SAMPLE_GRID.length,
-    visibilityClearSamples: clearSamples,
-    visibilityRatio: clearSamples / MARKING_VISIBILITY_SAMPLE_GRID.length,
-    maximumSurfaceErrorM,
-    visibilityVerified: clearSamples >= SURFACE_MARKING_STYLE.minimumClearSamples,
-  };
-}
-
-function markingSeatOverlaps(
-  position: THREE.Vector3,
-  quaternion: THREE.Quaternion,
-  size: number,
-  ownerName: VehicleOwner,
-  avoid: readonly VehicleDecal[],
-): boolean {
-  const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(quaternion).normalize();
-  return avoid.some((placed) => {
-    if (placed.parent !== ownerName || !placed.quaternion || !placed.pos) return false;
-    const otherNormal = new THREE.Vector3(0, 0, 1).applyQuaternion(placed.quaternion).normalize();
-    if (normal.dot(otherNormal) < 0.7) return false;
-    const minimumDistance = (size + placed.size) * 0.55
-      + SURFACE_MARKING_STYLE.minimumSeparationM;
-    return position.distanceTo(new THREE.Vector3(...placed.pos)) < minimumDistance;
-  });
-}
-
-function markingSearchOffsets(): Array<[number, number]> {
-  const longitudinal = [0, 0.05, -0.05, 0.11, -0.11, 0.18, -0.18, 0.27, -0.27];
-  const vertical = [0, 0.06, -0.06, 0.13, -0.13, 0.21, -0.21, 0.32, -0.32];
-  const offsets: Array<[number, number]> = [];
-  for (const dz of longitudinal) {
-    for (const dy of vertical) offsets.push([dz, dy]);
-  }
-  offsets.sort((a, b) => (Math.abs(a[0]) + Math.abs(a[1]))
-    - (Math.abs(b[0]) + Math.abs(b[1])));
-  return offsets;
-}
-
-const MARKING_SEARCH_OFFSETS = markingSearchOffsets();
-
-function solveProfileMarkingSeat(
-  profile: VehicleMarkingAnchor,
-  owner: THREE.Object3D,
-  ownerName: VehicleOwner,
-  meshes: VehicleMesh[],
-  occluders: VehicleMesh[],
-  longitudinal: number,
-  size: number,
-  avoid: readonly VehicleDecal[] = [],
-  vertical = profile.vertical,
-): MarkingCandidate | null {
-  const bounds = markingLocalBounds(owner, meshes);
-  if (bounds.isEmpty()) return null;
-  const width = bounds.max.x - bounds.min.x;
-  const rayDirection = new THREE.Vector3(profile.side === 'right' ? -1 : 1, 0, 0);
-  const originX = profile.side === 'right' ? bounds.max.x + 0.24 : bounds.min.x - 0.24;
-  let best: MarkingCandidate | null = null;
-  for (const [dz, dy] of MARKING_SEARCH_OFFSETS) {
-    const zT = THREE.MathUtils.clamp(longitudinal + dz, 0.08, 0.92);
-    const yT = THREE.MathUtils.clamp(vertical + dy, 0.12, 0.90);
-    const origin = new THREE.Vector3(
-      originX,
-      THREE.MathUtils.lerp(bounds.min.y, bounds.max.y, yT),
-      THREE.MathUtils.lerp(bounds.min.z, bounds.max.z, zT),
-    );
-    const hit = raySeatMarking(owner, meshes, origin, rayDirection, width + 0.7);
-    if (!hit) continue;
-    const tangent = new THREE.Vector3(0, 0, profile.side === 'right' ? -1 : 1);
-    const position = hit.pointLocal.clone().addScaledVector(
-      hit.normalLocal, SURFACE_MARKING_STYLE.surfaceLiftM);
-    const quaternion = markingQuaternion(hit.normalLocal, tangent);
-    if (markingSeatOverlaps(position, quaternion, size, ownerName, avoid)) continue;
-    const receipt = markingVisibilityReceipt(owner, position, quaternion, size, occluders);
-    const candidate = {
-      ...hit,
-      position,
-      quaternion,
-      ...receipt,
-      searchDistance: Math.abs(dz) + Math.abs(dy),
-    };
-    if (!best
-        || candidate.visibilityClearSamples > best.visibilityClearSamples
-        || (candidate.visibilityClearSamples === best.visibilityClearSamples
-          && candidate.searchDistance < best.searchDistance)) best = candidate;
-    if (candidate.visibilityClearSamples === SURFACE_MARKING_STYLE.visibilitySampleCount) {
-      return candidate;
-    }
-  }
-  return best;
-}
-
-function reseatAuthoredMarking(
-  decal: VehicleDecal,
-  owner: THREE.Object3D,
-  meshes: VehicleMesh[],
-  occluders: VehicleMesh[],
-): boolean {
-  const euler = new THREE.Euler(decal.rotX, decal.rotY, decal.rotZ, 'ZYX');
-  const normal = new THREE.Vector3(0, 0, 1).applyEuler(euler).normalize();
-  const tangent = new THREE.Vector3(1, 0, 0).applyEuler(euler).normalize();
-  const position = new THREE.Vector3(...decal.pos);
-  const attempts = [
-    [position.clone().addScaledVector(normal, 0.12), normal.clone().multiplyScalar(-1)],
-    [position.clone().addScaledVector(normal, -0.12), normal.clone()],
-  ];
-  let best: (MarkingHit & { delta: number }) | null = null;
-  for (const [origin, direction] of attempts) {
-    const hit = raySeatMarking(owner, meshes, origin, direction, 0.42);
-    if (!hit) continue;
-    const delta = hit.pointLocal.distanceTo(position);
-    if (delta <= 0.30 && (!best || delta < best.delta)) best = { ...hit, delta };
-  }
-  if (!best) return false;
-  decal.pos = best.pointLocal.clone().addScaledVector(
-    best.normalLocal, SURFACE_MARKING_STYLE.surfaceLiftM).toArray();
-  decal.quaternion = markingQuaternion(best.normalLocal, tangent);
-  decal.surfaceSupported = true;
-  decal.supportGapM = SURFACE_MARKING_STYLE.surfaceLiftM;
-  decal.surfaceMesh = best.object.name;
-  const size = Number(decal.size) || 0;
-  const receipt = markingVisibilityReceipt(
-    owner, new THREE.Vector3(...decal.pos), decal.quaternion, size, occluders);
-  Object.assign(decal, receipt);
-  return size >= SURFACE_MARKING_STYLE.minimumReadableSizeM && receipt.visibilityVerified;
-}
-
-function bestProfileMarkingSeatForOwner(
-  profile: VehicleMarkingAnchor,
-  ownerName: VehicleOwner,
-  sideOrder: readonly VehicleMarkingAnchor['side'][],
-  owners: Record<VehicleOwner, THREE.Group>,
-  surfaces: Record<VehicleOwner, VehicleMesh[]>,
-  occluders: VehicleMesh[],
-  longitudinal: number,
-  candidateSize: number,
-  avoid: readonly VehicleDecal[],
-  current: ProfileMarkingSeat | null,
-): ProfileMarkingSeat | null {
-  let selected = current;
-  for (const side of sideOrder) {
-    const candidate = solveProfileMarkingSeat(
-      { ...profile, owner: ownerName, side },
-      owners[ownerName],
-      ownerName,
-      surfaces[ownerName],
-      occluders,
-      longitudinal,
-      candidateSize,
-      avoid,
-    );
-    if (!candidate) continue;
-    if (!selected
-        || candidate.visibilityClearSamples > selected.candidate.visibilityClearSamples) {
-      selected = { candidate, owner: ownerName, size: candidateSize };
-    }
-    if (candidate.visibilityVerified) break;
-  }
-  return selected;
-}
-
-function findProfileMarkingSeat(
-  profile: VehicleMarkingAnchor,
-  owners: Record<VehicleOwner, THREE.Group>,
-  surfaces: Record<VehicleOwner, VehicleMesh[]>,
-  occluders: VehicleMesh[],
-  longitudinal: number,
-  size: number,
-  avoid: readonly VehicleDecal[],
-): ProfileMarkingSeat | null {
-  const readableSize = Math.max(size, SURFACE_MARKING_STYLE.minimumReadableSizeM);
-  const candidateSizes = [...new Set([
-    readableSize,
-    Math.max(SURFACE_MARKING_STYLE.minimumReadableSizeM, readableSize * 0.88),
-    SURFACE_MARKING_STYLE.minimumReadableSizeM,
-  ])];
-  const ownerOrder: VehicleOwner[] = [
-    profile.owner, profile.owner === 'turret' ? 'hull' : 'turret',
-  ];
-  const sideOrder: Array<VehicleMarkingAnchor['side']> = [
-    profile.side, profile.side === 'right' ? 'left' : 'right',
-  ];
-  let selected: ProfileMarkingSeat | null = null;
-  for (const candidateSize of candidateSizes) {
-    for (const ownerName of ownerOrder) {
-      selected = bestProfileMarkingSeatForOwner(
-        profile, ownerName, sideOrder, owners, surfaces, occluders,
-        longitudinal, candidateSize, avoid, selected);
-      if (selected?.candidate.visibilityVerified) break;
-    }
-    if (selected?.candidate.visibilityVerified) break;
-  }
-  return selected;
-}
-
-function addProfileVehicleDecal(
-  spec: FactoryTankSpec,
-  marking: VehicleMarkingRecord,
-  decals: VehicleDecal[],
-  profile: VehicleMarkingAnchor,
-  owners: Record<VehicleOwner, THREE.Group>,
-  surfaces: Record<VehicleOwner, VehicleMesh[]>,
-  occluders: VehicleMesh[],
-  kind: string,
-  longitudinal: number,
-  size: number,
-): boolean {
-  const avoid = decals.filter((decal) => decal.kind === 'insignia'
-    || decal.kind === 'designation');
-  const selected = findProfileMarkingSeat(
-    profile, owners, surfaces, occluders, longitudinal, size, avoid);
-  if (!selected) return false;
-  const seat = selected.candidate;
-  decals.push({
-    parent: selected.owner,
-    kind,
-    text: kind === 'designation' ? marking.tacticalNumber : null,
-    size: selected.size,
-    pos: seat.position.toArray(),
-    rotY: 0, rotX: 0, rotZ: 0,
-    quaternion: seat.quaternion,
-    surfaceSupported: true,
-    supportGapM: SURFACE_MARKING_STYLE.surfaceLiftM,
-    surfaceMesh: seat.object.name,
-    anchorProfile: spec.id,
-    visibilitySamples: seat.visibilitySamples,
-    visibilityClearSamples: seat.visibilityClearSamples,
-    visibilityRatio: seat.visibilityRatio,
-    maximumSurfaceErrorM: seat.maximumSurfaceErrorM,
-    visibilityVerified: seat.visibilityVerified,
-  });
-  return true;
-}
-
-function finalizeVehicleMarkingSeats(
-  spec: FactoryTankSpec,
-  marking: VehicleMarkingRecord,
-  decals: VehicleDecal[],
-  root: THREE.Object3D,
-  hullG: THREE.Group,
-  turretG: THREE.Group,
-): void {
-  const owners: Record<VehicleOwner, THREE.Group> = { hull: hullG, turret: turretG };
-  const surfaces: Record<VehicleOwner, VehicleMesh[]> = {
-    hull: markingArmorMeshes(hullG, 'hull'),
-    turret: markingArmorMeshes(turretG, 'turret'),
-  };
-  const occluders = markingOccluderMeshes(root);
-  const restoreMaterialSides = doubleSidedMarkingRaycastScope(occluders);
-  try {
-  // Existing family-authored stars, crosses and tactical numbers stay in
-  // their chosen historical stations, but are snapped to the actual armor
-  // below them. Unsupported legacy planes are discarded rather than allowed
-  // to hover beside a reshaped turret.
-  for (let index = decals.length - 1; index >= 0; index -= 1) {
-    const decal = decals[index];
-    if (decal.kind !== 'insignia' && decal.kind !== 'designation') continue;
-    const ownerName = decal.parent === 'turret' ? 'turret' : 'hull';
-    if (!reseatAuthoredMarking(
-      decal, owners[ownerName], surfaces[ownerName], occluders)) {
-      decals.splice(index, 1);
-    } else {
-      decal.anchorProfile = 'authored-surface-seat';
-    }
-  }
-
-  const profile = vehicleMarkingAnchor(spec.id);
-  if (!profile) return;
-  if (!decals.some((decal) => decal.kind === 'insignia')) {
-    addProfileVehicleDecal(
-      spec, marking, decals, profile, owners, surfaces, occluders,
-      'insignia', profile.longitudinal, profile.sizeM);
-  }
-  if (!decals.some((decal) => decal.kind === 'designation')) {
-    const textZ = THREE.MathUtils.clamp(
-      profile.longitudinal + profile.designationDirection * 0.11, 0.10, 0.90);
-    addProfileVehicleDecal(
-      spec, marking, decals, profile, owners, surfaces, occluders,
-      'designation', textZ, profile.sizeM);
-  }
-  } finally {
-    restoreMaterialSides();
-  }
-}
-
-function isRuntimeRecord(value: RuntimeValue): value is Record<string, RuntimeValue> {
-  return value !== null && typeof value === 'object';
-}
-
-function isNumberTuple(entry: RuntimeValue, length: number): boolean {
-  return Array.isArray(entry)
-    && entry.length === length
-    && entry.every((component) => typeof component === 'number');
-}
-
-function hasVerifiedMarkingSeatIdentity(value: Record<string, RuntimeValue>): boolean {
-  return (value.parent === 'hull' || value.parent === 'turret')
-    && typeof value.kind === 'string'
-    && typeof value.size === 'number'
-    && typeof value.surfaceMesh === 'string'
-    && typeof value.anchorProfile === 'string';
-}
-
-function hasVerifiedMarkingSeatVisibility(value: Record<string, RuntimeValue>): boolean {
-  return typeof value.visibilitySamples === 'number'
-    && typeof value.visibilityClearSamples === 'number'
-    && typeof value.visibilityRatio === 'number'
-    && (value.maximumSurfaceErrorM === null
-      || typeof value.maximumSurfaceErrorM === 'number');
-}
-
-function isVerifiedMarkingSeat(value: RuntimeValue): value is VerifiedMarkingSeat {
-  return isRuntimeRecord(value)
-    && hasVerifiedMarkingSeatIdentity(value)
-    && isNumberTuple(value.pos, 3)
-    && isNumberTuple(value.quaternion, 4)
-    && hasVerifiedMarkingSeatVisibility(value);
-}
-
-function applyVerifiedVehicleMarkingSeats(
-  marking: VehicleMarkingRecord,
-  decals: VehicleDecal[],
-  seats: readonly VerifiedMarkingSeat[],
-): void {
-  // Builder-authored identity planes are inputs to the authoritative solver,
-  // not a second runtime layer. Replace them with the exact generated output
-  // of that solver so the visible result remains identical without repeating
-  // hundreds of full-triangle raycasts during an interactive tank switch.
-  for (let index = decals.length - 1; index >= 0; index -= 1) {
-    if (decals[index].kind === 'insignia' || decals[index].kind === 'designation') {
-      decals.splice(index, 1);
-    }
-  }
-  for (const seat of seats) {
-    decals.push({
-      parent: seat.parent,
-      kind: seat.kind,
-      text: seat.kind === 'designation' ? marking.tacticalNumber : null,
-      size: seat.size,
-      pos: [...seat.pos],
-      rotY: 0, rotX: 0, rotZ: 0,
-      quaternion: new THREE.Quaternion(...seat.quaternion),
-      surfaceSupported: true,
-      supportGapM: SURFACE_MARKING_STYLE.surfaceLiftM,
-      surfaceMesh: seat.surfaceMesh,
-      anchorProfile: seat.anchorProfile,
-      visibilitySamples: seat.visibilitySamples,
-      visibilityClearSamples: seat.visibilityClearSamples,
-      visibilityRatio: seat.visibilityRatio,
-      maximumSurfaceErrorM: seat.maximumSurfaceErrorM,
-      visibilityVerified: true,
-    });
-  }
-}
-
-function createEraSurfaceFrame(plate: ArmorPlate): EraSurfaceFrame | null {
-  const origin = new THREE.Vector3().fromArray(plate.verts[0]);
-  const authoredU = new THREE.Vector3().fromArray(plate.verts[1]).sub(origin).normalize();
-  const authoredV = new THREE.Vector3().fromArray(plate.verts[plate.verts.length - 1]).sub(origin);
-  const authoredNormal = new THREE.Vector3().crossVectors(authoredU, authoredV).normalize();
-  if (authoredU.lengthSq() < 0.99 || authoredNormal.lengthSq() < 0.99) return null;
-  return { authoredU, authoredNormal };
-}
-
-function pointCloudCovariance(
-  points: readonly THREE.Vector3[],
-  centroid: THREE.Vector3,
-): number[][] {
-  let xx = 0;
-  let xy = 0;
-  let xz = 0;
-  let yy = 0;
-  let yz = 0;
-  let zz = 0;
-  for (const value of points) {
-    const dx = value.x - centroid.x;
-    const dy = value.y - centroid.y;
-    const dz = value.z - centroid.z;
-    xx += dx * dx;
-    xy += dx * dy;
-    xz += dx * dz;
-    yy += dy * dy;
-    yz += dy * dz;
-    zz += dz * dz;
-  }
-  return [[xx, xy, xz], [xy, yy, yz], [xz, yz, zz]];
-}
-
-function selectJacobiAxes(covariance: number[][]): [number, number] {
-  let row = 0;
-  let column = 1;
-  if (Math.abs(covariance[0][2]) > Math.abs(covariance[row][column])) {
-    [row, column] = [0, 2];
-  }
-  if (Math.abs(covariance[1][2]) > Math.abs(covariance[row][column])) {
-    [row, column] = [1, 2];
-  }
-  return [row, column];
-}
-
-function rotateJacobiBasis(
-  covariance: number[][],
-  eigenvectors: number[][],
-  row: number,
-  column: number,
-): void {
-  const angle = 0.5 * Math.atan2(
-    2 * covariance[row][column], covariance[column][column] - covariance[row][row],
-  );
-  const cosine = Math.cos(angle);
-  const sine = Math.sin(angle);
-  const app = covariance[row][row];
-  const aqq = covariance[column][column];
-  const apq = covariance[row][column];
-  covariance[row][row] = cosine * cosine * app - 2 * sine * cosine * apq + sine * sine * aqq;
-  covariance[column][column] = sine * sine * app + 2 * sine * cosine * apq + cosine * cosine * aqq;
-  covariance[row][column] = 0;
-  covariance[column][row] = 0;
-
-  for (let index = 0; index < 3; index++) {
-    if (index === row || index === column) continue;
-    const akp = covariance[index][row];
-    const akq = covariance[index][column];
-    covariance[index][row] = cosine * akp - sine * akq;
-    covariance[row][index] = covariance[index][row];
-    covariance[index][column] = sine * akp + cosine * akq;
-    covariance[column][index] = covariance[index][column];
-  }
-  for (let index = 0; index < 3; index++) {
-    const vrp = eigenvectors[index][row];
-    const vrq = eigenvectors[index][column];
-    eigenvectors[index][row] = cosine * vrp - sine * vrq;
-    eigenvectors[index][column] = sine * vrp + cosine * vrq;
-  }
-}
-
-function diagonalizePointCloud(covariance: number[][], eigenvectors: number[][]): void {
-  for (let iteration = 0; iteration < 18; iteration++) {
-    const [row, column] = selectJacobiAxes(covariance);
-    if (Math.abs(covariance[row][column]) < 1e-10) break;
-    rotateJacobiBasis(covariance, eigenvectors, row, column);
-  }
-}
-
-function extremeEigenAxis(eigenvalues: readonly number[], findMinimum: boolean): number {
-  let selected = 0;
-  for (let index = 1; index < eigenvalues.length; index++) {
-    const replacesSelected = findMinimum
-      ? eigenvalues[index] < eigenvalues[selected]
-      : eigenvalues[index] > eigenvalues[selected];
-    if (replacesSelected) selected = index;
-  }
-  return selected;
-}
-
-function orientEraSurfaceNormal(
-  normal: THREE.Vector3,
-  centroid: THREE.Vector3,
-  authoredNormal: THREE.Vector3,
-): void {
-  const seedAlignment = normal.dot(authoredNormal);
-  if (Math.abs(seedAlignment) > 0.05) {
-    if (seedAlignment < 0) normal.negate();
-  } else if (normal.dot(centroid) < 0) {
-    normal.negate();
-  }
-}
-
-function createEraSurfaceBasis(
-  eigenvectors: number[][],
-  maximumAxis: number,
-  normal: THREE.Vector3,
-  authoredU: THREE.Vector3,
-): [THREE.Vector3, THREE.Vector3] {
-  const maximumVector = new THREE.Vector3(
-    eigenvectors[0][maximumAxis], eigenvectors[1][maximumAxis], eigenvectors[2][maximumAxis],
-  );
-  const u = maximumVector.clone().addScaledVector(normal, -maximumVector.dot(normal)).normalize();
-  if (u.lengthSq() < 0.99) {
-    u.copy(authoredU).addScaledVector(normal, -authoredU.dot(normal)).normalize();
-    if (u.lengthSq() < 0.99) {
-      u.set(1, 0, 0).addScaledVector(normal, -normal.x).normalize();
-    }
-  }
-  return [u, new THREE.Vector3().crossVectors(normal, u).normalize()];
-}
-
-function fitEraPointCloud(
-  points: THREE.Vector3[],
-  frame: EraSurfaceFrame,
-): EraSurface | null {
-  if (points.length < 4) return null;
-  const centroid = points.reduce((sum, value) => sum.add(value), new THREE.Vector3())
-    .multiplyScalar(1 / points.length);
-  const covariance = pointCloudCovariance(points, centroid);
-  const eigenvectors = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-  diagonalizePointCloud(covariance, eigenvectors);
-
-  const eigenvalues = [covariance[0][0], covariance[1][1], covariance[2][2]];
-  const minimumAxis = extremeEigenAxis(eigenvalues, true);
-  const maximumAxis = extremeEigenAxis(eigenvalues, false);
-  const normal = new THREE.Vector3(
-    eigenvectors[0][minimumAxis], eigenvectors[1][minimumAxis], eigenvectors[2][minimumAxis],
-  ).normalize();
-  orientEraSurfaceNormal(normal, centroid, frame.authoredNormal);
-  const [u, v] = createEraSurfaceBasis(eigenvectors, maximumAxis, normal, frame.authoredU);
-
-  let uMin = Infinity;
-  let uMax = -Infinity;
-  let vMin = Infinity;
-  let vMax = -Infinity;
-  let outwardN = -Infinity;
-  for (const value of points) {
-    const projectedU = value.dot(u);
-    const projectedV = value.dot(v);
-    const projectedNormal = value.dot(normal);
-    uMin = Math.min(uMin, projectedU);
-    uMax = Math.max(uMax, projectedU);
-    vMin = Math.min(vMin, projectedV);
-    vMax = Math.max(vMax, projectedV);
-    outwardN = Math.max(outwardN, projectedNormal);
-  }
-  if (![uMin, uMax, vMin, vMax, outwardN].every(Number.isFinite)
-      || uMax - uMin < 0.02 || vMax - vMin < 0.02) return null;
-  const pointAt = (projectedU: number, projectedV: number): number[] => new THREE.Vector3()
-    .addScaledVector(u, projectedU)
-    .addScaledVector(v, projectedV)
-    .addScaledVector(normal, outwardN)
-    .toArray();
-  return [pointAt(uMin, vMin), pointAt(uMax, vMin), pointAt(uMax, vMax), pointAt(uMin, vMax)];
-}
-
-function collectEraSurfaces(
-  parts: readonly THREE.BufferGeometry[],
-  sideSuffix: number,
-  frame: EraSurfaceFrame,
-): EraSurfaceCollection {
-  const point = new THREE.Vector3();
-  const surfaces: EraSurface[] = [];
-  const exactSurfaces: EraSurface[] = [];
-  const allPoints: THREE.Vector3[] = [];
-  for (const part of parts) {
-    const exact = authoredEraSurfaces(part);
-    if (exact !== null) {
-      // A physical cassette can straddle X=0 yet deplete as one owned module.
-      // Preserve its real triangles; a plate-name suffix is not a cutting plane.
-      exactSurfaces.push(...exact);
-      continue;
-    }
-    const positions = part.getAttribute('position');
-    if (!positions) continue;
-    const partPoints: THREE.Vector3[] = [];
-    for (let index = 0; index < positions.count; index++) {
-      point.fromBufferAttribute(positions, index);
-      if (sideSuffix > 0 && point.x < -1e-4) continue;
-      if (sideSuffix < 0 && point.x > 1e-4) continue;
-      const value = point.clone();
-      partPoints.push(value);
-      allPoints.push(value);
-    }
-    const surface = fitEraPointCloud(partPoints, frame);
-    if (surface) surfaces.push(surface);
-  }
-  return { surfaces, exactSurfaces, allPoints };
-}
-
 interface TankPresentationSetup {
   staticPreview: boolean;
   restScan: RestContactReceipt | null;
   gearCG: GearContactGeometry | null;
+  drawnCG: ReturnType<typeof drawnBandContact>;
   assetPresentationAnchor: Readonly<PresentationAnchor>;
   presentationAnchor: Readonly<PresentationAnchor>;
   presentationTrackFloorYM: number | null;
@@ -9499,15 +8631,19 @@ function resolveTankPresentationSetup(
   const staticPreview = opts.staticPreview === true || geometryOnly;
   const restScan = staticPreview ? null : measureRestContact(root);
   const gearCG = gear?.contactGeom ?? null;
+  // the track contact as the bands are drawn (round 8): the movement contact and the load-bearing midpoint the live
+  // presentation seats on
+  const drawnCG = gearCG ? drawnBandContact(root, gearCG.endRise?.dzM ?? 0.4) : null;
   const renderedAnchor = presentationAnchorFor(specId);
   const renderedAnchorX = finitePresentationMetric(renderedAnchor?.xM, 0) ?? 0;
   const renderedAnchorZ = finitePresentationMetric(renderedAnchor?.zM, null);
-  const gearAnchorZ = finitePresentationMetric(gearCG?.zCenterM, null);
+  const gearAnchorZ = finitePresentationMetric(drawnCG?.zCenterM ?? gearCG?.zCenterM, null);
   const scanAnchorZ = finitePresentationMetric(restScan?.zCenterM, 0) ?? 0;
   return {
     staticPreview,
     restScan,
     gearCG,
+    drawnCG,
     assetPresentationAnchor: Object.freeze({
       xM: renderedAnchorX,
       zM: renderedAnchorZ ?? gearAnchorZ ?? scanAnchorZ,
@@ -9520,14 +8656,37 @@ function resolveTankPresentationSetup(
   };
 }
 
+/** (Re)compose every ERA brick at its as-built placement (undoes stripEra). */
+function seatEraBricks(
+  eraPlacements: readonly EraPlacementRecord[],
+  eraLocal: readonly THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>[],
+  armor: FactoryTankSpec['armor'],
+): void {
+  for (const e of eraPlacements) {
+    if (!e._mesh) continue;
+    _q.setFromEuler(new THREE.Euler(e.rx, e.ry, e.rz, 'YXZ'));
+    _v.set(
+      e.x,
+      e.turretLocal ? e.y - armor.turretPivot[1] : e.y,
+      e.turretLocal ? e.z - armor.turretPivot[2] : e.z,
+    );
+    _s.set(e.sx ?? 1, e.sy ?? 1, e.sz ?? 1);
+    _m.compose(_v, _q, _s);
+    e._mesh.setMatrixAt(e._index, _m);
+  }
+  for (const im of eraLocal) im.instanceMatrix.needsUpdate = true;
+}
+
 /** Construction-only checkpoints: the completed visual is returned, never yielded. */
 export function createTankSteps(
   specId: string,
   engineContext: RuntimeValue,
   opts: TankFactoryOptions = {},
-): Generator<void, TankVisual, void> {
+): Generator<TankBuildStep, TankVisual, void> {
   return createTankOwnedSteps(specId, engineContext, opts, false);
 }
+
+export { robustFloorY } from './restPoseContact.ts';
 
 /** Existing synchronous callers keep the historical decoration warning/null fallback. */
 export function createTank(
@@ -9544,7 +8703,8 @@ export function createTank(
 function* prepareTankDecorationSteps(
   args: DecorationAttachmentArgs,
   legacyDecoration: boolean,
-): Generator<void, void, void> {
+  planner?: DecorPlanner,
+): Generator<TankBuildStep, void, void> {
   const root = args.root;
   let workMs = 0, yieldMs = 0, checkpointCount = 0;
   if (legacyDecoration) {
@@ -9555,7 +8715,38 @@ function* prepareTankDecorationSteps(
     root.userData.decorCheckpointCount = 0;
     return;
   }
-  const steps = attachTankDecorationsSteps(args);
+  // stage 2b pass 1: a planner makes the plan (the decor worker) while the driver waits on it; this thread attaches it
+  let given: { plan: DecorPlan | null } | null = null;
+  if (planner && decorationWanted(args)) {
+    const startedAt = performance.now();
+    let waitMs = 0;
+    try {
+      const planned = planner(args);
+      if (planned && typeof (planned as PromiseLike<unknown>).then === 'function') {
+        let settled: { plan: DecorPlan | null } | null = null, failed = false;
+        const wait = Promise.resolve(planned).then((plan) => { settled = { plan }; }, () => { failed = true; });
+        workMs += performance.now() - startedAt;
+        const waitedAt = performance.now();
+        while (!settled && !failed) yield wait;
+        waitMs = performance.now() - waitedAt;
+        given = settled;
+      } else {
+        given = { plan: planned as DecorPlan | null };
+        workMs += performance.now() - startedAt;
+      }
+    } catch {
+      workMs += performance.now() - startedAt;
+    }
+    root.userData.decorPlanWaitMs = waitMs;
+    root.userData.decorPlanned = !!given;
+    if (given && !given.plan) {
+      root.userData.decorBuildMs = workMs;
+      root.userData.decorYieldMs = 0;
+      root.userData.decorCheckpointCount = 0;
+      return;
+    }
+  }
+  const steps = given?.plan ? attachDecorationPlanSteps(args, given.plan) : attachTankDecorationsSteps(args);
   let complete = false;
   try {
     while (!complete) {
@@ -9578,22 +8769,88 @@ function* prepareTankDecorationSteps(
   }
 }
 
+/** Battle/Garage default for the P21 static draw merge; `?staticmerge=off|translations`
+ * selects a probe A/B on one build (the same-build pairs in the perf audit). */
+function defaultStaticDrawMerge(): NonNullable<TankFactoryOptions['staticDrawMerge']> {
+  const requested = typeof location !== 'undefined'
+    ? new URLSearchParams(location.search).get('staticmerge') : null;
+  return requested === 'off' || requested === 'translations' || requested === 'dual' ? requested : 'identity';
+}
+
+/**
+ * What a core build owns until it hands its visual to the runtime (click-perf-244). The core yields at its stage
+ * checkpoints, so a caller can abandon it there (the Garage pedestal drops a stale selection) or it can throw; either
+ * way the factory's own material clones leave the cascade setup and the material set releases its shared textures. Its
+ * geometry was never uploaded, and the collector takes it with the rest of the partial graph.
+ */
+interface TankCoreOwner {
+  mats: TankMaterials | null;
+  disposables: DisposableVehicleResource[];
+  handedOff: boolean;
+}
+
 function* createTankOwnedSteps(
   specId: string,
   engineContext: RuntimeValue,
   opts: TankFactoryOptions,
   legacyDecoration: boolean,
-): Generator<void, TankVisual, void> {
-  const coreStartedAt = performance.now();
-  const createTankAssemblyStage1 = (): void => {
-    if (!factoryConfigured) {
-      throw new Error('Import tankFactory.ts instead of the unconfigured tankFactoryCore.ts');
+): Generator<TankBuildStep, TankVisual, void> {
+  const owner: TankCoreOwner = { mats: null, disposables: [], handedOff: false };
+  try {
+    return yield* buildTankCoreSteps(specId, engineContext, opts, legacyDecoration, owner);
+  } finally {
+    if (!owner.handedOff) {
+      const engineCtx = normalizeTankEngineContext(engineContext);
+      for (const resource of owner.disposables) {
+        if (isVehicleMaterial(resource)) engineCtx?.releaseShadowMaterial?.(resource);
+        resource.dispose();
+      }
+      owner.mats?.dispose?.();
     }
-  };
-  const createTankAssemblyStage17 = (): void => {
-    createTankAssemblyStage1();
-  };
-  createTankAssemblyStage17();
+  }
+}
+
+/** A checkpoint between the core's stages: frame-budgeted callers (the Garage pedestal, the Gallery, the battle
+ *  streamer) may yield here, createTank drains straight through. The wait is kept out of the core's stage timings. */
+function* coreCheckpoint(yielded: { ms: number }): Generator<void, void, void> {
+  const pausedAt = performance.now();
+  yield;
+  yielded.ms += performance.now() - pausedAt;
+}
+
+/** A runtime pass written in slices (the fitting snaps, the spare-track seats), each pause a core checkpoint. */
+function* checkpointed<Result>(work: Iterator<void, Result, void>, yielded: { ms: number }): Generator<void, Result, void> {
+  for (;;) {
+    const result = work.next();
+    if (result.done) return result.value;
+    yield* coreCheckpoint(yielded);
+  }
+}
+
+/** A profile's stepped body (tankBuildCooperation.ts withBuildSteps), a stage a slice. Its spare-track run serial is
+ *  the build's own (spareTrackRunTag) and another build may number its runs at the checkpoint, so it is held across. */
+function* stepProfileBuild(build: Iterator<unknown, void, void>, yielded: { ms: number }): Generator<void, void, void> {
+  while (!build.next().done) {
+    const serial = spareTrackRunSerial();
+    yield* coreCheckpoint(yielded);
+    restoreSpareTrackRunSerial(serial);
+  }
+}
+
+function* buildTankCoreSteps(
+  specId: string,
+  engineContext: RuntimeValue,
+  opts: TankFactoryOptions,
+  legacyDecoration: boolean,
+  owner: TankCoreOwner,
+): Generator<TankBuildStep, TankVisual, void> {
+  // The core's stages are stamped on a clock that leaves out its checkpoint waits (coreBuildTiming stays work time).
+  const coreYield = { ms: 0 };
+  const coreClock = (): number => performance.now() - coreYield.ms;
+  const coreStartedAt = performance.now();
+  if (!factoryConfigured) {
+    throw new Error('Import tankFactory.ts instead of the unconfigured tankFactoryCore.ts');
+  }
   const {
     camoSeed = 4000,
     camoPattern = null,
@@ -9602,81 +8859,59 @@ function* createTankOwnedSteps(
     materialMode = 'rendered',
     proceduralOnly = false,
     geometryReceipt = false,
+    solveMarkingSeats = false,
     eraVisualBindingReceipt = true,
+    slabDiagonalSettle = true,
+    eraBindingPlant,
+    eraCassetteSeat = true,
     batchStatic = false,
     deferStaticBatch = false,
     battleDetailLod = false,
+    staticDrawMerge = defaultStaticDrawMerge(),
+    partCensus = null,
+    finalPartCensus = null,
+    turretFootFit = null,
   } = opts;
-  const createTankAssemblyStage2 = (): void => {
-    if (materialMode !== 'rendered' && materialMode !== 'geometry-only') {
-      throw new TypeError(`Unsupported tank material mode '${String(materialMode)}'`);
-    }
-  };
-  const createTankAssemblyStage18 = (): void => {
-    createTankAssemblyStage2();
-  };
-  createTankAssemblyStage18();
+  if (materialMode !== 'rendered' && materialMode !== 'geometry-only') {
+    throw new TypeError(`Unsupported tank material mode '${String(materialMode)}'`);
+  }
   const geometryOnly = materialMode === 'geometry-only';
   const engineCtx = normalizeTankEngineContext(engineContext);
-  const spec = getSpec(specId) as FactoryTankSpec;
+  const combatSpec = getSpec(specId) as FactoryTankSpec;
+  // 230: builders and every visual pass read the profile-authored frame; the combat-rig table moves only combat
+  // (combatGunRigSeat.ts). The same object when no row moved this tank's frame.
+  const spec = authoringRigSpec(combatSpec);
   const armor = spec.armor;
-  const marking: VehicleMarkingRecord = spec.markings || vehicleMarkingRecord(spec);
+  const marking: VehicleMarkingRecord = vehicleMarkingRecord(spec);
   const usesSharedMaterialTextures = !geometryReceipt && !geometryOnly;
-  const coreMaterialsStartedAt = performance.now();
+  const coreMaterialsStartedAt = coreClock();
   const mats: TankMaterials = usesSharedMaterialTextures
     ? createTankMaterials(spec, engineCtx, camoSeed, quality, camoPattern)
-    : createNonRenderingTankMaterials(spec.visual.camoScale ?? 0.34);
-  const coreMaterialsFinishedAt = performance.now();
+    : createNonRenderingTankMaterials();
+  owner.mats = mats;
+  const coreMaterialsFinishedAt = coreClock();
   const rng = mulberry32((camoSeed | 0) ^ 0x9e37);
 
   const root = new THREE.Group();
-  const createTankReceiptStage1 = (): void => {
-    root.rotation.order = 'YXZ';
-    root.name = `tank_${specId}`;
-    root.userData.textureQuality = quality;
-    root.userData.geometryQuality = geometryQuality;
-    root.userData.materialMode = usesSharedMaterialTextures ? 'rendered' : 'geometry-only';
-    root.userData.usesSharedMaterialTextures = usesSharedMaterialTextures;
-  };
-  const createTankReceiptStage7 = (): void => {
-    createTankReceiptStage1();
-  };
-  createTankReceiptStage7();
+  root.rotation.order = 'YXZ';
+  root.name = `tank_${specId}`;
+  root.userData.provenance = vehicleProvenance(specId);
+  root.userData.textureQuality = quality;
+  root.userData.geometryQuality = geometryQuality;
+  root.userData.materialMode = usesSharedMaterialTextures ? 'rendered' : 'geometry-only';
+  root.userData.usesSharedMaterialTextures = usesSharedMaterialTextures;
   const hullG = new THREE.Group();
-  const createTankAssemblyStage3 = (): void => {
-    hullG.name = 'rig_hull';
-  };
-  const createTankAssemblyStage19 = (): void => {
-    createTankAssemblyStage3();
-  };
-  createTankAssemblyStage19();
+  hullG.name = 'rig_hull';
   const turretG = new THREE.Group();
-  const createTankAssemblyStage4 = (): void => {
-    turretG.name = 'rig_turret';
-    turretG.position.set(armor.turretPivot[0], armor.turretPivot[1], armor.turretPivot[2]);
-  };
-  const createTankAssemblyStage20 = (): void => {
-    createTankAssemblyStage4();
-  };
-  createTankAssemblyStage20();
+  turretG.name = 'rig_turret';
+  turretG.position.set(armor.turretPivot[0], armor.turretPivot[1], armor.turretPivot[2]);
   const gunG = new THREE.Group();
-  const createTankAssemblyStage5 = (): void => {
-    gunG.name = 'rig_gun';
-    gunG.position.set(armor.gunPivot[0], armor.gunPivot[1], armor.gunPivot[2]);
-  };
-  const createTankAssemblyStage21 = (): void => {
-    createTankAssemblyStage5();
-  };
-  createTankAssemblyStage21();
+  gunG.name = 'rig_gun';
+  gunG.position.set(armor.gunPivot[0], armor.gunPivot[1], armor.gunPivot[2]);
   const recoilG = new THREE.Group();
-  const createTankAssemblyStage6 = (): void => {
-    recoilG.name = 'rig_recoil';
-  };
-  const createTankAssemblyStage22 = (): void => {
-    createTankAssemblyStage6();
-  };
-  createTankAssemblyStage22();
+  recoilG.name = 'rig_recoil';
   const authoredMuzzles = Array.isArray(spec.gun?.muzzles) ? spec.gun.muzzles : [];
+  let launcherCursor = 0;
   const barrelGs = authoredMuzzles.length > 1
     ? authoredMuzzles.map((_, index) => {
       const group = new THREE.Group();
@@ -9685,19 +8920,47 @@ function* createTankOwnedSteps(
       return group;
     })
     : [];
-  const createTankAssemblyStage7 = (): void => {
-    root.add(hullG, turretG);
-    turretG.add(gunG);
-    gunG.add(recoilG);
-  };
-  const createTankAssemblyStage23 = (): void => {
-    createTankAssemblyStage7();
-  };
-  createTankAssemblyStage23();
+  root.add(hullG, turretG);
+  turretG.add(gunG);
+  gunG.add(recoilG);
 
   const buckets: Record<string, THREE.BufferGeometry[]> = {};
+  // 274 (ringZoneGuard.ts): the hull parts the kit entry points placed, by the bucket they went to, and the part the last
+  // add() placed (whatever bucket an ERA cluster routed it to)
+  const ringZoneGuarded = new Map<THREE.BufferGeometry, string>();
+  let ringZoneParts: RingZonePart[] = [];
+  let lastAddedPart: THREE.BufferGeometry | null = null;
+  // Discharger tubes add() sends to the owner's fitting paint once the profile is done (SMOKE_TUBE_PAINT_BUCKET).
+  const smokeTubesForFittingPaint = new Set<THREE.BufferGeometry>();
   const mudguardParts: MudguardPart[] = [];
+  const mudguardHangRequests: MudguardHangRequest[] = [];
+  const snapRequests: Array<{ label: string; parts: Array<readonly [string, THREE.BufferGeometry]>;
+    objects: Array<readonly [RigGroupKey, THREE.Object3D]>; reachM: number;
+    onMove?: (move: readonly [number, number, number]) => void; mode?: 'nearest' | 'down';
+    direction?: readonly [number, number, number] }> = [];
+  const rigGroupsForSnap = (): Array<readonly [RigGroupKey, THREE.Object3D]> => {
+    const rigs: Array<readonly [RigGroupKey, THREE.Object3D]> = [['hullG', hullG], ['turretG', turretG], ['recoilG', recoilG], ['gunG', gunG]];
+    barrelGs.forEach((group, i) => { if (group && i < 2) rigs.push([i === 0 ? 'barrel0G' : 'barrel1G', group]); });
+    return rigs;
+  };
   const moduleVisualParts = new Map<THREE.BufferGeometry, string>();
+  // The frame bars cut from a sight pane (armouredGlassSurround) ride the housing's painted fitting bucket; each
+  // remembers the pane's own bucket, and the pane remembers its bars, so the pane's combat receipt still covers the whole
+  // authored box (one part, its module's) while the bars stay plain fittings.
+  const addGlassFrames = (bucket: string, pane: THREE.BufferGeometry, frames: readonly THREE.BufferGeometry[],
+    x: number, y: number, z: number, rx: number, ry: number, rz: number, s: GeometryScale): void => {
+    const frameBucket = GLASS_SURROUND_BUCKET[bucket];
+    if (!frameBucket || !frames.length) return;
+    const placed: THREE.BufferGeometry[] = [];
+    for (const surround of frames) {
+      const frame = xform(surround, x, y, z, rx, ry, rz, s);
+      frame.userData.glassSurround = bucket;
+      (buckets[frameBucket] || (buckets[frameBucket] = [])).push(frame);
+      partCensus?.(frameBucket, frame, 'add');
+      placed.push(frame);
+    }
+    pane.userData.glassFrames = placed;
+  };
   const eraClusters = new Map<string, EraClusterRange>();
   const eraPlacements: EraPlacementRecord[] = [];
   // Most historical ERA uses one shared instanced brick. Native fleet
@@ -9707,6 +8970,10 @@ function* createTankOwnedSteps(
   // authored ranges needed to collapse and restore one gameplay plate after
   // its one-shot charge fires.
   const destructiblePartCluster = new WeakMap<THREE.BufferGeometry, string>();
+  // 279 (era-seat): each P.eraCluster cassette, seated whole on the drawn surface behind it (eraCassetteSeat.ts)
+  let visualEraPartSet: Set<THREE.BufferGeometry> | null = null;
+  const eraSeat = eraCassetteRecorder(specId, (part) => destructiblePartCluster.has(part)
+    || (visualEraPartSet ??= new Set(visualEraParts.map((entry) => entry.part))).has(part), eraCassetteSeat);
   const destructibleClusters = new Map<string, DestructibleCluster>();
   const layeredEraPartsByCluster = new Map<string, number>();
   const layeredEraCassetteCounts = new Map<string, number>();
@@ -9723,8 +8990,27 @@ function* createTankOwnedSteps(
   const eraBoundPartsByPlate = new Map<string, THREE.BufferGeometry[]>();
   let activeVisualEraCluster: VisualEraCluster | null = null;
   const decals: VehicleDecal[] = [];
-  const disposables: DisposableVehicleResource[] = [];
+  const disposables: DisposableVehicleResource[] = owner.disposables;
+  // Fleet-weapons lane 2026-10-09: the weapon finish (weaponFinish.ts) rides the rendered material set; its clones are
+  // owned (and released from the cascade setup) by this visual. Non-rendering builds keep dark/detail.
+  if (usesSharedMaterialTextures) {
+    const finish = createWeaponFinishMaterials(mats.dark, mats.detail, spec.nation, cloneVehicleMaterial);
+    mats.weaponSteel = finish.weaponSteel;
+    mats.ammoDrab = finish.ammoDrab;
+    // exact (source-measured) weapons re-seat their own gunmetal and fitting paint through this link (kit.ts)
+    linkWeaponFinish(mats.dark, finish.weaponSteel);
+    linkWeaponFinish(mats.detail, mats.hull);
+    disposables.push(finish.weaponSteel, finish.ammoDrab);
+  }
+  yield* coreCheckpoint(coreYield);
   const equipmentDamage = new EquipmentDamage();
+  const weaponDamage = new WeaponDamageVisuals();
+  // 274: a hull part a kit entry point placed is handed to the ring-zone guard on geometry-receipt builds. The entry point
+  // clears lastAddedPart, calls P.add itself and notes the part after (no wrapper frame: receipts read the builder that
+  // placed a part from its stack, which V8 cuts at ten frames; the Sheridan TTS's cheek ERA, 274 fix2)
+  const noteRingZone = (bucket: string): void => {
+    if (geometryReceipt && lastAddedPart && bucket.startsWith('hull')) ringZoneGuarded.set(lastAddedPart, bucket);
+  };
 
   const P: TankBuilderPort = {
     // PERF r3: `quality` remains the texture tier. Mobile battle bots can
@@ -9746,8 +9032,8 @@ function* createTankOwnedSteps(
     // that need to regroup their own authored pieces without touching the
     // shared articulation rig (gunG remains independently pitchable).
     postAssemble: null,
+    afterAssemble: [],
     add(bucket, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = 1) {
-      const part = xform(geo, x, y, z, rx, ry, rz, s);
       // Destructible clusters are gameplay ERA. Route every authored layer
       // (body, inset lid and small face furniture) through the continuous
       // vehicle-scale camouflage projection instead of allowing a profile to
@@ -9757,10 +9043,25 @@ function* createTankOwnedSteps(
         ?? (activeDestructibleCluster
           ? (bucket.startsWith('turret') ? 'turret' : 'hull')
           : null);
-      const targetBucket = eraOwner
-        ? `${eraOwner}ExternalArmor`
-        : bucket;
+      // a sight pane's armoured frame is cut from its own box (never inside an armour cluster)
+      const glassSurround = eraOwner ? [] : armouredGlassSurround(bucket, geo);
+      const part = xform(geo, x, y, z, rx, ry, rz, s);
+      // 2026-10-07 (tank-accessories round 4; wave 217 on the Merkava 4: "the smoke-grenade tubes render as bright
+      // polished chrome pipes"): a discharger tube authored into a camouflaged paint-only bucket takes the scheme's
+      // solid matte fitting paint (the camo bucket's clearcoat and 1.3 normal scale on a 4 cm tube read as chrome);
+      // armour and equipment-role buckets keep their tubes (hit roles and equipment damage are unchanged). The tube
+      // stays in its authored bucket until the profile is done (smokeTubesForFittingPaint, moved after the builder):
+      // a rebuild that clears, offsets or scales that bucket by name must still find it there.
+      // VEH-13: explosive cassettes are no seat for spare links (spareTrackSeat.ts); cages and slat screens are not ERA
+      if (eraOwner && !part.userData.seatRole
+          && !(activeVisualEraCluster && /cage|slat|screen|net/i.test(activeVisualEraCluster.name))) part.userData.seatRole = 'era';
+      const smokeTube = !eraOwner && (part.userData.smokeAperture || part.userData.openSmokeAperture);
+      const targetBucket = eraOwner ? `${eraOwner}ExternalArmor` : bucket;
       (buckets[targetBucket] || (buckets[targetBucket] = [])).push(part);
+      lastAddedPart = part;
+      const paintBucket = smokeTube ? SMOKE_TUBE_PAINT_BUCKET[bucket] : undefined;
+      if (paintBucket) smokeTubesForFittingPaint.add(part);
+      partCensus?.(paintBucket ?? targetBucket, part, 'add');
       if (activeDestructibleCluster) {
         destructiblePartCluster.set(part, activeDestructibleCluster);
         const destructibleOwner = bucket.startsWith('turret') ? 'turret' : 'hull';
@@ -9796,6 +9097,7 @@ function* createTankOwnedSteps(
       // affine legacy box. Hull glass also owns headlight lenses, so fixed
       // hull periscopes are tagged explicitly by the shared helper below.
       if (bucket === 'turretGlass') moduleVisualParts.set(part, 'optics');
+      addGlassFrames(bucket, part, glassSurround, x, y, z, rx, ry, rz, s);
     },
     // Mudguards and hanging mudflaps are still ordinary hull geometry, but
     // they carry a semantic receipt until bucket merge.  The seating audit
@@ -9808,16 +9110,51 @@ function* createTankOwnedSteps(
       const part = xform(geo, x, y, z, rx, ry, rz, s);
       (buckets[bucket] || (buckets[bucket] = [])).push(part);
       mudguardParts.push({ label, bucket, part });
+      partCensus?.(bucket, part, 'mudguard');
+    },
+    hangMudguard(label, bucket, geo, x = 0, y = 0, z = 0,
+      rx = 0, ry = 0, rz = 0, s = 1) {
+      // Inside an ERA or destructible cluster the guard is that cluster's armour (a Relikt side tile): it takes P.add's
+      // route (external-armour bucket, cluster span, seat role) and is registered and hung from there.
+      const eraOwner = activeVisualEraCluster?.owner
+        ?? (activeDestructibleCluster ? (bucket.startsWith('turret') ? 'turret' : 'hull') : null);
+      if (eraOwner) {
+        const target = `${eraOwner}ExternalArmor`, list = buckets[target] || (buckets[target] = []), at = list.length;
+        P.add(bucket, geo, x, y, z, rx, ry, rz, s);
+        mudguardParts.push({ label, bucket: target, part: list[at] });
+        partCensus?.(target, list[at], 'mudguard');
+      } else P.addMudguard(label, bucket, geo, x, y, z, rx, ry, rz, s);
+      mudguardHangRequests.push({ label, part: mudguardParts[mudguardParts.length - 1].part, strapBucket: 'hullDetail' });
+    },
+    snapGroup(label, build, options = {}) {
+      const before = new Map(Object.entries(buckets).map(([bucket, list]) => [bucket, list.length]));
+      const rigs = rigGroupsForSnap(), childrenBefore = rigs.map(([, rig]) => rig.children.length);
+      build();
+      const parts: Array<readonly [string, THREE.BufferGeometry]> = [];
+      for (const [bucket, list] of Object.entries(buckets)) {
+        for (const part of list.slice(before.get(bucket) ?? 0)) parts.push([bucket, part]);
+      }
+      const objects: Array<readonly [RigGroupKey, THREE.Object3D]> = [];
+      rigs.forEach(([key, rig], i) => { for (const child of rig.children.slice(childrenBefore[i])) objects.push([key, child]); });
+      if (parts.length || objects.length) {
+        snapRequests.push({ label, parts, objects, reachM: options.reachM ?? 0.04, onMove: options.onMove, mode: options.mode,
+          direction: options.direction });
+      }
     },
     // Painted fittings sometimes share the hull/turret material, but they do
     // not own armor. Keep them in a separate semantic bucket so geometry
     // receipts (and therefore shell hit volumes) can never grow around an MG,
     // sight, antenna, stowage box, or other roof equipment. Cupolas continue
     // to use P.add('hull'/'turret') because they are structural hit surfaces.
+    // (264c) A box that is a major silhouette piece opts in with
+    // geo.userData.rangeSilhouette = true: it keeps the equipment bucket's
+    // hit role, stays past LOD1 and casts with its owner's shadow proxy.
     addEquipment(bucket, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = 1) {
       const visualBucket = bucket === 'hull' ? 'hullEquipment'
         : bucket === 'turret' ? 'turretEquipment' : bucket;
+      lastAddedPart = null;
       P.add(visualBucket, geo, x, y, z, rx, ry, rz, s);
+      noteRingZone(visualBucket);
     },
     addCupola(bucket, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = 1) {
       const structuralBucket = bucket === 'hull' ? 'hullCupola'
@@ -9831,7 +9168,9 @@ function* createTankOwnedSteps(
     addHatch(bucket, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = 1) {
       const structuralBucket = bucket === 'hull' ? 'hullHatch'
         : bucket === 'turret' ? 'turretHatch' : bucket;
+      lastAddedPart = null;
       P.add(structuralBucket, geo, x, y, z, rx, ry, rz, s);
+      noteRingZone(structuralBucket);
     },
     // ERA, cages and bolt-on applique remain visible and may have authored
     // external/ERA plates in the combat spec, but they must never resize the
@@ -9839,7 +9178,9 @@ function* createTankOwnedSteps(
     addExternalArmor(bucket, geo, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, s = 1) {
       const externalBucket = bucket === 'hull' ? 'hullExternalArmor'
         : bucket === 'turret' ? 'turretExternalArmor' : bucket;
+      lastAddedPart = null;
       P.add(externalBucket, geo, x, y, z, rx, ry, rz, s);
+      noteRingZone(externalBucket);
     },
     // Visible damageable systems can publish one or more close-fitting source
     // parts. The generator unions/segments these receipts under the existing
@@ -9850,9 +9191,14 @@ function* createTankOwnedSteps(
       rx = 0, ry = 0, rz = 0, s = 1) {
       const visualBucket = bucket === 'hull' ? 'hullEquipment'
         : bucket === 'turret' ? 'turretEquipment' : bucket;
+      const glassSurround = armouredGlassSurround(bucket, geo);
       const part = xform(geo, x, y, z, rx, ry, rz, s);
+      // VEH-13: an optical station is no seat for spare links (spareTrackSeat.ts)
+      if (module === 'optics' && !part.userData.seatRole) part.userData.seatRole = 'sight';
       (buckets[visualBucket] || (buckets[visualBucket] = [])).push(part);
       moduleVisualParts.set(part, module);
+      partCensus?.(visualBucket, part, 'moduleVisual');
+      addGlassFrames(bucket, part, glassSurround, x, y, z, rx, ry, rz, s);
     },
     // Variant builders may replace a canonical family's turret, mantlet or
     // cannon while retaining its detailed hull and suspension. Clearing an
@@ -9884,6 +9230,20 @@ function* createTankOwnedSteps(
       for (const list of Object.values(buckets)) {
         for (const geo of list) geo.scale(x, y, z);
       }
+    },
+    // Chassis stretch is separate from the wheel course: the profile authors
+    // new axle/end stations, so round tires and rigid track shoes stay round.
+    extendHullLength(factor) {
+      for (const [name, list] of Object.entries(buckets)) {
+        if (BUCKET_DEF[name]?.[0] !== 'hullG') continue;
+        for (const geo of list) geo.scale(1, 1, factor);
+      }
+      for (const child of hullG.children) {
+        let movingGear = child.userData.runningGear === true;
+        child.traverse(node => { movingGear ||= node.userData.runningGear === true; });
+        if (!movingGear) { child.position.z *= factor; child.scale.z *= factor; }
+      }
+      for (const decal of decals) if (decal.parent === 'hull') decal.pos[2] *= factor;
     },
     scaleDecals(scale) {
       for (const decal of decals) {
@@ -9950,10 +9310,12 @@ function* createTankOwnedSteps(
           const localZ = turretLocal ? z - armor.turretPivot[2] : z;
           P.addExternalArmor(owner, new THREE.BoxGeometry(w, h, d),
             x, localY, localZ, rx, ry, rz);
+          eraSeat.part(lastAddedPart, plateName, owner, 'body');
           const lidDepth = Math.min(coverDepthM, d * 0.32);
           const lid = new THREE.BoxGeometry(w * coverInset, h * coverInset, lidDepth);
           lid.translate(0, 0, d * 0.5 + lidDepth * 0.5 - coverOverlapM);
           P.addExternalArmor(owner, lid, x, localY, localZ, rx, ry, rz);
+          eraSeat.part(lastAddedPart, plateName, owner, 'lid');
           cassettes++;
         });
       });
@@ -10006,19 +9368,148 @@ function* createTankOwnedSteps(
         activeDestructibleCluster = null;
       }
     },
+    eraClusterAt(position, vertex) {
+      for (const [name, cluster] of destructibleClusters) {
+        for (const range of cluster.ranges) {
+          if (range.position === position && vertex >= range.start && vertex < range.start + range.count) return name;
+        }
+      }
+      return null;
+    },
+    bindEraDrape(plateName, position, indices, spent) {
+      const cluster = destructibleClusters.get(plateName);
+      if (!cluster) throw new Error(`${specId}: no destructible ERA cluster ${plateName} for a drape`);
+      if (spent.length !== indices.length * 3) throw new Error(`${specId}: drape on ${plateName} has ${spent.length} spent coordinates for ${indices.length} vertices`);
+      const list = Uint32Array.from(indices), original = new Float32Array(list.length * 3);
+      list.forEach((v, k) => { original[k * 3] = position.getX(v); original[k * 3 + 1] = position.getY(v); original[k * 3 + 2] = position.getZ(v); });
+      (cluster.drapes ??= []).push({ position, indices: list, original, spent: Float32Array.from(spent) });
+    },
   };
 
   const builder = resolveBuilder(specId, spec);
-  const createTankAssemblyStage8 = (): void => {
-    if (builder) Reflect.apply(builder, undefined, [P]);
-    else buildCommunityPlaceholder(P);
+  const buildSteps = (builder as { buildSteps?: (port: TankBuilderPort) => Iterator<unknown, void, void> } | null)?.buildSteps;
+  resetSpareTrackRunSerial();
+  const coreAuthoredStartedAt = coreClock();
+  const sizeFactor = VEHICLE_SIZE_FACTORS[specId] ?? 1;
+  if (sizeFactor !== 1) {
+    const sourceSpec = vehicleAuthoringSpec(combatSpec);
+    turretG.position.set(...sourceSpec.armor.turretPivot);
+    gunG.position.set(...sourceSpec.armor.gunPivot);
+    P.muzzleZ = sourceSpec.armor.gunBarrel.lengthM;
+    // A build-only view keeps writes (gear, anchors, callbacks) on P while
+    // profile geometry reads the unchanged source authoring frame.
+    const sourcePort = new Proxy(P, { get(target, key, receiver) {
+      return key === 'spec' ? sourceSpec : Reflect.get(target, key, receiver);
+    } });
+    if (buildSteps) yield* stepProfileBuild(buildSteps(sourcePort), coreYield);
+    else if (builder) Reflect.apply(builder, undefined, [sourcePort]);
+    else buildCommunityPlaceholder(sourcePort);
+    resizeAuthoredVehicle(P, sizeFactor);
+  } else if (buildSteps) yield* stepProfileBuild(buildSteps(P), coreYield);
+  else if (builder) Reflect.apply(builder, undefined, [P]);
+  else buildCommunityPlaceholder(P);
+  // The profile's run serial is spent (spareTrackRunTag): another build may start at this checkpoint.
+  yield* coreCheckpoint(coreYield);
+  // Round 4 (2026-10-07): the discharger tubes add() marked for the matte fitting paint move now, once the profile
+  // is done. Moved at add() time they escaped every later bucket operation: the Chieftain Mk 5 and Mk 10 rebuild
+  // clears turretDetail before its upper turret and squashes the turret's height by bucket, so the donor bank
+  // survived beside the new one (24 launch sockets, not 12) and the new bank escaped the squash.
+  if (smokeTubesForFittingPaint.size) {
+    for (const [source, target] of Object.entries(SMOKE_TUBE_PAINT_BUCKET)) {
+      const list = buckets[source];
+      if (!list?.some((part) => smokeTubesForFittingPaint.has(part))) continue;
+      const tubes = list.filter((part) => smokeTubesForFittingPaint.has(part));
+      buckets[source] = list.filter((part) => !smokeTubesForFittingPaint.has(part));
+      (buckets[target] || (buckets[target] = [])).push(...tubes);
+    }
+    smokeTubesForFittingPaint.clear();
+  }
+  // Owner 2026-10-19 ("the flaps often hang off many tanks"): each guard registered with hangMudguard hangs from the
+  // first permanent hull stock above its top edge, on the finished, unmerged armour (mudguardHangers.ts).
+  if (mudguardHangRequests.length) {
+    const live = mudguardHangRequests.filter(({ part }) => Object.values(buckets).some((list) => list.includes(part)));
+    const supports: THREE.BufferGeometry[] = [], structural = new Set<THREE.BufferGeometry>();
+    for (const [bucket, list] of Object.entries(buckets)) {
+      if (BUCKET_DEF[bucket]?.[0] !== 'hullG' || /track|runninggear|shadow|glass/i.test(bucket)) continue;
+      supports.push(...list);
+      if (bucket === 'hull' || bucket === 'hullExternalArmor') for (const part of list) structural.add(part);
+    }
+    root.userData.mudguardHangers = hangAuthoredMudguards(live, supports, hullG, (request, strap) => {
+      (buckets[request.strapBucket] || (buckets[request.strapBucket] = [])).push(strap);
+      mudguardParts.push({ label: `${request.label}-hanger`, bucket: request.strapBucket, part: strap });
+      partCensus?.(request.strapBucket, strap, 'mudguard');
+    }, structural);
+  }
+  // Owner 2026-10-19 ("check for any floating tank parts on hull and turret, as well as floating tank decorations and
+  // props"): each fitting authored in P.snapGroup is seated on its rig group's other stock (fittingSnap.ts).
+  // Fittings that ask to stand on their rig (userData.seatOnRig: an antenna whip on its base pot, bolt-on dressing) are
+  // seated too when mounted straight on the rig group (a whip only when upright).
+  const upright = new THREE.Vector3();
+  for (const [key, rig] of rigGroupsForSnap()) for (const child of rig.children) {
+    const seat = child.userData.seatOnRig as { mode?: 'nearest' | 'down'; reachM?: number } | undefined;
+    if (!seat || (seat.mode === 'down' && upright.set(0, 1, 0).applyQuaternion(child.quaternion).y < 0.94)) continue;
+    snapRequests.push({ label: child.name || 'fitting', parts: [], objects: [[key, child]], reachM: seat.reachM ?? 0.04,
+      mode: seat.mode });
+  }
+  if (snapRequests.length) {
+    const snapParts = new Set(snapRequests.flatMap(({ parts }) => parts.map(([, part]) => part)));
+    const byGroup = new Map<RigGroupKey, SnapGroupRequest[]>();
+    const snapReceipts: SnapReceipt[] = [];
+    // a part a later stage moved to another bucket (smoke tubes go to the fitting paint) is found where it now lies
+    const bucketOf = new Map<THREE.BufferGeometry, string>();
+    for (const [bucket, list] of Object.entries(buckets)) for (const part of list) bucketOf.set(part, bucket);
+    for (const request of snapRequests) {
+      const live = request.parts.flatMap(([, part]) => {
+        const bucket = bucketOf.get(part);
+        return bucket ? [[bucket, part] as const] : [];
+      });
+      const objects = request.objects.filter(([, object]) => object.parent);
+      const groups = new Set([...live.map(([bucket]) => BUCKET_DEF[bucket]?.[0]), ...objects.map(([key]) => key)]);
+      const [group] = groups;
+      if ((!live.length && !objects.length) || groups.size !== 1 || !group) continue;
+      let list = byGroup.get(group);
+      if (!list) byGroup.set(group, list = []);
+      list.push({ label: request.label, parts: live.map(([, part]) => part), objects: objects.map(([, object]) => object),
+        reachM: request.reachM, onMove: request.onMove, mode: request.mode, direction: request.direction });
+    }
+    for (const [group, requests] of byGroup) {
+      const stock: THREE.BufferGeometry[] = [];
+      for (const [bucket, list] of Object.entries(buckets)) {
+        if (BUCKET_DEF[bucket]?.[0] !== group || /track|runninggear|shadow|glass/i.test(bucket)) continue;
+        for (const part of list) if (!snapParts.has(part)) stock.push(part);
+      }
+      const rig = rigGroupsForSnap().find(([key]) => key === group)?.[1] ?? null;
+      // a fitting whose only neighbour is another seated fitting seats on it (snapFittingsSeated's second pass)
+      snapReceipts.push(...yield* checkpointed(
+        snapFittingsSeatedSteps(requests, stock, group === 'hullG' ? runningGearTest(hullG) : undefined, rig), coreYield));
+    }
+    root.userData.fittingSnaps = snapReceipts;
+  }
+  yield* coreCheckpoint(coreYield);
+  // VEH-13 (2026-10-15): every authored spare-link run (fittings, strips, registered hand-drawn courses) is measured on
+  // the finished, unmerged armour (spareTrackSeatPass.ts): a passing run stays exactly as built, a failing one is
+  // re-seated from outside nearby or removed, and both are recorded.
+  const rigByKey: Record<string, THREE.Object3D | undefined> = {
+    hullG, turretG, recoilG, gunG, barrel0G: barrelGs[0], barrel1G: barrelGs[1],
   };
-  const createTankAssemblyStage24 = (): void => {
-    createTankAssemblyStage8();
-  };
-  const coreAuthoredStartedAt = performance.now();
-  createTankAssemblyStage24();
-  const coreAuthoredFinishedAt = performance.now();
+  const visualEraSet = new Set(visualEraParts.filter(({ sector }) => !/cage|slat|screen|net/i.test(sector))
+    .map(({ part }) => part));
+  const isEraPart = (part: THREE.BufferGeometry): boolean => destructiblePartCluster.has(part) || visualEraSet.has(part);
+  const spareTrackStartedAt = coreClock();
+  try {
+    const spareTrackSeats = yield* checkpointed(seatAuthoredSpareTracks({
+      spec, buckets, root, hullG, turretG, gunG, fixedMount: P.fixedMount, isEra: isEraPart, markings: decals, disposables,
+      bucketParent: (bucket) => rigByKey[BUCKET_DEF[bucket]?.[0] ?? ''] ?? null,
+    }), coreYield);
+    root.userData.spareTrack = spareTrackSeats.runs;
+    root.userData.spareTrackRejected = spareTrackSeats.rejected;
+    root.userData.spareTrackMs = coreClock() - spareTrackStartedAt;
+  } catch (error) {
+    // a solver fault never costs the vehicle its build: the runs stay as authored and the receipt carries the fault
+    root.userData.spareTrackError = error instanceof Error ? error.message : String(error);
+    console.warn(`[tankFactory] ${specId}: spare-track seat pass failed — ${root.userData.spareTrackError}`);
+  }
+  const coreAuthoredFinishedAt = coreClock();
 
   // Native profiles often author visible ERA as irregular wedges, lids and
   // carrier-faced cassettes rather than the legacy shared brick primitive.
@@ -10052,34 +9543,28 @@ function* createTankOwnedSteps(
     }
     return best;
   };
-  const createTankAssemblyStage9 = (): void => {
-    for (const { name, owner, part } of destructibleEraParts) {
-      if (!liveExternalParts[owner].has(part)) continue;
-      const plate = gameplayEraByOwner[owner].find((candidate) => candidate.name === name);
-      if (!plate) continue;
-      if (!part.boundingBox) part.computeBoundingBox();
-      if (!part.boundingBox || part.boundingBox.isEmpty()) continue;
-      const center = part.boundingBox.getCenter(new THREE.Vector3());
-      const seatDistanceM = pointToPlateDistance(center, plate);
-      const binding = eraVisualBindings.get(name) || {
-        owner,
-        visualSectors: new Set<string>(),
-        partCount: 0,
-        maximumSeatDistanceM: 0,
-        automaticPartCount: 0,
-      };
-      binding.partCount++;
-      binding.maximumSeatDistanceM = Math.max(binding.maximumSeatDistanceM, seatDistanceM);
-      eraVisualBindings.set(name, binding);
-      const boundParts = eraBoundPartsByPlate.get(name) || [];
-      boundParts.push(part);
-      eraBoundPartsByPlate.set(name, boundParts);
-    }
-  };
-  const createTankAssemblyStage25 = (): void => {
-    createTankAssemblyStage9();
-  };
-  createTankAssemblyStage25();
+  for (const { name, owner, part } of destructibleEraParts) {
+    if (!liveExternalParts[owner].has(part)) continue;
+    const plate = gameplayEraByOwner[owner].find((candidate) => candidate.name === name);
+    if (!plate) continue;
+    if (!part.boundingBox) part.computeBoundingBox();
+    if (!part.boundingBox || part.boundingBox.isEmpty()) continue;
+    const center = part.boundingBox.getCenter(new THREE.Vector3());
+    const seatDistanceM = pointToPlateDistance(center, plate);
+    const binding = eraVisualBindings.get(name) || {
+      owner,
+      visualSectors: new Set<string>(),
+      partCount: 0,
+      maximumSeatDistanceM: 0,
+      automaticPartCount: 0,
+    };
+    binding.partCount++;
+    binding.maximumSeatDistanceM = Math.max(binding.maximumSeatDistanceM, seatDistanceM);
+    eraVisualBindings.set(name, binding);
+    const boundParts = eraBoundPartsByPlate.get(name) || [];
+    boundParts.push(part);
+    eraBoundPartsByPlate.set(name, boundParts);
+  }
   type GameplayEraPlate = (typeof armor.hullPlates)[number];
   interface PreparedVisualEraPart extends VisualEraPart {
     candidates: GameplayEraPlate[];
@@ -10090,6 +9575,11 @@ function* createTankOwnedSteps(
     if (!liveExternalParts[owner].has(part)) return null;
     if (/cage|slat|screen|net/i.test(sector)) return null;
     if (destructiblePartCluster.has(part)) return null;
+    // 278: a cluster named in the gameplay plates' own form (<zone>_era_L/R) binds that plate or fails: no fallback to the
+    // family rules below, which would hand its parts to whatever plate sits nearest
+    if (PLATE_NAMED_ERA_CLUSTER.test(sector) && !gameplayEraByOwner[owner].some((plate) => plate.name === sector)) {
+      throw new Error(`${specId}: visual ERA cluster ${sector} names no ${owner} ERA plate`);
+    }
     const candidates = gameplayEraByOwner[owner];
     if (!candidates.length) return null;
     if (!part.boundingBox) part.computeBoundingBox();
@@ -10109,6 +9599,13 @@ function* createTankOwnedSteps(
   ): GameplayEraPlate[] => {
     const { sector, owner, center } = record;
     let { candidates } = record;
+    // 278: a visual cluster named for one of its owner's gameplay plates binds that plate. The BMPT T-90 station's
+    // glacis bricks (bmptT90Station.ts turret_era_L/R, x +-0.585, z .40/.56) sat where the cheek rule below reads a flank,
+    // so they bound side_era and the turret_era plates fitted nothing (274's plate fits dropped them). Only that station
+    // names its clusters after plates; every other builder's cluster names are descriptive and never equal a plate's
+    // (prepareVisualEraPart has already refused a plate-named cluster with no plate).
+    const named = candidates.find((plate) => plate.name === sector);
+    if (named) return [named];
     const narrow = (pattern: RegExp): void => {
       candidates = narrowEraCandidates(candidates, pattern);
     };
@@ -10120,6 +9617,10 @@ function* createTankOwnedSteps(
       const hasGlacis = candidates.some((plate) => /glacis/i.test(plate.name));
       if (hasSkirts && hasGlacis) narrow(Math.abs(center.x) > 1.25 ? /skirt/i : /glacis/i);
     }
+    // Release 227: a visual chevron front binds to its own chevron sectors where the spec has them (the Qilin's ZTZ-99A2
+    // face panels stay turret_chevron_era beside the Qilin's own turret_era brow and flank cassettes); a vehicle without
+    // chevron-named plates keeps every candidate (narrowEraCandidates' fallback).
+    if (owner === 'turret' && /chevron/i.test(sector)) narrow(/chevron/i);
     if (center.x > 0.04) narrow(/(?:^|_)R$/i);
     else if (center.x < -0.04) narrow(/(?:^|_)L$/i);
     if (owner === 'turret'
@@ -10184,20 +9685,51 @@ function* createTankOwnedSteps(
     const { plate, distanceM } = nearestEraPlate(prepared.center, candidates);
     registerVisualEraBinding(prepared, plate, distanceM);
   };
-  const createTankHullStage1 = (): void => {
-    const createTankHullStage6 = (): void => {
-      for (const visualEraPart of visualEraParts) bindVisualEraPart(visualEraPart);
-    };
-    createTankHullStage6();
+  for (const visualEraPart of visualEraParts) bindVisualEraPart(visualEraPart);
+
+  // Each ERA-bound part's span in the mesh its bucket merged into (mergeBucket): the turret seat lifts that mesh's own
+  // copy of the merged vertices, not the parts, so the receipt below reads each part back from the mesh it is drawn in.
+  const eraPartSpans = new Map<THREE.BufferGeometry, { mesh: THREE.Mesh; start: number; built: THREE.BufferAttribute | THREE.InterleavedBufferAttribute }>();
+  const eraBoundParts = new Set<THREE.BufferGeometry>(eraVisualBindingReceipt ? [...eraBoundPartsByPlate.values()].flat() : []);
+  const drawnEraPartLists = new Map<THREE.BufferGeometry[], THREE.BufferGeometry[]>();
+  const drawnEraPart = (part: THREE.BufferGeometry): THREE.BufferGeometry => {
+    const span = eraPartSpans.get(part);
+    const drawn = span?.mesh.geometry.getAttribute('position');
+    if (!span || !drawn || drawn === span.built) return part;
+    const position = part.getAttribute('position'), index = part.index;
+    const count = index ? index.count : position.count;
+    let copy: THREE.BufferGeometry | null = null;
+    for (let k = 0; k < count; k++) {
+      const v = index ? index.getX(k) : k, d = span.start + k;
+      if (drawn.getX(d) === position.getX(v) && drawn.getY(d) === position.getY(v) && drawn.getZ(d) === position.getZ(v)) continue;
+      copy ??= part.clone();
+      copy.getAttribute('position').setXYZ(v, drawn.getX(d), drawn.getY(d), drawn.getZ(d));
+    }
+    if (!copy) return part;
+    disposables.push(copy);
+    return copy;
   };
-  const createTankAssemblyStage26 = (): void => {
-    createTankHullStage1();
+  const drawnEraParts = (parts: THREE.BufferGeometry[]): THREE.BufferGeometry[] => {
+    let drawn = drawnEraPartLists.get(parts);
+    if (!drawn) {
+      const copies = parts.map(drawnEraPart);
+      drawn = copies.every((copy, i) => copy === parts[i]) ? parts : copies;
+      drawnEraPartLists.set(parts, drawn);
+    }
+    return drawn;
   };
-  createTankAssemblyStage26();
 
   const wholeEraFitReuse = createInvocationEraWholeReuse();
-  const fittedEraSurfaces = (plate: (typeof armor.hullPlates)[number]): number[][][] => {
-    const parts = eraBoundPartsByPlate.get(plate.name) || [];
+  // 279 (era-seat): the faces leave the binding in metres, the owner rig's scale applied at fit time: bakeTurretRigScale
+  // (235) later moves a non-uniform turret squash onto the rig's children, and fitted in the rig's unscaled frame the
+  // Challenger 2 pair's turret faces (1.1 x 1.54 x 1.1) stood a median 211 mm off their drawn cassettes
+  const fittedEraSurfaces = (plate: (typeof armor.hullPlates)[number], owner: VehicleOwner): number[][][] => {
+    if (eraBindingPlant?.rigFrame) return fittedEraSurfacesInRig(plate);
+    const { x, y, z } = (owner === 'turret' ? turretG : hullG).scale;
+    return fittedEraSurfacesInRig(plate).map((surface) => surface.map(([px, py, pz]) => [px * x, py * y, pz * z]));
+  };
+  const fittedEraSurfacesInRig = (plate: (typeof armor.hullPlates)[number]): number[][][] => {
+    const parts = drawnEraParts(eraBoundPartsByPlate.get(plate.name) || []);
     if (!parts.length || plate.verts.length < 3) return [];
     const frame = createEraSurfaceFrame(plate);
     if (!frame) return [];
@@ -10226,31 +9758,48 @@ function* createTankOwnedSteps(
   // receipts. Runtime meshes stay merged exactly as before. Each AABB is in
   // the eventual bucket mesh's local coordinates; the generator reapplies the
   // final mesh transform, so profile post-assembly regrouping remains valid.
-  const createTankModulesStage1 = (): void => {
-    if (geometryReceipt) {
-      root.userData.combatGeometryParts = [];
-      for (const [bucket, list] of Object.entries(buckets)) {
-        const def = BUCKET_DEF[bucket];
-        if (!def) continue;
-        for (const part of list) {
-          if (!part.boundingBox) part.computeBoundingBox();
-          const box = part.boundingBox;
-          if (!box || box.isEmpty()) continue;
-          root.userData.combatGeometryParts.push({
-            bucket,
-            parent: def[0],
-            min: box.min.toArray(),
-            max: box.max.toArray(),
-            module: moduleVisualParts.get(part) || null,
-          });
+  if (geometryReceipt) {
+    root.userData.combatGeometryParts = [];
+    root.userData.weaponGeometryParts = [];
+    for (const [bucket, list] of Object.entries(buckets)) {
+      const def = BUCKET_DEF[bucket];
+      if (!def) continue;
+      for (const part of list) {
+        const weapon = part.userData.weaponStock;
+        if (weapon) {
+          const position = part.getAttribute('position');
+          root.userData.weaponGeometryParts.push({ bucket, parent: def[0], ...weapon,
+            positions: Array.from({ length: position.count }, (_, i) =>
+              [position.getX(i), position.getY(i), position.getZ(i)]),
+            indices: part.index ? Array.from(part.index.array)
+              : Array.from({ length: position.count }, (_, i) => i) });
         }
+        // a sight pane cut into a window and frame bars reports its whole authored box, its bars nothing of their own
+        // (armouredGlassSurround)
+        if (part.userData.glassSurround) continue;
+        if (!part.boundingBox) part.computeBoundingBox();
+        let box = part.boundingBox;
+        if (!box || box.isEmpty()) continue;
+        const glassFrames = part.userData.glassFrames as THREE.BufferGeometry[] | undefined;
+        if (glassFrames?.length) {
+          box = box.clone();
+          for (const frame of glassFrames) {
+            if (!frame.boundingBox) frame.computeBoundingBox();
+            if (frame.boundingBox) box.union(frame.boundingBox);
+          }
+        }
+        root.userData.combatGeometryParts.push({
+          bucket,
+          parent: def[0],
+          min: box.min.toArray(),
+          max: box.max.toArray(),
+          module: moduleVisualParts.get(part) || null,
+          // a hatch whose anatomy structure's front face stands on a named main plate (gen-combat-anatomy frontPlate)
+          ...(part.userData.structureFrontPlate ? { frontPlate: part.userData.structureFrontPlate as string } : {}),
+        });
       }
     }
-  };
-  const createTankAssemblyStage27 = (): void => {
-    createTankModulesStage1();
-  };
-  createTankAssemblyStage27();
+  }
 
   // ---- mudguard/fender physical seating receipts -----------------------
   // Work on the still-unmerged primitive AABBs. A guard may comprise a
@@ -10264,107 +9813,171 @@ function* createTankOwnedSteps(
   // bucket; only geometry still present in the final bucket arrays is live.
   const liveMudguardParts = mudguardParts.filter(({ bucket, part }) =>
     buckets[bucket]?.includes(part));
-  const createTankReceiptStage2 = (): void => {
-    root.userData.mudguardFenderSeats = [];
-  };
-  const createTankReceiptStage8 = (): void => {
-    createTankReceiptStage2();
-  };
-  createTankReceiptStage8();
-  const createTankHullStage2 = (): void => {
-    if (geometryReceipt && liveMudguardParts.length) {
-      const createTankHullCourse1 = (): void => {
-        const mudguardSet = new Set(liveMudguardParts.map(({ part }) => part));
-        const hullSupportParts: HullSupportPart[] = [];
-        const createTankHullStage7 = (): void => {
-          for (const [bucket, list] of Object.entries(buckets)) {
-            const bucketDef = BUCKET_DEF[bucket];
-            if (!bucketDef || bucketDef[0] !== 'hullG') continue;
-            if (/track|runninggear|shadow/i.test(bucket)) continue;
-            for (const part of list) {
-              if (mudguardSet.has(part)) continue;
-              if (!part.boundingBox) part.computeBoundingBox();
-              if (part.boundingBox) hullSupportParts.push({ bucket, part, box: part.boundingBox });
-            }
-          }
-        };
-        createTankHullStage7();
-        const axisGap = (a0: number, a1: number, b0: number, b1: number): number =>
-          Math.max(0, a0 - b1, b0 - a1);
-        const boxAxisGaps = (a: THREE.Box3, b: THREE.Box3): [number, number, number] => [
-          axisGap(a.min.x, a.max.x, b.min.x, b.max.x),
-          axisGap(a.min.y, a.max.y, b.min.y, b.max.y),
-          axisGap(a.min.z, a.max.z, b.min.z, b.max.z),
-        ];
-        const boxGap = (a: THREE.Box3, b: THREE.Box3): number => Math.hypot(...boxAxisGaps(a, b));
-        const guardNodes = liveMudguardParts.map((entry) => {
-          if (!entry.part.boundingBox) entry.part.computeBoundingBox();
-          const box = entry.part.boundingBox;
-          if (!box) throw new Error(`${specId}: mudguard ${entry.label} has no bounds`);
-          let directGapM = Infinity;
-          let directAxisGapM: [number, number, number] | null = null;
-          let supportBucket: string | null = null;
-          for (const support of hullSupportParts) {
-            const axisGaps = boxAxisGaps(box, support.box);
-            const gap = Math.hypot(...axisGaps);
-            if (gap < directGapM) {
-              directGapM = gap;
-              directAxisGapM = axisGaps;
-              supportBucket = support.bucket;
-            }
-          }
-          return { ...entry, box, directGapM, directAxisGapM, supportBucket };
-        });
-        const supported = new Set<number>();
-        const createTankAssemblyStage39 = (): void => {
-          for (let index = 0; index < guardNodes.length; index++) {
-            if (guardNodes[index].directGapM <= MUDGUARD_SEAT_TOLERANCE_M) {
-              supported.add(index);
-            }
-          }
-        };
-        createTankAssemblyStage39();
-        let changed = true;
-        const createTankAssemblyStage40 = (): void => {
-          while (changed) {
-            changed = false;
-            for (let index = 0; index < guardNodes.length; index++) {
-              if (supported.has(index)) continue;
-              for (const supportIndex of supported) {
-                if (boxGap(guardNodes[index].box, guardNodes[supportIndex].box)
-                    <= MUDGUARD_SEAT_TOLERANCE_M) {
-                  supported.add(index);
-                  changed = true;
-                  break;
-                }
-              }
-            }
-          }
-        };
-        createTankAssemblyStage40();
-        const createTankReceiptStage13 = (): void => {
-          root.userData.mudguardFenderSeats = guardNodes.map((node, index) => ({
-            label: node.label,
-            bucket: node.bucket,
-            supported: supported.has(index),
-            directGapM: Number.isFinite(node.directGapM) ? node.directGapM : null,
-            directAxisGapM: node.directAxisGapM,
-            supportBucket: node.supportBucket,
-            toleranceM: MUDGUARD_SEAT_TOLERANCE_M,
-          }));
-        };
-        createTankReceiptStage13();
-      };
-      createTankHullCourse1();
+  root.userData.mudguardFenderSeats = [];
+  if (geometryReceipt && liveMudguardParts.length) {
+    const mudguardSet = new Set(liveMudguardParts.map(({ part }) => part));
+    const hullSupportParts: HullSupportPart[] = [];
+    for (const [bucket, list] of Object.entries(buckets)) {
+      const bucketDef = BUCKET_DEF[bucket];
+      if (!bucketDef || bucketDef[0] !== 'hullG') continue;
+      if (/track|runninggear|shadow/i.test(bucket)) continue;
+      for (const part of list) {
+        if (mudguardSet.has(part)) continue;
+        if (!part.boundingBox) part.computeBoundingBox();
+        if (part.boundingBox) hullSupportParts.push({ bucket, part, box: part.boundingBox });
+      }
     }
-  };
-  const createTankAssemblyStage28 = (): void => {
-    createTankHullStage2();
-  };
-  createTankAssemblyStage28();
+    const axisGap = (a0: number, a1: number, b0: number, b1: number): number =>
+      Math.max(0, a0 - b1, b0 - a1);
+    const boxAxisGaps = (a: THREE.Box3, b: THREE.Box3): [number, number, number] => [
+      axisGap(a.min.x, a.max.x, b.min.x, b.max.x),
+      axisGap(a.min.y, a.max.y, b.min.y, b.max.y),
+      axisGap(a.min.z, a.max.z, b.min.z, b.max.z),
+    ];
+    const boxGap = (a: THREE.Box3, b: THREE.Box3): number => Math.hypot(...boxAxisGaps(a, b));
+    const guardNodes = liveMudguardParts.map((entry) => {
+      if (!entry.part.boundingBox) entry.part.computeBoundingBox();
+      const box = entry.part.boundingBox;
+      if (!box) throw new Error(`${specId}: mudguard ${entry.label} has no bounds`);
+      let directGapM = Infinity;
+      let directAxisGapM: [number, number, number] | null = null;
+      let supportBucket: string | null = null;
+      for (const support of hullSupportParts) {
+        const axisGaps = boxAxisGaps(box, support.box);
+        const gap = Math.hypot(...axisGaps);
+        if (gap < directGapM) {
+          directGapM = gap;
+          directAxisGapM = axisGaps;
+          supportBucket = support.bucket;
+        }
+      }
+      return { ...entry, box, directGapM, directAxisGapM, supportBucket };
+    });
+    const supported = new Set<number>();
+    for (let index = 0; index < guardNodes.length; index++) {
+      if (guardNodes[index].directGapM <= MUDGUARD_SEAT_TOLERANCE_M) {
+        supported.add(index);
+      }
+    }
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (let index = 0; index < guardNodes.length; index++) {
+        if (supported.has(index)) continue;
+        for (const supportIndex of supported) {
+          if (boxGap(guardNodes[index].box, guardNodes[supportIndex].box)
+              <= MUDGUARD_SEAT_TOLERANCE_M) {
+            supported.add(index);
+            changed = true;
+            break;
+          }
+        }
+      }
+    }
+    root.userData.mudguardFenderSeats = guardNodes.map((node, index) => ({
+      label: node.label,
+      bucket: node.bucket,
+      supported: supported.has(index),
+      directGapM: Number.isFinite(node.directGapM) ? node.directGapM : null,
+      directAxisGapM: node.directAxisGapM,
+      supportBucket: node.supportBucket,
+      toleranceM: MUDGUARD_SEAT_TOLERANCE_M,
+    }));
+  }
 
+  // 2026-11-04 (owner: wheel dressing has to "be part of and move with the actual wheels"): what a profile laid on a
+  // wheel rides it (RunningGearUnit.seatWheelDressing). A hull bucket's part goes whole and before the census and the
+  // merge; a profile's own static running-gear mesh (one face-dressing mesh spans every end wheel) gives up the faces
+  // that lie on a wheel. A camouflaged bucket's part takes the scheme's wheel paint (the merge's camo projection is the
+  // hull's; a turning part cannot carry it); a running-gear bucket's keeps its finish role. Parts with a job of their own
+  // (ERA, module visuals, mudguards, lenses, stowage, launchers, damage spans) stay where they are.
+  if (P.gear) {
+    const gear = P.gear;
+    const kept = new Set<THREE.BufferGeometry>([...moduleVisualParts.keys(), ...mudguardParts.map((m) => m.part)]);
+    const parts: WheelDressingPart[] = [];
+    const home = new Map<WheelDressingPart, string>();
+    for (const [bucket, list] of Object.entries(buckets)) {
+      const definition = BUCKET_DEF[bucket];
+      if (!definition || definition[0] !== 'hullG' || !list.length) continue;
+      const matKey = definition[1], camo = CAMO_BUCKETS.has(bucket);
+      const material = camo ? mats.wheels ?? mats.hull
+        : matKey === 'spareLink' ? mats.spareLink ?? mats.spareTrack : matKey === 'weaponSteel' ? mats.dark : mats[matKey];
+      if (!material) continue;
+      const appearanceRole = bucket === 'hullRunningGearDark' ? 'gunmetal' : bucket === 'hullRunningGearTrack' ? 'trackSteel'
+        : bucket === 'hullRunningGearDetail' || camo ? 'wheelDish' : undefined;
+      for (const geometry of list) {
+        if (kept.has(geometry) || destructiblePartCluster.has(geometry) || Object.keys(geometry.userData).length) continue;
+        const part: WheelDressingPart = { geometry, material, appearanceRole, name: `gearWheelDressing_${bucket}` };
+        parts.push(part);
+        home.set(part, bucket);
+      }
+    }
+    const statics: THREE.Mesh[] = [];
+    hullG.traverse((object) => {
+      const mesh = object as THREE.Mesh;
+      if (mesh.isMesh && !(mesh as THREE.InstancedMesh).isInstancedMesh && mesh.userData.runningGear === true
+        && mesh.userData.runningGearUnitId === undefined && !Array.isArray(mesh.material)) statics.push(mesh);
+    });
+    const faces = new Map<WheelDressingPart, THREE.Mesh>();
+    for (const mesh of statics) {
+      // each connected piece (a disc, a ring, a bolt), in the hull frame; seated pieces leave the mesh, the rest stays
+      mesh.updateWorldMatrix(true, false);
+      const toHull = new THREE.Matrix4().copy(hullG.matrixWorld).invert().multiply(mesh.matrixWorld);
+      const flat = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+      flat.applyMatrix4(toHull);
+      const position = flat.getAttribute('position'), triangles = Math.floor(position.count / 3);
+      const parent = Array.from({ length: triangles }, (_, t) => t);
+      const find = (t: number): number => { while (parent[t] !== t) t = parent[t] = parent[parent[t]!]!; return t; };
+      const firstAt = new Map<string, number>();
+      for (let v = 0; v < triangles * 3; v++) {
+        const key = `${Math.round(position.getX(v) * 1e4)},${Math.round(position.getY(v) * 1e4)},${Math.round(position.getZ(v) * 1e4)}`;
+        const t = (v / 3) | 0, seen = firstAt.get(key);
+        if (seen === undefined) firstAt.set(key, t); else parent[find(t)] = find(seen);
+      }
+      const pieces = new Map<number, number[]>();
+      for (let t = 0; t < triangles; t++) {
+        const root = find(t), list = pieces.get(root);
+        if (list) list.push(t); else pieces.set(root, [t]);
+      }
+      for (const list of pieces.values()) {
+        const piece = new THREE.BufferGeometry();
+        for (const [name, attribute] of Object.entries(flat.attributes)) {
+          const size = attribute.itemSize, source = attribute.array as Float32Array;
+          const array = new Float32Array(list.length * 3 * size);
+          list.forEach((t, k) => array.set(source.subarray(t * 3 * size, (t + 1) * 3 * size), k * 3 * size));
+          piece.setAttribute(name, new THREE.BufferAttribute(array, size, attribute.normalized));
+        }
+        const part: WheelDressingPart = { geometry: piece, material: mesh.material as THREE.Material,
+          appearanceRole: mesh.userData.appearanceRole as string | undefined, name: `gearWheelDressing_${mesh.name || 'mesh'}` };
+        parts.push(part);
+        faces.set(part, mesh);
+      }
+      flat.dispose();
+    }
+    const rest = new Set(gear.seatWheelDressing(parts));
+    for (const part of parts) {
+      const bucket = home.get(part);
+      if (bucket && !rest.has(part)) buckets[bucket] = buckets[bucket]!.filter((geometry) => geometry !== part.geometry);
+    }
+    for (const mesh of statics) {
+      const left = parts.filter((part) => faces.get(part) === mesh && rest.has(part));
+      const total = parts.filter((part) => faces.get(part) === mesh).length;
+      if (left.length === total) { for (const part of left) part.geometry.dispose(); continue; }
+      mesh.geometry.dispose();
+      if (!left.length) { mesh.removeFromParent(); continue; }
+      const remaining = mergeAll(left.map((part) => part.geometry));
+      remaining.applyMatrix4(new THREE.Matrix4().copy(hullG.matrixWorld).invert().multiply(mesh.matrixWorld).invert());
+      mesh.geometry = remaining;
+      disposables.push(remaining);
+    }
+  }
+  if (finalPartCensus) for (const [bucket, list] of Object.entries(buckets)) for (const part of list) finalPartCensus(bucket, part);
+
+  yield* coreCheckpoint(coreYield);
   // ---- merge buckets into meshes ----
   const gunYOff = armor.turretPivot[1] + armor.gunPivot[1];
+  // The horizon every non-silhouette bucket culls at (mergeBucket).
+  const detailLodDistM = geometryQuality === 'low' ? 64 : LOD1_DIST;
   const DIRT_Y: Record<RigGroupKey, number> = {
     hullG: 0, turretG: armor.turretPivot[1], recoilG: gunYOff, gunG: gunYOff,
     barrel0G: gunYOff, barrel1G: gunYOff,
@@ -10409,8 +10022,38 @@ function* createTankOwnedSteps(
       });
     }
   };
+  // VEH-13: the merged mesh keeps the vertex spans of parts whose seat role differs from their bucket's (grilles, ERA,
+  // launchers, registered spare links), so the decor's spare-link seats read them after the merge (decorations.ts).
+  const seatRoleRangesFor = (bucket: string, list: THREE.BufferGeometry[]): Array<{ start: number; count: number; role: SeatRole }> => {
+    const ranges: Array<{ start: number; count: number; role: SeatRole }> = [];
+    const base = seatRoleForBucket(bucket);
+    let vertexOffset = 0;
+    for (const part of list) {
+      const count = part.index ? part.index.count : (part.getAttribute('position')?.count || 0);
+      const role = seatRoleForPart(bucket, part, isEraPart(part));
+      if (role !== base && count) ranges.push({ start: vertexOffset, count, role });
+      vertexOffset += count;
+    }
+    return ranges;
+  };
+  // 2026-10-30 (owner: "for tanks like griffin, dont allow decorations to be on the missile pods"): the merged mesh
+  // keeps the vertex spans of its missile-rack stock (weaponAssembly's parts), so the decor keeps its pieces off every
+  // launcher (decorations.ts launcherKeepOut). A smoke bank shares the 'launcher' seat role, so the role cannot say it.
+  // 267 (Main 2026-10-31): the same for stowage (profiles/stowagePart.ts), which the geometry gate's body leaves out.
+  // A test that answers a string records it as the span's kind (stowagePart's kinds).
+  const partRangesFor = (list: THREE.BufferGeometry[], test: (part: THREE.BufferGeometry) => unknown): Array<{ start: number; count: number; kind?: string }> => {
+    const ranges: Array<{ start: number; count: number; kind?: string }> = [];
+    let vertexOffset = 0;
+    for (const part of list) {
+      const count = part.index ? part.index.count : (part.getAttribute('position')?.count || 0);
+      const found = test(part);
+      if (found && count) ranges.push({ start: vertexOffset, count, ...(typeof found === 'string' ? { kind: found } : {}) });
+      vertexOffset += count;
+    }
+    return ranges;
+  };
   const combatHitboxRoleForBucket = (bucket: string): string => {
-    if (bucket === 'hull' || bucket === 'turret'
+    if (bucket === 'hull' || bucket === 'turret' || bucket === 'hullGun'
         || bucket === 'hullCupola' || bucket === 'turretCupola'
         || bucket === 'hullHatch' || bucket === 'turretHatch') return 'armor';
     if (bucket === 'hullExternalArmor' || bucket === 'turretExternalArmor') return 'externalArmor';
@@ -10443,6 +10086,25 @@ function* createTankOwnedSteps(
     if (/track|tread/i.test(bucket)) mesh.userData.trackBucket = bucket;
     mesh.castShadow = mesh.receiveShadow = true;
   };
+  // 2026-10-11 (fleet-weapons lane, round 4; waves 386/392's critics on the Sabra Mk 2's cheek covers: "a translucent,
+  // glass-like sheet with bolt heads"): a plate laid on the armour projects the same world-scale camouflage as the face
+  // beneath it, so only its edges showed and the plate read as glass over the pattern. A part may shift its projection
+  // (userData.camoUvOffset, in camouflage-tile units) after the shared box projection; rendered builds only.
+  const shiftPartCamouflage = (list: THREE.BufferGeometry[], merged: THREE.BufferGeometry): void => {
+    const uv = merged.getAttribute('uv');
+    if (!uv) return;
+    let offset = 0, shifted = false;
+    for (const part of list) {
+      const count = part.index ? part.index.count : (part.getAttribute('position')?.count || 0);
+      const shift = part.userData.camoUvOffset as readonly [number, number] | undefined;
+      if (shift) {
+        for (let i = offset; i < offset + count && i < uv.count; i++) uv.setXY(i, uv.getX(i) + shift[0], uv.getY(i) + shift[1]);
+        shifted = true;
+      }
+      offset += count;
+    }
+    if (shifted) uv.needsUpdate = true;
+  };
   const mergeBucket = (bucket: string, list: THREE.BufferGeometry[]): void => {
     if (!list.length) return;
     const [parentKey, matKey] = BUCKET_DEF[bucket];
@@ -10453,45 +10115,136 @@ function* createTankOwnedSteps(
     // Static wrecks replace both UVs and vertex colors in their final bake;
     // keep the rendered/inspection path unchanged.
     if (!geometryOnly && CAMO_BUCKETS.has(bucket)) {
-      boxUV(merged, spec.visual.camoScale ?? 0.34);
-      bakeDirt(merged, DIRT_Y[parentKey], bucket === 'hull' ? 1 : 0.5,
+      // Round 35 (owner 2026-09-21: "the look of identical camos looks completely different if you switch between
+      // tanks"): every hull projects the shared camo tile at ONE density, so a pattern's blotches cover the same
+      // world metres on every vehicle; the recipe's camoScale only shapes the paint (camoWorldScale.ts).
+      // 2026-10-11 (r4c): the axis per triangle from its face normal (faceBoxUV). Rounded boxes' bevel normals are
+      // blended, so a per-vertex axis landed one triangle's corners on different projections and the mips smeared the
+      // pattern to one flat darker tone on 165 hulls (the T-90AM's "second hull"); camo now stays crisp to every edge.
+      faceBoxUV(merged, CAMO_UV_REPEATS_PER_M);
+      // a later edit of this surface's vertices re-projects what it moved (the turret seat: reprojectMovedFaceBoxUV)
+      merged.userData.camoFaceProjection = CAMO_UV_REPEATS_PER_M;
+      if (CAMO_THIN_PART_PROJECTION_IDS.has(specId)) thinPartBoxUV(list, merged, CAMO_UV_REPEATS_PER_M);
+      shiftPartCamouflage(list, merged);
+      bakeDirt(merged, DIRT_Y[parentKey], bucket === 'hull' || bucket === 'hullGun' ? 1 : 0.5,
         !!spec.visual.bakeDirtDeckEq);
+      if (usesSharedMaterialTextures) ditherPaintTone(merged);
     }
+    if (usesSharedMaterialTextures) relaxFlatFans(merged);
     recordAuthoredRanges(merged, authoredRanges);
+    const seatRanges = seatRoleRangesFor(bucket, list);
+    const rackRanges = partRangesFor(list, (part) => part.userData.weaponStock?.module === 'missileRack');
+    const stowageRanges = partRangesFor(list, (part) => part.userData.stowage);
+    const namedPartRanges = partRangesFor(list, (part) => part.userData.namedPart);
+    weaponDamage.bind(list, merged);
+    const station=list[0]?.userData.auxiliaryStation as {name:string;stage:string}|undefined;
     equipmentDamage.bindMerged(list, merged, parentKey === 'hullG' ? 'hull' : parentKey === 'turretG' ? 'turret' : '',
-      combatHitboxRoleForBucket(bucket));
+      station ? 'equipment' : combatHitboxRoleForBucket(bucket));
     disposables.push(merged);
-    const mesh = new THREE.Mesh(merged, mats[matKey]);
+    // weapon steel exists on rendered builds only (geometry-only and receipt builds keep the hardware gunmetal)
+    // (the M242 family's main barrel is bare steel too: weaponFinish.ts mainBarrelIsWeaponSteel)
+    const weaponSteel = matKey === 'weaponSteel' || (station && matKey === 'dark')
+      || (bucket === 'gun' && mainBarrelIsWeaponSteel(specId)) ? mats.weaponSteel : undefined;
+    if (weaponSteel) prepareWeaponFinishGeometry(merged, boxUV);
+    // issue stowage (cans) grouped apart on rendered builds only (the grouping key below): the army's drab, not the tint
+    const issueDrab = mats.ammoDrab && list.every((part) => part.userData.issueDrab) ? mats.ammoDrab : undefined;
+    if (issueDrab) {
+      prepareWeaponFinishGeometry(merged, boxUV);
+      paintAmmoVertexColours(merged, issueDrab, false);
+    }
+    const mesh = new THREE.Mesh(merged, issueDrab ?? weaponSteel ?? (matKey === 'weaponSteel' ? mats.dark
+      : matKey === 'spareLink' ? mats.spareLink ?? mats.spareTrack : mats[matKey]));
     tagMergedBucket(bucket, mesh);
+    if (seatRanges.length) mesh.userData.seatRoleRanges = seatRanges;
+    if (rackRanges.length) mesh.userData.missileRackRanges = rackRanges;
+    if (stowageRanges.length) mesh.userData.stowageRanges = stowageRanges;
+    if (namedPartRanges.length) mesh.userData.namedPartRanges = namedPartRanges;
+    // A merged material bucket can contain live equipment mixed with trim.
+    // Retain its exact stock without splitting/rebuilding damage-bound ranges.
+    if (authoredRanges.length || /OpenLattice/.test(bucket) || list.some(part =>
+      part.userData.weaponStock || part.userData.smokeAperture
+      || part.userData.openSmokeAperture || part.userData.vehicleNightLens)) {
+      mesh.userData.combatVisibility = true;
+    }
     const paintSourceBucket = materialOnlyPaintSourceBucket(list);
     if (paintSourceBucket) {
       mesh.userData.materialOnlyPaintMigration = true;
       mesh.userData.materialOnlyPaintSourceBucket = paintSourceBucket;
     }
+    const parent:THREE.Object3D|undefined = mergedBucketParents[parentKey];
+    if(station && parent){
+      mesh.name=station.name+'_'+station.stage+'_'+bucket;
+      mesh.userData.surfaceMarkupSelectable=true;
+      mesh.userData.combatHitboxRole='equipment';
+      delete mesh.userData.combatHitboxPart;
+      const owner=parent, mount=root.getObjectByName(station.name);
+      if(!mount)throw new Error('Missing auxiliary station '+station.name);
+      const target=station.stage==='yaw'?mount:mount.getObjectByName(station.stage==='recoil'?'auxiliaryWeaponRecoil':'auxiliaryWeaponPitch')!;
+      root.updateMatrixWorld(true);
+      const toStation=new THREE.Matrix4().copy(target.matrixWorld).invert().multiply(owner.matrixWorld);
+      merged.applyMatrix4(toStation);
+      // (release 227) a station's own lamp (the Zubr II's illuminator) emits from where its lens now lies: the emitter
+      // frame follows the merged stock into the station's stage
+      registerVehicleNightLensMesh(mesh, list, toStation);
+      target.add(mesh);return;
+    }
     registerVehicleNightLensMesh(mesh, list);
-    const parent = mergedBucketParents[parentKey];
     if (!parent) throw new Error(`${specId}: bucket ${bucket} requires authored twin barrels`);
-    if (LOD0_KEEP.has(bucket)) parent.add(mesh);
-    else lodWrap(parent, mesh, geometryQuality === 'low' ? 64 : LOD1_DIST);
+    let spanStart = 0;
+    for (const part of list) {
+      if (eraBoundParts.has(part)) eraPartSpans.set(part, { mesh, start: spanStart, built: merged.getAttribute('position') });
+      const partCount = part.index ? part.index.count : (part.getAttribute('position')?.count || 0);
+      eraSeat.merged(mesh, part, spanStart, partCount);
+      spanStart += partCount;
+    }
+    // (264c) a part flagged rangeSilhouette merges apart (the grouping key below) and stays past LOD1 like the shells;
+    // installProceduralShadowProxies joins its hull into its owner's proxy
+    if (list.every((part) => part.userData.rangeSilhouette)) mesh.userData.rangeSilhouette = true;
+    if (LOD0_KEEP.has(bucket) || mesh.userData.rangeSilhouette) parent.add(mesh);
+    else lodWrap(parent, mesh, detailLodDistM);
   };
-  const createTankHullStage3 = (): void => {
-    const createTankHullStage8 = (): void => {
-      for (const [bucket, list] of Object.entries(buckets)) {
-        mergeBucket(bucket, list);
-      }
-    };
-    createTankHullStage8();
+  // 274: the guarded hull parts still in their buckets, boxed before the buckets merge (ringZoneGuard.ts)
+  if (geometryReceipt && ringZoneGuarded.size) {
+    const live = new Set(Object.values(buckets).flat());
+    ringZoneParts = [...ringZoneGuarded].filter(([part]) => live.has(part)).map(([part, bucket]) => ringZonePart(bucket, part));
+  }
+  const stationKey=(part:THREE.BufferGeometry):string=>{
+    const station=part.userData.auxiliaryStation;
+    return station?station.name+':'+station.stage:'';
   };
-  const createTankAssemblyStage29 = (): void => {
-    createTankHullStage3();
-  };
-  createTankAssemblyStage29();
-  const coreBindMergeFinishedAt = performance.now();
+  // rendered builds draw issue stowage in its own drab mesh per bucket; receipt builds keep their grouping exactly
+  const issueDrabKey=(part:THREE.BufferGeometry):string=>mats.ammoDrab&&part.userData.issueDrab?':issue-drab':'';
+  // (264c) an opt-in silhouette part (userData.rangeSilhouette) merges in a mesh of its own, so the parts beside it in its
+  // bucket keep their LOD and their shadow
+  const rangeSilhouetteKey=(part:THREE.BufferGeometry):string=>part.userData.rangeSilhouette?':range-silhouette':'';
+  // a sight's armoured frame merges into a painted mesh its owner already draws; frames that would open a mesh of their
+  // own (a remote station without painted detail) stay glass in the pane's own mesh instead of costing a draw call, so
+  // that pane keeps its whole authored face (fleet lane round 1)
+  for (const [bucket, list] of Object.entries(buckets)) {
+    const painted=new Set(list.filter((part)=>!part.userData.glassSurround).map(stationKey));
+    const kept=list.filter((part)=>{
+      const paneBucket=part.userData.glassSurround as string|undefined;
+      if(!paneBucket||painted.has(stationKey(part)))return true;
+      (buckets[paneBucket]||(buckets[paneBucket]=[])).push(part);
+      return false;
+    });
+    if(kept.length!==list.length)buckets[bucket]=kept;
+  }
+  for (const [bucket, list] of Object.entries(buckets)) {
+    const groups=new Map<string,THREE.BufferGeometry[]>();
+    for(const part of list){
+      const key=stationKey(part)+issueDrabKey(part)+rangeSilhouetteKey(part);
+      const group=groups.get(key)??[];group.push(part);groups.set(key,group);
+    }
+    for(const group of groups.values())mergeBucket(bucket,group);
+  }
+  const coreBindMergeFinishedAt = coreClock();
+  yield* coreCheckpoint(coreYield);
 
-  // ---- ERA bricks (t90m) ----
+  // ---- ERA bricks (t90am) ----
   let eraMesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material> | null = null;
   const eraLocal: Array<THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>> = [];
-  const createTankHullStage4 = (): void => {
+  try {
     if (eraPlacements.length) {
       // crisp flat Relikt tile — the rounded 0.1-deep brick read as rows of
       // pills on the glacis (r7); real tiles are shallow sharp-edged slabs
@@ -10511,7 +10264,7 @@ function* createTankOwnedSteps(
         eraLocal.push(im);
         if (!eraMesh) eraMesh = im;
       }
-      seatEraBricks();
+      seatEraBricks(eraPlacements, eraLocal, armor);
     }
     root.userData.eraClusterNames = Object.freeze([
       ...new Set([...eraClusters.keys(), ...destructibleClusters.keys()]),
@@ -10519,9 +10272,112 @@ function* createTankOwnedSteps(
     root.userData.eraClusterOwners = Object.freeze(Object.fromEntries(
       [...destructibleClusterOwners.entries()].sort(([a], [b]) => a.localeCompare(b))),
     );
+    if (typeof P.postAssemble === 'function') {
+      P.postAssemble({ root, hullG, turretG, gunG, recoilG });
+    }
+    // The turret seated over the deck round its ring (2026-10-22; the owner: "make sure all tank turrets are clear of hulls
+    // ... and have a proper turret ring/attachment area"), from the calibration's ring receipt (turretSeatRace.ts). Here,
+    // on the finished armour: the markings' solver, a suit and the decor all lay against the seated turret. A seated mesh
+    // draws its own copy of its geometry: an ERA cluster's vertex spans follow the copy and keep its seated corners as the
+    // ones a reset restores (else a hit cassette on a seated turret stayed drawn, and a reset laid the built corners back),
+    // and so do the equipment lids' and the weapon stock's damage ranges.
+    // 253: the seat lifts a camo surface's low corners after faceBoxUV projected them; the camo follows the lifted corner.
+    // 279: the spans over a seated geometry follow its copy, whether the seat moved its corners (onSeated) or split its
+    // foot faces (onSplit: built vertices kept at their indices, so every span keeps its vertices); the split never cuts a
+    // face a span holds (protectedSpans), and a span left on a split's built buffers fails the build
+    const followSeat = (built: THREE.BufferGeometry, seated: THREE.BufferGeometry): void => {
+      const was = built.getAttribute('position'), now = seated.getAttribute('position');
+      for (const cluster of destructibleClusters.values()) {
+        for (const range of cluster.ranges) {
+          if (range.position !== was) continue;
+          range.position = now;
+          range.original = now.array.slice(range.start * now.itemSize, (range.start + range.count) * now.itemSize);
+        }
+      }
+      equipmentDamage.follow(built, seated);
+      weaponDamage.follow(built, seated);
+    };
+    // a moved copy's camo is projected again over its moved faces, and every span follows it
+    const followMoved = (built: THREE.BufferGeometry, seated: THREE.BufferGeometry): void => {
+      const camoScale = built.userData.camoFaceProjection as number | undefined;
+      if (camoScale) reprojectMovedFaceBoxUV(built, seated, camoScale, (built.userData.camoUvRemap as CamoUvRemap | undefined) ?? null);
+      followSeat(built, seated);
+    };
+    // 279 (era-seat): contact first, on the build as merged; the turret seat then runs as in 278 over every cassette
+    eraSeat.classify(root, { hullG, turretG, gunG });
+    const splitBuilt: THREE.BufferGeometry[] = [], splitCopies: THREE.BufferGeometry[] = [];
+    seatTurretOverDeck({ specId, hullG, turretG, gunG, disposables, gunPitchDeg: [spec.gunDepressionDeg, spec.gunElevationDeg], onSeated: followMoved,
+    footFit: turretFootFitFor(specId, geometryQuality, turretFootFit ?? undefined),
+    protectedSpans: (geometry) => {
+      const position = geometry.getAttribute('position'), spans: [number, number][] = [];
+      for (const cluster of destructibleClusters.values()) for (const range of cluster.ranges) if (range.position === position) spans.push([range.start, range.count]);
+      return [...spans, ...equipmentDamage.spansOf(geometry), ...weaponDamage.spansOf(geometry)];
+    }, onSplit: (built, split) => {
+      followSeat(built, split);
+      // 279 (slab-mirror): the split copy draws its own slab table over the quads the split left whole (own userData)
+      const slabQuads = splitSlabQuadTable(built, split);
+      if (slabQuads) { split.userData = { ...built.userData }; setSlabTable(split, slabQuads); }
+      splitBuilt.push(built); splitCopies.push(split);
+    } });
+    if (splitBuilt.length) {
+      const stale = staleSeatSpans(splitBuilt, [...destructibleClusters.values()].flatMap((cluster) => cluster.ranges.map((range) => range.position)),
+        (geometry) => equipmentDamage.holds(geometry) || weaponDamage.holds(geometry));
+      if (stale) throw new Error(`${specId}: the turret seat's split left ${stale} span(s) on the built buffers it replaced`);
+      if (geometryReceipt) {
+        turretSeatSplitBuilt.set(turretG, splitBuilt);
+        // the spans that followed onto the split copies, per owner, with each lid's centre (the copy's frame) and each
+        // weapon module, so a receipt can damage them (tools/turret-foot-fit.selftest.mjs)
+        const copies = new Set(splitCopies.map((geometry) => geometry.getAttribute('position')));
+        const centre = (geometry: THREE.BufferGeometry, [start, count]: readonly [number, number]): [number, number, number] => {
+          const p = geometry.getAttribute('position'), c: [number, number, number] = [0, 0, 0];
+          for (let i = start; i < start + count; i++) { c[0] += p.getX(i) / count; c[1] += p.getY(i) / count; c[2] += p.getZ(i) / count; }
+          return c;
+        };
+        turretG.userData.turretSeatSplitSpans = {
+          era: [...destructibleClusters.values()].flatMap((cluster) => cluster.ranges).filter((range) => copies.has(range.position)).length,
+          equipment: splitCopies.reduce((n, geometry) => n + equipmentDamage.spansOf(geometry).length, 0),
+          weapon: splitCopies.reduce((n, geometry) => n + weaponDamage.spansOf(geometry).length, 0),
+          equipmentAt: splitCopies.flatMap((geometry) => equipmentDamage.spansOf(geometry).map((span) => centre(geometry, span))),
+          weaponModules: [...new Set(splitCopies.flatMap((geometry) => weaponDamage.modulesOf(geometry)))],
+        };
+      }
+    }
+    // 279 (slab-mirror; Main's ruling): the last per-vertex warp is done, so each twisted slab quad whose mirror twin is
+    // drawn along the other diagonal takes the convex split with it (slabDiagonalSettle.ts), before the ring-zone check
+    // and the ERA binding below read the drawn skin (the Challenger 2E's cheek cassettes stood 7-14 mm deeper on the L).
+    // A settled mesh draws its own copy, as a seated one does: the camo re-projects what moved (`sourceOf` maps each copied
+    // vertex to the built one it came from) and the spans follow the copy. A foot-split copy reads its own table (onSplit
+    // above), which skips every quad the split cut.
+    // The geometry a settled mesh drew before is released when this build owns it and no mesh draws it any more (the
+    // settle runs before the first frame: it never reached the GPU, only the heap).
+    if (slabDiagonalSettle) {
+      const census = settleSlabDiagonals(root, disposables, (built, settled, sourceOf) => {
+        const camoScale = built.userData.camoFaceProjection as number | undefined;
+        if (camoScale) reprojectMovedFaceBoxUV(built, settled, camoScale, (built.userData.camoUvRemap as CamoUvRemap | undefined) ?? null, sourceOf);
+        followSeat(built, settled);
+        const owned = disposables.indexOf(built);
+        let drawn = false;
+        root.traverse((object) => { if ((object as THREE.Mesh).geometry === built) drawn = true; });
+        if (owned >= 0 && !drawn) { disposables.splice(owned, 1); built.dispose(); }
+      });
+      if (census.pairs.length) root.userData.slabDiagonalSettle = Object.freeze({ pairs: census.pairs.length });
+    }
+    // 279 (era-seat): after the settle (the last per-vertex warp), each cassette off every drawn surface behind it is seated
+    // on it from as built, or drawn exactly as the 278 path draws it (eraCassetteSeat.ts), before the ring-zone check, the
+    // ERA binding and the anatomy read the drawn skin
+    const eraSeatCensus = eraSeat.seat(root, disposables, followMoved, followSeat);
+    if (eraSeatCensus) root.userData.eraSeat = Object.freeze(eraSeatCensus);
+    // 274: hull kit standing over the seated turret's foot, named for the turret-deck gate (ringZoneGuard.ts)
+    if (ringZoneParts.length) {
+      const violations = ringZoneViolations({ specId, hullG, turretG, gunG, parts: ringZoneParts });
+      if (violations.length) hullG.userData.ringZoneViolations = violations;
+      ringZoneParts = [];
+    }
     // Battles consume checked anatomy and the live clusters above; static
     // wrecks retain baked geometry. Both can omit this authoring-only audit.
     // Preserve the default for workshop, Gallery and anatomy/release callers.
+    // 251: fitted after the seat, against the skin each part is drawn with (drawnEraParts), so the generated anatomy's ERA
+    // faces stand on a seated cassette's lifted edge, not 94 mm under it (the T-90M's turret_era_L/R).
     if (eraVisualBindingReceipt) {
       const receiptPlates = (owner: VehicleOwner) => {
         const exactZones = new Map<string, boolean>();
@@ -10535,6 +10391,7 @@ function* createTankOwnedSteps(
           return true;
         }).map((plate) => ({ owner, plate }));
       };
+      if (eraBindingPlant) turretG.scale.multiply(new THREE.Vector3(...eraBindingPlant.turretScale));
       root.userData.eraVisualBindingReceipt = Object.freeze({
         revision: 'canonical-gameplay-era-binding-r1',
         // Generated anatomy expands a canonical zone into many same-name hit
@@ -10559,198 +10416,178 @@ function* createTankOwnedSteps(
             automaticPartCount: binding?.automaticPartCount || 0,
             visualSectors: Object.freeze([...(binding?.visualSectors || [])].sort()),
             maximumSeatDistanceM: binding ? binding.maximumSeatDistanceM : null,
-            fittedSurfaces: fittedEraSurfaces(plate),
+            fittedSurfaces: fittedEraSurfaces(plate, owner),
           });
         })),
       });
     }
-  };
-  const createTankAssemblyStage30 = (): void => {
-    createTankHullStage4();
-  };
-  try { createTankAssemblyStage30(); } finally { wholeEraFitReuse.close(); }
-  const createTankHullStage5 = (): void => {
-    if (destructibleClusters.size || visualEraPartsByCluster.size) {
-      const owners = new Set<VehicleOwner>();
-      if ((buckets.hullExternalArmor || []).length) {
-        owners.add('hull');
-      }
-      if ((buckets.turretExternalArmor || []).length) {
-        owners.add('turret');
-      }
-      const visualSectors = [...visualEraPartsByCluster.keys()].sort();
-      const finishSectors = [...new Set([...root.userData.eraClusterNames, ...visualSectors])].sort();
-      const partsBySector: Array<[string, number]> = [
-        ...layeredEraPartsByCluster.entries(),
-        ...[...visualEraPartsByCluster.entries()].map(
-          ([name, { count }]): [string, number] => [name, count]),
-      ];
-      // Automatically bound native cassettes remain members of their authored
-      // visual sector while also joining a canonical gameplay plate. Count the
-      // underlying geometry once in the finish receipt; summing both semantic
-      // maps would falsely report every bound body/cover twice.
-      const authoredEraParts = new Set<THREE.BufferGeometry>([
-        ...destructibleEraParts
-          .filter(({ owner, part }) => liveExternalParts[owner].has(part))
-          .map(({ part }) => part),
-        ...visualEraParts
-          .filter(({ owner, part }) => liveExternalParts[owner].has(part))
-          .map(({ part }) => part),
-      ]);
-      root.userData.eraFinishReceipt = Object.freeze({
-        revision: 'fleet-layered-vehicle-scale-camo-r1',
-        sectors: Object.freeze(finishSectors),
-        gameplaySectors: root.userData.eraClusterNames,
-        visualSectors: Object.freeze(visualSectors),
-        owners: Object.freeze([...owners].sort()),
-        camoProjection: 'vehicle-scale-box-uv',
-        bodyAndCoverUseVehiclePaint: true,
-        semanticBucket: 'externalArmor',
-        staticMergedProtection: true,
-        maximumDrawBuckets: owners.size,
-        perFrameWork: false,
-        authoredParts: authoredEraParts.size,
-        layeredCassettes: [...layeredEraCassetteCounts.values()].reduce((sum, count) => sum + count, 0),
-        partsBySector: Object.freeze(Object.fromEntries(
-          partsBySector.sort(([a], [b]) => a.localeCompare(b)))),
-      });
+  } finally { wholeEraFitReuse.close(); }
+  if (destructibleClusters.size || visualEraPartsByCluster.size) {
+    const owners = new Set<VehicleOwner>();
+    if ((buckets.hullExternalArmor || []).length) {
+      owners.add('hull');
     }
+    if ((buckets.turretExternalArmor || []).length) {
+      owners.add('turret');
+    }
+    const visualSectors = [...visualEraPartsByCluster.keys()].sort();
+    const finishSectors = [...new Set([...root.userData.eraClusterNames, ...visualSectors])].sort();
+    const partsBySector: Array<[string, number]> = [
+      ...layeredEraPartsByCluster.entries(),
+      ...[...visualEraPartsByCluster.entries()].map(
+        ([name, { count }]): [string, number] => [name, count]),
+    ];
+    // Automatically bound native cassettes remain members of their authored
+    // visual sector while also joining a canonical gameplay plate. Count the
+    // underlying geometry once in the finish receipt; summing both semantic
+    // maps would falsely report every bound body/cover twice.
+    const authoredEraParts = new Set<THREE.BufferGeometry>([
+      ...destructibleEraParts
+        .filter(({ owner, part }) => liveExternalParts[owner].has(part))
+        .map(({ part }) => part),
+      ...visualEraParts
+        .filter(({ owner, part }) => liveExternalParts[owner].has(part))
+        .map(({ part }) => part),
+    ]);
+    root.userData.eraFinishReceipt = Object.freeze({
+      revision: 'fleet-layered-vehicle-scale-camo-r1',
+      sectors: Object.freeze(finishSectors),
+      gameplaySectors: root.userData.eraClusterNames,
+      visualSectors: Object.freeze(visualSectors),
+      owners: Object.freeze([...owners].sort()),
+      camoProjection: 'vehicle-scale-box-uv',
+      bodyAndCoverUseVehiclePaint: true,
+      semanticBucket: 'externalArmor',
+      staticMergedProtection: true,
+      maximumDrawBuckets: owners.size,
+      perFrameWork: false,
+      authoredParts: authoredEraParts.size,
+      layeredCassettes: [...layeredEraCassetteCounts.values()].reduce((sum, count) => sum + count, 0),
+      partsBySector: Object.freeze(Object.fromEntries(
+        partsBySector.sort(([a], [b]) => a.localeCompare(b)))),
+    });
+  }
 
-    if (typeof P.postAssemble === 'function') {
-      P.postAssemble({ root, hullG, turretG, gunG, recoilG });
+  // Equipment laid against the finished armour (a camouflage suit or field net) is built after the core, in slices of its
+  // own, against the vehicle exactly as it stands here (runDeferredAssembly).
+  // 2026-10-21 (the M1A1 Abrams FEP's marking row, stale since the deferral): the live marking solver below measures
+  // the vehicle the game shows, its suit included, so a solver build lays the suit here, where the parity receipts
+  // prove it builds exactly what the deferred slices build. Deferred, the solver saw a bare hull: the FEP's insignia,
+  // whose recorded clear count includes the ULCANS drape, could not stand, and its re-search took a seat that the
+  // vehicleMarkings audit reads 2/9 on the finished build.
+  const deferredAssembly = P.afterAssemble.splice(0);
+  if (opts.assemblyInCore === true || solveMarkingSeats) {
+    for (const step of deferredAssembly.splice(0)) {
+      const work = step({ root, hullG, turretG, gunG, recoilG }) as Generator<void, void, void> | undefined;
+      if (work) for (let next = work.next(); !next.done; next = work.next()) { /* the whole step, here */ }
     }
-  };
-  const createTankAssemblyStage31 = (): void => {
-    createTankHullStage5();
-  };
-  createTankAssemblyStage31();
+  }
+  const assembledChildren = deferredAssembly.length ? captureAssemblyChildren(root) : null;
+  yield* coreCheckpoint(coreYield);
 
   // ---- physically seated vehicle markings ----
   // Resolve these after all profile-owned regrouping so the support ray sees
   // the final armor position. A per-ID surface profile supplies any missing
   // national insignia/designation; historical builder decals are retained
   // only when they can be re-seated on their selected articulation owner.
-  const verifiedMarkingSeats = geometryReceipt ? null : vehicleMarkingSeats(spec.id);
-  const createTankMarkingsStage1 = (): void => {
-    if (verifiedMarkingSeats) {
-      const checkedSeats: VerifiedMarkingSeat[] = [];
-      for (const seat of verifiedMarkingSeats) {
-        if (!isVerifiedMarkingSeat(seat)) {
-          throw new Error(`Invalid vehicle marking seat contract for ${spec.id}`);
-        }
-        checkedSeats.push(seat);
+  const verifiedMarkingSeats = solveMarkingSeats ? null : vehicleMarkingSeats(spec.id);
+  if (verifiedMarkingSeats) {
+    const checkedSeats: VerifiedMarkingSeat[] = [];
+    for (const seat of verifiedMarkingSeats) {
+      if (!isVerifiedMarkingSeat(seat)) {
+        throw new Error(`Invalid vehicle marking seat contract for ${spec.id}`);
       }
-      applyVerifiedVehicleMarkingSeats(marking, decals, checkedSeats);
-      root.userData.markingSeatPath = 'generated';
-    } else {
-      root.updateMatrixWorld(true);
-      finalizeVehicleMarkingSeats(spec, marking, decals, root, hullG, turretG);
-      root.userData.markingSeatPath = 'surface-solver';
+      checkedSeats.push(seat);
     }
-  };
-  const createTankMarkingsStage4 = (): void => {
-    createTankMarkingsStage1();
-  };
-  createTankMarkingsStage4();
+    applyVerifiedVehicleMarkingSeats(marking, decals, checkedSeats);
+    root.userData.markingSeatPath = 'generated';
+  } else {
+    root.updateMatrixWorld(true);
+    // a re-solve (the generator) keeps the seats that still read as recorded (netting-225 seat stability)
+    finalizeVehicleMarkingSeats(spec, marking, decals, root, hullG, turretG,
+      solveMarkingSeats ? vehicleMarkingSeats(spec.id) : null);
+    root.userData.markingSeatPath = 'surface-solver';
+  }
   const decalGeo = new THREE.PlaneGeometry(1, 1);
-  const createTankAssemblyStage10 = (): void => {
-    disposables.push(decalGeo);
-  };
-  const createTankAssemblyStage32 = (): void => {
-    createTankAssemblyStage10();
-  };
-  createTankAssemblyStage32();
+  disposables.push(decalGeo);
   const decalMeshes: VehicleMesh[] = [];
   let proceduralShadowSources: THREE.Mesh[] = [];
-  const createTankMarkingsStage2 = (): void => {
-    for (const d of decals) {
-      const mesh = new THREE.Mesh(decalGeo, mats.decal(d.kind, d.text));
-      mesh.name = `vehicleMarking_${d.kind}`;
-      mesh.userData.vehicleMarking = true;
-      mesh.userData.markingCode = marking.markingCode;
-      mesh.userData.markingKind = d.kind;
-      mesh.userData.surfaceSupported = d.surfaceSupported === true;
-      mesh.userData.supportGapM = d.supportGapM ?? null;
-      mesh.userData.surfaceMesh = d.surfaceMesh || null;
-      mesh.userData.markingAnchorProfile = d.anchorProfile || null;
-      mesh.userData.surfaceOwner = d.parent === 'turret' ? 'turret' : 'hull';
-      mesh.userData.visibilitySamples = d.visibilitySamples ?? null;
-      mesh.userData.visibilityClearSamples = d.visibilityClearSamples ?? null;
-      mesh.userData.visibilityRatio = d.visibilityRatio ?? null;
-      mesh.userData.maximumSurfaceErrorM = d.maximumSurfaceErrorM ?? null;
-      mesh.userData.visibilityVerified = d.visibilityVerified === true;
-      mesh.scale.setScalar(d.size);
-      mesh.position.set(d.pos[0], d.pos[1], d.pos[2]);
-      if (d.quaternion) mesh.quaternion.copy(d.quaternion);
-      else mesh.rotation.set(d.rotX, d.rotY, d.rotZ, 'ZYX');
-      mesh.castShadow = false;
-      (d.parent === 'turret' ? turretG : hullG).add(mesh);
-      decalMeshes.push(mesh);
-    }
-
-    proceduralShadowSources = installProceduralShadowProxies(
-      spec, hullG, turretG, gunG, recoilG, disposables);
-  };
-  const createTankMarkingsStage5 = (): void => {
-    createTankMarkingsStage2();
-  };
-  createTankMarkingsStage5();
-
-  /** (Re)compose every ERA brick at its as-built placement (undoes stripEra). */
-  function seatEraBricks() {
-    for (const e of eraPlacements) {
-      if (!e._mesh) continue;
-      _q.setFromEuler(new THREE.Euler(e.rx, e.ry, e.rz, 'YXZ'));
-      _v.set(
-        e.x,
-        e.turretLocal ? e.y - armor.turretPivot[1] : e.y,
-        e.turretLocal ? e.z - armor.turretPivot[2] : e.z,
-      );
-      _s.set(e.sx ?? 1, e.sy ?? 1, e.sz ?? 1);
-      _m.compose(_v, _q, _s);
-      e._mesh.setMatrixAt(e._index, _m);
-    }
-    for (const im of eraLocal) im.instanceMatrix.needsUpdate = true;
+  // 243: each seated marking is painted on the armour under it (markingFilm.ts); the flat quad stays only where no
+  // armour under the seat faces it (a seat on a suit built after the core)
+  root.updateMatrixWorld(true);
+  const markingSurfaces = { hull: vehicleMarkingSurfaces(hullG, 'hull', spec.id),
+    turret: vehicleMarkingSurfaces(turretG, 'turret', spec.id) };
+  for (const d of decals) {
+    const owner = d.parent === 'turret' ? turretG : hullG;
+    const film = d.surfaceSupported && d.quaternion
+      ? markingFilmGeometry(markingSurfaces[d.parent === 'turret' ? 'turret' : 'hull'], owner,
+        new THREE.Vector3(d.pos[0], d.pos[1], d.pos[2]), d.quaternion, d.size)
+      : null;
+    if (film) disposables.push(film);
+    const mesh = new THREE.Mesh(film ?? decalGeo, mats.decal(d.kind, d.text));
+    mesh.userData.markingFilm = film !== null;
+    // the seat's footprint in this draw's frame (the unit quad the film is cut to): receipts read the paint's extent here
+    mesh.userData.markingFootprints = [{ center: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] }];
+    mesh.name = `vehicleMarking_${d.kind}`;
+    mesh.userData.vehicleMarking = true;
+    mesh.userData.markingCode = marking.markingCode;
+    mesh.userData.markingKind = d.kind;
+    mesh.userData.surfaceSupported = d.surfaceSupported === true;
+    mesh.userData.supportGapM = d.supportGapM ?? null;
+    mesh.userData.surfaceMesh = d.surfaceMesh || null;
+    mesh.userData.markingAnchorProfile = d.anchorProfile || null;
+    mesh.userData.surfaceOwner = d.parent === 'turret' ? 'turret' : 'hull';
+    mesh.userData.visibilitySamples = d.visibilitySamples ?? null;
+    mesh.userData.visibilityClearSamples = d.visibilityClearSamples ?? null;
+    mesh.userData.visibilityRatio = d.visibilityRatio ?? null;
+    mesh.userData.maximumSurfaceErrorM = d.maximumSurfaceErrorM ?? null;
+    mesh.userData.visibilityVerified = d.visibilityVerified === true;
+    mesh.scale.setScalar(d.size);
+    mesh.position.set(d.pos[0], d.pos[1], d.pos[2]);
+    if (d.quaternion) mesh.quaternion.copy(d.quaternion);
+    else mesh.rotation.set(d.rotX, d.rotY, d.rotZ, 'ZYX');
+    mesh.castShadow = false;
+    (d.parent === 'turret' ? turretG : hullG).add(mesh);
+    decalMeshes.push(mesh);
   }
+
+  if (geometryReceipt) {
+    root.userData.shadowReplacementReceipt = measureNearShadowCasterWork([hullG, turretG]);
+  }
+  proceduralShadowSources = installProceduralShadowProxies(
+    spec, hullG, turretG, gunG, recoilG, disposables, P.additionalShadowSources);
+  // Round 28: the armour and running gear a NEAR hull casts instead of its proxies (nearVehicleShadowDetail.ts)
+  markVehicleShadowDetail(root, {
+    detail: collectNearShadowDetail([hullG, turretG, gunG, recoilG]),
+    proxies: proceduralShadowSources,
+  });
 
   // ---- anchors ----
   const muzzle = new THREE.Object3D();
-  const createTankAssemblyStage11 = (): void => {
-    muzzle.name = 'rig_muzzle';
-    muzzle.position.set(0, 0, P.muzzleZ);
-    recoilG.add(muzzle);
-    // Fleet muzzle-bore fallback. Profile-authored lips stay authoritative;
-    // older solid-cap builds receive a mask-neutral dark throat attached to
-    // the recoil/FX anchor, and sourced GLB swaps re-seat the same fallback
-    // from their real tube-tip vertices.
-    // Normalize profile-authored bore furniture before installing the fleet
-    // mouth. A few composite family builders inherit the same muzzle helper
-    // twice, while many older helpers bury their disc partly behind a retained
-    // solid cap. Rendering those pieces directly causes z-fighting, clipped
-    // crescents, or a black plate apparently floating in front of the tube.
-    // Their nearest pair still supplies an exact per-profile seating anchor,
-    // but the one universal annulus/disc assembly owns the visible mouth.
-    root.updateMatrixWorld(true);
-  };
-  const createTankAssemblyStage33 = (): void => {
-    createTankAssemblyStage11();
-  };
-  createTankAssemblyStage33();
-  const muzzleWorld = recoilG.localToWorld(new THREE.Vector3(0, 0, P.muzzleZ));
+  muzzle.name = 'rig_muzzle';
+  const muzzleAxisY = P.muzzleAxisY ?? 0;
+  if (!Number.isFinite(muzzleAxisY) || Math.abs(muzzleAxisY) > 0.25) {
+    throw new RangeError('muzzleAxisY must be a finite recoil-frame height within 0.25 m of the gun axis');
+  }
+  if (muzzleAxisY !== 0 && (P.physicalMuzzleBore || authoredMuzzles.length)) {
+    throw new Error('muzzleAxisY seats one centred tube: it cannot be combined with a physical bore or twin muzzles');
+  }
+  muzzle.position.set(0, muzzleAxisY, P.muzzleZ);
+  recoilG.add(muzzle);
+  // Fleet physical bores preserve verified authored interiors. Legacy solid
+  // tips are opened at their measured terminal face, with an inward wall and
+  // recessed backstop. Old rim/disc helpers provide seating datums only:
+  // retaining their front masks would cap the aperture or cause z-fighting.
+  root.updateMatrixWorld(true);
+  const muzzleWorld = recoilG.localToWorld(new THREE.Vector3(0, muzzleAxisY, P.muzzleZ));
   const authoredRims: THREE.Object3D[] = [];
   const authoredDiscs: THREE.Object3D[] = [];
   const legacyTipDots: THREE.Object3D[] = [];
-  const createTankAssemblyStage12 = (): void => {
-    root.traverse((object) => {
-      if (object.name === 'muzzleBoreShadowRim') authoredRims.push(object);
-      else if (object.name === 'muzzleBoreShadowDisc') authoredDiscs.push(object);
-      else if (object.name === 'muzzleTipShadowDot') legacyTipDots.push(object);
-    });
-  };
-  const createTankAssemblyStage34 = (): void => {
-    createTankAssemblyStage12();
-  };
-  createTankAssemblyStage34();
+  root.traverse((object) => {
+    if (object.name === 'muzzleBoreShadowRim') authoredRims.push(object);
+    else if (object.name === 'muzzleBoreShadowDisc') authoredDiscs.push(object);
+    else if (object.name === 'muzzleTipShadowDot') legacyTipDots.push(object);
+  });
   const nearestMuzzlePart = (parts: THREE.Object3D[]): THREE.Object3D | null => parts
     .map((part) => ({
       part,
@@ -10759,407 +10596,332 @@ function* createTankOwnedSteps(
     .sort((a, b) => a.distance - b.distance)[0]?.part || null;
   const authoredRim = nearestMuzzlePart(authoredRims);
   const authoredBore = nearestMuzzlePart(authoredDiscs);
-  const createTankReceiptStage3 = (): void => {
-    for (const part of [...authoredRims, ...authoredDiscs]) {
-      part.visible = false;
-      part.userData.cannonBorePrimaryPart = false;
-      part.userData.cannonBoreSuppressed = true;
+  for (const part of [...authoredRims, ...authoredDiscs]) {
+    part.visible = false;
+    part.userData.cannonBorePrimaryPart = false;
+    part.userData.cannonBoreSuppressed = true;
+  }
+  // Some transitional profiles put the MG-scale shadow-dot helper directly
+  // on the main-gun centerline (notably Type 99A/VT-4A1). Keep true coax/MG
+  // dots, but suppress a dot close enough to the main muzzle axis/plane that
+  // it would cap and occlude the measured fleet throat.
+  for (const dot of legacyTipDots) {
+    const local = muzzle.worldToLocal(dot.getWorldPosition(new THREE.Vector3()));
+    if (Math.hypot(local.x, local.y) > 0.045 || Math.abs(local.z) > 0.25) continue;
+    dot.visible = false;
+    dot.userData.cannonBoreSuppressed = true;
+  }
+  const physicalBore = P.physicalMuzzleBore;
+  if (physicalBore && authoredMuzzles.length) {
+    throw new Error('Physical muzzle-bore declarations currently require one centered barrel');
+  }
+  // Owner 2026-09-23 (M60A2 bore follow-up): a declared mouth is a drawn true bore, never a
+  // measured recess, so it cannot share a mouth with a physical bore contract.
+  const declaredMouth = P.muzzleMouth ?? null;
+  if (declaredMouth) {
+    if (physicalBore) throw new Error('A declared muzzle mouth cannot be combined with a physical muzzle bore');
+    const { outerRadiusM, innerRadiusM } = declaredMouth;
+    if (![outerRadiusM, innerRadiusM].every(Number.isFinite)
+        || innerRadiusM < 0.003 || outerRadiusM <= innerRadiusM || outerRadiusM > 0.65) {
+      throw new RangeError('Declared muzzle mouth needs finite ordered radii (3-650 mm)');
     }
-    // Some transitional profiles put the MG-scale shadow-dot helper directly
-    // on the main-gun centerline (notably Type 99A/VT-4A1). Keep true coax/MG
-    // dots, but suppress a dot close enough to the main muzzle axis/plane that
-    // it would cap and occlude the measured fleet throat.
-    for (const dot of legacyTipDots) {
-      const local = muzzle.worldToLocal(dot.getWorldPosition(new THREE.Vector3()));
-      if (Math.hypot(local.x, local.y) > 0.045 || Math.abs(local.z) > 0.25) continue;
-      dot.visible = false;
-      dot.userData.cannonBoreSuppressed = true;
-    }
-  };
-  const createTankReceiptStage9 = (): void => {
-    createTankReceiptStage3();
-  };
-  createTankReceiptStage9();
+  }
+  const physicalBoreEvidence = physicalBore
+    ? verifyPhysicalMuzzleBore(recoilG, P.muzzleZ, physicalBore) : null;
+  // The verified recess is open air by contract. The interior-fill generator and the watertight
+  // measurement read it here (tools/physical-bore-air.mjs): a voxel column inside it is never
+  // filled and never counted as a body leak, so no generated solid can cap the bore.
+  if (physicalBore) root.userData.physicalMuzzleBore = { ...physicalBore, frame: recoilG.name, muzzleZ: P.muzzleZ };
   const nominalMuzzleOuterR = Math.max(0.014, (armor.gunBarrel.radiusM || 0.04) * 0.92);
   const caliberRadius = Math.max(0.004, (spec.gun.caliberMm || 20) / 2000);
-  const authoredBoreSegments = Number(spec.gun.muzzleBoreSegments);
-  const boreSegments = Number.isInteger(authoredBoreSegments)
-    ? THREE.MathUtils.clamp(authoredBoreSegments, 12, 32)
-    : spec.gun.caliberMm <= 40 ? 12 : 18;
   // TWIN-BORE KNOB (owner order 2026-08-17, "2 shooting holes for both its
   // barrels"): `spec.gun.muzzles = [{x,y}, ...]` (recoil-local lateral
-  // offsets at the muzzle plane) installs one rim/annulus/disc assembly PER
+  // offsets at the muzzle plane) installs one physical aperture PER
   // barrel tip, each measured and seated independently at its own axis.
   // ABSENT => one assembly is still created on the authored/center axis, but
   // it now inherits the physical terminal tube/brake radius and lip plane.
-  const muzzleDefs = authoredMuzzles.length ? authoredMuzzles : [null];
+  // Install final metre datums after donor cleanup and profile scaling. A
+  // builder must never erase these anchors or scale them a second time.
+  yield* coreCheckpoint(coreYield);
+  const launcherTips = createLauncherTips(gunG, turretG, spec.gun.launcherMuzzles);
+  const muzzleDefs = cannonMuzzleDefinitions(spec.gun, authoredMuzzles, launcherTips.length);
   // §5.362 per-barrel fire anchors (twin-plant ids only): one Object3D per
   // authored bore at its own seated tip, parented under its tube group so a
   // mid-stroke sample rides the recoiled tube. gunMuzzleWorld(out, i) reads
   // them; the absent-knob fleet keeps the exact legacy center anchor.
   const muzzleTips: THREE.Object3D[] = [];
-  const createTankAssemblyStage13 = (): void => {
-    root.updateMatrixWorld(true);
-  };
-  const createTankAssemblyStage35 = (): void => {
-    createTankAssemblyStage13();
-  };
-  createTankAssemblyStage35();
-  const createTankReceiptStage4 = (): void => {
-    const muzzleCourseContext = (index: number) => {
-      const def = muzzleDefs[index];
-      const suffix = index > 0 ? `_${index}` : '';
-      const independentBarrel = def && barrelGs[index] ? barrelGs[index] : null;
-      return {
-        def,
-        suffix,
-        independentBarrel,
-        boreParent: independentBarrel || muzzle,
-        boreBaseZ: independentBarrel ? P.muzzleZ : 0,
-      };
+  const carvedMuzzleFrames: THREE.Object3D[] = [];
+  root.updateMatrixWorld(true);
+  const muzzleCourseContext = (index: number) => {
+    const def = muzzleDefs[index];
+    const suffix = index > 0 ? `_${index}` : '';
+    const independentBarrel = def && barrelGs[index] ? barrelGs[index] : null;
+    return {
+      def,
+      suffix,
+      independentBarrel,
+      boreParent: independentBarrel || muzzle,
+      boreBaseZ: independentBarrel ? P.muzzleZ : 0,
     };
-    for (let mi = 0; mi < muzzleDefs.length; mi++) {
-      const createTankAssemblyCourse1 = (): void => {
-        const { def, suffix, independentBarrel, boreParent, boreBaseZ } = muzzleCourseContext(mi);
-        // Procedural profile tips are not normalized to rig_muzzle: the all-fleet
-        // visual gate measured legacy brake caps from behind the nominal anchor to
-        // 5.5 cm beyond it. Seat against the real centerline face instead of using
-        // a fleet-wide offset (which would float in front of already-correct tubes).
-        let boreX = 0, boreY = 0;
-        let authoredFaceParentZ: number | null = null;
-        const createTankAssemblyStage41 = (): void => {
-          if (def) {
-            // Spec-driven barrel axis: the assembly seats at its own lateral
-            // offset; authored bore furniture stays suppressed exactly as in the
-            // single-mouth path (nearest-part refinement is a centerline-only law).
-            boreX = def.x || 0;
-            boreY = def.y || 0;
-          } else {
-            const authoredSeat = authoredBore || authoredRim;
-            if (authoredSeat) {
-              const authoredLocal = muzzle.worldToLocal(authoredSeat.getWorldPosition(new THREE.Vector3()));
-              boreX = authoredLocal.x;
-              boreY = authoredLocal.y;
-              // The hidden disc is intentionally recessed; use the authored RIM
-              // plane as the supported face. Seating from the disc plane put the
-              // replacement throat behind retained solid caps on Sheridan-family
-              // launchers and several bespoke muzzle brakes.
-              const authoredFace = authoredRim || authoredSeat;
-              authoredFaceParentZ = muzzle.worldToLocal(
-                authoredFace.getWorldPosition(new THREE.Vector3())).z;
-            }
-          }
-        };
-        createTankAssemblyStage41();
-        // Inspect the complete elevating gun subtree, not only the merged `gun`
-        // buckets. Modern profiles also carry discrete muzzle-brake baffles and
-        // front plates as direct meshes (AbramsX/KF51); ignoring those left the
-        // throat behind a still-visible solid face. Casemate families that bake
-        // the long tube into hull-owned buckets get a narrow fallback scan around
-        // the authored muzzle plane.
-        const capSelection: {
-          profile: AxisGeometryCapProfile | null;
-          faceParentZ: number | null;
-          recoilZ: number | null;
-          supportSource: 'terminal-cap' | 'terminal-edge' | null;
-        } = {
-          profile: null,
-          faceParentZ: null,
-          recoilZ: null,
-          supportSource: null,
-        };
-        const axisWorld = recoilG.localToWorld(new THREE.Vector3(boreX, boreY, P.muzzleZ));
-        const isMouthSurface = (surface: THREE.Object3D): surface is VehicleMesh =>
-          isVehicleMesh(surface)
-          && surface.visible
-          && !surface.userData.shadowOnly
-          && !surface.userData.cannonBore
-          && !surface.userData.cannonBoreSuppressed
-          && materialWritesColor(surface.material);
-        const acceptProfile = (
-          surface: VehicleMesh,
-          axisLocal: THREE.Vector3,
-          profile: AxisGeometryCapProfile,
-          supportSource: 'terminal-cap' | 'terminal-edge',
-        ) => {
-          const capWorld = surface.localToWorld(
-            new THREE.Vector3(axisLocal.x, axisLocal.y, profile.z));
-          const candidateRecoilZ = recoilG.worldToLocal(capWorld.clone()).z;
-          if (supportSource === 'terminal-cap'
-              && capSelection.recoilZ != null
-              && candidateRecoilZ <= capSelection.recoilZ) return;
-          capSelection.profile = profile;
-          capSelection.recoilZ = candidateRecoilZ;
-          capSelection.faceParentZ = boreParent.worldToLocal(capWorld.clone()).z;
-          capSelection.supportSource = supportSource;
-        };
-        const scanCapRoot = (surfaceRoot: THREE.Object3D, behindM: number, aheadM: number) => {
-          surfaceRoot.traverse((surface) => {
-            if (!isMouthSurface(surface)) return;
-            const axisLocal = surface.worldToLocal(axisWorld.clone());
-            const profile = axisGeometryCapProfile(surface.geometry, axisLocal.x, axisLocal.y,
-              axisLocal.z - behindM, axisLocal.z + aheadM);
-            if (profile) acceptProfile(surface, axisLocal, profile, 'terminal-cap');
-          });
-        };
-        const primarySurfaceRoot = independentBarrel || gunG;
-        const createTankAssemblyStage42 = (): void => {
-          scanCapRoot(primarySurfaceRoot, 2, 1);
-        };
-        createTankAssemblyStage42();
-        const createTankAssemblyStage43 = (): void => {
-          if (!capSelection.profile) scanCapRoot(hullG, 0.12, 0.12);
-        };
-        createTankAssemblyStage43();
-        const createTankAssemblyStage44 = (): void => {
-          if (!capSelection.profile) {
-            let edgeRadius = Infinity;
-            const scanEdgeRoot = (surfaceRoot: THREE.Object3D) => {
-              surfaceRoot.traverse((surface) => {
-                if (!isMouthSurface(surface)) return;
-                const axisLocal = surface.worldToLocal(axisWorld.clone());
-                const profile = axisGeometryMouthEdgeProfile(
-                  surface.geometry, axisLocal.x, axisLocal.y, axisLocal.z, caliberRadius);
-                if (!profile || profile.outerRadiusM >= edgeRadius) return;
-                edgeRadius = profile.outerRadiusM;
-                acceptProfile(surface, axisLocal, profile, 'terminal-edge');
-              });
-            };
-            scanEdgeRoot(primarySurfaceRoot);
-            scanEdgeRoot(hullG);
-          }
-        };
-        createTankAssemblyStage44();
-        let capOffset = 0;
-        const createTankAssemblyStage45 = (): void => {
-          if (capSelection.recoilZ != null) {
-            capOffset = Math.max(-0.2, Math.min(0.5, capSelection.recoilZ - P.muzzleZ));
-          }
-        };
-        createTankAssemblyStage45();
-
-        // Size every visible mouth from the actual terminal surface. The former
-        // fleet-wide radius inherited the donor's main-gun armor value; that made
-        // BMPT's 30 mm mouths 4.3x wider than their 22 mm terminal tubes. A hidden
-        // profile-authored rim is the deterministic fallback when an open or
-        // unusually tessellated barrel has no center-spanning cap triangle.
-        const createTankAssemblyStage46 = (): void => {
-          root.updateMatrixWorld(true);
-        };
-        createTankAssemblyStage46();
-        const authoredOuterR = !def && authoredRim
-          ? objectRadialRadiusInFrame(authoredRim, muzzle, boreX, boreY)
-          : null;
-        const capOuterR = capSelection.profile
-          && capSelection.profile.outerRadiusM >= 0.005
-          && capSelection.profile.outerRadiusM <= 0.65
-          ? capSelection.profile.outerRadiusM
-          : null;
-        const validAuthoredOuterR = authoredOuterR
-          && authoredOuterR >= 0.005
-          && authoredOuterR <= 0.65
-          ? authoredOuterR
-          : null;
-        const supportOuterR = capOuterR || validAuthoredOuterR || nominalMuzzleOuterR;
-        const supportSource = capOuterR ? capSelection.supportSource || 'terminal-cap'
-          : validAuthoredOuterR ? 'authored-rim'
-            : 'nominal-spec';
-        const capFitOuterR = capOuterR ? capOuterR * 0.94 : Infinity;
-        const muzzleOuterR = Math.max(0.006, Math.min(
-          capFitOuterR,
-          validAuthoredOuterR || nominalMuzzleOuterR,
-        ));
-        const muzzleInnerR = Math.max(muzzleOuterR * 0.46,
-          Math.min(muzzleOuterR * 0.72, caliberRadius));
-        const muzzleRimR = Math.max(0.001, muzzleOuterR * 0.12);
-        const boreRimGeo = new THREE.TorusGeometry(
-          muzzleOuterR - muzzleRimR, muzzleRimR, 5, boreSegments);
-        const boreAnnulusGeo = new THREE.RingGeometry(
-          muzzleInnerR * 1.04, muzzleOuterR * 0.985, boreSegments);
-        // Slightly overlap the annulus: a hairline gap between separate meshes can
-        // expose legacy solid-cap triangles on small-caliber, low-segment barrels.
-        const boreDiscGeo = new THREE.CircleGeometry(muzzleInnerR * 1.02, boreSegments);
-        const createTankAssemblyStage47 = (): void => {
-          disposables.push(boreRimGeo, boreAnnulusGeo, boreDiscGeo);
-        };
-        createTankAssemblyStage47();
-
-        const lipAdvanceM = THREE.MathUtils.clamp(muzzleOuterR * 0.16, 0.0035, 0.016);
-        const annulusForwardM = Math.min(0.0022, lipAdvanceM * 0.55);
-        const discForwardM = Math.min(0.0012, lipAdvanceM * 0.34);
-        const seatedFaceParentZ = capSelection.faceParentZ
-          ?? authoredFaceParentZ
-          ?? boreBaseZ;
-        const fallbackBore = new THREE.Group();
-        const createTankAssemblyStage48 = (): void => {
-          fallbackBore.name = `muzzleBoreShadowFallback${suffix}`;
-        };
-        createTankAssemblyStage48();
-        const createTankReceiptStage14 = (): void => {
-          fallbackBore.userData.cannonBore = true;
-        };
-        createTankReceiptStage14();
-        const createTankReceiptStage15 = (): void => {
-          fallbackBore.userData.caliberMm = spec.gun.caliberMm;
-        };
-        createTankReceiptStage15();
-        const createTankReceiptStage16 = (): void => {
-          fallbackBore.userData.capOffsetM = capOffset;
-        };
-        createTankReceiptStage16();
-        const createTankReceiptStage17 = (): void => {
-          fallbackBore.userData.muzzleSeatReceipt = Object.freeze({
-            revision: 'terminal-surface-fit-r1',
-            supportSource,
-            supportOuterRadiusM: supportOuterR,
-            outerRadiusM: muzzleOuterR,
-            radialRatio: muzzleOuterR / supportOuterR,
-            lipAdvanceM,
-            annulusForwardM,
-            discForwardM,
-          });
-        };
-        createTankReceiptStage17();
-        const createTankAssemblyStage49 = (): void => {
-          fallbackBore.position.set(boreX, boreY, seatedFaceParentZ + lipAdvanceM);
-        };
-        createTankAssemblyStage49();
-        const createTankAssemblyStage50 = (): void => {
-          fallbackBore.visible = true;
-        };
-        createTankAssemblyStage50();
-
-        const boreRim = new THREE.Mesh(boreRimGeo, mats.dark);
-        const createTankAssemblyStage51 = (): void => {
-          boreRim.name = `muzzleBoreShadowFallbackRim${suffix}`;
-        };
-        createTankAssemblyStage51();
-        const createTankReceiptStage18 = (): void => {
-          boreRim.userData.cannonBoreFallbackPart = true;
-        };
-        createTankReceiptStage18();
-        const createTankReceiptStage19 = (): void => {
-          boreRim.userData.cannonBorePrimaryPart = true;
-        };
-        createTankReceiptStage19();
-        const createTankAssemblyStage52 = (): void => {
-          boreRim.visible = true;
-        };
-        createTankAssemblyStage52();
-        const boreAnnulus = new THREE.Mesh(boreAnnulusGeo, mats.dark);
-        const createTankAssemblyStage53 = (): void => {
-          boreAnnulus.name = `muzzleBoreShadowFallbackAnnulus${suffix}`;
-        };
-        createTankAssemblyStage53();
-        const createTankReceiptStage20 = (): void => {
-          boreAnnulus.userData.cannonBoreFallbackPart = true;
-        };
-        createTankReceiptStage20();
-        const createTankReceiptStage21 = (): void => {
-          boreAnnulus.userData.cannonBorePrimaryPart = true;
-        };
-        createTankReceiptStage21();
-        const createTankAssemblyStage54 = (): void => {
-          boreAnnulus.position.z = annulusForwardM - lipAdvanceM;
-        };
-        createTankAssemblyStage54();
-        const createTankAssemblyStage55 = (): void => {
-          boreAnnulus.visible = true;
-        };
-        createTankAssemblyStage55();
-        const boreDisc = new THREE.Mesh(boreDiscGeo, mats.shadow);
-        const createTankAssemblyStage56 = (): void => {
-          boreDisc.name = `muzzleBoreShadowFallbackDisc${suffix}`;
-        };
-        createTankAssemblyStage56();
-        const createTankReceiptStage22 = (): void => {
-          boreDisc.userData.cannonBoreFallbackPart = true;
-        };
-        createTankReceiptStage22();
-        const createTankReceiptStage23 = (): void => {
-          boreDisc.userData.cannonBorePrimaryPart = true;
-        };
-        createTankReceiptStage23();
-        // Keep the dark disc barely proud of retained legacy cap triangles while
-        // recessing it behind the lip. This removes the former 32 mm floating
-        // plate without introducing z-fighting or depth-test leakage.
-        const createTankAssemblyStage57 = (): void => {
-          boreDisc.position.z = discForwardM - lipAdvanceM;
-        };
-        createTankAssemblyStage57();
-        const createTankAssemblyStage58 = (): void => {
-          boreDisc.visible = true;
-        };
-        createTankAssemblyStage58();
-        const createTankAssemblyStage59 = (): void => {
-          for (const part of [boreRim, boreAnnulus, boreDisc]) {
-            part.castShadow = false;
-            part.receiveShadow = true;
-            fallbackBore.add(part);
-          }
-        };
-        createTankAssemblyStage59();
-        const createTankAssemblyStage60 = (): void => {
-          boreParent.add(fallbackBore);
-        };
-        createTankAssemblyStage60();
-        const createTankAssemblyStage61 = (): void => {
-          fallbackBore.visible = true;
-        };
-        createTankAssemblyStage61();
-        const createTankAssemblyStage62 = (): void => {
-          if (def) {
-            const tip = new THREE.Object3D();
-            tip.name = `rig_muzzle_tip_${mi}`;
-            tip.position.set(boreX, boreY, boreBaseZ + capOffset);
-            boreParent.add(tip);
-            muzzleTips.push(tip);
-          }
-        };
-        createTankAssemblyStage62();
+  };
+  for (let mi = 0; mi < muzzleDefs.length; mi++) {
+    const { def, suffix, independentBarrel, boreParent, boreBaseZ } = muzzleCourseContext(mi);
+    // Procedural profile tips are not normalized to rig_muzzle: the all-fleet
+    // visual gate measured legacy brake caps from behind the nominal anchor to
+    // 5.5 cm beyond it. Seat against the real centerline face instead of using
+    // a fleet-wide offset (which would float in front of already-correct tubes).
+    let boreX = 0, boreY = 0;
+    let authoredFaceParentZ: number | null = null;
+    if (def) {
+      // Spec-driven barrel axis: the assembly seats at its own lateral
+      // offset; authored bore furniture stays suppressed exactly as in the
+      // single-mouth path (nearest-part refinement is a centerline-only law).
+      boreX = def.x || 0;
+      boreY = def.y || 0;
+    } else {
+      const authoredSeat = authoredBore || authoredRim;
+      if (authoredSeat) {
+        const authoredLocal = muzzle.worldToLocal(authoredSeat.getWorldPosition(new THREE.Vector3()));
+        boreX = authoredLocal.x;
+        boreY = authoredLocal.y;
+        // The hidden disc is intentionally recessed; use the authored RIM
+        // plane as the supported face. Seating from the disc plane put the
+        // replacement throat behind retained solid caps on Sheridan-family
+        // launchers and several bespoke muzzle brakes.
+        const authoredFace = authoredRim || authoredSeat;
+        authoredFaceParentZ = muzzle.worldToLocal(
+          authoredFace.getWorldPosition(new THREE.Vector3())).z;
+      }
+    }
+    // Inspect the complete elevating gun subtree, not only the merged `gun`
+    // buckets. Modern profiles also carry discrete muzzle-brake baffles and
+    // front plates as direct meshes (AbramsX/KF51); ignoring those left the
+    // throat behind a still-visible solid face. Casemate families that bake
+    // the long tube into hull-owned buckets get a narrow fallback scan around
+    // the authored muzzle plane.
+    const capSelection: {
+      profile: AxisGeometryCapProfile | null;
+      faceParentZ: number | null;
+      recoilZ: number | null;
+      supportSource: 'terminal-cap' | 'terminal-edge' | null;
+    } = {
+      profile: null,
+      faceParentZ: null,
+      recoilZ: null,
+      supportSource: null,
+    };
+    // boreX/boreY are offsets from the fire anchor; an independent barrel's own axis is its group's
+    const axisWorld = recoilG.localToWorld(new THREE.Vector3(boreX,
+      boreY + (independentBarrel ? 0 : muzzleAxisY), P.muzzleZ));
+    const isMouthSurface = (surface: THREE.Object3D): surface is VehicleMesh =>
+      isVehicleMesh(surface)
+      && surface.visible
+      && !surface.userData.shadowOnly
+      && !surface.userData.cannonBore
+      && !surface.userData.cannonBoreSuppressed
+      && materialWritesColor(surface.material);
+    const acceptProfile = (
+      surface: VehicleMesh,
+      axisLocal: THREE.Vector3,
+      profile: AxisGeometryCapProfile,
+      supportSource: 'terminal-cap' | 'terminal-edge',
+    ) => {
+      const capWorld = surface.localToWorld(
+        new THREE.Vector3(axisLocal.x, axisLocal.y, profile.z));
+      const candidateRecoilZ = recoilG.worldToLocal(capWorld.clone()).z;
+      if (supportSource === 'terminal-cap'
+          && capSelection.recoilZ != null
+          && candidateRecoilZ <= capSelection.recoilZ) return;
+      capSelection.profile = profile;
+      capSelection.recoilZ = candidateRecoilZ;
+      capSelection.faceParentZ = boreParent.worldToLocal(capWorld.clone()).z;
+      capSelection.supportSource = supportSource;
+    };
+    const scanCapRoot = (surfaceRoot: THREE.Object3D, behindM: number, aheadM: number) => {
+      surfaceRoot.traverse((surface) => {
+        if (!isMouthSurface(surface)) return;
+        const axisLocal = surface.worldToLocal(axisWorld.clone());
+        const profile = axisGeometryCapProfile(surface.geometry, axisLocal.x, axisLocal.y,
+          axisLocal.z - behindM, axisLocal.z + aheadM);
+        if (profile) acceptProfile(surface, axisLocal, profile, 'terminal-cap');
+      });
+    };
+    const primarySurfaceRoot = independentBarrel || gunG;
+    if (!physicalBore) scanCapRoot(primarySurfaceRoot, 2, 1);
+    if (!physicalBore && !capSelection.profile) scanCapRoot(hullG, 0.12, 0.12);
+    if (!physicalBore) {
+      let edgeRadius = Infinity;
+      let edge: { surface: VehicleMesh; axisLocal: THREE.Vector3; profile: AxisGeometryCapProfile } | null = null;
+      const scanEdgeRoot = (surfaceRoot: THREE.Object3D) => {
+        surfaceRoot.traverse((surface) => {
+          if (!isMouthSurface(surface)) return;
+          const axisLocal = surface.worldToLocal(axisWorld.clone());
+          const profile = axisGeometryMouthEdgeProfile(
+            surface.geometry, axisLocal.x, axisLocal.y, axisLocal.z, caliberRadius);
+          if (!profile || profile.outerRadiusM >= edgeRadius) return;
+          edgeRadius = profile.outerRadiusM;
+          edge = { surface, axisLocal, profile };
+        });
       };
-      createTankAssemblyCourse1();
+      scanEdgeRoot(primarySurfaceRoot);
+      if (!capSelection.profile) scanEdgeRoot(hullG);
+      if (edge) {
+        const { surface, axisLocal, profile } = edge as { surface: VehicleMesh; axisLocal: THREE.Vector3; profile: AxisGeometryCapProfile };
+        // Several source-study barrels model an open sleeve around an inner
+        // bore tube whose floor disc sits 25-32 cm behind the mouth. That
+        // floor is a center-spanning cap, but the visible mouth is the tube
+        // edge: the floor is a depth datum, not the terminal mouth plane.
+        // Prefer the edge whenever the cap lies deeper than a real
+        // counterbore behind it.
+        const edgeWorld = surface.localToWorld(new THREE.Vector3(axisLocal.x, axisLocal.y, profile.z));
+        const edgeRecoilZ = recoilG.worldToLocal(edgeWorld).z;
+        if (!capSelection.profile || capSelection.recoilZ == null
+            || edgeRecoilZ - capSelection.recoilZ > MUZZLE_COUNTERBORE_MAX_M) {
+          acceptProfile(surface, axisLocal, profile, 'terminal-edge');
+        }
+      }
     }
-  };
-  const createTankReceiptStage10 = (): void => {
-    createTankReceiptStage4();
-  };
-  createTankReceiptStage10();
-  const turretTop = new THREE.Object3D();
-  const createTankAssemblyStage14 = (): void => {
-    turretTop.position.set(0, P.topY, 0);
-    turretG.add(turretTop);
-    if (P.fixedMount) {
-      // Preserve the anchors' world seats while moving them out of the virtual
-      // yaw rig.  `attach` is intentional: muzzleZ and P.topY were authored in
-      // the profile's already-positioned rig coordinates.
-      hullG.attach(muzzle);
-      hullG.attach(turretTop);
-      // §5.362: the recuperator group joins the hull chain too (world seat
-      // preserved — hullG is identity, so this is byte-exact on the rest
-      // hash). A casemate tube authored into the gun buckets then recoils
-      // along the hull bore axis instead of orbiting the empty virtual
-      // turret; today's fixedMount ids print their tube into the certified
-      // hull buckets, so this group is empty and the stroke is suppressed
-      // (see recoilHasTube).
-      hullG.attach(recoilG);
+    let capOffset = 0;
+    if (capSelection.recoilZ != null) {
+      capOffset = Math.max(-0.2, Math.min(0.5, capSelection.recoilZ - P.muzzleZ));
     }
 
-    // ---- movement-solve contact metadata (data only — no geometry writes) ----
-    // Seat the running-gear instance matrices at their rest pose first (scroll
-    // 0/0 — exactly what the first syncFromState composes; instanced wheels and
-    // link pads otherwise still carry identity matrices at this point), then
-    // scan the whole visual for the lowest rendered surface and the contact
-    // footprint. state.ts stamps this onto the entity for movement.ts; the
-    // gear's analytic flat-run span wins over the scan's low band (the band
-    // includes approach/departure ramps), while the scan owns the bottom (a
-    // rebuilt hull keel can undercut the gear floor).
-    if (P.gear) P.gear.update(0, 0);
-  };
-  const createTankAssemblyStage36 = (): void => {
-    createTankAssemblyStage14();
-  };
-  createTankAssemblyStage36();
+    // Fixed missile canisters still need independent seated firing
+    // anchors. Their authored launch covers are not cannon mouths: a
+    // generated annulus would put eight invented round bores over them.
+    if (spec.gun.fixedLaunchCanisters) {
+      if (!def) throw new Error('Fixed launch canisters require explicit launch axes');
+      const tip = new THREE.Object3D();
+      tip.name = `rig_muzzle_tip_${mi}`;
+      tip.position.set(boreX, boreY, boreBaseZ + capOffset);
+      boreParent.add(tip);
+      muzzleTips.push(tip);
+      continue;
+    }
+
+    // Size every visible mouth from the actual terminal surface. The former
+    // fleet-wide radius inherited the donor's main-gun armor value; that made
+    // BMPT's 30 mm mouths 4.3x wider than their 22 mm terminal tubes. A hidden
+    // profile-authored rim is the deterministic fallback when an open or
+    // unusually tessellated barrel has no center-spanning cap triangle.
+    root.updateMatrixWorld(true);
+    const authoredOuterR = !def && authoredRim
+      ? objectRadialRadiusInFrame(authoredRim, muzzle, boreX, boreY)
+      : null;
+    const capOuterR = capSelection.profile
+      && capSelection.profile.outerRadiusM >= 0.005
+      && capSelection.profile.outerRadiusM <= 0.65
+      ? capSelection.profile.outerRadiusM
+      : null;
+    const validAuthoredOuterR = authoredOuterR
+      && authoredOuterR >= 0.005
+      && authoredOuterR <= 0.65
+      ? authoredOuterR
+      : null;
+    const supportOuterR = physicalBore?.outerRadiusM || capOuterR || validAuthoredOuterR || nominalMuzzleOuterR;
+    const supportSource = physicalBore ? 'authored-physical-bore' : capOuterR ? capSelection.supportSource || 'terminal-cap'
+      : validAuthoredOuterR ? 'authored-rim'
+        : 'nominal-spec';
+    const capFitOuterR = capOuterR ? capOuterR * 0.94 : Infinity;
+
+    // Owner 2026-09-23 (M60A2 bore follow-up): a profile-declared mouth draws its true bore
+    // instead of the fitted radius. The M60A2's 152 mm launcher inside a .158 collar read the
+    // donor 105 mm tube's 118 mm hole (radialRatio .37) under the nominal clamp, and the 0.94
+    // face fit would have painted .1485 of the collar dark. The declaration is still clamped
+    // inside the measured face, retaining native metal around the aperture.
+    const muzzleOuterR = physicalBore?.outerRadiusM ?? Math.max(0.006, Math.min(
+      capFitOuterR,
+      declaredMouth?.outerRadiusM ?? (validAuthoredOuterR || nominalMuzzleOuterR),
+    ));
+    const muzzleInnerR = physicalBore?.innerRadiusM ?? (declaredMouth
+      ? Math.min(declaredMouth.innerRadiusM, muzzleOuterR * 0.98)
+      : Math.max(muzzleOuterR * 0.46, Math.min(muzzleOuterR * 0.72, caliberRadius)));
+    if (!physicalBore) {
+      // Preserve the actual terminal stock and cut its aperture. The old
+      // front-mounted black disc/ring/sleeve is replaced by one recessed wall.
+      const faceZ = capSelection.faceParentZ ?? authoredFaceParentZ ?? boreBaseZ;
+      const depth = THREE.MathUtils.clamp(muzzleInnerR * 3, .06, .20);
+      const bore = new THREE.Group();
+      bore.name = `muzzleBoreShadowFallback${suffix}`;
+      bore.position.set(boreX, boreY, faceZ);
+      bore.userData.cannonBore = true;
+      bore.userData.physicalMouth = true;
+      boreParent.add(bore);
+      root.updateMatrixWorld(true);
+      const cost = installCarvedMuzzleBore([primarySurfaceRoot, hullG], bore, muzzleInnerR, depth, mats.dark, disposables, mats.shadow);
+      carvedMuzzleFrames.push(bore);
+      bore.userData.muzzleSeatReceipt = Object.freeze({
+        revision: 'carved-physical-recess-r1', supportSource,
+        supportOuterRadiusM: supportOuterR, outerRadiusM: muzzleOuterR,
+        innerRadiusM: muzzleInnerR, physicalInnerRadiusM: muzzleInnerR,
+        physicalBoreDepthM: depth, radialRatio: muzzleOuterR / supportOuterR,
+        physicalRimProjectionM: 0, measuredProjectionM: 0, measuredOuterRadiusM: supportOuterR,
+        lipFrontM: 0, lipAdvanceM: 0, annulusForwardM: 0, discForwardM: -depth,
+        markerGapM: boreBaseZ - faceZ, ...cost,
+      });
+      if (def) {
+        const tip = new THREE.Object3D(); tip.name = `rig_muzzle_tip_${mi}`;
+        tip.position.set(boreX, boreY, boreBaseZ + capOffset);
+        boreParent.add(tip); muzzleTips.push(tip);
+      }
+      continue;
+    }
+    // An authored physical barrel already owns its rim, wall and floor.
+    // Keep only its receipt frame; do not draw a second black floor over it.
+    const bore = new THREE.Group();
+    bore.name = `muzzleBoreShadowFallback${suffix}`;
+    bore.position.set(boreX, boreY, boreBaseZ);
+    bore.userData.cannonBore = true;
+    bore.userData.physicalMouth = true;
+    bore.userData.muzzleSeatReceipt = Object.freeze({
+      revision: 'physical-recess-r2', supportSource,
+      physicalBoreDepthM: physicalBore.depthM,
+      measuredMinimumDepthM: physicalBoreEvidence?.minimumDepthM,
+      measuredMaximumRimOffsetM: physicalBoreEvidence?.maximumRimOffsetM,
+      measuredOuterRadiusM: physicalBoreEvidence?.measuredOuterRadiusM,
+      measuredProjectionM: physicalBoreEvidence?.measuredProjectionM,
+      physicalRimProjectionM: physicalBore.rimProjectionM ?? 0,
+      physicalInnerRadiusM: physicalBore.innerRadiusM,
+      supportOuterRadiusM: supportOuterR, outerRadiusM: muzzleOuterR,
+      radialRatio: 1, lipAdvanceM: 0, rimRadiusM: 0, lipFrontM: 0,
+      markerGapM: 0, annulusForwardM: 0, discForwardM: -physicalBore.depthM,
+    });
+    boreParent.add(bore);
+  }
+  yield* coreCheckpoint(coreYield);
+
+  const turretTop = new THREE.Object3D();
+  turretTop.position.set(0, P.topY, 0);
+  turretG.add(turretTop);
+  if (P.fixedMount) {
+    // Preserve the anchors' world seats while moving them out of the virtual
+    // yaw rig.  `attach` is intentional: muzzleZ and P.topY were authored in
+    // the profile's already-positioned rig coordinates.
+    hullG.attach(muzzle);
+    hullG.attach(turretTop);
+    // §5.362: the recuperator group joins the hull chain too (world seat
+    // preserved — hullG is identity, so this is byte-exact on the rest
+    // hash). A casemate tube authored into the gun buckets then recoils
+    // along the hull bore axis instead of orbiting the empty virtual
+    // turret; today's fixedMount ids print their tube into the certified
+    // hull buckets, so this group is empty and the stroke is suppressed
+    // (see recoilHasTube).
+    hullG.attach(recoilG);
+  }
+
+  // ---- movement-solve contact metadata (data only — no geometry writes) ----
+  // Seat the running-gear instance matrices at their rest pose first (scroll
+  // 0/0 — exactly what the first syncFromState composes; instanced wheels and
+  // link pads otherwise still carry identity matrices at this point), then
+  // scan the whole visual for the lowest rendered surface and the contact
+  // footprint. state.ts stamps this onto the entity for movement.ts; the
+  // gear's analytic flat-run span wins over the scan's low band (the band
+  // includes approach/departure ramps), while the scan owns the bottom (a
+  // rebuilt hull keel can undercut the gear floor).
+  if (P.gear) P.gear.update(0, 0);
+  // The units P.gear fans update/conform/setBroken out to, and whose track hitboxes and contact spans make the unions
+  // below (fleetPass receipts: they must be exactly the units drawn — runningGearRegistrationAudit.test-support.mjs).
+  root.userData.runningGearUnitIds = P.gear ? (P.gear.__units || [P.gear]).map((unit) => unit.unitId ?? -1) : [];
   // Static showroom previews never enter game state, so their
   // movement contact metadata normally has no consumer. The full-tree vertex
   // scan was measurable cold-switch work, so defer it until a caller elects
@@ -11175,10 +10937,128 @@ function* createTankOwnedSteps(
     staticPreview,
     restScan,
     gearCG,
+    drawnCG,
     assetPresentationAnchor,
     presentationAnchor,
     presentationTrackFloorYM,
   } = resolveTankPresentationSetup(specId, opts, geometryOnly, root, P.gear);
+  owner.handedOff = true;
+  return yield* createTankRuntimeSteps({
+    specId, opts, legacyDecoration, coreStartedAt, coreMaterialsStartedAt, coreMaterialsFinishedAt,
+    coreAuthoredStartedAt, coreAuthoredFinishedAt, coreBindMergeFinishedAt, coreYieldMs: coreYield.ms, proceduralOnly, geometryQuality,
+    deferStaticBatch, batchStatic, battleDetailLod, staticDrawMerge, geometryOnly, engineCtx, spec, armor, mats, rng,
+    root, hullG, turretG, gunG, recoilG, launcherCursor, barrelGs, eraClusters, eraPlacements, eraLocal,
+    destructibleClusters, disposables, equipmentDamage, weaponDamage, P, deferredAssembly, assembledChildren,
+    decalMeshes, proceduralShadowSources, muzzle, physicalBore, physicalBoreEvidence, launcherTips, muzzleTips,
+    carvedMuzzleFrames, turretTop, staticPreview, restScan, gearCG, drawnCG, assetPresentationAnchor,
+    presentationAnchor, presentationTrackFloorYM, ownsTree: true,
+  });
+}
+
+/**
+ * What a finished build hands the visual's runtime (createTankRuntimeSteps: the per-actor state, the methods that
+ * drive it and the build's tail), under the names the runtime reads them by. The runtime reads nothing else of the
+ * build, so a clone of a finished visual (cloneTankVisual) runs the same runtime over its own copies of these.
+ */
+export interface TankRuntimeEnv {
+  specId: string;
+  opts: TankFactoryOptions;
+  legacyDecoration: boolean;
+  coreStartedAt: number;
+  coreMaterialsStartedAt: number;
+  coreMaterialsFinishedAt: number;
+  coreAuthoredStartedAt: number;
+  coreAuthoredFinishedAt: number;
+  coreBindMergeFinishedAt: number;
+  /** The core's checkpoint waits, left out of its finish stamp as out of its stages (absent: none). */
+  coreYieldMs?: number;
+  proceduralOnly: boolean;
+  geometryQuality: 'high' | 'low';
+  deferStaticBatch: boolean;
+  batchStatic: boolean;
+  battleDetailLod: boolean;
+  staticDrawMerge: NonNullable<TankFactoryOptions['staticDrawMerge']>;
+  geometryOnly: boolean;
+  engineCtx: TankEngineContext | null | undefined;
+  spec: FactoryTankSpec;
+  armor: FactoryTankSpec['armor'];
+  mats: TankMaterials;
+  rng: Rng;
+  root: THREE.Group;
+  hullG: THREE.Group;
+  turretG: THREE.Group;
+  gunG: THREE.Group;
+  recoilG: THREE.Group;
+  launcherCursor: number;
+  barrelGs: THREE.Group[];
+  eraClusters: Map<string, EraClusterRange>;
+  eraPlacements: EraPlacementRecord[];
+  eraLocal: THREE.InstancedMesh<THREE.BufferGeometry, THREE.Material>[];
+  destructibleClusters: Map<string, DestructibleCluster>;
+  disposables: DisposableVehicleResource[];
+  equipmentDamage: EquipmentDamage;
+  weaponDamage: WeaponDamageVisuals;
+  P: Pick<TankBuilderPort, 'gear' | 'muzzleZ'>;
+  deferredAssembly: TankBuilderPort['afterAssemble'];
+  assembledChildren: Map<THREE.Object3D, THREE.Object3D[]> | null;
+  decalMeshes: VehicleMesh[];
+  proceduralShadowSources: THREE.Mesh[];
+  muzzle: THREE.Object3D;
+  physicalBore: PhysicalMuzzleBore | undefined;
+  physicalBoreEvidence: ReturnType<typeof verifyPhysicalMuzzleBore> | null;
+  launcherTips: THREE.Object3D[];
+  muzzleTips: THREE.Object3D[];
+  carvedMuzzleFrames: THREE.Object3D[];
+  turretTop: THREE.Object3D;
+  staticPreview: boolean;
+  restScan: RestContactReceipt | null;
+  gearCG: GearContactGeometry | null;
+  drawnCG: ReturnType<typeof drawnBandContact>;
+  assetPresentationAnchor: Readonly<PresentationAnchor>;
+  presentationAnchor: Readonly<PresentationAnchor>;
+  presentationTrackFloorYM: number | null;
+  /** False on a clone (cloneTankVisual): the stock it shares with its source is the source's to dispose. */
+  ownsTree: boolean;
+}
+
+/** A clone's runtime takes its source's finished tail (cloneTankVisual) instead of running it. */
+interface TankRuntimeAdoption {
+  mobileDetailObjects: StaticDetailRecord[];
+  /** (perf-252) a battle build's tail in the clone's terms: its detail groups, the dual merge's far copies, and the depth
+   * orders its runtime installs (the far one only with far copies) */
+  battleDetailGroups: BattleDetailGroup[];
+  farMergeRuns: FarMergeRun[];
+  depthLayers: CoplanarLayerRecord[];
+  farLayers: CoplanarLayerRecord[] | null;
+}
+
+/** A finished visual's runtime record: what cloneTankVisual copies a clone's runtime from. */
+interface TankCloneSource {
+  env: TankRuntimeEnv;
+  mobileDetailObjects: StaticDetailRecord[];
+  depthLayers: CoplanarLayerRecord[];
+  battleDetailGroups: BattleDetailGroup[];
+  farMergeRuns: FarMergeRun[];
+  farLayers: CoplanarLayerRecord[] | null;
+}
+export const TANK_CLONE_SOURCES = new WeakMap<TankVisual, TankCloneSource>();
+
+export function* createTankRuntimeSteps(
+  env: TankRuntimeEnv,
+  adoption: TankRuntimeAdoption | null = null,
+): Generator<TankBuildStep, TankVisual, void> {
+  const {
+    specId, opts, legacyDecoration, coreStartedAt, coreMaterialsStartedAt, coreMaterialsFinishedAt,
+    coreAuthoredStartedAt, coreAuthoredFinishedAt, coreBindMergeFinishedAt, coreYieldMs = 0, proceduralOnly, geometryQuality,
+    deferStaticBatch, batchStatic, battleDetailLod, staticDrawMerge, geometryOnly, engineCtx, spec, armor, mats, rng,
+    root, hullG, turretG, gunG, recoilG, barrelGs, eraClusters, eraPlacements, eraLocal, destructibleClusters,
+    disposables, equipmentDamage, weaponDamage, P, deferredAssembly, assembledChildren, decalMeshes,
+    proceduralShadowSources, muzzle, physicalBore, physicalBoreEvidence, launcherTips, muzzleTips, carvedMuzzleFrames,
+    turretTop, staticPreview, restScan, gearCG, drawnCG, assetPresentationAnchor, presentationAnchor,
+    presentationTrackFloorYM, ownsTree,
+  } = env;
+  let { launcherCursor } = env;
+  const launcherCursorAtBuild = launcherCursor;
   const continuousRootFloor = (): number | undefined => {
     const floor = P.gear?.continuousShoeFloorYM;
     if (floor !== undefined) assertShoeFloorFrame(hullG, root.scale);
@@ -11187,19 +11067,19 @@ function* createTankOwnedSteps(
   continuousRootFloor();
   const composeContactGeom = (scan: RestContactReceipt | null): TankContactGeometry | null => {
     if (!gearCG && !scan) return null;
-    const halfLenM = gearCG?.halfLenM ?? scan?.halfLenM ?? null;
+    const halfLenM = drawnCG?.halfLenM ?? gearCG?.halfLenM ?? scan?.halfLenM ?? null;
     const halfWidM = gearCG?.halfWidM ?? scan?.halfWidM ?? null;
-    const zCenterM = gearCG?.zCenterM ?? scan?.zCenterM ?? null;
+    const zCenterM = drawnCG?.zCenterM ?? gearCG?.zCenterM ?? scan?.zCenterM ?? null;
     if (halfLenM == null || halfWidM == null || zCenterM == null) return null;
     // Floor selection: the gear's analytic flat-run underside is the
     // load-bearing surface and the anchor. The scan's ABSOLUTE min only
     // overrides when a real surface sits well below the gear line (> 2.5 cm —
-    // the m1a2_sepv2 hull keel renders 4.5 cm under its print-raised tracks;
+    // the m1a1_abrams_aim hull keel renders 4.5 cm under its print-raised tracks;
     // capped at 12 cm so one mis-seated greeble cannot hover the tank).
     // Small sub-gear protrusions (tilted approach-ramp pad corners graze
     // ~1.6 cm under the flat run) stay IGNORED: seating them would float the
     // whole visible contact run to protect one grouser tip. Gearless builds
-    // (community placeholder) trust the scan outright.
+    // (the generic placeholder) trust the scan outright.
     let bottomYM: number;
     if (gearCG) {
       bottomYM = gearCG.bottomYM;
@@ -11218,8 +11098,9 @@ function* createTankOwnedSteps(
       bottomYM,
       // measured hull-pan floor (belly-guard line — see measureRestContact)
       panYM: scan ? scan.panYM : null,
-      // wrap approach-rise for the line-end guard samples (see buildRunningGear)
-      endRise: gearCG ? gearCG.endRise : null,
+      // wrap approach-rise for the line-end guard samples, off the drawn bands (see drawnBandContact)
+      endRise: drawnCG?.endRise ?? (gearCG ? gearCG.endRise : null),
+      ...(drawnCG?.support ? { support: drawnCG.support } : {}),
       // gear-only floor, for diagnostics: bottomYM < gearBottomYM means a
       // non-gear surface (hull keel/pan) renders below the tracks — a
       // rest-geometry fidelity defect the runtime can only split, not fix.
@@ -11227,15 +11108,9 @@ function* createTankOwnedSteps(
     };
   };
   let contactGeom = staticPreview ? null : composeContactGeom(restScan);
-  const createTankReceiptStage5 = (): void => {
-    if (contactGeom) {
-      root.userData.contactGeom = contactGeom;
-    }
-  };
-  const createTankReceiptStage11 = (): void => {
-    createTankReceiptStage5();
-  };
-  createTankReceiptStage11();
+  if (contactGeom) {
+    root.userData.contactGeom = contactGeom;
+  }
   const presentationFloorFrom = (
     scan: RestContactReceipt | null,
     contact: TankContactGeometry | null,
@@ -11251,23 +11126,15 @@ function* createTankOwnedSteps(
   let presentationFloorYM = presentationFloorFrom(restScan, contactGeom) ?? 0;
   let presentationFloorMeasured = false;
 
-  // ---- track hitbox attach (combat data only — no geometry writes) --------
-  // Derived by buildRunningGear from the as-built band loop; attached onto
-  // the SHARED spec.armor so every armor consumer (state.ts shell sweeps,
-  // damage.ts, ai.ts weak-spot probes, main.ts HUD, killcam snapshots) sees
-  // the real track shape. Deterministic per spec (gear cfg is authored data;
-  // camoSeed/quality never move wheels), so re-attachment on every build is
-  // an idempotent overwrite. Gearless builds (community GLB placeholders)
-  // publish nothing and keep the legacy plate+AABB path untouched.
-  const createTankAssemblyStage15 = (): void => {
-    if (P.gear && P.gear.trackHitbox) attachTrackShapes(armor, P.gear.trackHitbox);
-  };
-  const createTankAssemblyStage37 = (): void => {
-    createTankAssemblyStage15();
-  };
-  createTankAssemblyStage37();
+  // (276 sim-det-trig) the track hitbox is combat data: the build publishes it (trackHitbox below) for the anatomy
+  // generator, and every driver's spec gets the prisms from its calibration (finalizeCombatAnatomy). Attached here, only
+  // a page that drew a tank fought with prisms, and every authority with the legacy rectangles.
 
   // ---- state ----
+  // (2026-11-02 audit F10) the wreck: one declared state, moved only by moveWreck below (wreckLifecycle.ts); `destroyed`
+  // mirrors "a wreck stands" for the readers that only ask that
+  let wreckState: TankWreckState = 'intact';
+  let wreckLife = 0;
   let destroyed = false;
   let recoilT = 1e9;
   let recoilPending = false;         // hull-rock impulse queued by recoilKick
@@ -11278,6 +11145,10 @@ function* createTankOwnedSteps(
   let recoilRollAmp = 0;             // §5.362 twin-plant kick: roll dip onto the firing side
   let recoilBarrelIndex = -1;        // independently animated firing tube, -1 = shared recoilG
   let muzzleAltCursor = 0;           // §5.362 fallback shot alternator (no-index callers)
+  // 269: a rotary cannon's barrel cluster (the M163's Vulcan) turns while it fires: kicked with each recoil kick,
+  // advanced on the recoil stroke's fx-clock step (gunRotorSpin.ts); null on every gun without a tagged rotor
+  const gunRotor = findGunRotor(recoilG);
+  const gunRotorSpin = gunRotor ? createGunRotorSpin(gunRotor) : null;
   // effects_combat r5 FX-CLOCK ADVANCEMENT: recoil/pop/wreck timelines no
   // longer trust the caller's dt directly — each syncFromState advances them
   // by the SHARED FX CLOCK's forward motion since the previous call (see
@@ -11313,32 +11184,39 @@ function* createTankOwnedSteps(
   // invisible from the normal chase orbit even though it was scale-plausible.
   const RAPID_BACK = 0.045, RAPID_HOLD = 0.055, RAPID_RETURN = 0.18;
   const RAPID_AMP = Math.min(0.085, Math.max(0.055, REC_CAL * 0.0022));
-  // §5.362 tube census: only a REAL tube (>= 0.5 m of merged gun-bucket
-  // geometry riding rig_recoil) may slide. Casemates print their cannon into
+  // 2026-11-06 (the owner's air-defence firepower, airDefenseFirepower.ts): a twin whose tubes alternate faster than this
+  // stroke (each tube refires every tubes x cycle) takes the stroke in that time, so each tube is back in battery for its
+  // own next shot. Every slower mount, and every single tube, keeps the stroke above.
+  const RAPID_STROKE_S = RAPID_BACK + RAPID_HOLD + RAPID_RETURN;
+  const RAPID_CYCLE_S = Math.min(Number(spec.gun?.autoloader?.intraClipS) || Infinity,
+    ...((spec.gun?.shells || []).filter((round) => !round.guided).map((round) => Number(round.reloadS || spec.gun.reloadS) || Infinity)));
+  // §5.362 tube census: only a real tube riding rig_recoil may slide.
+  // Use the original length heuristic or verified short-tube stock below.
+  // Casemates print their cannon into
   // the certified hull buckets (gate silhouette law — see casemate.ts
   // isuCommon: the virtual rig carries only small hidden ball-mount collars),
   // so their recoilG is empty or a stub; sliding a stub walks a loose collar
   // along a static tube. Their recoil budget is re-routed into the hull rock
   // below (the S-tank read: rigid mount, the chassis takes the stroke).
-  // Threshold calibration (fleet census §5.362): every real tube measures
-  // >= 0.755 m (m2a2_bradley's short 25 mm Bushmaster is the fleet minimum);
-  // the only stubs are the ISU hidden collars at 0.26 m and true empties.
+  // Original threshold calibration (§5.362): real tubes measured >= 0.755 m,
+  // while ISU hidden collars measured 0.26 m. Source-authored short tubes may
+  // be shorter once their stationary shrouds leave the recoil bucket. Accept
+  // those only with measured physical bore stock and enough axial stock for
+  // its recess, diameter and complete presentation stroke. Unverified legacy
+  // collars still use the original half-metre threshold.
   let recoilTubeSpan = 0;
-  const createTankReceiptStage6 = (): void => {
-    recoilG.traverse((o) => {
-      if (!isVehicleMesh(o) || !o.geometry || o.userData.cannonBoreFallbackPart) return;
-      const mm = Array.isArray(o.material) ? o.material[0] : o.material;
-      if (mm && mm.colorWrite === false) return; // shadow proxies mirror the tube
-      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-      const bb = o.geometry.boundingBox;
-      if (bb) recoilTubeSpan = Math.max(recoilTubeSpan, bb.max.z - bb.min.z);
-    });
-  };
-  const createTankReceiptStage12 = (): void => {
-    createTankReceiptStage6();
-  };
-  createTankReceiptStage12();
-  const recoilHasTube = recoilTubeSpan >= 0.5;
+  recoilG.traverse((o) => {
+    if (!isVehicleMesh(o) || !o.geometry || o.userData.cannonBoreFallbackPart) return;
+    const mm = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (mm && mm.colorWrite === false) return; // shadow proxies mirror the tube
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    const bb = o.geometry.boundingBox;
+    if (bb) recoilTubeSpan = Math.max(recoilTubeSpan, bb.max.z - bb.min.z);
+  });
+  const verifiedShortTube = !!(physicalBore && physicalBoreEvidence
+    && recoilTubeSpan >= Math.max(physicalBore.depthM, physicalBore.outerRadiusM * 2,
+      REC_AMP, RAPID_AMP));
+  const recoilHasTube = recoilTubeSpan >= 0.5 || verifiedShortTube;
   // Capture original materials lazily when destruction starts so decoration
   // added after the base build participates in the continuous burn treatment.
   const originalMats: OriginalMaterialRecord[] = [];
@@ -11351,6 +11229,7 @@ function* createTankOwnedSteps(
   let groundSampler: GroundSampler | null = null; // terrain height, set by integration
   let gearAccumDt = 0;               // elapsed time across distance-cadence skips
   let gearForceUpdate = true;
+  let visualTrackLBroken = false, visualTrackRBroken = false;
   let gearSettling = true;
   let gearWasVisible = true;
   let gearLastL = NaN, gearLastR = NaN;
@@ -11360,22 +11239,57 @@ function* createTankOwnedSteps(
   let sway = 0;                      // turn-lean roll (rad), smoothed
   let flinchP = 0, flinchR = 0;      // hit-reaction damped oscillator
   let flinchPV = 0, flinchRV = 0;
-  // Hit/recoil impulses accumulate here and are routed into the SIM's flinch
-  // mirror (state._flinch, integrated by movement.ts) on the next
-  // syncFromState — the terrain-contact support solve then clears the ground
-  // at the flinched pose too (a 1-2° large-caliber rock over a 3.5 m
-  // half-length used to dip a track end ~10 cm past the 1.5 cm margin).
-  // The local flinchP/flinchR oscillator remains ONLY as a fallback for
-  // staged/ghost states without the mirror (killcam ghosts, garage poses).
+  // Hit/recoil impulses accumulate here until the next syncFromState steps this
+  // spring on the fx clock. It is presentation only (audit M9, 2026-11-02): the
+  // sim never reads it, so it rocks every state the visual draws (a solo sim
+  // state, a multiplayer presented state or mirror, a ghost) and never writes
+  // one. It used to be routed into the sim's state._flinch, which only the solo
+  // page sim integrated (at render cadence) and no multiplayer state ever did.
+  // A 1-2° large-calibre rock over a 3.5 m half-length dips a track end ~10 cm,
+  // so the root rises by the rock's own corner drop (flinchContactLift) and the
+  // wheels conform at that lifted pose.
   let pendFlinchPV = 0, pendFlinchRV = 0;
   const FLINCH_W = 13, FLINCH_Z = 0.32;
+  const FLINCH_MAX_STEP_S = 1 / 60, FLINCH_MAX_ADVANCE_S = 2;
+  let flinchLift = 0;                // root rise (m) that keeps the rocked contact rectangle at its seat
+  const flinchLiftPose: TankPoseState = {
+    pos: new THREE.Vector3(), yaw: 0, visualPitch: 0, visualRoll: 0, yawRate: 0, speed: 0, turretYaw: 0, gunPitch: 0,
+    trackScroll: { l: 0, r: 0 },
+  };
+  /** How far the rock lowers the contact rectangle's lowest-going corner below where the unrocked pose (root pitch
+   * `rx`, roll `rz`, as root.rotation.x/z) holds it: the root rises that much, so every corner stays at or above its
+   * seat. Euler 'YXZ': a hull-local point's height over the root is (x sin z + y cos z) cos x - z' sin x. */
+  function flinchContactLift(rx: number, rz: number): number {
+    if (!contactGeom || (flinchP === 0 && flinchR === 0)) return 0;
+    const ca0 = Math.cos(rx), sa0 = Math.sin(rx), cc0 = Math.cos(rz), sc0 = Math.sin(rz);
+    const ca1 = Math.cos(rx + flinchP), sa1 = Math.sin(rx + flinchP);
+    const cc1 = Math.cos(rz + flinchR), sc1 = Math.sin(rz + flinchR);
+    const y = contactGeom.bottomYM;
+    let lift = 0;
+    for (let corner = 0; corner < 4; corner++) {
+      const x = corner & 1 ? contactGeom.halfWidM : -contactGeom.halfWidM;
+      const z = contactGeom.zCenterM + (corner & 2 ? contactGeom.halfLenM : -contactGeom.halfLenM);
+      const drop = ((x * sc0 + y * cc0) * ca0 - z * sa0) - ((x * sc1 + y * cc1) * ca1 - z * sa1);
+      if (drop > lift) lift = drop;
+    }
+    return lift * root.scale.y;
+  }
+  /** The pose the wheels conform at while the rock lifts the root (scratch, no allocation). */
+  function liftedPose(renderState: TankPoseState): TankPoseState {
+    flinchLiftPose.pos.x = renderState.pos.x;
+    flinchLiftPose.pos.y = renderState.pos.y + flinchLift;
+    flinchLiftPose.pos.z = renderState.pos.z;
+    flinchLiftPose.yaw = renderState.yaw;
+    flinchLiftPose.visualPitch = renderState.visualPitch;
+    flinchLiftPose.visualRoll = renderState.visualRoll;
+    flinchLiftPose.trackScroll = renderState.trackScroll;
+    return flinchLiftPose;
+  }
   // Suspension spring: restrained pitch/roll movement layered on the sim's
   // stiff 4-corner attitude — squat on accel, dive on braking, settle over ruts.
   // Works in visualPitch/visualRoll space (nose-up positive / right-down
   // positive) and is ADDED to the sim attitude before the root rotation.
-  let suspP = 0, suspR = 0, suspPV = 0, suspRV = 0;
-  let prevSpeed = 0;
-  const SUSP_W = 7.2, SUSP_Z = 0.65;
+  let suspP = 0, suspR = 0;
   // r6 VISIBLE hull dynamics: the sim spring (movement.ts state._susp) is
   // tuned for terrain-contact correctness, but its rock is sub-pixel at
   // gameplay camera distance — no readable squat/dive/roll (r5 critique).
@@ -11392,6 +11306,355 @@ function* createTankOwnedSteps(
   let mobileDetailObjects: StaticDetailRecord[] = [];
   let mobileDetailsVisible = true;
   let battleDetailGroups: BattleDetailGroup[] = [];
+  // (perf-250) the 'dual' static merge's far copies and the mode the depth hooks read (applyFarMerge)
+  let farMergeRuns: FarMergeRun[] = [];
+  const farMergeMode = { far: false };
+  /** Draw each copied run as its far copy or as its parts; a distance-detail run keeps that policy's visibility too. */
+  const applyFarMerge = (far: boolean): void => {
+    farMergeMode.far = far;
+    for (const run of farMergeRuns) {
+      const shown = !run.detail || mobileDetailsVisible;
+      run.copy.visible = shown && far;
+      for (const source of run.sources) source.visible = shown && !far;
+    }
+  };
+  // (perf-255) the far LOD (farLod.ts): a battle build's stand-ins past FAR_LOD_ENTER_M, built from its own tree the
+  // first time it goes that far; the detail they stand in for is parked while they draw, and the gear's runtime rests
+  const farLodEnabled = batchStatic && staticDrawMerge === 'dual' && !geometryOnly;
+  let farLod: { hull: FarHull; gear: THREE.Mesh | null; gearParked: THREE.Object3D[]; meshes: THREE.Mesh[];
+    draw: FarHullDraw | null; drawTried: boolean; drawn: THREE.Mesh[]; extra: THREE.Mesh[] } | null = null;
+  let farLodActive = false;
+  let unparkFarLod: (() => void) | null = null;
+  // (local-fps-265) the far LOD's running gear alone, nearer in (GEAR_LOD_ENTER_M): its wheel stations stand in for the
+  // wheel layers while the rest keeps its detail
+  let gearLodActive = false;
+  let unparkGearLod: (() => void) | null = null;
+  const buildFarLod = (): NonNullable<typeof farLod> => {
+    const pinnedPositions = new Set<THREE.BufferAttribute | THREE.InterleavedBufferAttribute>();
+    for (const cluster of destructibleClusters.values()) {
+      for (const range of cluster.ranges) pinnedPositions.add(range.position);
+      for (const drape of cluster.drapes ?? []) pinnedPositions.add(drape.position);
+    }
+    root.updateMatrixWorld(true);
+    const hull = buildFarHull(root, (mesh) => ({
+      depth: (mesh.userData.coplanarFarDepthOffset ?? mesh.userData.coplanarDepthOffset ?? 0) as number,
+      ties: (mesh.userData.coplanarFarDepthTies ?? mesh.userData.coplanarDepthTies ?? 0) as number,
+    }), (mesh) => {
+      const geometry = mesh.geometry;
+      if (equipmentDamage.ownsGeometry(geometry) || weaponDamage.ownsGeometry(geometry)) return false;
+      if (pinnedPositions.has(geometry.getAttribute('position')) || decalMeshes.includes(mesh as VehicleMesh)) return false;
+      if (mesh.userData.vehicleMarking || mesh.userData.authoredShadowProxy) return false;
+      // the gear's static draws (a wheel bay's shadow wall, its covers) join it; the bands, which the gear's runtime
+      // deforms, and every buffer a runtime writes do not
+      if (mesh.name === 'gearTrackBandL' || mesh.name === 'gearTrackBandR') return false;
+      for (const attribute of Object.values(geometry.attributes)) {
+        if ((attribute as THREE.BufferAttribute).usage !== THREE.StaticDrawUsage) return false;
+      }
+      return true;
+    });
+    for (const geometry of hull.geometries) disposables.push(geometry);
+    // the gear: each wheel station once, each end wheel, as low cylinders. A station is its tyre layer's (its centre, its
+    // radius); its rubber share is the ring its tyre shows past its set's painted layers (discs, rims, faces), measured on
+    // the layers' own geometry about the axle. A wheel set with no tyre layer, and every end wheel, is steel (all paint).
+    const wheels: FarWheel[] = [];
+    let tyre: THREE.Material | null = null, paint: THREE.Material | null = null;
+    const replaced = new Set<THREE.Object3D>();
+    /** A wheel layer's reach about its axle and its width along it, on its own geometry. */
+    const extentOf = (geometry: THREE.BufferGeometry): { radial: number; width: number } => {
+      const position = geometry.getAttribute('position');
+      let radial = 0, xMin = Infinity, xMax = -Infinity;
+      for (let i = 0; i < position.count; i++) {
+        radial = Math.max(radial, Math.hypot(position.getY(i), position.getZ(i)));
+        xMin = Math.min(xMin, position.getX(i)); xMax = Math.max(xMax, position.getX(i));
+      }
+      return { radial, width: position.count ? xMax - xMin : 0 };
+    };
+    const addStation = (wheel: FarWheel): void => {
+      const reach = (other: FarWheel): number => Math.max(other.r, wheel.r) * 0.5;
+      if (wheels.some((other) => Math.sign(other.x) === Math.sign(wheel.x) && Math.abs(other.z - wheel.z) < reach(other)
+        && Math.abs(other.y - wheel.y) < reach(other))) return;
+      wheels.push(wheel);
+    };
+    const units = P.gear ? (P.gear.__units ?? [P.gear]) : [];
+    for (const unit of units) {
+      const env = GEAR_RUNTIME_ENVS.get(unit);
+      if (!env) continue;
+      const tyreLayers = env.made.filter(({ im }) => /Tires$/.test(im.name));
+      for (const { im } of env.made) {
+        replaced.add(im);
+        // (a plain mesh draws the original: an instanced layer's material may be its instanced-variant twin)
+        const material = programVariantOrigin(Array.isArray(im.material) ? im.material[0] : im.material);
+        if (!tyre && /Tires$/.test(im.name)) tyre = material;
+        if (!paint && /Discs$/.test(im.name)) paint = material;
+      }
+      for (const { im, list } of [...tyreLayers, ...env.made.filter((layer) => !tyreLayers.includes(layer))]) {
+        // a tyre layer's stations take its set's measures: the rubber ring past the painted layers, the width of the
+        // tyre or the disc (a dual wheel is one wide cylinder, as it reads); other stations a generic width, all paint
+        let share = 0, width = 0;
+        if (tyreLayers.some((layer) => layer.im === im)) {
+          const set = im.name.slice(0, -'Tires'.length);
+          const tyreExtent = extentOf(im.geometry);
+          let painted = 0;
+          width = tyreExtent.width;
+          for (const layer of env.made) {
+            if (layer.im === im || !layer.im.name.startsWith(set) || /(Tires|Insets)$/.test(layer.im.name)) continue;
+            const extent = extentOf(layer.im.geometry);
+            painted = Math.max(painted, extent.radial);
+            if (/Discs$/.test(layer.im.name)) width = Math.max(width, extent.width);
+          }
+          share = tyreExtent.radial > 0 ? Math.min(0.45, Math.max(0, 1 - painted / tyreExtent.radial)) : 0;
+        }
+        for (const entry of list) {
+          const w = width > 0 ? width : entry.road ? env.wheelW : env.wheelW * 0.6;
+          addStation({ x: entry.x, y: entry.y, z: entry.z, r: entry.r, w, tyre: share });
+        }
+      }
+      for (const side of [-1, 1] as const) {
+        for (const end of [env.sprocket, env.idler]) {
+          wheels.push({ x: side * env.xcForSide(side), y: end.y, z: end.z, r: end.r, w: env.wheelW * 0.8, tyre: 0 });
+        }
+      }
+    }
+    tyre ??= mats.dark;
+    paint ??= mats.wheels ?? mats.dark;
+    let gear: THREE.Mesh | null = null;
+    const gearParked: THREE.Object3D[] = [];
+    if (wheels.length) {
+      const geometry = farWheelsGeometry(wheels);
+      disposables.push(geometry);
+      gear = new THREE.Mesh(geometry, [tyre, paint]);
+      gear.name = 'farLodRunningGear';
+      gear.visible = false;
+      gear.castShadow = false;
+      gear.receiveShadow = true;
+      gear.userData.farLod = true;
+      hullG.add(gear);
+      // the draws the stand-in replaces: the wheel layers, the roller spindles and the end wheels. The bands stay at the
+      // pose the gear last left them, the shoes and links too (their own 150 m tiers hide them before this range), and
+      // the gear's static draws are the far hull's.
+      hullG.traverse((object) => {
+        const draw = object as THREE.Object3D & { isInstancedMesh?: boolean; isBatchedMesh?: boolean };
+        if (object === gear || !(draw.isInstancedMesh || draw.isBatchedMesh)) return;
+        if (replaced.has(object) || /^gear(RoadWheel|ReturnRoller|EndWheel)/.test(object.name)) gearParked.push(object);
+      });
+    }
+    const meshes = [...hull.meshes, ...(gear ? [gear] : [])];
+    // each hull stand-in draws at its sources' far depth offset (coplanar parts keep their winners), then the ground
+    // reference around it, as every finished draw
+    for (const stand of hull.meshes) {
+      installFixedDepth(stand as VehicleMesh, [stand.material as THREE.Material], stand.userData.coplanarDepthOffset as number,
+        stand.userData.coplanarDepthTies as number);
+    }
+    for (const mesh of meshes) wrapVehicleGround(mesh, root);
+    root.userData.farLod = { hullTrianglesBefore: hull.trianglesBefore, hullTrianglesAfter: hull.trianglesAfter,
+      hullDraws: hull.meshes.length, hullSources: hull.sources.length, gearParked: gearParked.length, wheels: wheels.length,
+      hullDraw: null };
+    return { hull, gear, gearParked, meshes, draw: null, drawTried: false, drawn: meshes, extra: [] };
+  };
+  /**
+   * (far-hull-273) The far LOD's draws as one (farHullDraw.ts), built in a frame of its own after the stand-ins (the far
+   * LOD's first frame shows them; this waits for the next claimFarLodBuild, so no frame carries both builds), while the
+   * vehicle shows its far LOD (its detail in the far state, its sources parked): the stand-ins, the far gear and every
+   * other plain draw still showing. What it carries hides or parks while it shows; what it cannot carry keeps its draw,
+   * counted.
+   */
+  const buildFarHullDrawFor = (lod: NonNullable<typeof farLod>): void => {
+    lod.drawTried = true;
+    const { hull, gear, gearParked, meshes } = lod;
+    root.updateMatrixWorld(true);
+    const pieces: FarHullPiece[] = hull.meshes.map((stand) => ({ object: stand, material: stand.material as THREE.Material,
+      geometry: stand.geometry, owner: stand.parent!, depth: stand.userData.coplanarDepthOffset as number,
+      ties: stand.userData.coplanarDepthTies as number }));
+    const gearPieces: FarHullPiece[] = [];
+    if (gear) {
+      for (const group of gear.geometry.groups) {
+        const range = gear.geometry.clone();
+        range.clearGroups();
+        const position = range.getAttribute('position') as THREE.BufferAttribute;
+        const start = group.start, end = Math.min(group.start + group.count, position.count);
+        for (const name of Object.keys(range.attributes)) {
+          const attribute = range.getAttribute(name) as THREE.BufferAttribute;
+          range.setAttribute(name, new THREE.BufferAttribute(attribute.array.slice(start * attribute.itemSize, end * attribute.itemSize),
+            attribute.itemSize, attribute.normalized));
+        }
+        gearPieces.push({ object: gear, material: (gear.material as THREE.Material[])[group.materialIndex ?? 0], geometry: range,
+          owner: hullG, depth: 0, ties: 0 });
+      }
+    }
+    // every other draw the far LOD leaves showing: the live pieces (followed for visibility and edits). Instanced, batched
+    // and skinned draws, the proxies and the stand-ins' own sources stay out; what else stays out is counted by kind
+    const sources = new Set<THREE.Object3D>([...hull.sources, ...gearParked]);
+    const outside: Record<string, number> = {};
+    const livePieces: FarHullPiece[] = [];
+    root.traverse((object) => {
+      const draw = object as THREE.Mesh & { isInstancedMesh?: boolean; isBatchedMesh?: boolean; isSkinnedMesh?: boolean };
+      if (!draw.isMesh || draw.userData.farLod || sources.has(draw) || !draw.parent) return;
+      if (draw.userData.authoredShadowProxy || draw.userData.shadowOnly || !draw.layers.isEnabled(0)) return;
+      if (!drawnUnder(draw, root)) return;
+      const materials = Array.isArray(draw.material) ? draw.material : [draw.material];
+      if (!materials.some((material) => material && material.visible && material.colorWrite !== false)) return;
+      if (draw.isInstancedMesh || draw.isBatchedMesh || draw.isSkinnedMesh) {
+        const kind = draw.isInstancedMesh ? 'instanced' : draw.isBatchedMesh ? 'batched' : 'skinned';
+        outside[kind] = (outside[kind] ?? 0) + 1;
+        return;
+      }
+      const geometry = draw.geometry;
+      if (!geometry.getAttribute('position') || Object.keys(geometry.morphAttributes).length
+        || Object.values(geometry.attributes).some((attribute) => (attribute as THREE.InterleavedBufferAttribute).isInterleavedBufferAttribute)) {
+        outside.layout = (outside.layout ?? 0) + 1;
+        return;
+      }
+      // every part rides its parent; a transform of its own is baked into the parent's frame (and followed like an edit)
+      draw.updateMatrix();
+      const owner = draw.parent;
+      const baked = !isIdentityMatrix(draw.matrix);
+      const depth = (draw.userData.coplanarFarDepthOffset ?? draw.userData.coplanarDepthOffset ?? 0) as number;
+      const ties = (draw.userData.coplanarFarDepthTies ?? draw.userData.coplanarDepthTies ?? 0) as number;
+      if (Array.isArray(draw.material)) {
+        for (const group of geometry.groups) {
+          const material = draw.material[group.materialIndex ?? 0];
+          if (!material) continue;
+          livePieces.push({ object: draw, material, geometry, owner, depth, ties, live: true, baked,
+            range: { start: group.start, count: group.count } });
+        }
+      } else {
+        livePieces.push({ object: draw, material: draw.material, geometry, owner, depth, ties, live: true, baked });
+      }
+    });
+    let draw: FarHullDraw | null = null;
+    let refusal = '';
+    try {
+      draw = buildFarHullDraw(root, [...pieces, ...gearPieces, ...livePieces], FAR_LOD_PARKED_LAYER);
+      if (!draw) refusal = farHullRefusal();
+    } catch (error) {
+      refusal = String((error as Error)?.message ?? error).slice(0, 300);
+      draw = null;
+    }
+    if (draw) for (const [kind, n] of Object.entries(outside)) draw.fallbacks[`kind:${kind}`] = n;
+    // a gear group the draw cannot carry draws alone (its range of the gear's geometry, its own material), and the gear
+    // itself hides with the stand-ins the draw carries
+    const leftovers: THREE.Mesh[] = [];
+    if (draw && gear) {
+      for (const piece of gearPieces) {
+        if (draw.pieces.includes(piece)) continue;
+        const alone = new THREE.Mesh(piece.geometry, piece.material);
+        alone.name = 'farLodRunningGearPart';
+        alone.visible = false;
+        alone.castShadow = false;
+        alone.receiveShadow = gear.receiveShadow;
+        alone.userData.farLod = true;
+        hullG.add(alone);
+        wrapVehicleGround(alone, root);
+        disposables.push(piece.geometry);
+        leftovers.push(alone);
+      }
+    }
+    for (const piece of gearPieces) if (!leftovers.some((alone) => alone.geometry === piece.geometry)) piece.geometry.dispose();
+    const carried = new Set<THREE.Object3D>(draw ? draw.pieces.map((piece) => piece.object) : []);
+    if (draw && gear) carried.add(gear);
+    const drawn = draw ? [...meshes.filter((mesh) => !carried.has(mesh)), ...leftovers, draw.mesh] : meshes;
+    if (draw) {
+      wrapVehicleGround(draw.mesh, root);
+      // the draw itself: its dispose ends the geometry it holds then (a rebuild swaps it), its live pieces' data, its
+      // material and records; the material is listed too for the shadow registry's release before the disposes
+      disposables.push(draw, draw.material);
+    }
+    (root.userData.farLod as Record<string, unknown>).hullDraw = draw ? { carried: draw.pieces.length,
+      of: pieces.length + gearPieces.length + livePieces.length, live: draw.pieces.filter((piece) => piece.live).length,
+      fallbacks: draw.fallbacks, left: draw.leftNames, vertices: draw.mesh.geometry.getAttribute('position').count } : { refusal };
+    lod.draw = draw;
+    lod.drawn = drawn;
+    lod.extra = draw ? [...leftovers, draw.mesh] : [];
+  };
+  /** The far LOD built under the far detail state (the distance hand-offs' and the far copies'), whatever the vehicle
+   * shows now: a battle visual streamer prepares it before the vehicle has synced at range. */
+  const buildFarLodAtRange = (): NonNullable<typeof farLod> => {
+    const mobileWas = mobileDetailsVisible, attachedWas = battleDetailsAttached, farWas = farMergeMode.far;
+    if (mobileWas) {
+      mobileDetailsVisible = false;
+      for (const record of mobileDetailObjects) record.object.visible = false;
+    }
+    setBattleDetailsAttached(false);
+    if (farMergeRuns.length) applyFarMerge(true);
+    try {
+      return buildFarLod();
+    } finally {
+      if (mobileWas) {
+        mobileDetailsVisible = true;
+        for (const record of mobileDetailObjects) record.object.visible = record.baseVisible;
+      }
+      if (farMergeRuns.length) applyFarMerge(farWas);
+      setBattleDetailsAttached(attachedWas);
+    }
+  };
+  /** (far-hull-273) Show the far LOD's draws: the one far hull draw and what it does not carry, or (`?farHullDraw=0`,
+   * the debug switch) the stand-ins as they were. */
+  const showFarLodDraws = (): void => {
+    if (!farLod) return;
+    const merged = farLod.draw !== null && farHullDrawEnabled();
+    const shown = new Set<THREE.Object3D>(merged ? farLod.drawn : farLod.meshes);
+    for (const mesh of farLod.meshes) mesh.visible = shown.has(mesh);
+    for (const mesh of farLod.extra) mesh.visible = shown.has(mesh);
+    farLod.draw?.parkLive(merged);
+  };
+  registerFarHullVehicle(root, () => { if (farLodActive) showFarLodDraws(); });
+  /** Show the far stand-ins (building them the first time, one vehicle at a time) or the detail again. */
+  const setFarLod = (on: boolean): void => {
+    if (on) {
+      if (!farLod) {
+        const startedAt = performance.now();
+        if (!claimFarLodBuild(startedAt)) return;
+        farLod = buildFarLod();
+        const endedAt = performance.now();
+        noteFarLodBuild(startedAt, endedAt);
+        (root.userData.farLod as { buildMs?: number }).buildMs = Math.round((endedAt - startedAt) * 10) / 10;
+      }
+      unparkFarLod = parkDraws([...farLod.hull.sources, ...farLod.gearParked]);
+      showFarLodDraws();
+    } else {
+      unparkFarLod?.();
+      unparkFarLod = null;
+      if (farLod) {
+        for (const mesh of farLod.meshes) mesh.visible = false;
+        for (const mesh of farLod.extra) mesh.visible = false;
+        farLod.draw?.parkLive(false);
+      }
+      // (the gear stage keeps its wheel stations; the wheel layers go back under its own park, whichever stage parked
+      // them first: a vehicle that went far in one step had them parked by the far LOD, whose undo just restored them)
+      if (farLod?.gear && gearLodActive) {
+        unparkGearLod?.();
+        unparkGearLod = parkDraws(farLod.gearParked);
+        farLod.gear.visible = true;
+      }
+      gearForceUpdate = true;
+    }
+    farLodActive = on;
+  };
+  /** (local-fps-265) Show the far LOD's wheel stations for the wheel layers (building the far LOD the first time, one
+   *  vehicle at a time, as setFarLod) or the wheels again. The full far LOD parks the same layers on top of this. */
+  const setGearLod = (on: boolean): void => {
+    if (on) {
+      if (!farLod) {
+        const startedAt = performance.now();
+        if (!claimFarLodBuild(startedAt)) return;
+        farLod = buildFarLodAtRange();
+        const endedAt = performance.now();
+        noteFarLodBuild(startedAt, endedAt);
+        (root.userData.farLod as { buildMs?: number }).buildMs = Math.round((endedAt - startedAt) * 10) / 10;
+      }
+      if (!farLod.gear) return;
+      unparkGearLod = parkDraws(farLod.gearParked);
+      // (far-hull-273) under the full far LOD the one far hull draw may carry the gear
+      farLod.gear.visible = true;
+      if (farLodActive) showFarLodDraws();
+    } else {
+      unparkGearLod?.();
+      unparkGearLod = null;
+      if (farLod?.gear && !farLodActive) farLod.gear.visible = false;
+      gearForceUpdate = true;
+    }
+    gearLodActive = on;
+  };
   let battleDetailsAttached = true;
   function setBattleDetailsAttached(attached: boolean): void {
     if (!battleDetailGroups.length || attached === battleDetailsAttached) return;
@@ -11414,19 +11677,71 @@ function* createTankOwnedSteps(
   // across mesh seams, the front glows while it eats, and ~30% of panels
   // keep desaturated scorched paint.
   const burnU = makeBurnUniforms((Math.abs(Math.sin(emberPhase)) * 1e6) | 0);
+  // the wreck's crumple (destruction core, 2026-10-09; the owner: "destroyed vehicles should be crumpled not just turn
+  // rusty"): the hull's and the turret's dents ride the burn hook (materials.ts), the gun's bend is a bent copy of each of
+  // its meshes' geometry, swapped in at the kill and back at a rematch
+  const liveBentGun: [THREE.Mesh, THREE.BufferGeometry][] = [];
+  // (tank-opt RING, 2026-10-16; the owner: "give tanks proper turret ring areas because when the turret blows off we
+  // should see that") the ring a kill leaves on the hull: the hull's meshes swapped for copies cut inside the ring and a
+  // plate made on it at the kill, both undone at a rematch, so an intact tank holds nothing of it (turretRingWell.ts)
+  // (235 bundle budget) the ring's module loads lazily (turretRingLoader.ts): asked for as the visual is built, it is in
+  // long before a kill; a kill that comes first shows the ring as the module lands, at the wreck's age by then
+  const turretRingOptions: Parameters<typeof createTurretRingPresentation>[0] = {
+    specId,
+    root,
+    hull: hullG,
+    turret: turretG,
+    armor,
+    engineCtx,
+    high: geometryQuality !== 'low',
+    rendered: !geometryOnly,
+    dents: () => (burnU.uCrOn.value ? { centres: burnU.uCrHull.value, dirs: burnU.uCrHullDir.value } : null),
+  };
+  let turretRingImpl: ReturnType<typeof createTurretRingPresentation> | null = null;
+  let turretRingShown = false;
+  const turretRingNow = (): ReturnType<typeof createTurretRingPresentation> | null =>
+    (turretRingImpl ??= turretRingModule()?.createTurretRingPresentation(turretRingOptions) ?? null);
+  void loadTurretRingModule().catch(() => {});
+  const turretRing = {
+    seat: (): TurretRingSeat | null => turretRingNow()?.seat() ?? null,
+    show(): void {
+      turretRingShown = true;
+      const ring = turretRingNow();
+      if (ring) { ring.show(); return; }
+      void loadTurretRingModule().then(() => {
+        if (!turretRingShown) return;
+        const late = turretRingNow();
+        late?.show();
+        if (wreckAge >= 0) late?.ramp(wreckAge);
+      }).catch(() => {});
+    },
+    ramp(ageS: number): void { turretRingImpl?.ramp(ageS); },
+    stageWarm: (): (() => void) => turretRingNow()?.stageWarm() ?? (() => {}),
+    hide(): void { turretRingShown = false; turretRingImpl?.hide(); },
+    dispose(): void { turretRingShown = false; turretRingImpl?.dispose(); },
+  };
+  // (tank-opt HIDDEN, 2026-10-16) an intact tank draws its interior fills as their boundary surface (interiorFills.ts);
+  // a wreck draws the closed boxes it always drew, swapped in at the kill (before the gun's bend copies them) and back
+  // at a rematch, so its dents, its x-ray and its hulk are the fills' own
+  let interiorFillMeshes: THREE.Mesh[] = [];
+  const wreckFills: [mesh: THREE.Mesh, drawn: THREE.BufferGeometry, closed: THREE.BufferGeometry][] = [];
   // ammo-rack turret pop (physics arc + spin, settles askew on the hull)
   let popActive = false;
   let popT = 0;
   let popYaw0 = 0;
   let popTrailAcc = 0;               // trail emission cursor along the arc
   // Pre-wreck turret seat, captured at setDestroyed time. The spec's
-  // armor.turretPivot is only where the PROCEDURAL turret sits — a GLB swap
-  // re-seats turretG on the model's real ring (t90m: y 1.607 z -1.042 vs
+  // armor.turretPivot is only where the PROCEDURAL turret sits — a mesh swap
+  // re-seats turretG on the model's real ring (t90am: y 1.607 z -1.042 vs
   // spec 1.4/0.15). The pop arc, settle pose and resetDestroyed all key off
-  // this captured seat so GLB turrets launch from and restore to their true
+  // this captured seat so swapped turrets launch from and restore to their true
   // mount (killcam r3 made the old spec-pivot restage visibly ~1.2 m off).
   const wreckSeat = new THREE.Vector3(
     armor.turretPivot[0], armor.turretPivot[1], armor.turretPivot[2]);
+  // the turret group's own fitted scale at the kill (a body-driven turret is placed by matrix; the reset restores it)
+  const wreckSeatScale = new THREE.Vector3(1, 1, 1);
+  // 235: a builder's non-uniform turret squash, once the tail moves it onto rig_turret's children (turretRigScale.ts)
+  let turretSection: TurretSectionScale | null = null;
   // r5: V0 6.2 -> 12.2 tossed the turret ~5.5 m up — r6 critic: "reads as a
   // tiny bird-like speck for its whole flight ... never lands readable".
   // 8.4 m/s peaks ~2.6 m over the ring (inside/just above the fireball crown
@@ -11440,8 +11755,56 @@ function* createTankOwnedSteps(
   // full-toss / welded-in-place split ("destruction spectacle silently
   // depends on which kill you land").
   let popScale = 1;
+  // physics lane (2026-10-10; the owner: "it blows up nicely but then the turret snaps into a pre-ordained resting
+  // position"): the arc and the settle table below now serve only the static hulks' bake (geometry-only visuals,
+  // whose collision the shards hold). Every other wreck's turret follows its rigid body — the simulation's in a battle,
+  // a local one of the same engine in a composition — and lies where the physics put it (wreckTurretDriver.ts).
+  // The driver is made at the first kill once its physics has loaded (wreckTurretDriverLoader.ts: the battle's warm
+  // path and the Studio load it; the gallery and the garage never do). A kill before then keeps the scripted arc and
+  // the settle table below for that turret.
+  let turretDriver: WreckTurretDriver | null = null;
+  function ensureTurretDriver(): void {
+    if (turretDriver || geometryOnly) return;
+    turretDriver = createWreckTurretDriverIfLoaded({
+      spec,
+      root,
+      turret: turretG,
+      gun: gunG,
+      ground: () => groundSampler,
+      random: rng,
+      trail: (x, y, z, heat, birthOffset) => emitPopTrail(x, y, z, heat, birthOffset),
+      landing: (x, y, z, speed) => emitTurretLanding(x, y, z, speed),
+    });
+  }
+  let turretFlying = false;
+  /** (2026-11-02 audit F10) this wreck asked for the physics once (an authority's pose arrived before it had loaded) */
+  let turretDriverRequested = false;
+  function requestTurretDriver(): void {
+    if (turretDriverRequested || geometryOnly) return;
+    turretDriverRequested = true;
+    // the loader reports a failure itself, and a later wreck may ask again (wreckTurretDriverLoader.ts)
+    void preloadWreckTurretDriver().catch(() => undefined);
+  }
+  /**
+   * (2026-11-02 audit F10) The body driver for an authority's turret: made now if the physics has loaded (asked for if
+   * not, on a wreck). A wreck that fell back to the scripted arc (its kill came before the physics) hands its turret to
+   * the body once it has: back on its seat at the kill's yaw, the frame the driver measures from, then placed at the
+   * authority's pose on the next update, so the turret drawn and the turret shells meet agree.
+   */
+  function authorityTurretDriver(): WreckTurretDriver | null {
+    if (!turretDriver) ensureTurretDriver();
+    if (!turretDriver) { if (destroyed) requestTurretDriver(); return null; }
+    if (destroyed && turretDriver.drives && !turretDriver.active) {
+      popActive = false;
+      turretG.position.copy(wreckSeat);
+      turretG.rotation.set(0, popYaw0, 0);
+      turretG.scale.copy(wreckSeatScale);
+      turretDriver.begin(wreckState === 'cookoff', wreckSeat, null);
+    }
+    return turretDriver;
+  }
 
-  /** Settled wreck pose: turret knocked askew, resting half-off the ring. */
+  /** Settled wreck pose (static hulk bakes only): turret knocked askew, resting half-off the ring. */
   function settleTurret() {
     // r6 (critic: "the signature end-state — turret lying next to/on the
     // hull — is absent"): a full toss now lands the turret clearly BESIDE
@@ -11502,7 +11865,7 @@ function* createTankOwnedSteps(
 
   function captureWreckMaterials(): void {
     // Capture at the intact -> destroyed edge so later-added decoration and
-    // GLB-swapped meshes participate in the burn and can be restored exactly.
+    // swapped meshes participate in the burn and can be restored exactly.
     originalMats.length = 0;
     if (geometryOnly) return;
     root.traverse((object) => {
@@ -11527,24 +11890,206 @@ function* createTankOwnedSteps(
     }
   }
 
+  /** The largest identity-placed mesh of a rig group (its plates authored in the group's frame), for the dent plan. */
+  function partPlates(group: THREE.Object3D, name: string, frame: THREE.Matrix4 = _identity4): THREE.Mesh | null {
+    let best: THREE.Mesh | null = null, most = 0;
+    for (const child of group.children) {
+      if (!(child instanceof THREE.Mesh) || child instanceof THREE.InstancedMesh || !child.geometry?.attributes?.position) continue;
+      if (!child.matrix.equals(frame)) continue;
+      const count = child.geometry.attributes.position.count + (child.name === name ? 1e9 : 0);
+      if (count > most) { most = count; best = child; }
+    }
+    return best;
+  }
+
+  function writeDents(dents: WreckDent[], centres: THREE.Vector4[], dirs: THREE.Vector4[]): void {
+    for (let i = 0; i < centres.length; i++) {
+      const d = dents[i];
+      if (d) { centres[i].set(d.cx, d.cy, d.cz, d.r2); dirs[i].set(d.dx, d.dy, d.dz, d.depth); }
+      else { centres[i].set(0, 0, 0, 0); dirs[i].set(0, 0, 0, 0); }
+    }
+  }
+
+  /**
+   * Plan the kill's crumple (wreckDents.ts) on the burn seed: the hull's and the turret's dents into the burn hook's
+   * uniforms, the gun's meshes swapped for bent copies. The bake's hulks take the same dents and bend on the CPU
+   * (world/wreckCrumple.ts).
+   */
+  function planLiveCrumple(pop: boolean): void {
+    if (geometryOnly) return;
+    const rng = wreckRandom(((burnU.uBurnSeed.value * 1000) | 0) ^ 0x7e3c11);
+    const box = new THREE.Box3();
+    // a baked turret squash leaves the turret's plates at its frame, not rig_turret's identity (turretRigScale.ts)
+    const hullPlates = partPlates(hullG, 'hull'), turretPlates = partPlates(turretG, 'turret', turretSection?.frame);
+    const hullDents: WreckDent[] = [], turretDents: WreckDent[] = [];
+    if (hullPlates) {
+      hullPlates.geometry.computeBoundingBox();
+      planDents(dentSamples(hullPlates.geometry, null), LIVE_HULL_DENTS, 0.6, 1.2, 0.13, 0.28, rng, hullDents,
+        box.copy(hullPlates.geometry.boundingBox!).getCenter(new THREE.Vector3()));
+      // (233) the turret ring's race gives way to no dent: each held to a few cm on its rim (turretRingWell.ts, through
+      // its lazy module: before it lands there is no ring to keep round either)
+      turretRingModule()?.capTurretRingDents(hullDents, turretRing.seat());
+    }
+    if (turretPlates) {
+      turretPlates.geometry.computeBoundingBox();
+      planDents(dentSamples(turretPlates.geometry, null), LIVE_TURRET_DENTS, 0.4, 0.9, 0.1, 0.22, rng, turretDents,
+        box.copy(turretPlates.geometry.boundingBox!).getCenter(new THREE.Vector3()));
+    }
+    writeDents(hullDents, burnU.uCrHull.value, burnU.uCrHullDir.value);
+    writeDents(turretDents, burnU.uCrTur.value, burnU.uCrTurDir.value);
+    // the frames by reference: the turret's moves with its pop (a baked squash: the plates' own frame, which every part
+    // that sat at rig_turret's identity now shares)
+    burnU.uCrHullW.value = hullG.matrixWorld;
+    burnU.uCrTurW.value = (turretSection && turretPlates ? turretPlates : turretG).matrixWorld;
+    burnU.uCrOn.value = hullDents.length || turretDents.length ? 1 : 0;
+    // the gun: past a point along it the barrel bends (down, or any way on a turret the blast threw)
+    gunG.updateMatrixWorld(true);
+    const gunInv = gunG.matrixWorld.clone().invert();
+    const gunMeshes: THREE.Mesh[] = [];
+    gunG.traverse((object) => { if (object instanceof THREE.Mesh) gunMeshes.push(object); });
+    const toGun = new THREE.Matrix4();
+    const span = wreckBarrelSpan(gunMeshes, (mesh) => toGun.multiplyMatrices(gunInv, mesh.matrixWorld));
+    if (!span) return;
+    const bend = planBend(span.zMin, span.zMax, rng, pop);
+    if (!bend) return;
+    // the plan the gun took, in its frame (wreckGunBend.selftest holds every drawn piece to it)
+    gunG.userData.wreckBend = bend;
+    gunG.traverse((object) => {
+      if (!(object instanceof THREE.Mesh) || object instanceof THREE.InstancedMesh || !object.geometry?.attributes?.position) return;
+      // (f17, 218: articulatedShadowBatchIntegration) the authored shadow proxies are never mutated: the articulated
+      // shadow batch holds their packed copies, so the bend stays on the drawn gun
+      if (object.userData.authoredShadowProxy) return;
+      toGun.multiplyMatrices(gunInv, object.matrixWorld);
+      // cut along the crease first: a long tube with corners only at its ends bends as a straight chord beside the rest
+      const bent = cutAtKink(object.geometry, bend, toGun);
+      bendGeometry(bent, bend, toGun, toGun.clone().invert());
+      bent.computeBoundingBox();
+      bent.computeBoundingSphere();
+      liveBentGun.push([object, object.geometry]);
+      object.geometry = bent;
+    });
+  }
+
+  function closeInteriorFills(): void {
+    for (const mesh of interiorFillMeshes) {
+      const closed = closedInteriorFillGeometry(mesh);
+      if (!closed) continue;
+      wreckFills.push([mesh, mesh.geometry, closed]);
+      mesh.geometry = closed;
+    }
+  }
+
+  function reopenInteriorFills(): void {
+    for (const [mesh, drawn, closed] of wreckFills) {
+      mesh.geometry = drawn;
+      closed.dispose();
+    }
+    wreckFills.length = 0;
+  }
+
+  function resetLiveCrumple(): void {
+    burnU.uCrOn.value = 0;
+    for (const [mesh, original] of liveBentGun) {
+      const bent = mesh.geometry;
+      mesh.geometry = original;
+      if (bent !== original) bent.dispose();
+    }
+    liveBentGun.length = 0;
+    delete gunG.userData.wreckBend;
+  }
+
   function startWreckPresentation(ageS: number): void {
     burnU.uBurnLo.value = root.position.y + 0.15;
     burnU.uBurnHi.value = root.position.y + spec.dims.heightM + 0.35;
     for (const decal of decalMeshes) decal.visible = false;
     wreckAge = ageS;
     burnU.uBurnT.value = ageS;
-    burnU.uBurnGlow.value = Math.exp(-ageS / 0.9) * 1.35;
-    burnU.uBurnEmber.value = 0.10 + 0.85 * Math.exp(-ageS / 8);
+    // the ring plate takes the hull's dents as the burn hook ramps them in (turretRingWell.ts)
+    turretRing.ramp(ageS);
+    // (fx 8p) the fire: the turret ring at the kill (before a cook-off throws the turret); the char's reach from it, its
+    // start and its spread (a plain kill's; launchDestroyedTurret speeds a cook-off's)
+    turretG.getWorldPosition(burnU.uBurnO.value);
+    burnU.uBurnK.value.set(burnReachM * Math.abs(root.scale.x || 1), BURN_CHAR_DELAY_S, BURN_SPREAD_PLAIN_S, 0);
+    // (the combat review 10-13: a thrown turret read as "a red radial pinwheel on a rod": its charred face and gun glowing
+    // ember-red in flight) the kill's fire-lit glow starts at the hull's own level; a flying turret takes less of it
+    burnU.uBurnGlow.value = Math.exp(-ageS / 0.9);
+    burnU.uBurnEmber.value = emberHeat(ageS);
     mats.burnt.emissiveIntensity = 0.035 + 0.55 * Math.exp(-ageS / 8);
-    gunG.rotation.x = 0.12;
+    // a body-driven turret eases its gun from its last lay (wreckTurretDriver); the bake's table drops it at once
+    if (!turretDriver?.drives) gunG.rotation.x = 0.12;
     wreckSeat.copy(turretG.position);
+    wreckSeatScale.copy(turretG.scale);
     popYaw0 = turretG.rotation.y;
   }
 
-  function launchDestroyedTurret(pop: boolean, ageS: number): void {
+  // (declared after startWreckPresentation, which only runs at a kill, long after the visual's build has run these)
+  /** (fx 8p, wave 356's critic on a plain kill: the burn read "a material swap, not fire damage") the kill's char waits
+   *  for the fire to take hold, then spreads out of the turret ring across the hull, a cook-off's fire faster than a
+   *  plain kill's or a burn-out's (materials.ts BURN_DIFFUSE_GLSL reads uBurnO and uBurnK) */
+  // (fx 9, wave 405: "char comes late and all at once") the fire takes hold in under half a second; the front then grows
+  // steadily (materials.ts: its reach as the root of the time)
+  const BURN_CHAR_DELAY_S = 0.4, BURN_SPREAD_COOKOFF_S = 5.4, BURN_SPREAD_PLAIN_S = 8.4;
+  /** The hull's reach from the turret ring (m): its footprint's farthest corner. */
+  const burnReachM = Math.hypot(0.5 * spec.dims.hullLengthM + Math.abs(armor.turretPivot[2]),
+    0.5 * spec.dims.widthM + Math.abs(armor.turretPivot[0]));
+  /** The burn's heat (after dcore's wave 350 fix: "embers should glow and fade, not sit as static dots"): none until the
+   *  fire takes hold, up as the char comes, then cooling to nothing (no floor: a cold wreck has no glowing specks). */
+  function emberHeat(ageS: number): number {
+    const t = ageS - BURN_CHAR_DELAY_S;
+    if (!(t > 0)) return 0;
+    return 0.95 * Math.min(1, t / 0.8) * Math.exp(-t / 7);
+  }
+
+  function launchDestroyedTurret(pop: boolean, ageS: number, explicitAge: boolean): void {
+    // (fx 8p) a cook-off's fire spreads its char faster than a plain kill's or a burn-out's, whether its turret then
+    // flies as a body (the turret driver) or on the table's arc
+    burnU.uBurnK.value.z = pop ? BURN_SPREAD_COOKOFF_S : BURN_SPREAD_PLAIN_S;
+    if (turretDriver) {
+      turretFlying = false;
+      turretDriver.begin(pop, wreckSeat, explicitAge ? ageS : null);
+      if (turretDriver.active) return;
+    }
     popScale = pop ? 1 : 0.22;
     popActive = true;
     popT = ageS;
+    popTrailAcc = 0;
+    applyPop();
+  }
+
+  /** The one writer of wreckState and its `destroyed` mirror (wreckLifecycle.ts): the move this event makes. */
+  function moveWreck(event: TankWreckEvent): TankWreckMove {
+    const move = tankWreckMove(wreckState, event, wreckAge);
+    wreckState = tankWreckNext(wreckState, move, event.kind === 'destroy' && event.pop);
+    destroyed = isWreckState(wreckState);
+    if (move === 'reset' || move === 'dispose') wreckLife++;
+    return move;
+  }
+
+  /** setDestroyed's entry (wreckLifecycle.ts): true when a new wreck is to be laid. A young plain wreck's late cook-off
+   *  cause (`lateCause`, named only by the network presentation) upgrades it here; every other repeat, and a disposed
+   *  visual, does nothing. */
+  function enterWreck(opts: { pop?: boolean; lateCause?: boolean } | undefined): boolean {
+    const move = moveWreck({ kind: 'destroy', pop: !!(opts && opts.pop), lateCause: !!(opts && opts.lateCause) });
+    if (move === 'upgrade') upgradeToCookOff();
+    return move === 'wreck';
+  }
+
+  /**
+   * (2026-11-02 audit F10) A young plain wreck learns it was a cook-off (a network peer: the row's DESTROYED flag
+   * landed before the tank_destroyed event that carries the cause): the cook-off's char spread and gun bend, and its
+   * turret thrown as a cook-off's. A body the authority owns flies as the authority threw it (only its trail changes);
+   * a turret thrown here goes again from its seat (a plain kill's hop is a few centimetres: no visible jump).
+   */
+  function upgradeToCookOff(): void {
+    burnU.uBurnK.value.z = BURN_SPREAD_COOKOFF_S;
+    resetLiveCrumple();
+    planLiveCrumple(true);
+    if (turretDriver?.active) { turretDriver.upgradePop(); return; }
+    turretG.position.copy(wreckSeat);
+    turretG.rotation.set(0, popYaw0, 0);
+    popScale = 1;
+    popActive = true;
+    popT = 0;
     popTrailAcc = 0;
     applyPop();
   }
@@ -11581,7 +12126,7 @@ function* createTankOwnedSteps(
         this.presentationFloorYM = presentationFloorYM;
         presentationFloorMeasured = true;
       }
-      root.position.y = floorYM - continuousShoeFloor(this.presentationFloorYM, continuousRootFloor());
+      root.position.y = floorYM - continuousShoeFloor(this.presentationFloorYM, continuousRootFloor()) * root.scale.y;
       return root.position.y;
     },
 
@@ -11591,7 +12136,7 @@ function* createTankOwnedSteps(
       if (typeof trackFloorYM !== 'number' || !Number.isFinite(trackFloorYM)) {
         return this.seatOnFloor(floorYM);
       }
-      root.position.y = floorYM - trackFloorYM;
+      root.position.y = floorYM - trackFloorYM * root.scale.y;
       return root.position.y;
     },
 
@@ -11662,9 +12207,9 @@ function* createTankOwnedSteps(
       const presentationState = presentationStateValue == null
         ? null
         : requireTankPoseState(presentationStateValue);
-      // The authority state remains the mutation target for queued recoil /
-      // flinch impulses. A presentation state is a read-only, allocation-free
-      // interpolated view used only for transforms and running-gear phase.
+      // Neither state is ever written: queued recoil / flinch impulses drive the
+      // visual's own spring (audit M9). A presentation state is a read-only,
+      // allocation-free interpolated view used for transforms and running-gear phase.
       const renderState = presentationState || state;
       const syncFromStateAssemblyStage1 = (): void => {
         if (battleDetailGroups.length) {
@@ -11675,6 +12220,7 @@ function* createTankOwnedSteps(
             || (battleDetailsAttached ? viewDistM < 122 : viewDistM < 96);
           setBattleDetailsAttached(shouldAttach);
         }
+        let detailChanged = false;
         if (mobileDetailObjects.length) {
           // Hysteresis prevents tiny cosmetics from toggling when a vehicle
           // hovers around the handoff. Callers without a battle-camera distance
@@ -11683,10 +12229,45 @@ function* createTankOwnedSteps(
             || (mobileDetailsVisible ? viewDistM < 66 : viewDistM < 52);
           if (shouldShow !== mobileDetailsVisible) {
             mobileDetailsVisible = shouldShow;
+            detailChanged = true;
             for (const record of mobileDetailObjects) {
               record.object.visible = record.baseVisible && shouldShow;
             }
           }
+        }
+        if (farMergeRuns.length) {
+          // (perf-250) the far copies past FAR_MERGE_ENTER_M of screen-equivalent distance; the parts themselves, the
+          // identity build to the byte, nearer, in every inspection context (no distance: the killcam, the Garage, the
+          // Studio) and on a wreck
+          const far = viewDistM !== undefined && !destroyed
+            && (farMergeMode.far ? viewDistM >= FAR_MERGE_RETURN_M : viewDistM >= FAR_MERGE_ENTER_M);
+          if (far !== farMergeMode.far || detailChanged) applyFarMerge(far);
+        }
+        if (farLodEnabled) {
+          // (perf-255) the far LOD past FAR_LOD_ENTER_M of screen-equivalent distance (back under FAR_LOD_RETURN_M); never
+          // with no distance (an inspection view) or on a wreck
+          const far = viewDistM !== undefined && !destroyed
+            && (farLodActive ? viewDistM >= FAR_LOD_RETURN_M : viewDistM >= FAR_LOD_ENTER_M);
+          if (far !== farLodActive) setFarLod(far);
+          // (far-hull-273) the one far hull draw: built in a later frame than the stand-ins (one build at a time), then
+          // taking its live pieces' edits in, outside the render
+          if (farLodActive && farLod && farHullDrawEnabled()) {
+            if (!farLod.drawTried) {
+              const startedAt = performance.now();
+              if (claimFarLodBuild(startedAt)) {
+                buildFarHullDrawFor(farLod);
+                const endedAt = performance.now();
+                noteFarLodBuild(startedAt, endedAt);
+                (root.userData.farLod as { drawBuildMs?: number }).drawBuildMs = Math.round((endedAt - startedAt) * 10) / 10;
+                showFarLodDraws();
+              }
+            } else farLod.draw?.update();
+          }
+          // (local-fps-265) the wheel stations alone from GEAR_LOD_ENTER_M (back under GEAR_LOD_RETURN_M), under the same
+          // terms: never in an inspection view or on a wreck
+          const gearFar = viewDistM !== undefined && !destroyed
+            && (gearLodActive ? viewDistM >= GEAR_LOD_RETURN_M : viewDistM >= GEAR_LOD_ENTER_M);
+          if (gearFar !== gearLodActive) setGearLod(gearFar);
         }
         root.position.copy(renderState.pos);
       };
@@ -11739,35 +12320,25 @@ function* createTankOwnedSteps(
         }
       };
       syncFromStateGunStage1();
-      // Hit-flinch: caliber-scaled damped rock layered onto pitch/roll.
-      // Sim-mirrored path (terrain-contact guard): route pending impulses
-      // into state._flinch and RENDER the sim's values — movement.ts
-      // integrates the oscillator once per fixed tick and support-solves
-      // pos.y against this exact pose, so a hit can never rock a track end
-      // below the heightfield. Fallback path self-integrates as before.
+      // Hit-flinch: caliber-scaled damped rock layered onto pitch/roll, the
+      // visual's own spring (audit M9) stepped on the fx clock like the other
+      // self-timed timelines, in steps short enough to stay stable.
       const syncFromStateAssemblyStage3 = (): void => {
-        if (state._flinch) {
-          if (pendFlinchPV !== 0 || pendFlinchRV !== 0) {
-            state._flinch.pv += pendFlinchPV;
-            state._flinch.rv += pendFlinchRV;
-            pendFlinchPV = pendFlinchRV = 0;
-          }
-          flinchP = renderState._flinch ? renderState._flinch.p : state._flinch.p;
-          flinchR = renderState._flinch ? renderState._flinch.r : state._flinch.r;
-        } else {
-          if (pendFlinchPV !== 0 || pendFlinchRV !== 0) {
-            flinchPV += pendFlinchPV;
-            flinchRV += pendFlinchRV;
-            pendFlinchPV = pendFlinchRV = 0;
-          }
-          if (flinchP !== 0 || flinchR !== 0 || flinchPV !== 0 || flinchRV !== 0) {
-            flinchPV += (-FLINCH_W * FLINCH_W * flinchP - 2 * FLINCH_Z * FLINCH_W * flinchPV) * dt;
-            flinchP += flinchPV * dt;
-            flinchRV += (-FLINCH_W * FLINCH_W * flinchR - 2 * FLINCH_Z * FLINCH_W * flinchRV) * dt;
-            flinchR += flinchRV * dt;
-            if (Math.abs(flinchP) + Math.abs(flinchPV) + Math.abs(flinchR) + Math.abs(flinchRV) < 1e-4) {
-              flinchP = flinchR = flinchPV = flinchRV = 0;
-            }
+        if (pendFlinchPV !== 0 || pendFlinchRV !== 0) {
+          flinchPV += pendFlinchPV;
+          flinchRV += pendFlinchRV;
+          pendFlinchPV = pendFlinchRV = 0;
+        }
+        let left = Math.min(Math.max(0, adv), FLINCH_MAX_ADVANCE_S);
+        while (left > 1e-9 && (flinchP !== 0 || flinchR !== 0 || flinchPV !== 0 || flinchRV !== 0)) {
+          const h = Math.min(left, FLINCH_MAX_STEP_S);
+          left -= h;
+          flinchPV += (-FLINCH_W * FLINCH_W * flinchP - 2 * FLINCH_Z * FLINCH_W * flinchPV) * h;
+          flinchP += flinchPV * h;
+          flinchRV += (-FLINCH_W * FLINCH_W * flinchR - 2 * FLINCH_Z * FLINCH_W * flinchRV) * h;
+          flinchR += flinchRV * h;
+          if (Math.abs(flinchP) + Math.abs(flinchPV) + Math.abs(flinchR) + Math.abs(flinchRV) < 1e-4) {
+            flinchP = flinchR = flinchPV = flinchRV = 0;
           }
         }
       };
@@ -11794,9 +12365,11 @@ function* createTankOwnedSteps(
           // attitude — the old half-lift hack floated the whole contact patch
           // 12-17 cm during full-speed turns (r1 drive gate evidence).
         }
-        prevSpeed = renderState.speed;
         root.rotation.set(-(renderState.visualPitch + suspP) + flinchP, renderState.yaw,
           renderState.visualRoll + suspR + sway + flinchR, 'YXZ');
+        // the sim seated the tracks at the unrocked pose: the rock pivots the hull on them, not through the ground
+        flinchLift = flinchContactLift(-(renderState.visualPitch + suspP), renderState.visualRoll + suspR + sway);
+        if (flinchLift > 0) root.position.y = renderState.pos.y + flinchLift;
       };
       syncFromStateAssemblyStage4();
       const syncFromStateAssemblyStage5 = (): void => {
@@ -11805,21 +12378,23 @@ function* createTankOwnedSteps(
           // r5: pop/char/embers advance by the FX CLOCK (adv), so stepped
           // captures catch the arc mid-air and the char mid-spread.
           if (popActive) { popT += adv; applyPop(); }
+          else if (turretDriver?.active) turretFlying = turretDriver.update(Math.max(0, wreckAge + adv), adv);
           // r6 burn-front + ember drive: the whole wreck's char/glow rides the
-          // shared burn uniforms (see burnU note) — the front sweeps for
-          // ~2.1 s, its ignition edge glows hot while it eats (uBurnGlow, also
-          // the "fireball lights the tumbling turret" warm term), and the
-          // finished char keeps a throbbing, cooling ember pulse in its seams.
+          // shared burn uniforms (see burnU note); (fx 8p) the front spreads out
+          // of the turret ring over seconds once the fire has taken hold
+          // (uBurnO/uBurnK, set at the kill), its edge glowing only near the
+          // fire, and its ember cracks flare as it reaches them and cool while
+          // the hull's heat (emberHeat) cools to nothing.
           if (wreckAge >= 0) {
             wreckAge += adv;
             burnU.uBurnT.value = wreckAge;
+            turretRing.ramp(wreckAge);
             const decay = Math.exp(-wreckAge / 8);
             // r7: glow tau 1.5 -> 0.9 s — the fire-lit wash must collapse with
             // the fireball; at 1.5 s it held the whole darker char uniform
             // orange into the 2-3 s window (probe destroy_2_5s flood).
-            burnU.uBurnGlow.value = Math.exp(-wreckAge / 0.9) * (popActive ? 1.35 : 1.0);
-            burnU.uBurnEmber.value = 0.10 + 0.85 * decay *
-              (0.55 + 0.45 * Math.sin(wreckAge * 2.4 + emberPhase));
+            burnU.uBurnGlow.value = Math.exp(-wreckAge / 0.9) * (popActive || turretFlying ? 0.45 : 1.0);
+            burnU.uBurnEmber.value = emberHeat(wreckAge) * (0.65 + 0.35 * Math.sin(wreckAge * 2.4 + emberPhase));
             // legacy shared-burnt fallback (non-standard materials only)
             mats.burnt.emissiveIntensity = 0.035 + 0.55 * decay *
               (0.55 + 0.45 * Math.sin(wreckAge * 2.4 + emberPhase));
@@ -11873,7 +12448,8 @@ function* createTankOwnedSteps(
         : (viewDistM <= GEAR_MID_RATE_M ? GEAR_MID_INTERVAL_S : GEAR_FAR_INTERVAL_S);
       const gearNow = gearInterval === 0 || gearAccumDt + 1e-6 >= gearInterval;
       const gearStepDt = gearAccumDt;
-      const gearVisible = root.visible !== false && detailVisible !== false;
+      // (perf-255) a far-LOD'd vehicle's gear rests: its stand-in draws (the bands hold their last pose)
+      const gearVisible = root.visible !== false && detailVisible !== false && !farLodActive && !gearLodActive;
       const syncFromStateAssemblyStage6 = (): void => {
         if (gearVisible !== gearWasVisible) {
           if (gearVisible) gearForceUpdate = true;
@@ -11881,6 +12457,7 @@ function* createTankOwnedSteps(
         }
       };
       syncFromStateAssemblyStage6();
+      P.gear?.updateDebris?.(adv, groundSampler);
       const gearPitch = renderState.visualPitch + suspP - flinchP;
       const gearRoll = renderState.visualRoll + suspR + sway + flinchR;
       const gearPoseDirty = gearForceUpdate || gearSettling
@@ -11902,7 +12479,8 @@ function* createTankOwnedSteps(
           // gameplay_feel r5: conform at the EXACT rendered attitude (see the
           // conform() jsdoc) — root.rotation was just set from these terms.
             gearSettling = !!P.gear.conform(
-              renderState, groundSampler, gearPitch, gearRoll, gearStepDt,
+              flinchLift > 0 ? liftedPose(renderState) : renderState, groundSampler, gearPitch, gearRoll, gearStepDt,
+              root.scale.x,
             );
           }
           P.gear.update(renderState.trackScroll.l, renderState.trackScroll.r, gearStepDt);
@@ -11936,9 +12514,10 @@ function* createTankOwnedSteps(
       // §5.362: per-shot stroke profile — cannon recuperate cycle vs the
       // short autocannon-belt shudder (selected by recoilKick's impulseScale
       // contract; see the RAPID_* constants note).
-      const rBack = recoilRapid ? RAPID_BACK : REC_BACK;
-      const rHold = recoilRapid ? RAPID_HOLD : REC_HOLD;
-      const rReturn = recoilRapid ? RAPID_RETURN : REC_RETURN;
+      const rapidFit = recoilRapid && barrelGs.length > 1 ? Math.min(1, RAPID_CYCLE_S * barrelGs.length / RAPID_STROKE_S) : 1;
+      const rBack = recoilRapid ? RAPID_BACK * rapidFit : REC_BACK;
+      const rHold = recoilRapid ? RAPID_HOLD * rapidFit : REC_HOLD;
+      const rReturn = recoilRapid ? RAPID_RETURN * rapidFit : REC_RETURN;
       const syncFromStateAssemblyStage8 = (): void => {
         if (recoilT < rBack + rHold + rReturn) {
           const syncFromStateAssemblyCourse1 = (): void => {
@@ -12002,6 +12581,12 @@ function* createTankOwnedSteps(
         }
       };
       syncFromStateAssemblyStage8();
+      // 269: the rotary cluster spins up while the shots come and coasts down after them (gunRotorSpin.ts)
+      if (gunRotorSpin) gunRotorSpin.advance(adv);
+      // The stabilized sight direction may exceed a fixed casemate's bearing
+      // under cosmetic roll/flinch. Keep its actual trunnion inside the same
+      // mechanical traverse window used by movement; never change state aim.
+      if (!destroyed && spec.armor.turretless) turretG.rotation.y = casemateGunYaw(spec, turretG.rotation.y);
     },
 
     /**
@@ -12012,7 +12597,11 @@ function* createTankOwnedSteps(
      *   single-bore: the legacy center anchor, byte-identical behavior.
      * @returns {THREE.Vector3} world-space muzzle tip
      */
-    gunMuzzleWorld(out, muzzleIndex) {
+    gunMuzzleWorld(out, muzzleIndex, guided = false) {
+      if ((guided || spec.gun.fixedLaunchCanisters) && launcherTips.length) {
+        const index = muzzleIndex ?? 0;
+        return launcherTips[((index % launcherTips.length) + launcherTips.length) % launcherTips.length].getWorldPosition(out);
+      }
       if (muzzleIndex != null && muzzleTips.length) {
         const n = muzzleTips.length;
         return muzzleTips[((muzzleIndex % n) + n) % n].getWorldPosition(out);
@@ -12021,9 +12610,17 @@ function* createTankOwnedSteps(
     },
     /** @param {THREE.Vector3} out @returns {THREE.Vector3} world-space barrel
      *  axis (+Z of the authored recoil group). */
-    gunDirWorld(out) { return muzzle.getWorldDirection(out); },
+    gunDirWorld(out, muzzleIndex, launcher = false) {
+      if ((launcher || spec.gun.fixedLaunchCanisters) && launcherTips.length) {
+        const index = muzzleIndex ?? 0;
+        return launcherTips[((index % launcherTips.length) + launcherTips.length) % launcherTips.length].getWorldDirection(out);
+      }
+      return muzzle.getWorldDirection(out);
+    },
     /** @param {THREE.Vector3} out @returns {THREE.Vector3} world-space gun trunnion */
     gunPivotWorld(out) { return gunG.getWorldPosition(out); },
+    trackHitbox: P.gear?.trackHitbox?.length ? trackHitboxInHullFrame(P.gear.trackHitbox, hullG) : null,
+    launcherTipCount: launcherTips.length,
     /** @param {THREE.Vector3} out @returns {THREE.Vector3} world-space turret roof anchor */
     turretTopWorld(out) { return turretTop.getWorldPosition(out); },
 
@@ -12045,12 +12642,25 @@ function* createTankOwnedSteps(
      *   only — flash composers spawn at gunMuzzleWorld(out, index)), else
      *   null.
      */
-    recoilKick(ageS = 0, impulseScale = 1, muzzleIndex) {
+    recoilKick(ageS = 0, impulseScale = 1, muzzleIndex, guided = false) {
+      if ((guided || spec.gun.fixedLaunchCanisters) && launcherTips.length) {
+        // Do not cancel a backup cannon stroke that is already in flight.
+        const index = muzzleIndex ?? launcherCursor++;
+        return ((index % launcherTips.length) + launcherTips.length) % launcherTips.length;
+      }
+      gunRotorSpin?.kick();
       recoilT = Math.max(0, ageS);
       recoilScale = Math.max(0, Math.min(1, impulseScale));
       recoilRapid = recoilScale < 1;
-      recoilPendingScale = recoilScale;
+      // a second shot before the next frame adds its rock to the pending one (hitFlinch caps the sum), never replaces it
+      recoilPendingScale = recoilPending ? recoilPendingScale + recoilScale : recoilScale;
       recoilPending = true;
+      if (spec.gun.fixedLaunchCanisters) {
+        // An indexed missile launch leaves its tube and cradle seated.
+        recoilScale = 0;
+        recoilRapid = false;
+        recoilPending = false;
+      }
       recoilYawAmp = 0;
       recoilRollAmp = 0;
       recoilBarrelIndex = -1;
@@ -12061,6 +12671,7 @@ function* createTankOwnedSteps(
         : (muzzleAltCursor++ % n);
       const def = spec.gun.muzzles?.[idx] || {};
       recoilBarrelIndex = idx;
+      if (spec.gun.fixedLaunchCanisters) return idx;
       const side = Math.sign(def.x || 0);
       // asymmetric moment toward the firing barrel: the muzzle line sweeps
       // toward that side (~0.69 deg rapid) and the cradle visibly dips onto
@@ -12099,8 +12710,8 @@ function* createTankOwnedSteps(
       // impulse (a 120 mm shot now peaks ~2.4 deg of hull pitch, readable
       // side-on at 13 m; incoming-hit flinches still arrive at mag <= 2).
       const imp = Math.min(mag, 3.2) * 0.18;
-      // Accumulate; syncFromState routes into the sim mirror (state._flinch)
-      // so the terrain-contact solve accounts for the rock (see above).
+      // Accumulate into the visual's own spring, which syncFromState steps on the fx clock (audit M9: presentation only;
+      // no sim state is written and the terrain-contact solve never reads the rock).
       pendFlinchPV += f * imp;       // frontal hit rocks the nose up/back
       pendFlinchRV += r * imp * 0.8;
     },
@@ -12109,7 +12720,10 @@ function* createTankOwnedSteps(
      * De-track / repair visual per side.
      * @param {'trackL'|'trackR'} module @param {boolean} broken
      */
+    setWeaponModuleState(module, state) { weaponDamage.set(module, state); },
     setTrackState(module, broken) {
+      if ((module === 'trackL' ? visualTrackLBroken : visualTrackRBroken) === broken) return;
+      if (module === 'trackL') visualTrackLBroken = broken; else visualTrackRBroken = broken;
       if (P.gear && P.gear.setBroken) P.gear.setBroken(module, broken);
       gearForceUpdate = true;
     },
@@ -12147,6 +12761,10 @@ function* createTankOwnedSteps(
           }
           range.position.needsUpdate = true;
         }
+        for (const drape of authored.drapes ?? []) {
+          drape.indices.forEach((v, k) => drape.position.setXYZ(v, drape.spent[k * 3], drape.spent[k * 3 + 1], drape.spent[k * 3 + 2]));
+          drape.position.needsUpdate = true;
+        }
       }
       return true;
     },
@@ -12154,7 +12772,7 @@ function* createTankOwnedSteps(
     /** Restore all ERA cassettes for a new round/replay reset. */
     resetEra() {
       if (!eraPlacements.length && !destructibleClusters.size) return false;
-      if (eraPlacements.length) seatEraBricks();
+      if (eraPlacements.length) seatEraBricks(eraPlacements, eraLocal, armor);
       for (const cluster of destructibleClusters.values()) {
         if (!cluster.spent) continue;
         cluster.spent = false;
@@ -12164,6 +12782,10 @@ function* createTankOwnedSteps(
             range.start * range.position.itemSize,
           );
           range.position.needsUpdate = true;
+        }
+        for (const drape of cluster.drapes ?? []) {
+          drape.indices.forEach((v, k) => drape.position.setXYZ(v, drape.original[k * 3], drape.original[k * 3 + 1], drape.original[k * 3 + 2]));
+          drape.position.needsUpdate = true;
         }
       }
       return true;
@@ -12177,7 +12799,10 @@ function* createTankOwnedSteps(
      *   (screenshot composers freeze mid-flight). Default: settled pose.
      */
     setDestroyed(opts) {
-      if (destroyed) return;
+      if (!enterWreck(opts)) return;
+      // (perf-255) the wreck captures and restores the detail: never the far stand-ins
+      if (farLodActive) setFarLod(false);
+      if (gearLodActive) setGearLod(false);
       // Battle warm normally prepares these exact maps behind the loading
       // cover. Keep setDestroyed self-contained for screenshots, Studio, and
       // any recovery path that intentionally bypasses the warm coordinator.
@@ -12191,31 +12816,59 @@ function* createTankOwnedSteps(
       const restoreDetachedBattleDetails = battleDetailGroups.length > 0
         && !battleDetailsAttached;
       setBattleDetailsAttached(true);
-      destroyed = true;
       captureWreckMaterials();
       // r6 SHADER BURN SWEEP (replaces the r4/r5 per-mesh staged swap — that
       // one popped whole meshes from pristine camo to coal black, leaving a
       // "half-and-half wreck split on a mesh seam" at 1.5 s, and could fly a
       // pristine painted BARREL on a charred popped turret). Every rendered
       // MeshStandardMaterial mesh — turret, barrel/recoil group, hull, gear,
-      // GLB or procedural — gets its own material wrapped with the burn
+      // swapped or procedural — gets its own material wrapped with the burn
       // mask; the char then sweeps top-down over ~2.4 s as one continuous
       // noise front with a glowing ignition edge (uniforms driven in
       // syncFromState), and ~30% of panels keep desaturated scorched paint.
       // Non-wrappable materials (rare) fall back to the shared burnt swap.
+      closeInteriorFills();
       applyWreckMaterials();
+      planLiveCrumple(!!(opts && opts.pop));
+      // the ring: the hull cut inside it and the plate on it, after the sweep captured the live materials (the plate keeps
+      // its own ring material), on the planned dents, while the turret is still seated
+      turretRing.show();
       const ageS0 = Math.max(0, (opts && opts.ageS) || 0);
+      // the turret's body driver, if its physics has loaded by this kill (wreckTurretDriverLoader.ts); before the
+      // wreck presentation, which reads whether a body drives the turret
+      ensureTurretDriver();
       startWreckPresentation(ageS0);
       // r2: EVERY kill plays the pop arc — full ammo-rack toss (popScale 1)
       // or a low ~20% jolt on plain kills that unseats the turret and drops
-      // it askew. GLB and procedural tanks share the exact same sequence
-      // (the GLB turret node is re-parented into turretG at swap time).
-      launchDestroyedTurret(!!(opts && opts.pop), ageS0);
+      // it askew. Swapped and procedural tanks share the exact same sequence
+      // (a swapped turret node is re-parented into turretG at swap time).
+      launchDestroyedTurret(!!(opts && opts.pop), ageS0, !!opts && typeof opts.ageS === 'number');
       if (restoreDetachedBattleDetails) setBattleDetailsAttached(false);
+    },
+
+    setWreckTurretPose(pose) {
+      if (!pose || wreckState === 'disposed') return;
+      authorityTurretDriver()?.setExternal(pose);
+    },
+
+    awaitWreckTurretPose() {
+      if (wreckState === 'disposed') return;
+      authorityTurretDriver()?.awaitExternal();
+    },
+
+    wreckTurretHeldPose(out) { return destroyed && !!turretDriver && turretDriver.heldPose(out); },
+
+    wreckTurretAuthority() {
+      const mode = destroyed && turretDriver ? turretDriver.mode : 'inactive';
+      return mode === 'awaiting' || mode === 'external' || mode === 'continuation';
     },
 
     /** @returns {boolean} the wreck look is currently applied */
     isDestroyed() { return destroyed; },
+
+    wreckState() { return wreckState; },
+
+    wreckLife() { return wreckLife; },
 
     /**
      * Install the burn-mask shader hook (DISARMED, uBurnT -1) on every
@@ -12226,14 +12879,18 @@ function* createTankOwnedSteps(
      * played ("a pause that can get long until the destroying actually
      * happens"). Called from warmCombatPipeline for every battle tank (the
      * final scene compile then builds the programs behind the loading
-     * screen); the GLB swap pipeline installs the same hook on staged
+     * screen); the mesh swap pipeline installs the same hook on staged
      * materials pre-compile. Idempotent (applyBurnHook self-guards); a
      * disarmed hook is exact-identity output (mix factors are 0).
      */
+    armorPaint() {
+      return geometryOnly ? null : { uniforms: burnU, hull: hullG, turret: turretG ?? null, gun: gunG ?? null };
+    },
+
     prewarmBurn() {
       if (destroyed) return [];
       root.traverse((o) => {
-        // perf-r2d: NODE-HIDDEN meshes are hooked too — conditional GLB
+        // perf-r2d: NODE-HIDDEN meshes are hooked too — conditional
         // addon parts (TUSK rails/camo variants, addon_keep hardware) are
         // visibility-toggled and used to miss the hook here, so their
         // '|burn-r6' cacheKey variants linked on the kill frame instead of
@@ -12253,6 +12910,18 @@ function* createTankOwnedSteps(
       return [...wreckFallbackWarmSources];
     },
 
+    // (2026-10-24, transitions-249) a burn hook keys every paint program '|burn-r8': the Garage's own programs were
+    // linked without it, so the hero it adopts back from a battle drops the disarmed hooks (the next battle's prewarmBurn
+    // puts them back) and its Garage paint compiles as its build did
+    releaseBurnHooks() {
+      if (destroyed) return;
+      root.traverse((o) => {
+        if (!isVehicleMesh(o)) return;
+        const mm = Array.isArray(o.material) ? o.material : [o.material];
+        for (const sm of mm) removeBurnHook(sm, burnU);
+      });
+    },
+
     /** Shared fallback used by non-standard fittings during the wreck sweep. */
     getWreckFallbackMaterial() {
       mats.prepareBurnt?.();
@@ -12269,8 +12938,15 @@ function* createTankOwnedSteps(
     stageBattleDetailsForWarm() {
       const wasAttached = battleDetailsAttached;
       setBattleDetailsAttached(true);
-      return () => setBattleDetailsAttached(wasAttached);
+      // the ring plate's program compiles behind the same cover (one fleet material: the first wreck warms it)
+      const restoreRing = turretRing.stageWarm();
+      return () => {
+        restoreRing();
+        setBattleDetailsAttached(wasAttached);
+      };
     },
+
+    turretRingSeat() { return turretRing.seat(); },
 
     applyEquipmentDamage(event) {
       return !destroyed && equipmentDamage.apply(event);
@@ -12284,23 +12960,35 @@ function* createTankOwnedSteps(
      */
     resetDestroyed() {
       equipmentDamage.reset();
-      if (destroyed) {
-        destroyed = false;
+      weaponDamage.reset();
+      resetLiveCrumple();
+      // (2026-11-02 audit F10) a disposed visual stops here (the three above are idempotent and touch no GPU resource)
+      const wasWreck = destroyed;
+      if (moveWreck({ kind: 'reset' }) !== 'reset') return;
+      turretRing.hide();
+      reopenInteriorFills();
+      if (wasWreck) {
         // restore the EXACT captured visibility (never a blanket `true` —
-        // that resurrected hidden placeholder hulls over GLB models, r4)
+        // that resurrected hidden placeholder hulls over swapped models, r4)
         for (const [mesh, mat, wasVisible] of originalMats) {
           mesh.material = mat;
           mesh.visible = wasVisible !== false;
         }
         for (const d of decalMeshes) d.visible = true;
+        // (perf-250) the captured visibility may be the far copies' from before the wreck: the mode as it stands now
+        if (farMergeRuns.length) applyFarMerge(farMergeMode.far);
         // restore the CAPTURED pre-wreck seat, never spec.armor.turretPivot —
-        // the spec pivot is only where the procedural turret sits; a GLB
-        // swap seats turretG on the model's real ring (t90m restaged 1.21 m
+        // the spec pivot is only where the procedural turret sits; a mesh
+        // swap seats turretG on the model's real ring (t90am restaged 1.21 m
         // off before this, clearly visible in the killcam r3 intact beat).
         turretG.position.copy(wreckSeat);
         turretG.rotation.set(0, 0, 0);
+        turretG.scale.copy(wreckSeatScale);
         gunG.rotation.x = 0;
       }
+      turretDriver?.reset();
+      turretDriverRequested = false;
+      turretFlying = false;
       burnU.uBurnT.value = -1; // disarm the burn mask (clones stay cached)
       burnU.uBurnGlow.value = 0;
       burnU.uBurnEmber.value = 0;
@@ -12309,6 +12997,7 @@ function* createTankOwnedSteps(
       popTrailAcc = 0;
       popScale = 1;
       recoilT = 1e9;
+      gunRotorSpin?.stop();
       recoilPending = false;
       recoilScale = 1;
       recoilPendingScale = 1;
@@ -12316,6 +13005,11 @@ function* createTankOwnedSteps(
       recoilYawAmp = 0;
       recoilRollAmp = 0;
       recoilBarrelIndex = -1;
+      // (2026-11-02 audit F10) the shot cursors and the clocks a rematch must not inherit
+      muzzleAltCursor = 0;
+      launcherCursor = launcherCursorAtBuild;
+      lastFxS = null;
+      gearAccumDt = 0;
       recoilG.position.z = 0;
       recoilG.rotation.z = 0;
       for (let index = 0; index < barrelGs.length; index++) barrelGs[index].position.z = 0;
@@ -12324,12 +13018,14 @@ function* createTankOwnedSteps(
       mats.burnt.emissiveIntensity = 0.018;
       flinchP = flinchR = flinchPV = flinchRV = 0;
       pendFlinchPV = pendFlinchRV = 0;
-      suspP = suspR = suspPV = suspRV = 0;
-      prevSpeed = 0;
+      flinchLift = 0;
+      suspP = suspR = 0;
       if (P.gear && P.gear.setBroken) {
         P.gear.setBroken('trackL', false);
         P.gear.setBroken('trackR', false);
       }
+      visualTrackLBroken = visualTrackRBroken = false;
+      gearForceUpdate = true;
       this.resetEra();
     },
 
@@ -12339,11 +13035,17 @@ function* createTankOwnedSteps(
      * visual to avoid rebuilding its geometry, so every battle-owned pose
      * layer must be cleared before the garage render loop stops syncing it.
      */
+    prepareFarLod() {
+      if (!farLodEnabled || farLod || destroyed) return false;
+      const startedAt = performance.now();
+      farLod = buildFarLodAtRange();
+      (root.userData.farLod as { buildMs?: number }).buildMs = Math.round((performance.now() - startedAt) * 10) / 10;
+      return true;
+    },
+
     resetForGaragePresentation() {
       this.resetDestroyed();
       groundSampler = null;
-      gearAccumDt = 0;
-      lastFxS = null;
       root.rotation.set(0, 0, 0, 'YXZ');
       turretG.rotation.set(0, 0, 0);
       gunG.rotation.set(0, 0, 0);
@@ -12355,12 +13057,26 @@ function* createTankOwnedSteps(
           record.object.visible = record.baseVisible;
         }
       }
+      // (perf-250) the parts, never the far copies, in the Garage
+      if (farMergeRuns.length) applyFarMerge(false);
+      if (farLodActive) setFarLod(false);
+      if (gearLodActive) setGearLod(false);
     },
 
     setVisible(v) { root.visible = v; },
 
     dispose() {
       equipmentDamage.dispose();
+      turretRing.dispose();
+      // (2026-11-02 audit F10) latched (the two above are idempotent): a second dispose, and any late wreck or reset after
+      // it, does nothing more
+      if (moveWreck({ kind: 'dispose' }) !== 'dispose') return;
+      turretDriver?.reset();
+      reopenInteriorFills();
+      // (2026-11-08 round 8 s5-02) the dispose move undoes the gun's crumple as reset does: its bent copies die here and
+      // the originals are back on their meshes before the battle pool's release compares them (a wreck disposed with no
+      // reset, an MP match's end or a Studio removal, leaked every copy; wreckDispose.selftest)
+      resetLiveCrumple();
       releaseBattleGeometry?.();
       releaseBattleGeometry=undefined;
       // Detached detail is intentionally outside root traversal while far.
@@ -12373,8 +13089,11 @@ function* createTankOwnedSteps(
       root.traverse((o) => {
         if (isVehicleBatchedMesh(o)) o.dispose();
         if (isVehicleInstancedMesh(o)) o.dispose();
+        // a clone's stock is its source's (cloneTankVisual): only the buffers it copied, in its disposables, are its own
+        if (!ownsTree) return;
         if (isVehicleMesh(o)) disposeOwnedFittingGeometry(o.geometry);
-        // PERF (performance_budget r3): kit-merged GLB geometry is baked
+        if (isVehicleMesh(o)) releaseStaticMergeParts(o);
+        // PERF (performance_budget r3): kit-merged geometry is baked
         // per instance (modelLoader mergeStaticKit) — unlike the shared
         // cache geometry it must die with the visual or eviction leaks it.
         if (isVehicleMesh(o) && o.userData.__kitMerged && o.geometry) o.geometry.dispose();
@@ -12387,15 +13106,23 @@ function* createTankOwnedSteps(
   };
 
   // Prime articulation groups at neutral pose.
-  const createTankAssemblyStage16 = (): void => {
-    turretG.rotation.y = 0;
-    gunG.rotation.x = 0;
-    if (P.gear) P.gear.update(0, 0);
-  };
-  const createTankAssemblyStage38 = (): void => {
-    createTankAssemblyStage16();
-  };
-  createTankAssemblyStage38();
+  turretG.rotation.y = 0;
+  gunG.rotation.x = 0;
+  if (P.gear) P.gear.update(0, 0);
+  // A clone's tree is its source's finished one (decorated, filled, normalized and layered): only its state is new.
+  if (adoption) {
+    mobileDetailObjects = adoption.mobileDetailObjects;
+    battleDetailGroups = adoption.battleDetailGroups;
+    farMergeRuns = adoption.farMergeRuns;
+    // the render hooks every finished mesh carries: its coplanar depth layer (mode-aware where the build has far
+    // copies), then the ground reference around it
+    if (adoption.farLayers) installCoplanarDepthLayers(root, adoption.depthLayers, { far: adoption.farLayers, mode: farMergeMode });
+    else installCoplanarDepthLayers(root, adoption.depthLayers);
+    installVehicleGroundReference(root);
+    // (perf-252) a battle build's pooled rigid stock: the clone draws its source's and holds its own lease on it
+    if (batchStatic && !staticPreview) releaseBattleGeometry = leaseSharedBattleGeometry(root);
+    return visual;
+  }
 
   // ---- DECORATION SYSTEM seam (src/vehicles/decorations.ts) ---------------
   // Cosmetic stowage/fittings under rig_decor_hull / rig_decor_turret.
@@ -12407,7 +13134,7 @@ function* createTankOwnedSteps(
   // to the final procedural geometry in the same build.
   let visualCompleted = false;
   try {
-    const coreFinishedAt = performance.now();
+    const coreFinishedAt = performance.now() - coreYieldMs;
     // Bounded non-await elapsed intervals, not CPU time. Binding/merge ends
     // after authored bucket merge; later ERA instances belong to assembly.
     // Setup before materials and between materials/builder is explicit, so
@@ -12424,21 +13151,101 @@ function* createTankOwnedSteps(
         + (coreAuthoredStartedAt - coreMaterialsFinishedAt),
     };
     // No earlier yield: all core resources now belong to visual.dispose().
+    // (The core's own stage checkpoints are covered by its owner, createTankOwnedSteps.)
     // The root remains private through decoration and the unchanged finalizers.
     yield;
+    // The deferred assembly (a suit or field net), before the decorations that lay loads on it and drape it over them.
+    // Its resources join the core's disposables as they are made; the near-shadow casters gain its meshes exactly where
+    // the core's own list would have placed them (after the armour it picked).
+    if (assembledChildren) {
+      const made = yield* runDeferredAssembly(deferredAssembly, assembledChildren, { root, hullG, turretG, gunG, recoilG });
+      // the geometry receipt's caster work was measured over the hull and turret with the assembly's meshes casting
+      const casterWork = root.userData.shadowReplacementReceipt as ReturnType<typeof measureNearShadowCasterWork> | undefined;
+      if (casterWork) {
+        const laid = made.filter((object) => {
+          let owner: THREE.Object3D | null = object.parent;
+          while (owner && owner !== hullG && owner !== turretG) owner = owner.parent;
+          return !!owner;
+        });
+        const added = measureNearShadowCasterWork(laid);
+        root.userData.shadowReplacementReceipt = Object.freeze({ ...casterWork,
+          draws: casterWork.draws + added.draws, triangles: casterWork.triangles + added.triangles });
+      }
+      // the core's shadow proxies stand in for what the assembly put under the hull, turret and recoil groups
+      for (const object of made) {
+        let owner: THREE.Object3D | null = object.parent;
+        while (owner && owner !== hullG && owner !== turretG && owner !== recoilG) owner = owner.parent;
+        if (owner) object.traverse(castThroughProxies);
+      }
+      const shadowDetail = vehicleShadowDetailOf(root);
+      if (shadowDetail) {
+        markVehicleShadowDetail(root, {
+          detail: [...shadowDetail.detail, ...collectSuitShadowDetail([hullG, turretG, gunG, recoilG])],
+          proxies: shadowDetail.proxies,
+        });
+      }
+    }
+    // FSP-01 (2026-09-25): the finisher stages after the core keep their own
+    // elapsed-interval receipts (same contract as coreBuildTiming: bounded
+    // non-await intervals, never CPU time) so a Garage switch profile can
+    // attribute the tail instead of reading one opaque post-core block.
+    const tailDecorStartedAt = performance.now();
     yield* prepareTankDecorationSteps({
       root, hullG, turretG, spec, engineCtx, disposables,
-      opts: { proceduralOnly, decor: opts.decor },
+      opts: { proceduralOnly, decor: opts.decor, geometryQuality, camoPattern: opts.camoPattern ?? null },
       isDestroyed: () => destroyed,
-    }, legacyDecoration);
+    }, legacyDecoration, opts.decorPlanner);
+    const tailDecorFinishedAt = performance.now();
 
-  const createTankMarkingsStage3 = (): void => {
+    // The ring's race in the seam under the seated turret (seatTurretOverDeck, after the core), from the calibration's
+    // ring receipt (turretSeatRace.ts), so it shares its axis and seat with the wreck's ring plate.
+    // Interior fills 2026-09-13 (owner: every hull and turret must hold water):
+    // generated buried solids for this tank, if its fleet group is resident.
+    // 2026-10-16 (tank-opt HIDDEN): drawn as their conforming boundary surface (a wreck swaps the closed boxes back in,
+    // closeInteriorFills); a geometry-only build (a map hulk's bake, the workshop dressing) keeps the closed boxes, so
+    // its baked triangles and budgets are unchanged.
+    interiorFillMeshes = applyInteriorFills({ specId, hullG, turretG, gunG, material: mats.dark, disposables, closed: geometryOnly }).meshes;
+    applyTurretSeatRace({ specId, hullG, material: mats.dark, high: geometryQuality !== 'low', disposables });
+    if (physicalBore) {
+      // Final stock includes generated gun fills and fixed pitch-owned parts.
+      // Neither may re-cap the recoil-owned aperture that was verified earlier.
+      root.userData.physicalMuzzleBoreVerification = verifyPhysicalMuzzleBore(gunG, P.muzzleZ, physicalBore);
+    }
+    if (opts.geometryReceipt) for (const frame of carvedMuzzleFrames) {
+      const evidence = verifyCarvedMuzzleBore(root, frame);
+      frame.userData.muzzleSeatReceipt = Object.freeze({...frame.userData.muzzleSeatReceipt, ...evidence});
+    }
+    // (boot-261) the finishers' checkpoints: the Garage hero's tail ran as one 0.44 s slice on the boot-259 phone census
+    // (the fills, the batches, the depth layers' plane walk). The root is still private; a cancelled build disposes it
+    // (the finally below). The waits come off the stamps after them, so each stage's interval stays its own.
+    const tailWait = { ms: 0, checkpoints: 0 };
+    const tailCheckpoint = function* (): Generator<void, void, void> { tailWait.checkpoints++; yield* coreCheckpoint(tailWait); };
+    const tailFillsFinishedAt = performance.now();
+    yield* tailCheckpoint();
 
     // Family builders historically retinted shared/clone track materials after
-    // construction. Reassert only explicit working-gear roles after every
-    // authored addition; camouflage armor, skirts, guards and wheel dishes are
-    // deliberately outside this normalization.
-    normalizeTankAppearance(root);
+    // construction. Reassert the working-gear finish after every authored
+    // addition (runningGearFinish.ts): neutral rubber/steel roles snap to the
+    // palette and every painted running-gear face re-seats onto this hull's one
+    // scheme wheel paint; camouflage armor, skirts and guards are deliberately
+    // outside this normalization.
+    normalizeTankAppearance(root, { wheelPaint: mats.wheels, wheelPaintShade: mats.wheelsRecessed ?? null });
+    if (root.userData.usesSharedMaterialTextures) separateHullRubber(root, disposables);
+    applyRubberSurfaceUVs(root);
+    // 2026-10-18 (the wheel-band lane, round 3): the unlit flat parts (the KF51's mud flaps, the bore discs) write the
+    // vehicle tag a lit part does, so the ground occlusion never takes them for ground under the hull
+    tagUnlitVehicleMaterials(engineCtx, root);
+    const tailNormalizeFinishedAt = performance.now() - tailWait.ms;
+    yield* tailCheckpoint();
+
+    // Align complete banks before static batching can flatten their socket owners.
+    alignSmokeBanks(root);
+    retainCombatLods(root);
+    // 235 (gun-barrel alignment class 2): a non-uniform turret squash moves off rig_turret onto its children, so rig_gun
+    // pitches rigidly about its drawn trunnion and the rig_turret frame is metres (the combat anatomy's turret cells).
+    // Last of the passes that place parts in that frame (decorations, fills, the smoke banks' alignment), before the
+    // batches, layers and merges that read the final transforms: every world vertex at rest is unchanged.
+    turretSection = bakeTurretRigScale(turretG, gunG);
 
     if ((geometryQuality === 'low' && !deferStaticBatch) || batchStatic) {
       const mobileBatchParents = [hullG, turretG, gunG, recoilG];
@@ -12454,6 +13261,7 @@ function* createTankOwnedSteps(
       const batchStats = batchMobileStaticChildren(mobileBatchParents, disposables,
         (sources, batch) => {
           transferVehicleNightLenses(sources, batch);
+          transferSmokeSockets(sources, batch);
           // Markings hide as a unit on destruction. Replace retained source
           // references with the exact merged draw so the existing wreck/reset
           // lifecycle remains byte-for-byte equivalent.
@@ -12466,6 +13274,19 @@ function* createTankOwnedSteps(
           }
           if (markingBatch) {
             batch.userData.vehicleMarking = true;
+            // each folded marking's footprint, carried into the batch's frame as createStaticBatch carried its paint
+            batch.updateMatrix();
+            const toBatch = new THREE.Matrix4().copy(batch.matrix).invert();
+            batch.userData.markingFootprints = sources.flatMap((source) => {
+              const local = new THREE.Matrix4().multiplyMatrices(toBatch, source.matrix);
+              return ((source.userData.markingFootprints ?? []) as { center: number[]; u: number[]; v: number[] }[])
+                .map(({ center, u, v }) => {
+                  const origin = new THREE.Vector3().fromArray(center).applyMatrix4(local);
+                  const at = (axis: number[]) => new THREE.Vector3().fromArray(center)
+                    .add(new THREE.Vector3().fromArray(axis)).applyMatrix4(local).sub(origin).toArray();
+                  return { center: origin.toArray(), u: at(u), v: at(v) };
+                });
+            });
             decalMeshes.push(batch);
           }
         });
@@ -12480,22 +13301,156 @@ function* createTankOwnedSteps(
       }
     }
 
+    const tailBatchFinishedAt = performance.now() - tailWait.ms;
+    yield* tailCheckpoint();
+
+    // P21 (staticDrawMerge.ts): fold contiguous same-material runs of the final
+    // layer order into one draw per articulation owner, then move every
+    // per-mesh reference a runtime owner holds onto the merged draw.
+    const staticMergeOptions = (bakeTranslations: boolean, dual: boolean,
+      onMerge: (sources: readonly VehicleMesh[], merged: VehicleMesh) => void) => {
+      const pinnedPositions = new Set<THREE.BufferAttribute | THREE.InterleavedBufferAttribute>();
+      for (const cluster of destructibleClusters.values()) {
+        for (const range of cluster.ranges) pinnedPositions.add(range.position);
+        for (const drape of cluster.drapes ?? []) pinnedPositions.add(drape.position);
+      }
+      const shadowDetail = vehicleShadowDetailOf(root);
+      return {
+        bakeTranslations,
+        dual,
+        isPinned: (mesh: VehicleMesh) => equipmentDamage.ownsGeometry(mesh.geometry)
+          || weaponDamage.ownsGeometry(mesh.geometry)
+          || pinnedPositions.has(mesh.geometry.getAttribute('position'))
+          || decalMeshes.includes(mesh),
+        isShareable: isBattleShareableMesh,
+        staticGearName: BATTLE_STATIC_BATCH_NAME,
+        nearShadow: new Set<THREE.Object3D>(shadowDetail?.detail ?? []),
+        detail: new Set<THREE.Object3D>(mobileDetailObjects.map((record) => record.object)),
+        onMerge,
+      };
+    };
+    const mergeBattleStaticRuns = (
+      records: CoplanarLayerRecord[], bakeTranslations: boolean,
+    ): CoplanarLayerRecord[] => {
+      const shadowDetail = vehicleShadowDetailOf(root);
+      const replaced = new Map<THREE.Object3D, VehicleMesh>();
+      const result = mergeContiguousStaticRuns(records, disposables, staticMergeOptions(bakeTranslations, false,
+        (sources, merged) => {
+          transferVehicleNightLenses(sources, merged);
+          transferSmokeSockets(sources, merged);
+          for (const source of sources) replaced.set(source, merged);
+        }));
+      if (result.merges) {
+        const swap = <T extends { object: THREE.Object3D }>(entries: readonly T[], make: (entry: T, object: VehicleMesh) => T): T[] => {
+          const seen = new Set<THREE.Object3D>();
+          const next: T[] = [];
+          for (const entry of entries) {
+            const merged = replaced.get(entry.object);
+            if (!merged) { next.push(entry); continue; }
+            if (seen.has(merged)) continue;
+            seen.add(merged);
+            next.push(make(entry, merged));
+          }
+          return next;
+        };
+        if (shadowDetail) {
+          markVehicleShadowDetail(root, {
+            detail: swap(shadowDetail.detail.map((object) => ({ object })), (_entry, object) => ({ object }))
+              .map(({ object }) => object),
+            proxies: shadowDetail.proxies,
+          });
+        }
+        mobileDetailObjects = swap(mobileDetailObjects, (entry, object) => ({ object, baseVisible: entry.baseVisible }));
+      }
+      root.userData.staticMergeSavedDraws = result.savedDraws;
+      root.userData.staticMergeCount = result.merges;
+      return result.records;
+    };
+
+    // 2026-10-19 (the 229 perf pass): one material object per program variant on the battle and Garage-hero builds
+    // (engine/programVariants.ts). The running gear's paint, rubber and gunmetal draw as plain meshes, instanced
+    // pools and the end-wheel batches: three re-resolved each one's program at every switch (18-36 getProgram
+    // calls a battle frame, 0.6-1.1 MB of parameter objects and key strings). Before the layers below, so each
+    // layer's material list holds the material its mesh draws.
+    if (batchStatic) root.userData.programVariants = splitProgramVariants(root);
     // Run after decoration, static batching and battle-detail regrouping so
     // every final color-pass mesh receives exactly one stable layer.
-    installCoplanarDepthLayers(root);
+    let depthLayers = collectCoplanarDepthLayers(root);
     finalizeVehicleNightLighting(root);
+    if (batchStatic && staticDrawMerge !== 'off') {
+      depthLayers = mergeBattleStaticRuns(depthLayers, staticDrawMerge === 'translations');
+    }
+    // (perf-250) the 'dual' merge: the identity build exactly, plus each translated run's merged copy beside it, hidden;
+    // the far layer order is the identity records with every copied run's parts replaced by its copy
+    let farLayers: CoplanarLayerRecord[] | null = null;
+    if (batchStatic && staticDrawMerge === 'dual') {
+      farMergeRuns = mergeContiguousStaticRuns(depthLayers, disposables, staticMergeOptions(true, true, () => {})).duals;
+      if (farMergeRuns.length) {
+        const copied = new Set<THREE.Object3D>(farMergeRuns.flatMap((run) => run.sources));
+        farLayers = [...depthLayers.filter((record) => !copied.has(record.object)),
+          ...farMergeRuns.map((run) => ({ object: run.copy, materials: [run.copy.material as THREE.Material], layer: run.layer }))];
+      }
+      root.userData.staticMergeFarCopies = farMergeRuns.length;
+      root.userData.staticMergeFarSavedDraws = farMergeRuns.reduce((sum, run) => sum + run.sources.length - 1, 0);
+    }
+    // 243: offsets bounded by contact, then the markings' draws above the armour they are painted on (coplanarDepth.ts)
+    yield* tailCheckpoint();
+    depthLayers = assignCoplanarDepth(root, depthLayers);
+    depthLayers = [...depthLayers, ...markingDepthRecords(root, depthLayers, decalMeshes)];
+    if (farLayers) {
+      yield* tailCheckpoint();
+      farLayers = assignCoplanarDepth(root, farLayers);
+      farLayers = [...farLayers, ...markingDepthRecords(root, farLayers, decalMeshes)];
+      installCoplanarDepthLayers(root, depthLayers, { far: farLayers, mode: farMergeMode });
+    } else {
+      installCoplanarDepthLayers(root, depthLayers);
+    }
+    // after the static merge, so the merged draws carry it too; it wraps the layer hook, as on main
+    installVehicleGroundReference(root);
+    const tailFinalizeFinishedAt = performance.now() - tailWait.ms;
+    yield* tailCheckpoint();
     // Retain each authored hull/turret/gun proxy and its articulation owner.
     // Only battle builds combine their submissions; no silhouette, cascade
     // cadence or Studio/Gallery selection geometry changes here.
     if (batchStatic) installArticulatedShadowBatch(root, proceduralShadowSources);
     if (batchStatic) detachEmptyLodSentinels(root);
+    // (264) a suit's shade on the armour under it, on every build that wears one (suitOcclusion.ts): after the shadow
+    // batch took its sources and every merge, before byte-identical sharing compares the draws that carry it
+    // (264 integrator) the bake's wall-clock time rides apart from its structural stats (suitOcclusionMs, a measured time
+    // the identity receipts leave out: battleEraReceipt ROOT_EXCLUSIONS, deferred-assembly-receipt TIMING)
+    if (!geometryOnly) {
+      const baked = yield* bakeSuitOcclusionSteps(root, [turretG, gunG, recoilG]);
+      if (baked) {
+        const { bakeMs, ...suitOcclusion } = baked;
+        root.userData.suitOcclusion = suitOcclusion;
+        root.userData.suitOcclusionMs = bakeMs;
+      } else root.userData.suitOcclusion = null;
+    }
+    const tailShadowBatchFinishedAt = performance.now() - tailWait.ms;
+    if (batchStatic && !geometryOnly) seedArmorPaintPanels(root);
     if (batchStatic && !staticPreview) releaseBattleGeometry=shareBattleGeometry(root);
-  };
-  const createTankMarkingsStage6 = (): void => {
-    createTankMarkingsStage3();
-  };
-  createTankMarkingsStage6();
+    // Screen-size LOD (sealed lane round 2): every LOD of the finished visual picks its level by how large the vehicle
+    // looks, so the sniper sight (a narrower field of view, cameraRig fov = 60 / zoom) draws a magnified enemy's near
+    // detail instead of its distance-culled state; unscoped views keep the authored horizons exactly.
+    installZoomAwareLods(root);
+    root.userData.tailBuildTiming = {
+      decorStartedAt: tailDecorStartedAt,
+      decorFinishedAt: tailDecorFinishedAt,
+      fillsFinishedAt: tailFillsFinishedAt,
+      normalizeFinishedAt: tailNormalizeFinishedAt,
+      batchFinishedAt: tailBatchFinishedAt,
+      finalizeFinishedAt: tailFinalizeFinishedAt,
+      shadowBatchFinishedAt: tailShadowBatchFinishedAt,
+      shareFinishedAt: performance.now() - tailWait.ms,
+      // (boot-261) the finishers' own checkpoints and their waits, apart from the decoration's (decorYieldMs)
+      checkpoints: tailWait.checkpoints,
+      waitMs: tailWait.ms,
+    };
 
+    TANK_CLONE_SOURCES.set(visual, {
+      env: { ...env, deferredAssembly: [], assembledChildren: null }, mobileDetailObjects, depthLayers,
+      battleDetailGroups, farMergeRuns, farLayers,
+    });
     visualCompleted = true;
     return visual;
   } finally {

@@ -4,6 +4,7 @@
 //   --dependency-root=/absolute/existing-install [--pairs=2] [--reuse-delay-ms=1000]
 //   [--mode=decode|worker|persistent-worker] (persistent: exactly one pair per nine cases)
 // Native runs require ordinary capture FIFO admission. No discarded warmups.
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
@@ -12,7 +13,7 @@ import { execFileSync } from 'node:child_process';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync, gunzipSync } from 'node:zlib';
-import { createCaptureLock } from './capture-lock.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 import { SOURCE_COMPOSITION_PROTOCOL, urbanCompositionCases, compositionPlan,
   compareRgba, validateCompositionTrial, measureSourceComposition } from './sourced-image-composition.mjs';
 import { SOURCE_WORKER_PROTOCOL, extractWorkerComposer, extractMainComposer, validateWorkerReply } from './sourced-image-worker.mjs';
@@ -189,7 +190,7 @@ async function runTrial(browser, url, input, plan, settings, report, workerSourc
   return row;
 }
 
-export async function runCompositionProbe(args) {
+async function runCompositionProbe(args) {
   const settings = parseCompositionOptions(args);
   const persistent = settings.mode === 'persistent-worker';
   const before = await snapshot(persistent);
@@ -238,7 +239,7 @@ export async function runCompositionProbe(args) {
       'Fresh context and disabled HTTP cache per arm; browser process, driver and OS caches remain shared.',
       'AB then BA; every result retained, no warmups or discarded first compositions.',
       'Source module delivery/import is outside timing. Exact assets are served from the recorded immutable byte buffers.',
-      'All four PBR images join readiness; earlier images receive natural group-barrier slack, recorded per image.',
+      'All three tier images (colour, normal, packed ORM) join readiness; earlier images receive natural group-barrier slack, recorded per image.',
       'The normal image is loaded/decoded but normal-canvas copying is outside these albedo/surface composer measurements.',
       'Delayed reuse recomposes the same images with existing shared readback scratch; it bypasses composeSet output caches.',
       'Reuse combines image/scratch/JIT warmth. Browser decoded data may be reclaimed; decode does not remove Canvas readback.',
@@ -276,9 +277,9 @@ export async function runCompositionProbe(args) {
     'Queued interruption uses existing FIFO dead-ticket semantics. Only owned browser/server/context/lease resources are cleaned up.',
   ];
   await writeFile(join(settings.out, 'admission.json'), JSON.stringify({ before, settings, startedAt: report.startedAt }), { flag: 'wx' });
-  const lock = createCaptureLock();
+  let hold;
   const workerOwner = { page: null };
-  let browser, server, refresher, deadline, closing, interrupted, admitted = false;
+  let browser, server, deadline, closing, interrupted, admitted = false;
   const closeBrowser = () => {
     if (!browser) return Promise.resolve();
     return closing ??= (async () => {
@@ -291,9 +292,8 @@ export async function runCompositionProbe(args) {
   const interrupt = signal => { interrupted = signal; void closeBrowser(); };
   const onInt = () => interrupt('SIGINT'), onTerm = () => interrupt('SIGTERM');
   try {
-    await lock.acquire(45 * 60 * 1000); admitted = true;
+    hold = await openCaptureHold({ label: 'sourced-image-composition-probe', timeoutMs: 45 * 60 * 1000, signals: [] /* its own signal handler stops the run */ }); admitted = true;
     process.on('SIGINT', onInt); process.on('SIGTERM', onTerm);
-    refresher = setInterval(() => lock.refresh(), 30000); refresher.unref();
     deadline = setTimeout(() => interrupt('Overall deadline'), settings.timeoutMs);
     const require = createRequire(join(settings.dependencyRoot, 'package.json'));
     const { createServer } = await import(pathToFileURL(require.resolve('vite')).href);
@@ -329,7 +329,7 @@ export async function runCompositionProbe(args) {
     const address = server.httpServer.address();
     const url = `http://127.0.0.1:${address.port}`;
     report.browserArgs = ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'];
-    browser = await puppeteer.launch({ headless: 'new', handleSIGINT: false, handleSIGTERM: false,
+    browser = await launchGuardedBrowser(puppeteer, { headless: 'new', handleSIGINT: false, handleSIGTERM: false,
       timeout: 30000, protocolTimeout: settings.trialTimeoutMs, args: report.browserArgs });
     report.browserPid = browser.process()?.pid;
     if (interrupted) throw new Error(interrupted);
@@ -357,10 +357,9 @@ export async function runCompositionProbe(args) {
     clearTimeout(deadline);
     await closeBrowser();
     if (server) await bounded(() => server.close(), 5000, 'Server close').catch(error => report.cleanupErrors.push(String(error)));
-    clearInterval(refresher);
     // Never admit the next capture while our browser is still known alive.
     if (admitted && (!browser || report.browserExitConfirmed)) {
-      lock.release(); report.ownedLeaseReleaseCalled = true;
+      await hold?.release(); report.ownedLeaseReleaseCalled = true;
     }
     process.removeListener('SIGINT', onInt); process.removeListener('SIGTERM', onTerm);
     report.after = await snapshot(persistent).catch(error => { report.errors.push(String(error)); return null; });

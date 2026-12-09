@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 function visible(hit) {
   for (let object=hit.object; object; object=object.parent) if (!object.visible) return false;
@@ -12,13 +14,9 @@ function first(root, origin, direction) {
     .intersectObject(root, true).find(visible)?.point;
 }
 
-function near(actual, expected, tolerance, label) {
-  assert.ok(Number.isFinite(actual) && Math.abs(actual-expected)<=tolerance,
-    `${label}: ${actual} vs source ${expected} ±${tolerance}`);
-}
-
 for (const quality of ['high', 'low']) {
-  const tank=createTank('t90sm_x', null, {quality, proceduralOnly:true, geometryReceipt:true, batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('t90sm', null, {quality, proceduralOnly:true, geometryReceipt:true, batchStatic:false});
   try {
     tank.root.updateMatrixWorld(true);
     const turret=tank.root.getObjectByName('rig_turret');

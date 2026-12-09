@@ -11,12 +11,14 @@ import {
   type PhaseSceneResidency,
 } from '../engine/phaseSceneResidency.ts';
 
-export type GarageSkyConfig = MapSkyConfig;
+type GarageSkyConfig = MapSkyConfig;
 
 export type GaragePresentationRestoreReceipt = GarageGpuRestoreReceipt;
 
-export interface GaragePresentationRestoreContext {
+interface GaragePresentationRestoreContext {
   resourcesReleased: boolean;
+  /** False once the caller abandoned this restore (perf-246: Battle Again over a preparation behind the report). */
+  isCurrent?: () => boolean;
 }
 
 interface GarageLightingPort {
@@ -24,7 +26,7 @@ interface GarageLightingPort {
   setSun(sunDirection: THREE.Vector3, config: GarageSkyConfig): void;
 }
 
-export interface GaragePhasePresentationOptions {
+interface GaragePhasePresentationOptions {
   scene: THREE.Scene;
   stageRoot: THREE.Object3D;
   dressingRoot: THREE.Object3D;
@@ -56,12 +58,22 @@ export interface GaragePhasePresentationRuntime {
   swapWorld(previous: THREE.Object3D | null, next: THREE.Object3D): void;
   setWorldActive(root: THREE.Object3D | null, active: boolean): void;
   invalidateGpu(): boolean;
-  restoreGpu(): Promise<GaragePresentationRestoreReceipt>;
+  restoreGpu(isCurrent?: () => boolean): Promise<GaragePresentationRestoreReceipt>;
   diagnostics(): GaragePhasePresentationDiagnostics;
 }
 
 const GARAGE_SUN_COLOR = 0xf2f0ea;
 const GARAGE_SUN_INTENSITY_SCALE = 0.55;
+/** The showroom's two authored spots (candela), the sealed bays' rig. */
+const GARAGE_SPOT_INTENSITY = Object.freeze({ a: 64, b: 48 });
+/**
+ * (garage-env-276) Under an open yard's grounded light the showroom spots carry this share of the model's sun at the
+ * hero, together: a readability lift, not a second key. At their authored 64 and 48 they put about a third of the sun on
+ * the hero from the camera's side, straight into the shadows the camera sees; a battle's fill is its sky's environment
+ * alone. Scaled to the sun the model resolves, they keep its key-to-fill ratio at every exposure (the model's exposure
+ * scales every light alike). The hero's floor (garageQualityRubric.ts GARAGE_HERO_LUMA_FLOOR) guards the lift.
+ */
+export const GARAGE_OPEN_SPOT_SHARE = 0.1;
 
 /**
  * Owns the phase-exclusive Garage scene roots, authored key lights, neutral
@@ -96,8 +108,8 @@ export function createGaragePhasePresentationRuntime({
     throw new TypeError('garage phase presentation requires every scene lifecycle port');
   }
 
-  const spotA = new THREE.SpotLight(0xf2f0e8, 64, 60, 0.5, 0.85, 1.6);
-  const spotB = new THREE.SpotLight(0xdce3ec, 48, 60, 0.6, 0.8, 1.6);
+  const spotA = new THREE.SpotLight(0xf2f0e8, GARAGE_SPOT_INTENSITY.a, 60, 0.5, 0.85, 1.6);
+  const spotB = new THREE.SpotLight(0xdce3ec, GARAGE_SPOT_INTENSITY.b, 60, 0.6, 0.8, 1.6);
   const spotTarget = new THREE.Object3D();
 
   const positionLights = (): void => {
@@ -129,13 +141,16 @@ export function createGaragePhasePresentationRuntime({
   });
   let restoreReceipt: GaragePresentationRestoreReceipt | null = null;
   let restoreDepth = 0;
+  // The residency's restore callback takes no arguments: the caller's abandonment check rides here for its duration.
+  let restoreIsCurrent: (() => boolean) | undefined;
   const restorePresentation = async (
     resourcesReleased: boolean,
   ): Promise<GaragePresentationRestoreReceipt> => {
     restoreDepth += 1;
     restoreReceipt = null;
     try {
-      restoreReceipt = await restorePresentationGpu({ resourcesReleased });
+      restoreReceipt = await restorePresentationGpu(restoreIsCurrent
+        ? { resourcesReleased, isCurrent: restoreIsCurrent } : { resourcesReleased });
       return restoreReceipt;
     } finally {
       restoreDepth -= 1;
@@ -149,6 +164,43 @@ export function createGaragePhasePresentationRuntime({
       await restorePresentation(true);
     },
   });
+
+  // 2026-11-02 audit R5: one restore at a time. An overlapping caller joins the restore in flight instead of starting
+  // a second upload or replacing its abandonment check; it shares the receipt when that restore left the Garage
+  // resident, and otherwise (abandoned, failed, or superseded by a context loss) runs its own if it still wants one.
+  let restoreInFlight: Promise<GaragePresentationRestoreReceipt> | null = null;
+  const runRestore = async (isCurrent?: () => boolean): Promise<GaragePresentationRestoreReceipt> => {
+    restoreIsCurrent = isCurrent;
+    try {
+      const renewed = await gpuResidency.resume();
+      if (!renewed) {
+        await restorePresentation(false);
+      }
+    } finally {
+      restoreIsCurrent = undefined;
+    }
+    if (!restoreReceipt) {
+      throw new Error('Garage GPU restoration completed without a receipt');
+    }
+    return restoreReceipt;
+  };
+  const restoreGpu = async (isCurrent?: () => boolean): Promise<GaragePresentationRestoreReceipt> => {
+    while (restoreInFlight) {
+      const joined = restoreInFlight;
+      try {
+        const receipt = await joined;
+        if (gpuResidency.diagnostics().phase === 'resident' || (isCurrent && !isCurrent())) return receipt;
+      } catch (error) {
+        if (isCurrent && !isCurrent()) throw error;
+      }
+      if (restoreInFlight === joined) restoreInFlight = null;
+    }
+    const run = runRestore(isCurrent);
+    restoreInFlight = run;
+    const clear = (): void => { if (restoreInFlight === run) restoreInFlight = null; };
+    run.then(clear, clear);
+    return run;
+  };
 
   const setActive = (active: boolean): void => {
     if (spotA.visible === active) return;
@@ -178,6 +230,28 @@ export function createGaragePhasePresentationRuntime({
           sunIntensity: (skyConfig.sunIntensity ?? 4.5) * GARAGE_SUN_INTENSITY_SCALE,
         }
       : skyConfig);
+    fitSpotsToLight();
+  };
+
+  /**
+   * (garage-env-276) The showroom spots follow the light the shown pack lit with: under an open yard's grounded model
+   * they share GARAGE_OPEN_SPOT_SHARE of its sun at the hero between them (each spot's share by its authored weight, its
+   * falloff at its distance: three's punctual law, intensity over distance to the decay), and a sealed bay's authored
+   * rig keeps them as authored.
+   */
+  const fitSpotsToLight = (): void => {
+    const model = scene.userData.lightModel as { mode?: string; sunIntensity?: number } | undefined;
+    if (model?.mode !== 'physical' || !(Number(model.sunIntensity) > 0)) {
+      spotA.intensity = GARAGE_SPOT_INTENSITY.a;
+      spotB.intensity = GARAGE_SPOT_INTENSITY.b;
+      return;
+    }
+    const atHero = (spot: THREE.SpotLight, intensity: number): number =>
+      intensity / Math.max(1e-3, spot.position.distanceTo(spotTarget.position)) ** spot.decay;
+    const authored = atHero(spotA, GARAGE_SPOT_INTENSITY.a) + atHero(spotB, GARAGE_SPOT_INTENSITY.b);
+    const scale = Math.min(1, (GARAGE_OPEN_SPOT_SHARE * Number(model.sunIntensity)) / authored);
+    spotA.intensity = GARAGE_SPOT_INTENSITY.a * scale;
+    spotB.intensity = GARAGE_SPOT_INTENSITY.b * scale;
   };
 
   const place = (): void => {
@@ -205,16 +279,7 @@ export function createGaragePhasePresentationRuntime({
     swapWorld: sceneResidency.swapWorld,
     setWorldActive: sceneResidency.setWorldActive,
     invalidateGpu: gpuResidency.invalidate,
-    async restoreGpu() {
-      const renewed = await gpuResidency.resume();
-      if (!renewed) {
-        await restorePresentation(false);
-      }
-      if (!restoreReceipt) {
-        throw new Error('Garage GPU restoration completed without a receipt');
-      }
-      return restoreReceipt;
-    },
+    restoreGpu,
     diagnostics: () => ({
       scene: { ...sceneResidency.stats },
       gpu: gpuResidency.diagnostics(),

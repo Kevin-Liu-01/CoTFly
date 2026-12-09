@@ -2,8 +2,20 @@
 // the nearest researched donor and applies explicit identity/balance changes;
 // visual geometry remains in the demand-loaded procedural family builders.
 import { TANK_SPECS, ALL_TANK_IDS, fitArmorToDims } from './specs.ts';
+import { tankSeedId } from './tankIdAliases.ts';
+import {T72BU_X_SOURCE_DATUMS,createT72BUXArmorZones} from './t72buXArmor.ts';
+import { REVOLUTION_PROTO_FRAME } from './profiles/leopardRevolutionPrototypeFrame.ts';
+import {
+  LEOPARD_IMPROVED_AUTHORED_WIDTH_M,
+  LEOPARD_IMPROVED_HULL_WIDTH_SCALE,
+  scaleLeopardImprovedHullArmor,
+} from './profiles/leopardImprovedHull.ts';
+import { DONOR_SPECS, TKX_PROTOTYPE_FRAME, donorSpec } from './donorSpecs.ts';
 import {
   apfsdsPenetration as apfsdsPens,
+  frontPlate,
+  LEOPARD1A5_262_GUN_PITCH_BY_YAW_DEG,
+  modernArmor,
   reactivePlate,
   shell,
   type ArmorEnvelope,
@@ -11,6 +23,12 @@ import {
   type MutableVec3Tuple,
   type Vec3Tuple,
 } from './specHelpers.ts';
+import { rateChallenger1Armor, type Challenger1HullFront } from './challenger1Armor.ts';
+import {
+  CHALLENGER1_SUPPLIED_DATUMS, CHALLENGER1_SUPPLIED_MANTLET_FACE,
+} from './profiles/challenger1XSuppliedFrame.ts';
+import { applySourceXWesternAuxArmor } from './sourceXWesternAuxArmor.ts';
+import { stripSilhouetteDimensions } from './fleetSpecRegistry.ts';
 import type {
   FleetDimensions,
   FleetGunSpec,
@@ -47,10 +65,10 @@ interface MerkavaArmorOptions {
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const tankSpecs: Record<string, FleetTankSpec> = TANK_SPECS;
 
+// Registered specs first, then the unregistered donor templates (leo2a7,
+// t72b3, merkava4, t72b_1987) that were hidden saved records until 2026-09-23.
 function requireFleetSpec(id: string): FleetTankSpec {
-  const spec = tankSpecs[id];
-  if (!spec) throw new Error(`Fleet donor missing or incomplete: ${id}`);
-  return spec;
+  return donorSpec(tankSpecs, id);
 }
 
 function armorWithoutEra(
@@ -67,7 +85,9 @@ function armorWithoutEra(
   return armor;
 }
 
-function abramsReactiveArmor(baseId: string, prefix: string): ArmorEnvelope {
+function abramsReactiveArmor(baseId: string, idPrefix: string): ArmorEnvelope {
+  // Plate names keep their schema-1 spelling (tankIdAliases.ts), so a rename never renames a hit zone.
+  const prefix = tankSeedId(idPrefix);
   const armor = copy(requireFleetSpec(baseId).armor);
   // The donor M1A2 now owns live ERA zones for its visible cassette arrays.
   // Derivative marks replace those zones with their own namespace rather
@@ -94,6 +114,7 @@ function make(
 ): FleetTankSpec {
   const donor = requireFleetSpec(baseId);
   const spec = copy(donor);
+  if (baseId === 'leo1a5') spec.gunPitchByYawDeg = LEOPARD1A5_262_GUN_PITCH_BY_YAW_DEG;
   spec.id = id;
   spec.name = name;
   spec.nation = nation;
@@ -112,6 +133,43 @@ function make(
   // e.g. m60a1 carried Leopard-1-sized armor 1.2 m shorter than its render,
   // so shots at the rendered turret resolved as air. Refit the copy.
   if (patch.dims) fitArmorToDims(spec.armor, baseDims, spec.dims);
+  return spec;
+}
+
+/** 258 (vehicles-hit-volume-fit-258): the M60A1 copies the Leopard 1A5's armour and with it the Leopard's spaced side
+ * skirts; no M48 or M60 draws one (nor had one), and the copied plates stood 20 cm off the hull and 27 cm past its
+ * rear: armour where nothing is drawn. The whole Patton line derives from this spec (the M46, M47, M48A5, M60A2 and
+ * M60A3). */
+function withoutSkirts(spec: FleetTankSpec): FleetTankSpec {
+  spec.armor.hullPlates = spec.armor.hullPlates.filter((plate) => !/^skirt_[LR]$/.test(plate.name ?? ''));
+  return spec;
+}
+
+function makeRevolutionPrototype(): FleetTankSpec {
+  const spec = make('leo2a7', 'leo2_revolution_proto', 'Leopard 2 Revolution Proto', 'Germany', {
+    hp: 2550, weightTons: 60, topSpeedKmh: 70,
+    dims: { hullLengthM: 7.72, overallLengthM: 9.97, widthM: 4.00, heightM: 2.64 },
+  });
+  // The redesigned turret keeps the authored gun station. Replace the stale
+  // donor firing frame so shells and barrel collision follow the visible gun.
+  spec.armor.turretPivot = [...REVOLUTION_PROTO_FRAME.turretPivot];
+  spec.armor.gunPivot = [...REVOLUTION_PROTO_FRAME.gunPivot];
+  spec.armor.gunBarrel.lengthM = REVOLUTION_PROTO_FRAME.barrelLengthM;
+  spec.armor.gunBarrel.radiusM = REVOLUTION_PROTO_FRAME.barrelRadiusM;
+  return spec;
+}
+
+function makeLeopardImproved(): FleetTankSpec {
+  const spec = make('leo2a7', 'leo2_improved', 'Leopard 2 Improved', 'Germany', {
+    hp: 2650, weightTons: 66.5, topSpeedKmh: 63,
+    // Preserve the configured height and broad-body P95 datum. Narrow only
+    // the hull after the donor fit so the turret armor does not shrink.
+    dims: { hullLengthM: 7.72, overallLengthM: 10.97,
+      widthM: LEOPARD_IMPROVED_AUTHORED_WIDTH_M,
+      heightM: 2.87, silhouetteHeightM: 2.50 },
+  });
+  scaleLeopardImprovedHullArmor(spec.armor, LEOPARD_IMPROVED_HULL_WIDTH_SCALE);
+  spec.dims.widthM *= LEOPARD_IMPROVED_HULL_WIDTH_SCALE;
   return spec;
 }
 
@@ -153,9 +211,49 @@ function merkavaArmor({ glacis, lower, wedge, notch, side }: MerkavaArmorOptions
   return armor;
 }
 
-const SPECS: FleetTankSpec[] = [
-  make('challenger2', 'challenger1', 'Challenger 1 Mk.3', 'UK',
-    {
+// T-72B obr. 1985 left the saved fleet on 2026-09-23 (hidden-fleet cleanup);
+// its make() row stays the combat donor of t72m1_jaguar (poland.ts) and
+// t72b_1987 (sourceXSecondWaveSpecs.ts) as an unregistered template.
+DONOR_SPECS.t72b_1987 = make('t72b3', 't72b_1987', 'T-72B obr. 1985', 'USSR/Russia',
+  { hp: 1950, weightTons: 44.5, topSpeedKmh: 60, reverseSpeedKmh: 12, gun: { reloadS: 7.2 } });
+
+function makePendekar():FleetTankSpec {
+const spec=make('t72b3', 'pt91m', 'PT-91M Pendekar', 'Poland',
+    { hp: 2150, weightTons: 48.5, topSpeedKmh: 70, reverseSpeedKmh: 20,
+      gun: {
+        reloadS: 7.0,
+        shells: requireFleetSpec('t72b3').gun.shells.map((round, index) => ({
+          ...round,
+          ...(index === 0 ? { dmg: 520, pen100Mm: 720, pen1000Mm: 665, pen2000Mm: 590 }
+            : index === 1 ? { dmg: 480 } : { dmg: 585 }),
+        })),
+      },
+      visual: {
+        scheme: 'stripes', base: '#394b3c', weather: '#53604a',
+        patches: ['#202820', '#4a3b30', '#70634a'], camoScale: 0.42,
+        marking: 'number', number: '312', trackWidthM: .56169,
+      },
+      dims: { ...T72BU_X_SOURCE_DATUMS.dims, widthM:3.66 } });
+  // Owner-selected first-party T-72BU shape; retain Pendekar combat balance.
+  spec.variantOf='t72bu';spec.publicVisualFallback=null;
+  const {turretPivot,trunnion,muzzleZ}=T72BU_X_SOURCE_DATUMS;
+  spec.armor.turretPivot=[...turretPivot];
+  spec.armor.gunPivot=[trunnion[0]-turretPivot[0],trunnion[1]-turretPivot[1],trunnion[2]-turretPivot[2]];
+  spec.armor.gunBarrel.lengthM=muzzleZ-trunnion[2];spec.armor.gunBarrel.radiusM=.129446;
+  // The rendered rectangular arrays use these semantic fields; exact native
+  // triangles and the rebuilt permanent shell are regenerated into anatomy.
+  spec.armor.hullPlates=spec.armor.hullPlates.filter(p=>!p.era);
+  spec.armor.turretPlates=spec.armor.turretPlates.filter(p=>!p.era);
+  const zones=createT72BUXArmorZones();
+  spec.armor.hullPlates.push(...zones.hullPlates);spec.armor.turretPlates.push(...zones.turretPlates);
+  return spec;
+}
+
+/** The Challenger 1 combat row (release 262: the Mk 1, the Mk 2 and the fictional FV4030/5 and FV4030/6 share it; a
+ *  fresh object per call), on the Challenger 2's plate layout rated with the Challenger 1's public armour estimates
+ *  (challenger1Armor.ts). */
+const challenger1Row = (hull: Challenger1HullFront): VariantPatch => ({
+      armor: rateChallenger1Armor(copy(requireFleetSpec('challenger2').armor), hull),
       // Tier IX late-Cold-War heavy MBT: strong protection and a dependable
       // rifled-gun cycle, paid for with lower agility than its faster peers.
       hp: 2350,
@@ -174,8 +272,66 @@ const SPECS: FleetTankSpec[] = [
           shell('L34 WP Smoke', 'HE', 120, 10, 10, 100, 650),
         ],
       },
-      dims: { hullLengthM: 8.32, overallLengthM: 11.5, widthM: 3.52, heightM: 2.95 } }),
-  make('chieftain_mk10', 'chieftain5', 'Chieftain Mk.5', 'UK',
+      dims: { hullLengthM: 8.32, overallLengthM: 11.5, widthM: 3.52, heightM: 2.95 } });
+
+/** The owner's 266 pick from the Challenger 1 camo sheet (2026-10-31, "mix of 1980s and stone"): the 1980s BAOR NATO
+ *  green with large black patches for the Mk 1 and Mk 2 and the FV4030s built on them (the Op Granby Mk 3 goes plain
+ *  stone, sourceXSecondWaveSpecs.ts). camoScale 0.8 draws the period scheme's large patches. The shared paint's field
+ *  art gives a three-colour palette's first patch 18 % of the hull and its second 36 %: the base repeated as the first
+ *  patch leaves the black on about 30 %, the sparse patches of the sheet the owner picked from (a lone black patch
+ *  covered half the hull). */
+const challenger1BaorCoat = () => ({ scheme: 'nato', base: '#414c38', weather: '#48543e', patches: ['#414c38', '#1e201d'], camoScale: 0.8 });
+
+/** A real Challenger 1 mark on the supplied-file build (release 262; owner 2026-10-28: the Mk 3's turret "is what it is
+ *  actually like"): the build's dimensions, turret ring, trunnion and muzzle, and its installed skirts as the spaced
+ *  armour, as the Mk 3 takes them (sourceXSecondWaveSpecs.ts), without the Op Granby applique. */
+function onChallenger1SuppliedBuild(id: string, name: string): FleetTankSpec {
+  const D = CHALLENGER1_SUPPLIED_DATUMS, row = challenger1Row('early');
+  const spec = make('challenger2', id, name, 'UK', { ...row, dims: { ...D.dims }, visual: challenger1BaorCoat() });
+  stripSilhouetteDimensions(spec.dims);
+  spec.armor.turretPivot = [...D.turretPivot];
+  spec.armor.gunPivot = [D.trunnion[0] - D.turretPivot[0], D.trunnion[1] - D.turretPivot[1], D.trunnion[2] - D.turretPivot[2]];
+  spec.armor.gunBarrel.lengthM = D.muzzleZ - D.trunnion[2];
+  applySourceXWesternAuxArmor(spec, id);
+  drawChallenger1MantletSlot(spec.armor);
+  return spec;
+}
+
+/** Release 280 (Main's ruling B, 2026-11-28: "the armour follows the drawing"): the mantlet slot measured on the drawn
+ *  build, as the KF51 EVO's mantlet is (kf51Specs.ts). The Challenger 2 layout's plate, calibrated onto the turret's
+ *  asymmetric bounds (x -1.424..+1.4765, the earlier courses' authored asymmetry), stood at x -0.204..+0.256: centred 26 mm
+ *  right of the turret's axis, so the right cheek's inner 43 mm read the slot and the left cheek's 9 mm did not. This one
+ *  stands on the drawn mantlet, symmetric about the axis. Its name, thickness and
+ *  ratings are the template's (rateChallenger1Armor and the balance pass's turret front reach it by name); `drawn` keeps
+ *  the calibration from moving it, and `template` is what a variant on another build takes back (sourceXFleetSpecs.ts).
+ *  Authored before the 1.10 size (vehicleSizePolicy.ts scales every plate).
+ *  Release 280 r2 (Main 2026-11-28, from the CR2 mantlet lane): the gun now pitches a mantlet block between the cheeks
+ *  (challenger1XSuppliedGun.ts addMantlet), so the plate keeps the template's gunFollow (on main it pitches with the gun;
+ *  the first drawn plate dropped it and stood turret-fixed) and lies on the block's face at 0 degrees of pitch
+ *  (CHALLENGER1_SUPPLIED_MANTLET_FACE, the block's nose): its window, its plane and its lean (upright), not the opening
+ *  round the block nor the template's place 0.25-0.35 m ahead of it ("The template's depth in ruling B was about keeping
+ *  its thickness and ratings, not a position that floats"). */
+function drawChallenger1MantletSlot(armor: ArmorEnvelope): void {
+  const index = armor.turretPlates.findIndex((plate) => plate.name === 'mantlet_slot');
+  if (index < 0) throw new Error('Challenger 1: the mantlet slot plate is missing');
+  const template = armor.turretPlates[index], o = CHALLENGER1_SUPPLIED_MANTLET_FACE;
+  armor.turretPlates[index] = {
+    ...frontPlate(template.name, template.physicalMm, o.halfWidth, o.bottomY, o.faceZ, o.topY, o.faceZ,
+      { keMm: template.keMm, ceMm: template.ceMm, gunFollow: template.gunFollow }),
+    drawn: true, template,
+  };
+}
+
+const SPECS: FleetTankSpec[] = [
+  onChallenger1SuppliedBuild('challenger1_mk2', 'Challenger 1 Mk.3'),
+  // Release 262 (owner 2026-10-27, "so we can have annother mk"): the Mk 1, on the Mk 2's build and combat row.
+  onChallenger1SuppliedBuild('challenger1_mk1', 'Challenger 1 Mk 1'),
+  // Release 262 (owner 2026-10-28: "use the weird turrets we invented to make nnew tanks like ... X variants"): the
+  // fictional FV4030/5 (the wide wedge turret and an applique kit after the Op Granby fit) and FV4030/6
+  // (the sleek turret) on the hull rebuilt from the Challenger 1's references, on the Challenger 1's combat row.
+  make('challenger2', 'challenger_x', 'FV4030/5', 'UK', { ...challenger1Row('late'), visual: challenger1BaorCoat() }),
+  make('challenger2', 'challenger_x_sleek', 'FV4030/6', 'UK', { ...challenger1Row('early'), visual: challenger1BaorCoat() }),
+  make('chieftain_mk9', 'chieftain3', 'Chieftain Mk.5', 'UK',
     { hp: 1850, topSpeedKmh: 48, gun: { reloadS: 7.8 },
       visual: { trackWidthM: 0.656 },
       dims: { hullLengthM: 7.52, overallLengthM: 10.79, widthM: 3.50, heightM: 2.90 } }),
@@ -183,8 +339,20 @@ const SPECS: FleetTankSpec[] = [
   // 25 mm ammo + a TOW rail on a vehicle that mounts neither — and the old
   // gun-level 0.45 s reload applied to that inherited TOW (900 dmg HEAT at
   // 2 rps). Real 30 mm RARDEN belts, per-shell reloads, no missile.
+  // 268: the Warrior keeps the Bradley armour its plates were fitted to (modern3Specs.ts before the M2A2's re-measure
+  // to the owner's model); the Milan, the TES(H) and the Ares clone this row.
   make('m2a2_bradley', 'fv510', 'FV510 Warrior', 'UK',
     { hp: 1400, weightTons: 25.4, topSpeedKmh: 75, hullTraverseDegS: 45,
+      armor: modernArmor({
+        hl: 3.27, hw: 1.635, inW: 0.95, floor: 0.45, trkTop: 0.95, roofY: 1.90,
+        turretPivot: [0, 1.895, -0.45], gunPivot: [-0.075, 0.375, 0.60],
+        barrelLenM: 2.30, barrelRadM: 0.038,
+        glacis: [40, 60, 60], lower: [40, 50, 50], side: [30, 30, 30],
+        skirt: [25, 30, 60], rear: 25, roof: 20,
+        tw: 0.82, tFrontZ: 0.98, tRearZ: -1.05, tH: 0.87,
+        cheek: [35, 60, 60], tSide: [30, 30, 30], tRear: 25, tRoof: 20,
+        mantlet: [40, 60, 60], loader: false,
+      }),
       gun: {
         caliberMm: 30, reloadS: 0.75, soundProfile: 'rarden-l21a1',
         shells: [
@@ -197,34 +365,23 @@ const SPECS: FleetTankSpec[] = [
         ],
       },
       dims: { hullLengthM: 6.34, overallLengthM: 6.34, widthM: 3.03, heightM: 2.80 } }),
-  // Preserve the original authored Revolution as its own vehicle. Clone the
-  // original donor independently so later Revolution geometry/spec revisions
-  // cannot change the prototype's dimensions, paint or combat data.
-  make('leo2a7', 'leo2_revolution_proto', 'Leopard 2 Revolution Proto', 'Germany',
-    { hp: 2550, weightTons: 60, topSpeedKmh: 70,
-      dims: { hullLengthM: 7.72, overallLengthM: 9.97, widthM: 4.00, heightM: 2.64 } }),
+  // Independent prototype: retained chassis and combat data, owner-directed
+  // ancestor turret (2026-09-23), distinct from the current Revolution.
+  makeRevolutionPrototype(),
   make('leo2a7', 'leo2_revolution', 'Leopard 2 Revolution', 'Germany',
     { hp: 2550, weightTons: 60, topSpeedKmh: 70,
       // Published basic height excludes the elevated weapon-station hood.
       // Owner source measured hood top is 2.866 m above its track datum.
       dims: { hullLengthM: 7.72, overallLengthM: 9.97, widthM: 4.00,
         heightM: 2.64, silhouetteHeightM: 2.866 } }),
-  make('leo2a6', 'leo2a5', 'Leopard 2A5', 'Germany',
+  make('leo2a4', 'leo2a4_v', 'Leopard 2A4 V', 'Germany',
     { hp: 2350, weightTons: 59.5, gun: { reloadS: 6.4 },
       dims: { hullLengthM: 7.72, overallLengthM: 9.97, widthM: 3.75, heightM: 2.64 },
       // bakeDirt deck equalizer (f243966; r10 A/B: deck med -> 56.6 toward
       // ref 59.9, deck sub45 -507, hero-rr -307, gear/rear/glacis identical;
       // caution logged: deck over92 72 -> 154 vs ref 29 — critic adjudicates).
       visual: { bakeDirtDeckEq: true } }),
-  make('leo2a7', 'leo2a7v', 'Leopard 2A7V', 'Germany',
-    { hp: 2650, weightTons: 66.5, topSpeedKmh: 63,
-      // 2.87 m remains the published configured-vehicle envelope.  Geometry
-      // validation uses the authored broad-body P95 (2.50 m) rather than
-      // pretending the narrow PERI/antenna equipment peak fills the roof.
-      // The retained reference measures its broad welded roof around 2.44 m;
-      // this target therefore remains source-close without copying its mesh.
-      dims: { hullLengthM: 7.72, overallLengthM: 10.97, widthM: 4.00,
-        heightM: 2.87, silhouetteHeightM: 2.50 } }),
+  makeLeopardImproved(),
   make('m1a1', 'm1a1ha', 'M1A1HA Abrams', 'USA',
     { hp: 2350, weightTons: 62, gun: { reloadS: 6.3 },
       // §5.73-1 P95 datum: the owner-mandatory full-vehicle ghillie now
@@ -232,32 +389,32 @@ const SPECS: FleetTankSpec[] = [
       // seated cover measures a 2.80 m combat envelope; 2.44 m remains the
       // bare turret datum and is no longer honest for this configured mark.
       dims: { heightM: 2.80 } }),
-  make('m1a2', 'm1a2_sepv2', 'M1A2 Abrams SEPv2', 'USA',
+  make('m1a1_abrams_hc', 'm1a1_abrams_aim', 'M1A1 Abrams AIM', 'USA',
     { hp: 2600, weightTons: 66.8, gun: { reloadS: 6.0 },
-      armor: abramsReactiveArmor('m1a2', 'm1a2_sepv2'),
+      armor: abramsReactiveArmor('m1a1_abrams_hc', 'm1a1_abrams_aim'),
       // §5.73-1 P95 datum: elevated armored CROWS plus its seated ghillie
       // cover measures 3.44 m on the authoritative mask.
       dims: { heightM: 3.44 } }),
-  // m1a2_sepv3 (§5.07 owner order 2026-08-07): M1A2 SEPv3 — redesignated
+  // m1a1_abrams_fep (§5.07 owner order 2026-08-07): M1A2 SEPv3 — redesignated
   // M1A2C in Sept 2018; first shown AUSA Oct 2015. PURE PROCEDURAL variant
-  // on the m1a2 family rig (ABRAMS_PROFILES m1a2_sepv3) — NO recovered GLB
+  // on the m1a1_abrams_hc family rig (ABRAMS_PROFILES m1a1_abrams_fep) — NO recovered GLB
   // ships or registers for this id (the local m1a2_sepv3_dannzjs.glb is a
   // measurement-influence source only: its print is the adjudicated
   // mislabeled-Leopard/odd-dims asset, see docs/references/tanks/m1a2.md;
   // footprint stays 7.93/9.77/3.66; §5.73-1 now derives height from the
   // mandatory-kit P95 envelope (3.18 below). community: null — original
   // build, nothing recovered to credit.
-  make('m1a2', 'm1a2_sepv3', 'M1A2 SEPv3', 'USA',
+  make('m1a1_abrams_hc', 'm1a1_abrams_fep', 'M1A2 SEPv3', 'USA',
     { hp: 2700, weightTons: 67.5, gun: { reloadS: 5.8 },
-      armor: abramsReactiveArmor('m1a2', 'm1a2_sepv3'),
+      armor: abramsReactiveArmor('m1a1_abrams_hc', 'm1a1_abrams_fep'),
       // FALSE-0 four-box + temporary 1024 datum replica: the wide/low CROWS
       // plus mandatory ghillie cover measures a 3.18 m P95 envelope.
       dims: { heightM: 3.18 }, community: null, visual: { number: '34' } }),
   // DUAL-GATE GRADUATE (2026-07-31, commit 0f5cd55): m60a1's procedural build
-  // passed geometry min 90.7 + shaded parity min 9/10 — the recovered GLB is
-  // retired and the procedural model ships EVERYWHERE (local + public), so no
+  // passed geometry min 90.7 + shaded parity min 9/10 — the procedural model
+  // ships EVERYWHERE (local + public), so no
   // publicVisualFallback: its own regenerated icons are legal to distribute.
-  make('leo1a5', 'm60a1', 'M60A1 Patton', 'USA',
+  withoutSkirts(make('leo1a5', 'm60a1', 'M60A1 Patton', 'USA',
     { hp: 2050, weightTons: 49.7, topSpeedKmh: 50, reverseSpeedKmh: 16,
       gun: {
         reloadS: 6.8, baseAccuracy: 0.30, aimTimeS: 1.8,
@@ -271,23 +428,8 @@ const SPECS: FleetTankSpec[] = [
         })),
       },
       publicVisualFallback: null, community: null,
-      dims: { hullLengthM: 6.946, overallLengthM: 9.436, widthM: 3.631, heightM: 3.27 } }),
-  make('t72b3', 'pt91m', 'PT-91M Pendekar', 'Poland',
-    { hp: 2150, weightTons: 48.5, topSpeedKmh: 70, reverseSpeedKmh: 20,
-      gun: {
-        reloadS: 7.0,
-        shells: requireFleetSpec('t72b3').gun.shells.map((round, index) => ({
-          ...round,
-          ...(index === 0 ? { dmg: 520, pen100Mm: 720, pen1000Mm: 665, pen2000Mm: 590 }
-            : index === 1 ? { dmg: 480 } : { dmg: 585 }),
-        })),
-      },
-      visual: {
-        scheme: 'stripes', base: '#394b3c', weather: '#53604a',
-        patches: ['#202820', '#4a3b30', '#70634a'], camoScale: 0.42,
-        marking: 'number', number: '312', trackWidthM: 0.50,
-      },
-      dims: { hullLengthM: 6.86, overallLengthM: 9.53, widthM: 3.59, heightM: 2.19 } }),
+      dims: { hullLengthM: 6.946, overallLengthM: 9.436, widthM: 3.631, heightM: 3.27 } })),
+  makePendekar(),
   make('merkava4', 'merkava1b', 'Merkava Mk.1B', 'Israel',
     { hp: 1900, weightTons: 60, topSpeedKmh: 46, gun: { reloadS: 7.8 },
       dims: { hullLengthM: 7.45, overallLengthM: 8.63, widthM: 3.70, heightM: 2.65 } }),
@@ -328,15 +470,15 @@ const SPECS: FleetTankSpec[] = [
         notch: [400, 480], side: [360, 520],
       }),
       dims: { hullLengthM: 7.60, overallLengthM: 9.04, widthM: 3.72, heightM: 2.66 } }),
-  make('merkava4', 'merkava3d', 'Merkava Mk.3D', 'Israel',
-    { hp: 2700, enginePowerHp: 1200, weightTons: 65,
+  make('merkava4', 'merkava3_baz', 'Merkava Mk.3D', 'Israel',
+    { hp: 2500, enginePowerHp: 1200, weightTons: 65,
       topSpeedKmh: 60, reverseSpeedKmh: 20, hullTraverseDegS: 38,
       turretTraverseDegS: 38, gunPitchDegS: 30, gunDepressionDeg: 8,
       terrainResistance: { hard: 0.75, medium: 0.85, soft: 1.50 },
       gun: merkavaGun({
-        reloadS: 5.9, accuracy: 0.28, aimTimeS: 1.6,
-        kinetic: [891, 810, 730, 560, 1710], heat: [650, 520],
-        heDamage: 630, moduleDmg: 130,
+        reloadS: 6.2, accuracy: 0.29, aimTimeS: 1.7,
+        kinetic: [830, 755, 680, 560, 1710], heat: [620, 500],
+        heDamage: 600, moduleDmg: 125,
         bloom: { move: 0.055, hullRot: 0.075, turret: 0.05, afterShot: 2.10 },
       }),
       armor: merkavaArmor({
@@ -348,14 +490,14 @@ const SPECS: FleetTankSpec[] = [
   // early/non-Trophy 4B fit and uses its own dormant bespoke profile rather
   // than inheriting the Mk.4M/Windbreaker furniture.
   make('merkava4', 'merkava4b', 'Merkava Mk.4B', 'Israel',
-    { hp: 2800, enginePowerHp: 1500, weightTons: 65,
+    { hp: 2550, enginePowerHp: 1500, weightTons: 65,
       topSpeedKmh: 64, reverseSpeedKmh: 25, hullTraverseDegS: 40,
       turretTraverseDegS: 40, gunPitchDegS: 32, gunDepressionDeg: 8,
       terrainResistance: { hard: 0.68, medium: 0.78, soft: 1.40 },
       gun: merkavaGun({
-        reloadS: 5.6, accuracy: 0.27, aimTimeS: 1.5,
-        kinetic: [916, 833, 750, 550, 1730], heat: [680, 510],
-        heDamage: 620, moduleDmg: 130,
+        reloadS: 6.5, accuracy: 0.31, aimTimeS: 1.9,
+        kinetic: [794, 722, 650, 520, 1710], heat: [600, 480],
+        heDamage: 590, moduleDmg: 125,
         bloom: { move: 0.05, hullRot: 0.07, turret: 0.045, afterShot: 2.00 },
       }),
       armor: merkavaArmor({
@@ -364,7 +506,7 @@ const SPECS: FleetTankSpec[] = [
       }),
       publicVisualFallback: null, community: null,
       dims: { hullLengthM: 7.60, overallLengthM: 9.04, widthM: 3.72, heightM: 2.66 } }),
-  make('leo1a5', 't62mv1', 'T-62 obr. 1975', 'USSR/Russia',
+  make('leo1a5', 't62_1975', 'T-62 obr. 1975', 'USSR/Russia',
     { hp: 1750, weightTons: 38, topSpeedKmh: 50, reverseSpeedKmh: 8,
       gun: {
         reloadS: 7.2,
@@ -376,20 +518,10 @@ const SPECS: FleetTankSpec[] = [
         })),
       },
       dims: {
-        // widthM 3.30 -> 3.63 (§5.304 OWNER ORDER 2026-08-17, verbatim:
-        // "update our t62 obr 1975 10% wider ..."): owner-decreed spec
-        // change landed WITH the build widen (profiles/russia.ts
-        // buildT62MV1 — every lateral station ×1.10). The offline obr-1975
-        // oracle print now reads ~9.1% narrow vs this row by decree —
-        // adjudicated FALSE-class divergence (never chase the print back).
-        hullLengthM: 6.63, overallLengthM: 9.34, widthM: 3.63, heightM: 2.40,
-        // The supplied Obr. 1975 art source includes its full fender/drum
-        // envelope and DShK-height convention.  Preserve published vehicle
-        // dimensions for gameplay/UI while the geometry gate compares the
-        // actual registered source silhouette measured from that file.
-        silhouetteHullLengthM: 7.06,
-        silhouetteOverallLengthM: 9.96,
-        silhouetteHeightM: 2.74,
+        // t62-275 (the owner, 2026-11-21: "actually look like their historical counterparts"): the published T-62
+        // frame the family build (profiles/t62Family.ts) is authored to: 6.63 m hull, 9.33 m gun forward, 3.30 m over
+        // the fenders (the 2026-08-17 widening to 3.63 m is withdrawn with it), 2.40 m to the turret roof.
+        hullLengthM: 6.63, overallLengthM: 9.33, widthM: 3.30, heightM: 2.40,
       } }),
   make('t72b3', 't64bv1', 'T-64BV1', 'USSR/Russia',
     { hp: 1850, weightTons: 42.4, topSpeedKmh: 60, reverseSpeedKmh: 12, gun: { reloadS: 7.4 },
@@ -406,9 +538,7 @@ const SPECS: FleetTankSpec[] = [
         silhouetteOverallLengthM: 8.61,
         silhouetteHeightM: 2.28,
       } }),
-  make('t72b3', 't72b_1987', 'T-72B obr. 1987', 'USSR/Russia',
-    { hp: 1950, weightTons: 44.5, topSpeedKmh: 60, reverseSpeedKmh: 12, gun: { reloadS: 7.2 } }),
-  make('t72b3', 't72b3m', 'T-72B3M obr. 2022', 'Russia',
+  make('t72b3', 't72b3m_2022', 'T-72B3M obr. 2016', 'Russia',
     { hp: 2250, enginePowerHp: 1130, topSpeedKmh: 70, reverseSpeedKmh: 20, gun: { reloadS: 6.5 },
       visual: {
         // Keep the authored factory-green field coherent under the warm
@@ -419,37 +549,42 @@ const SPECS: FleetTankSpec[] = [
         weather: '#2e422d',
         solidWeatheringIntensity: 0.03,
       } }),
-  make('t90a', 't72bu', 'T-72BU', 'USSR/Russia',
+  make('t90a_2004', 't72bu_1989', 'T-72BU obr. 1989', 'USSR/Russia',
     { hp: 2050, weightTons: 46.5, topSpeedKmh: 65, gun: { reloadS: 7.0 } }),
-  make('t90m', 't90sm', 'T-90SM', 'Russia',
+  make('t90am', 't90sm_2013', 'T-90SM obr. 2013', 'Russia',
     { hp: 2400, weightTons: 48, topSpeedKmh: 72, gun: { reloadS: 6.4 },
       // The procedural T-90SM fit has a Relikt glacis and frontal turret
       // field. It does not carry the donor Proryv skirt or turret-flank kit.
-      armor: armorWithoutEra('t90m', (_owner, name) => /skirt|side/i.test(name)),
+      armor: armorWithoutEra('t90am', (_owner, name) => /skirt|side/i.test(name)),
       dims: { hullLengthM: 6.86, overallLengthM: 9.63, widthM: 3.78, heightM: 2.23 } }),
-  make('type10', 'type90', 'Type 90 Kyu-maru', 'Japan',
-    // heightM DATUM 2.34 -> 2.55 (§5.73-1 P95-ENVELOPE LAW, owner-ratified;
-    // t14/type99a precedent): heightM = the P95 envelope including mandatory
-    // roof kit, NOT the bare 2.34 turret roof (Wikipedia infobox) and NOT the
-    // published 3.05 "over sights+MG" (weaponsystems.net) — 3.05 is a
-    // 1-2-column MAX over the swung M2, exactly the spike class the gate's
-    // antenna-robust p95 excludes. 2.55 = the corrected 49-v2 oracle's
-    // measured bodyHeightM (gate dims-replica: 12% body filter, p95 of column
-    // tops — docs/references/vertex/type90.json at fcfeb38a; §5.39 owner
-    // verdict re-compressed the print to the REAL lines: roof 2.34 / hatch+
-    // ridge band 2.44-2.53 / sight head 2.60 max). Bracket: 2.34 roof < 2.55
-    // p95-with-kit < 2.60 print max < 3.05 published max. Unlocks the §5.57
-    // crown-band dims-datum cap (turret_side 68.9). Receipts:
-    // docs/references/tanks/type90.md DATUM section.
-    { hp: 2200, weightTons: 50.2, topSpeedKmh: 70,
-      gun: {
-        reloadS: 18.5,
-        autoloader: { magazineSize: 3, intraClipS: 2.2, fullReloadS: 18.5 },
-      },
-      dims: { hullLengthM: 7.45, overallLengthM: 9.76, widthM: 3.43, heightM: 2.55 } }),
-  make('t90a', 't90a_vladimir', 'T-90A Vladimir', 'Russia',
+  make('t90a_2004', 't90a_2006', 'T-90A obr. 2006', 'Russia',
     { hp: 2300, topSpeedKmh: 65, gun: { reloadS: 6.6 } }),
 ];
+
+// The STC-1 (type90_kyumaru until 2026-11-20) left the fleet (owner 2026-11-20: "remove the stc 1"). Its make() row stays
+// the combat donor of the STC-2 (type90a, japan.ts) and the Type 90 (type90, sourceXSecondWaveSpecs.ts) as an unregistered
+// template (donorSpecs.ts: no id, card, builder, icon or receipt), so both keep the specs they had.
+const tkxPrototypeFrame = make('type10_tk_x', TKX_PROTOTYPE_FRAME, 'TK-X prototype frame', 'Japan',
+  // heightM DATUM 2.34 -> 2.55 (§5.73-1 P95-ENVELOPE LAW, owner-ratified;
+  // object148_proto/type99a precedent): heightM = the P95 envelope including mandatory
+  // roof kit, NOT the bare 2.34 turret roof (Wikipedia infobox) and NOT the
+  // published 3.05 "over sights+MG" (weaponsystems.net) — 3.05 is a
+  // 1-2-column MAX over the swung M2, exactly the spike class the gate's
+  // antenna-robust p95 excludes. 2.55 = the corrected 49-v2 oracle's
+  // measured bodyHeightM (gate dims-replica: 12% body filter, p95 of column
+  // tops — docs/references/vertex/type90.json at fcfeb38a; §5.39 owner
+  // verdict re-compressed the print to the REAL lines: roof 2.34 / hatch+
+  // ridge band 2.44-2.53 / sight head 2.60 max). Bracket: 2.34 roof < 2.55
+  // p95-with-kit < 2.60 print max < 3.05 published max. Unlocks the §5.57
+  // crown-band dims-datum cap (turret_side 68.9). Receipts:
+  // docs/references/tanks/type90.md DATUM section.
+  { hp: 2200, weightTons: 50.2, topSpeedKmh: 70,
+    gun: {
+      reloadS: 18.5,
+      autoloader: { magazineSize: 3, intraClipS: 2.2, fullReloadS: 18.5 },
+    },
+    dims: { hullLengthM: 7.45, overallLengthM: 9.76, widthM: 3.43, heightM: 2.55 } });
+DONOR_SPECS[TKX_PROTOTYPE_FRAME] = tkxPrototypeFrame;
 
 interface LeopardChevronStation {
   readonly x: number;
@@ -536,25 +671,25 @@ function leopard2A5ChevronSpacedArmor(): ArmorPlate[] {
 }
 
 {
-  const leopard2A5 = SPECS.find((spec) => spec.id === 'leo2a5');
-  if (!leopard2A5) throw new Error('Additional fleet spec missing: leo2a5');
+  const leopard2A5 = SPECS.find((spec) => spec.id === 'leo2a4_v');
+  if (!leopard2A5) throw new Error('Additional fleet spec missing: leo2a4_v');
   leopard2A5.armor.turretPlates = leopard2A5.armor.turretPlates
     .filter((plate) => !/^turret_wedge_[LR]$/.test(plate.name))
     .concat(leopard2A5ChevronSpacedArmor());
 }
 
 // SEPv3 ammo identity (coordinator wiki reference 2026-08-07): the AMP round
-// ships under its developmental XM designation on this mark (the base m1a2
+// ships under its developmental XM designation on this mark (the base m1a1_abrams_hc
 // row carries the fielded 'M1147 AMP' name — the copy is renamed, not the
 // base). Ammunition Data Link handling is the row's reloadS edge.
 {
-  const sepv3 = SPECS.find((s) => s.id === 'm1a2_sepv3');
-  if (!sepv3) throw new Error('Additional fleet spec missing: m1a2_sepv3');
+  const sepv3 = SPECS.find((s) => s.id === 'm1a1_abrams_fep');
+  if (!sepv3) throw new Error('Additional fleet spec missing: m1a1_abrams_fep');
   const amp = sepv3.gun.shells.find((sh) => /AMP/.test(sh.name));
   if (amp) amp.name = 'XM1147 AMP';
 }
 
-// §5.364 type90 gun-trunnion true-up (owner order: "properly attached ...
+// §5.364 the TK-X frame's gun-trunnion true-up (then type90_kyumaru's) (owner order: "properly attached ...
 // arc up and down porperly"). The visual rig now pitches about the turret-
 // face trunnion (profiles/misc.ts buildType90 — world y 1.686, z 1.30). The
 // inherited type10-scaled armor row kept its donor pivot at world (1.722,
@@ -564,26 +699,25 @@ function leopard2A5ChevronSpacedArmor(): ArmorPlate[] {
 // hit-model arc diverged from the rendered gun. Re-anchor the armor
 // trunnion on the rendered line (armor frame: turretPivot [0, 1.4463,
 // 0.2287] + gunPivot = the world trunnion) and true the barrel run to the
-// rendered muzzle (5.9594 − 1.30 = 4.66 m). type90a structuredClones this
-// row in src/vehicles/japan.ts and stays in lockstep. §5.361 rig-anchor
+// rendered muzzle (5.9594 − 1.30 = 4.66 m). type90a and type90 structuredClone
+// this row (japan.ts, sourceXSecondWaveSpecs.ts) and stay in lockstep. §5.361 rig-anchor
 // law: pivots are authored data — this is the authored correction, never a
 // calibration remap.
 {
-  const t90 = SPECS.find((s) => s.id === 'type90');
-  if (!t90) throw new Error('Additional fleet spec missing: type90');
-  t90.armor.gunPivot = [0, 0.2397, 1.0713];
-  t90.armor.gunBarrel.lengthM = 4.66;
+  tkxPrototypeFrame.armor.gunPivot = [0, 0.2397, 1.0713];
+  tkxPrototypeFrame.armor.gunBarrel.lengthM = 4.66;
 }
 
 // These early/non-Trophy Merkava profiles render removable flank packages.
 // Register the exact semantic clusters as single-use reactive armor so the
 // first intersecting hit depletes and removes the package in gameplay.
-for (const id of ['merkava1b', 'merkava2b', 'merkava2d', 'merkava3c', 'merkava3d', 'merkava4b']) {
+for (const id of ['merkava1b', 'merkava2b', 'merkava2d', 'merkava3c', 'merkava3_baz', 'merkava4b']) {
   const spec = SPECS.find((candidate) => candidate.id === id);
   if (!spec) throw new Error(`Additional fleet spec missing: ${id}`);
   spec.armor.turretPlates.push(
-    reactivePlate(`merkava_${id}_turret_era_R`, 'right'),
-    reactivePlate(`merkava_${id}_turret_era_L`, 'left'),
+    // Schema-1 names (tankIdAliases.ts): the X rebuilds' visual clusters name these plates literally.
+    reactivePlate(`merkava_${tankSeedId(id)}_turret_era_R`, 'right'),
+    reactivePlate(`merkava_${tankSeedId(id)}_turret_era_L`, 'left'),
   );
 }
 
@@ -605,6 +739,11 @@ for (const id of ['merkava1b', 'merkava2b', 'merkava2d', 'merkava3c', 'merkava3d
   milan.topSpeedKmh = 68;
   milan.hullTraverseDegS = 43;
   milan.visual = { ...base.visual, number: 'M9' };
+  // The Warrior's native rig is offset from the inherited Bradley frame.
+  // These are the final photo-build pivots after its 1.10 enlargement and
+  // 0.84 turret-height correction; the roof launcher must orbit this seat.
+  milan.armor.turretPivot = [0.1375, 1.914, 0.605];
+  milan.armor.gunPivot = [0.055, 0.26334, 0.605];
   milan.gun = {
     ...base.gun,
     reloadS: 0.78,
@@ -615,7 +754,7 @@ for (const id of ['merkava1b', 'merkava2b', 'merkava2d', 'merkava3c', 'merkava3d
         reloadS: 0.78,
       })),
       shell('MILAN 2', 'HEAT', 115, 800, 800, 480, 130, {
-        pen2000Mm: 800, reloadS: 2.4, count: 6, guided: true,
+        pen2000Mm: 800, reloadS: 2.4, count: 6, guided: true, launcherTubes: 1,
         soundProfile: 'milan-launch',
       }),
     ],
@@ -640,11 +779,9 @@ for (const id of ['merkava1b', 'merkava2b', 'merkava2d', 'merkava3c', 'merkava3d
   SPECS.push(milan);
 }
 
-// Register only first-party procedural gameplay rows. Historical source assets
-// are offline comparison inputs and have no runtime registration path.
+// Register only first-party procedural gameplay rows; nothing else has a
+// runtime registration path.
 for (const spec of SPECS) {
   tankSpecs[spec.id] ||= spec;
   if (!ALL_TANK_IDS.includes(spec.id)) ALL_TANK_IDS.push(spec.id);
 }
-
-export const ADDITIONAL_FLEET_TANK_IDS = SPECS.map((spec) => spec.id);

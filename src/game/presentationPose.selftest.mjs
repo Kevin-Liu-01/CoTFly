@@ -23,7 +23,6 @@ function makeState() {
     trackScroll: { l: 0, r: 0 },
     _swayEst: 0,
     _susp: { p: 0, r: 0, pv: 0, rv: 0 },
-    _flinch: { p: 0, r: 0, pv: 0, rv: 0 },
   };
 }
 
@@ -99,6 +98,24 @@ runSchedule([1 / 144, 1 / 90, 1 / 72, 1 / 120, 1 / 55, 1 / 100]);
   assert.equal(sampleTankPresentationPose(tracker, state, 0.75), pose,
     'render sampling must reuse the pose object');
   assert.equal(pose.pos, nested, 'render sampling must reuse nested objects');
+  // (round 3 of the 2026-11-02 audit, A12) the hit rock is the visual's own spring (audit M9); no sim state carries a
+  // `_flinch`, so the sampled pose carries none either
+  for (const sample of [pose, tracker.previous, tracker.current]) assert.ok(!('_flinch' in sample), 'no dead hull-flinch field in a pose sample');
+}
+
+// (thrust-flips-277) a flip crossing the attitude's ±π wrap between two ticks is drawn along the short arc: a straight lerp
+// of 3.0 -> -3.0 drew the hull level (0) halfway between the ticks, a frame upright in the middle of the flip
+{
+  const state = makeState();
+  state.visualPitch = 3.0;
+  state.visualRoll = -3.05;
+  const tracker = createTankPresentationPose(state);
+  state.visualPitch = -3.0;
+  state.visualRoll = 3.05;
+  advanceTankPresentationPose(tracker, state);
+  const mid = sampleTankPresentationPose(tracker, state, 0.5);
+  assert.ok(Math.abs(Math.abs(mid.visualPitch) - Math.PI) < 0.01, `a flip over the wrap stays inverted mid-frame (${mid.visualPitch})`);
+  assert.ok(Math.abs(Math.abs(mid.visualRoll) - Math.PI) < 0.01, `a roll over the wrap stays inverted mid-frame (${mid.visualRoll})`);
 }
 
 console.log('presentationPose selftest: all checks passed');

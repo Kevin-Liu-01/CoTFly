@@ -5,7 +5,9 @@ import { createMainFrameRuntime } from '../app/mainFrameRuntime.ts';
 import { createGarageFramePacer } from '../engine/garageFramePacer.ts';
 import { createGarageReturnRuntime } from '../game/garageReturnRuntime.ts';
 import { createGameState } from '../game/stateCore.ts';
+import { createAppLifecycle } from '../game/appLifecycle.ts';
 import { createTransition } from './transition.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
 
 // Only the browser host and subsystem I/O are controlled here. The transition,
 // opacity barrier, frame/task scheduler, rematch/return owner, and rendered-frame
@@ -33,6 +35,7 @@ class ElementFixture {
     return this.children.get(selector);
   }
   appendChild(child) { return child; }
+  setAttribute(name, value) { (this.attributes ??= {})[name] = String(value); }
   getClientRects() { return this.classes.has('on') ? [{}] : []; }
 }
 
@@ -152,9 +155,13 @@ function createComposition(host, { pendingPreviousEntry = false } = {}) {
   let reportVisible = true;
   const lifecycle = name => () => lifecycleCalls.push(name);
   const frame = name => () => frameCalls.push(name);
+  // (2026-11-02 audit F1) the session's lifecycle announces the Garage phase; (F3) Battle Again waits on the entry
+  // lifecycle's edges under one cancellable deadline
+  createAppLifecycle({ game, announce: ({ phase }) => { if (phase === 'garage') lifecycleCalls.push('garage-phase'); } });
+  const settledWaiters = [];
   const garageReturn = createGarageReturnRuntime({
     game,
-    getSelectedSpecId: () => 'm1a2',
+    getSelectedSpecId: () => 'm1a1_abrams_hc',
     presentation: {
       setAdaptiveSuspended: lifecycle('adaptive'),
       clearBattle: () => {
@@ -193,6 +200,7 @@ function createComposition(host, { pendingPreviousEntry = false } = {}) {
         scene.add(garageScene);
       },
       setDormant: lifecycle('world-dormant'),
+      releaseDormantForGarage: lifecycle('release-dormant'),
       setFarCascadeDormant: lifecycle('cascade-dormant'),
       clearCamoOverrides: lifecycle('clear-camo'),
     },
@@ -205,7 +213,6 @@ function createComposition(host, { pendingPreviousEntry = false } = {}) {
     ui: {
       setGarageSpots: lifecycle('garage-spots'),
       setGarageSunTrim: lifecycle('garage-sun'),
-      emitGaragePhase: lifecycle('garage-phase'),
       hideEndOverlay: () => { lifecycleCalls.push('hide-report'); reportVisible = false; },
       exitPointerLock: lifecycle('exit-pointer-lock'),
       hideHud: lifecycle('hide-hud'),
@@ -218,7 +225,7 @@ function createComposition(host, { pendingPreviousEntry = false } = {}) {
         scene.add(newBattle);
         game.phase = 'battle';
         nextEntryCovering = true;
-        return true;
+        return 'started';
       },
     },
     audio: { ambientOn: lifecycle('ambient'), playGarageSting: lifecycle('garage-sting') },
@@ -229,10 +236,16 @@ function createComposition(host, { pendingPreviousEntry = false } = {}) {
     },
     isBattleEntryPending: () => previousEntryPending,
     isBattleEntryCovering: () => nextEntryCovering,
+    whenBattleEntrySettled: () => (previousEntryPending
+      ? new Promise(resolve => settledWaiters.push(resolve)) : Promise.resolve()),
+    whenBattleEntryCovering: () => Promise.resolve(),
     nowMs: host.now,
-    sleep: milliseconds => {
+    sleep: (milliseconds, signal) => {
       lifecycleCalls.push(`entry-wait:${milliseconds}`);
-      return new Promise(resolve => setTimeout(resolve, milliseconds));
+      return new Promise(resolve => {
+        const timer = setTimeout(resolve, milliseconds);
+        signal?.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
     },
   });
   const frameRuntime = createMainFrameRuntime({
@@ -257,6 +270,7 @@ function createComposition(host, { pendingPreviousEntry = false } = {}) {
     lighting: {
       updateFov: frame('lighting-fov'),
       setStaticPresentationDormant: frame('lighting-dormant'),
+      setVehicleShadowMerge: () => {},
       update: frame('lighting'),
     },
     post: { render: () => {
@@ -291,8 +305,7 @@ function createComposition(host, { pendingPreviousEntry = false } = {}) {
   return {
     transition, root, garageReturn, game, scene, oldBattle, lifecycleCalls, paints,
     get reportVisible() { return reportVisible; },
-    finishPreviousEntry() { previousEntryPending = false; },
-    finishRestore() { restoreGate.resolve({ totalMs: 0, resourcesReleased: false }); },
+    finishPreviousEntry() { previousEntryPending = false; for (const resolve of settledWaiters.splice(0)) resolve(); },
     finishNextEntry() { nextEntryCovering = false; },
     tick() {
       frameCalls.length = 0;
@@ -306,7 +319,7 @@ function assertHeld(fixture, label) {
   assert.equal(fixture.transition.holdingSceneForFadeIn, true, `${label}: scene hold remains owned`);
   assert.equal(fixture.game.phase, 'battle', `${label}: the old phase is intact`);
   assert.equal(fixture.reportVisible, true, `${label}: the result report has not been dismissed`);
-  assert.deepEqual(fixture.scene.children, [fixture.oldBattle], `${label}: scene roots have not changed`);
+  assert.deepEqual(graphLabels(fixture.scene.children), graphLabels([fixture.oldBattle]), `${label}: scene roots have not changed`);
   assert.deepEqual(fixture.lifecycleCalls, [], `${label}: no entry wait, teardown, or next-battle work`);
   const paintsBefore = fixture.paints.length;
   assert.deepEqual(fixture.tick(), ['schedule', 'network'],
@@ -353,7 +366,7 @@ function assertHeld(fixture, label) {
     await host.task();
     assert.equal(fixture.transition.holdingSceneForFadeIn, false,
       'the real post-opacity task releases the hold before covered work');
-    assert.deepEqual(fixture.lifecycleCalls, ['entry-wait:150'],
+    assert.deepEqual(fixture.lifecycleCalls, ['entry-wait:15000'],
       'the actual rematch work is now waiting on the previous entry, not tearing it down');
     assert.equal(fixture.transition.visible, true);
     assert.ok(fixture.tick().includes('post'),
@@ -364,18 +377,14 @@ function assertHeld(fixture, label) {
     await host.advance(150);
     assert.equal(fixture.lifecycleCalls.includes('clear-presentation'), true);
     assert.equal(fixture.lifecycleCalls.includes('hide-report'), true);
-    assert.equal(fixture.lifecycleCalls.includes('restore-garage'), true);
-    assert.equal(fixture.lifecycleCalls.includes('trigger-next-battle'), false);
-    assert.equal(fixture.game.phase, 'garage');
-    assert.equal(fixture.garageReturn.lastTrace.presentationUnready, true);
-    assert.equal(fixture.transition.holdingSceneForFadeIn, false);
-    assert.deepEqual(fixture.tick(), ['schedule', 'network'],
-      'the distinct Garage restore owner still protects its incomplete scene');
-
-    fixture.finishRestore();
     await flushMicrotasks();
+    // perf-246: Battle Again never pays the Garage restore; the next battle's cover takes the screen at once.
+    assert.equal(fixture.lifecycleCalls.includes('restore-garage'), false);
     assert.equal(fixture.lifecycleCalls.includes('trigger-next-battle'), true);
-    assert.equal(fixture.garageReturn.lastTrace.presentationUnready, false);
+    assert.equal(fixture.garageReturn.lastTrace.restoreSkipped, true);
+    assert.equal(fixture.garageReturn.lastTrace.presentationUnready, true,
+      'the skipped Garage never claims a ready presentation');
+    assert.equal(fixture.transition.holdingSceneForFadeIn, false);
     assert.deepEqual(fixture.tick(), ['schedule', 'network'], 'next-entry coverage retains its own frame gate');
     await host.advance(420 - host.now());
     assert.equal(fixture.transition.visible, false, 'the actual rematch reaches fade-out');

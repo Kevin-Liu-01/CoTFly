@@ -12,7 +12,7 @@ export const CODE_QUALITY_LIMITS = Object.freeze({
   halsteadDifficulty: 80,
 });
 
-export interface FunctionQualityMetric {
+interface FunctionQualityMetric {
   file: string;
   line: number;
   name: string;
@@ -21,13 +21,13 @@ export interface FunctionQualityMetric {
   halsteadDifficulty: number;
 }
 
-export interface ExplicitTypeMetric {
+interface ExplicitTypeMetric {
   file: string;
   line: number;
   kind: 'any' | 'unknown';
 }
 
-export interface SourceQualityReport {
+interface SourceQualityReport {
   functions: FunctionQualityMetric[];
   explicitTypes: ExplicitTypeMetric[];
 }
@@ -283,7 +283,7 @@ export function analyzeSourceText(
 }
 
 function trackedRuntimeFiles(root: string): string[] {
-  const output = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' });
+  const output = execFileSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 });
   return output.split('\0').filter((file) => {
     if (!/^(?:src|server|api|tools)\//.test(file)) return false;
     if (!/\.(?:ts|tsx|js|mjs)$/.test(file)) return false;

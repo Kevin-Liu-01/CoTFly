@@ -1,7 +1,11 @@
+import { createAuxiliaryState, type AuxiliaryState } from './auxiliarySystems.ts';
+import { droneImpactTrace } from './droneArmor.ts';
+import { isUnguidedRocket, usesLauncherMuzzles, launcherMuzzleIndex, type LauncherMuzzle } from './launcherPolicy.ts';
+import type { MagazineIndicator } from './magazineIndicator.ts';
 /**
- * damage.ts — complete hit resolution per docs/research/armor-penetration.md
+ * damage.ts — complete hit resolution per docs/history/research/armor-penetration.md
  * §12 and shells-ballistics.md: ricochet, normalization with overmatch,
- * KE/CE effective thickness with slope exponents, ERA (incl. tandem bypass),
+ * KE/CE effective thickness with slope exponents, ERA (incl. tandem bypass, except an antiTandem block),
  * spaced-armor absorption with HEAT air-gap decay, the gun barrel as a
  * spaced layer, ±25% pen/damage rolls, module & crew saving throws, fires,
  * ammo-rack detonation, HE/HESH direct hits and blast-sphere splash, and
@@ -17,7 +21,9 @@
  */
 
 import { Vector3, Matrix4, Quaternion, Euler } from 'three';
+import { quaternionFromEuler } from './detRotation.ts';
 import { penAtDistanceMm } from './ballistics.ts';
+import { intraClipCycleS, type GunAutoloader } from './fireCycleFloor.ts';
 import type {
   BallisticShellSpec,
   ShellEntity,
@@ -35,6 +41,7 @@ import type {
   TankArmorPose,
 } from './armor.ts';
 import { CORE_MODULE_IDS, MODULE_DEFS, MODULE_IDS } from './moduleCatalog.ts';
+import { plateMaterial, type PlateMaterial, type TrackStrike } from './plateMaterial.ts';
 import type { ModuleId } from './moduleCatalog.ts';
 import { isPostwarVehicleEra } from '../vehicles/taxonomy.ts';
 import {
@@ -43,6 +50,7 @@ import {
   hasAmmunition,
 } from './ammunition.ts';
 
+import * as detMath from './detMath.ts';
 type Rng = () => number;
 type Vec3Tuple = [number, number, number];
 type ShellClass = 'KE' | 'CE' | 'HE';
@@ -67,6 +75,9 @@ export interface DamageShellSpec extends BallisticShellSpec {
   dmg: number;
   moduleDmg?: number;
   reloadS?: number;
+  /** Named secondary weapon: its shell types share a cycle, separate from the main gun. */
+  reloadGroup?: string;
+  blastRadiusM?: number;
   count?: number | null;
   effectiveOvermatchCaliberMm?: number;
   tandem?: boolean;
@@ -75,24 +86,34 @@ export interface DamageShellSpec extends BallisticShellSpec {
 
 export interface DamageShell extends ShellEntity<DamageShellSpec> {
   freshPenRollMm?: number;
+  /** A roof station's round (sim/auxiliarySystems.ts): the authority lays it on where the target will be in its own
+   * time, so lag compensation never rewinds it (server/match/lagCompensation.ts). */
+  roofStation?: boolean;
+  /** (270) a rotary gun's round between two full ones (fireCycleFloor.ts createRotaryShotThinning): simulated whole, but
+   * no tracer draws it and no viewer's shell rows carry it (its hit and impact are events), so a rotary gun's rounds in
+   * flight cost the floor's density on the wire and in the tracers. */
+  thinned?: boolean;
+  /** Survives screen-piercing across fixed steps; scoped to each target. */
+  weaponModuleRolls?: Map<string, Set<ModuleId>>;
 }
 
 export type DamageArmorPlate = ArmorPlate;
-export type DamageArmorModel = ArmorModel;
+type DamageArmorModel = ArmorModel;
 
 export interface DamageGunSpec {
+  launcherSalvo?: { rounds: number; intervalS: number };
+  fixedLaunchCanisters?: boolean;
   reloadS: number;
   /** Guided ammunition is chambered and fired through this main gun/launcher. */
   primaryGuided?: boolean;
+  launcherMuzzles?: readonly LauncherMuzzle[];
   shells?: DamageShellSpec[];
-  autoloader?: {
-    magazineSize: number;
-    fullReloadS?: number;
-    intraClipS?: number;
-  } | null;
+  /** a rotary gun's (`rotary`) floor is one tick, below every other gun's (fireCycleFloor.ts) */
+  autoloader?: GunAutoloader | null;
 }
 
 export interface DamageTankSpec {
+  id?: string;
   era: string;
   hp: number;
   gun: DamageGunSpec;
@@ -100,37 +121,55 @@ export interface DamageTankSpec {
   dims?: { heightM: number };
 }
 
-export interface CombatModuleState {
+interface CombatModuleState {
   hp: number;
   maxHp: number;
   state: ModuleStateName;
   repairT: number;
 }
 
-export interface ReloadState {
+interface ReloadState {
   t: number;
   totalS: number;
   kind: ReloadKind;
 }
 
 export interface CombatState {
+  auxiliary?: AuxiliaryState;
+  /** Cycles a separate missile rack without advancing the cannon channel. */
+  launcherCursor?: number;
+  /** Successful guided shots in the current rack salvo; ammunition switches do not reset it. */
+  launcherSalvoShots?: number;
+  /**
+   * Network mirror only: the authority's multi-round indicator decoded from the snapshot (sim/magazineIndicator).
+   * The simulation never sets it; the derivation reads `magazine` and `launcherSalvoShots` directly.
+   */
+  magazineIndicator?: MagazineIndicator | null;
   hp: number;
   maxHp: number;
   destroyed: boolean;
   modules: Partial<Record<ModuleId, CombatModuleState>>;
+  /** False on snapshot mirrors that carry module states without repair timers. */
+  moduleRepairProgressKnown?: boolean;
   crew: Record<string, boolean>;
   fire: { burning: boolean; tickTimer: number; ticksLeft: number };
   eraSpent: Set<string>;
   reload: ReloadState;
   /** Shared cannon/feed channel, even while an auxiliary launcher is selected. */
   gunReload?: ReloadState;
-  /** Conventional shells share one gun cycle; each guided launcher owns one. */
+  /** Ammo types bind to their weapon's cycle; separate launchers reload concurrently. */
   reloadChannels?: ReloadState[];
   magazine: { rounds: number; capacity: number } | null;
   shellSlot: number;
   ammo: number[];
   ammoCapacity: number[];
   equipMults?: Partial<Record<string, number>>;
+  /** Ruleset damage-taken scale (matchRuleset.ts); absent or 1 = the vehicle's authored hit points. */
+  modeDamageTakenScale?: number;
+  /** Ruleset critical-damage switch (matchRuleset.ts); false keeps modules, crew and fires intact. Absent = true. */
+  modeCriticalDamage?: boolean;
+  /** Realistic battles resolve destruction through crew and modules, never hull attrition. */
+  modeModuleOnlyDamage?: boolean;
 }
 
 const MODULE_STATE_RANK: Readonly<Record<ModuleStateName, number>> = Object.freeze({
@@ -150,7 +189,7 @@ export function mainWeaponModuleState(
   let state: ModuleStateName = 'ok';
   for (const moduleName of ['gun', 'gunMount'] as const) {
     const candidate = combat?.modules?.[moduleName]?.state;
-    // Stryker disable next-line EqualityOperator: accepting an equal-rank state
+    // Accepting an equal-rank state
     // only reassigns the same string and is therefore behaviorally identical.
     if (candidate && MODULE_STATE_RANK[candidate] > MODULE_STATE_RANK[state]) {
       state = candidate;
@@ -159,21 +198,43 @@ export function mainWeaponModuleState(
   return state;
 }
 
-export type DamageTankState = ArmorPoseState;
+/** A shot's dispersion multiplier from the main weapon's state (docs/MODULES.md: a yellow gun or gun mount doubles σ; a red
+ *  one cannot fire). Both drivers' fire paths scale their σ by it (275: the authority left it out, so a damaged gun kept its
+ *  accuracy online; driverStepParity's Mars fight found it). */
+export function gunDispersionScale(combat: Pick<CombatState, 'modules'> | null | undefined): number {
+  return mainWeaponModuleState(combat) === 'yellow' ? 2 : 1;
+}
+
+/** Damage follows the selected physical weapon. An independent launcher is
+ * usable while the main barrel is broken, and vice versa. */
+export function selectedWeaponModuleState(combat: Pick<CombatState, 'modules'>,
+  gun: DamageTankSpec['gun'], shell: DamageShellSpec): ModuleStateName {
+  if (usesLauncherMuzzles(gun, shell) || isUnguidedRocket(gun, shell)) {
+    return combat.modules?.missileRack?.state ?? 'ok';
+  }
+  const main = mainWeaponModuleState(combat);
+  const feed = combat.modules?.feedSystem?.state ?? 'ok';
+  return MODULE_STATE_RANK[feed] > MODULE_STATE_RANK[main] ? feed : main;
+}
+
+type DamageTankState = ArmorPoseState;
 
 export interface DamageTarget {
   id: string;
   spec: DamageTankSpec & { armor: DamageArmorModel };
   state: DamageTankState;
   combat: CombatState;
+  /** False while a mode holds the hull out of play (a rescued AC-130 escort, a benched wave hostile); absent is active. */
+  modeActive?: boolean;
 }
 
 export type PlateHit = ArmorPlateIntersection;
 export type ModuleHit = ArmorModuleIntersection;
-export type CrewHit = ArmorCrewIntersection;
-export type ArmorHit = ArmorIntersection;
+type CrewHit = ArmorCrewIntersection;
+type ArmorHit = ArmorIntersection;
 
 export interface HitEvent {
+  guided?: boolean;
   kind: string;
   shellId: number;
   shellType: string;
@@ -187,6 +248,8 @@ export interface HitEvent {
   penRollMm: number;
   damage: number;
   targetHpAfter: number;
+  /** The hull points the target lost to this event, its points before less its points after (settleHullPoints). */
+  hpRemoved: number;
   modulesHit: Array<{ module: ModuleId; newState: ModuleStateName; dmg: number }>;
   crewHit: string[];
   fireStarted: boolean;
@@ -212,6 +275,13 @@ export interface HitEvent {
   impactLocalPos: Vec3Tuple | null;
   impactLocalNormal: Vec3Tuple | null;
   impactLocalDir: Vec3Tuple | null;
+  /** (impact-materials-269, presentation only) what the round struck: the decisive plate's material (sim/plateMaterial.ts),
+   *  'wreck' on a destroyed hull. Absent when no plate decided (a module or crew box). Carried on the wire as free event
+   *  JSON (an inline key), so an older peer reads the same payload. */
+  material?: PlateMaterial;
+  /** (impact-materials-269, presentation only) the outer screen the round passed on its way to that plate: a skirt, a
+   *  track, a cage or a rack it went through. */
+  screenMaterial?: PlateMaterial;
 }
 
 interface ResolutionContext {
@@ -222,6 +292,7 @@ interface ResolutionContext {
   crewHit: string[];
   chanceScale: number;
   dmgScale: number;
+  weaponModulesRolled?: Set<ModuleId>;
 }
 
 const TRACE_CONTINUE = Symbol();
@@ -243,6 +314,8 @@ interface LiveShellResolution extends ResolutionContext {
   decided: boolean;
   limitM: number;
   straddlers: Array<ModuleHit | CrewHit>;
+  /** The target's hull points when the shell met it. */
+  hpBefore: number;
 }
 
 interface ArmorAabb {
@@ -269,7 +342,7 @@ const DEG_TO_RAD = Math.PI / 180;
  * 1.0 makes long rods and jets see plain line-of-sight thickness.
  * spallBonus: through-armor splash multiplier (shells doc §6 — HESH 1.25).
  */
-const SHELL_BEHAVIOR = {
+export const SHELL_BEHAVIOR = {
   AP: { kindClass: 'KE', normDeg: 5, ricochetDeg: 70, slopeExp: 1.4 },
   APCR: { kindClass: 'KE', normDeg: 2, ricochetDeg: 70, slopeExp: 1.4 },
   APFSDS: { kindClass: 'KE', normDeg: 2, ricochetDeg: 78, slopeExp: 1.0 },
@@ -303,21 +376,21 @@ export function isHeClass(type: string): boolean {
   return behaviorOf(type).kindClass === 'HE';
 }
 
-const CREW_HIT_CHANCE = 0.33;
-const CREW_HIT_CHANCE_HE = 0.1;
-const ENGINE_FIRE_CHANCE = 0.15;
+export const CREW_HIT_CHANCE = 0.33;
+export const CREW_HIT_CHANCE_HE = 0.1;
+export const ENGINE_FIRE_CHANCE = 0.15;
 /** Reload-time multiplier while the ammo rack is damaged (armor doc §9). */
-const AMMORACK_RELOAD_MULT = 1.5;
-const OVERMATCH_NO_RICOCHET = 3.0;
+export const AMMORACK_RELOAD_MULT = 1.5;
+export const OVERMATCH_NO_RICOCHET = 3.0;
 const OVERMATCH_NORM_BOOST = 2.0; // caliber ≥ 2×T ⇒ norm × 1.4·C/T
 const POSTPEN_CALIBERS = 10;
 // Autocannon penetrators still create a useful internal fragment corridor.
 // Without this floor, the CV90/FV510 could penetrate but could never reach
 // their own central transmission or turret-ring volumes.
 const POSTPEN_MIN_M = 1.25;
-const HEAT_GAP_LOSS_PER_M = 0.5; // 5% pen per 10 cm of air gap
+export const HEAT_GAP_LOSS_PER_M = 0.5; // 5% pen per 10 cm of air gap
 const HE_ARMOR_ABSORB = 1.1;
-const RICOCHET_MAX_BOUNCES = 2;
+export const RICOCHET_MAX_BOUNCES = 2;
 // Gun barrel as spaced armor (armor doc §4/§7): crossing the cylinder costs
 // a radius-scaled slice of pen (two steel walls), clamped 30–60 mm.
 const BARREL_SCREEN_MIN_MM = 30;
@@ -327,10 +400,10 @@ const BARREL_DEFAULT_RADIUS_M = 0.08;
 /** Red-module repair duration (seconds) — the count-up target consumed by
  * tickModuleRepairs below (the game loop calls it; no duplicate constant). */
 export const REPAIR_S = 10;
-const FIRE_BASE_TICKS = 10;
-const FIRE_TICK_HP_FRAC = 0.005;
+export const FIRE_BASE_TICKS = 10;
+export const FIRE_TICK_HP_FRAC = 0.005;
 const FIRE_TICK_MODULE_DMG = 10;
-const FIRE_EXTINGUISH_CHANCE = 0.12;
+export const FIRE_EXTINGUISH_CHANCE = 0.12;
 const DEFAULT_CREW = ['commander', 'gunner', 'driver', 'loader'];
 
 // --- SHOT-INFO ENRICHMENT scratch (additive UI metadata; src/ui/shotInfo.ts).
@@ -358,9 +431,11 @@ const _heTo = new Vector3();
  * strikes plate interiors instead of grazing mathematically exact edges. */
 const HE_NEAREST_INSET_M = 0.01;
 
+/** The ±25% uniform roll's low end and span (rollUniform; estimateHurtChance prices the pen roll over the same). */
+export const ROLL_LOW = 0.75, ROLL_SPAN = 0.5;
 /** ±25% uniform roll. @param {function} rng @param {number} avg @returns {number} */
 function rollUniform(rng: Rng, avg: number): number {
-  return avg * (0.75 + rng() * 0.5);
+  return avg * (ROLL_LOW + rng() * ROLL_SPAN);
 }
 
 // ---- RAMMING (gameplay: "add ramming and ram damage") ----------------------
@@ -378,7 +453,16 @@ function rollUniform(rng: Rng, avg: number): number {
 const RAM_MIN_CLOSING_MPS = 2.5; // parking bumps and column shuffles: free
 const RAM_K = 0.2;               // hp per (m/s)^2 per reduced ton
 const RAM_SELF_SCALE = 0.65;     // attacker discount on the rammer's share
-const RAM_MAX_TOTAL = 900;       // freight-train cap (60+ km/h closing)
+const RAM_MAX_TOTAL = 4000;      // freight-train cap (owner 2026-09-17: "the speed system for ram damage needs to scale a lot more")
+const RAM_SPEED_ANCHOR_MPS = 8;  // the quadratic law is exact here; above it the pool grows ~c^3.5, below it fades faster
+const RAM_SPEED_POWER = 1.5;     // extra progression exponent on (c / anchor)
+
+/** Progressive speed gain on top of the kinetic law: 1 at the anchor, (c/8)^1.5 elsewhere. Pure. */
+function ramSpeedGain(closingMps: number): number {
+  const c = Math.abs(Number(closingMps));
+  if (!(c > 0)) return 0;
+  return detMath.pow(c / RAM_SPEED_ANCHOR_MPS, RAM_SPEED_POWER);
+}
 
 /**
  * Kinetic ram damage split for a tank-tank collision.
@@ -398,7 +482,7 @@ export function ramDamage(
   const c = Math.abs(Number(closingMps));
   if (!(c >= RAM_MIN_CLOSING_MPS)) return { total: 0, toA: 0, toB: 0 };
   const mRed = (mA * mB) / (mA + mB);
-  const total = Math.min(RAM_MAX_TOTAL, RAM_K * c * c * mRed);
+  const total = Math.min(RAM_MAX_TOTAL, RAM_K * c * c * mRed * ramSpeedGain(c));
   return {
     total,
     toA: total * (mB / (mA + mB)) * RAM_SELF_SCALE,
@@ -416,10 +500,24 @@ export function ramDamage(
  * @param {string} key equipMults field
  * @returns {number}
  */
-function equipMult(combat: CombatState | null | undefined, key: string): number {
+function equipMult(combat: Pick<CombatState, 'equipMults'> | null | undefined, key: string): number {
   const m = combat && combat.equipMults;
   const v = m && m[key];
   return Number.isFinite(v) ? v! : 1;
+}
+
+/**
+ * RULESETS (sim/matchRuleset.ts): hull hit points actually lost for a raw roll. Turbo Ball halves
+ * every loss; Standard leaves the roll alone. Module and crew rolls stay unscaled — the ruleset
+ * changes how long a hull lasts, not how the vehicle breaks.
+ */
+export function hullDamageTaken(
+  combat: Pick<CombatState, 'modeDamageTakenScale' | 'modeModuleOnlyDamage'> | null | undefined,
+  raw: number,
+): number {
+  if (combat?.modeModuleOnlyDamage) return 0;
+  const scale = combat?.modeDamageTakenScale;
+  return Number.isFinite(scale) && scale! > 0 && scale !== 1 ? raw * scale! : raw;
 }
 
 /**
@@ -453,14 +551,38 @@ export function createCombatState(spec: DamageTankSpec): CombatState {
     : 0;
   const ammunition = createAmmunitionState(spec.gun.shells || []);
   const gunReload: ReloadState = { t: 0, totalS: spec.gun.reloadS, kind: 'ready' };
-  const reloadChannels = (spec.gun.shells || []).map((round) =>
-    round.guided === true && spec.gun.primaryGuided !== true
-      ? { t: 0, totalS: round.reloadS || spec.gun.reloadS, kind: 'ready' as ReloadKind }
-      : gunReload);
+  const launcherReloads = new Map<number, ReloadState>();
+  let groupedReloads: Map<string, ReloadState> | undefined;
+  const reloadChannels = (spec.gun.shells || []).map((round) => {
+    if (round.reloadGroup) {
+      groupedReloads ??= new Map();
+      let channel = groupedReloads.get(round.reloadGroup);
+      if (!channel) {
+        channel = { t: 0, totalS: round.reloadS || spec.gun.reloadS, kind: 'ready' };
+        groupedReloads.set(round.reloadGroup, channel);
+      }
+      return channel;
+    }
+    const bank = launcherMuzzleIndex(spec.gun, round);
+    if (round.guided === true && bank >= 0) {
+      // Warheads in the same rack share a cycle; distinct physical missile
+      // banks (Kornet/Bulat) can reload independently of each other and gun.
+      let channel = launcherReloads.get(bank);
+      if (!channel) {
+        channel = { t: 0, totalS: round.reloadS || spec.gun.reloadS, kind: 'ready' };
+        launcherReloads.set(bank, channel);
+      }
+      return channel;
+    }
+    return round.guided === true && spec.gun.primaryGuided !== true
+        ? { t: 0, totalS: round.reloadS || spec.gun.reloadS, kind: 'ready' as ReloadKind }
+        : gunReload;
+  });
   return {
     hp: spec.hp,
     maxHp: spec.hp,
     destroyed: false,
+    auxiliary: createAuxiliaryState(spec),
     modules,
     crew,
     fire: { burning: false, tickTimer: 0, ticksLeft: 0 },
@@ -503,7 +625,7 @@ function overmatchCaliberMm(shellSpec: DamageShellSpec): number {
  * @param {number} impactAngleDeg raw angle from the outward normal
  * @returns {{effMm: number, effAngleDeg: number}}
  */
-function effectiveThickness(
+export function effectiveThickness(
   shellSpec: DamageShellSpec,
   plate: DamageArmorPlate,
   impactAngleDeg: number,
@@ -518,7 +640,7 @@ function effectiveThickness(
   const effAngleDeg = Math.max(0, impactAngleDeg - norm);
   const clampedDeg = Math.min(effAngleDeg, 89);
   const base = b.kindClass === 'KE' ? plate.keMm : plate.ceMm;
-  const effMm = base / Math.cos(clampedDeg * DEG_TO_RAD) ** b.slopeExp;
+  const effMm = base / detMath.pow(detMath.cos(clampedDeg * DEG_TO_RAD), b.slopeExp);
   return { effMm, effAngleDeg };
 }
 
@@ -564,6 +686,15 @@ function refreshModuleState(m: CombatModuleState): ModuleStateName {
 }
 
 /**
+ * Set a module's hit points (floored at 0) and derive its stage through refreshModuleState: the module law's one writer
+ * for code outside this file (sim/impact.ts crashes and lethal rams; 2026-11-02 audit M6 — impact.ts re-implemented it).
+ */
+export function setModuleHp(m: CombatModuleState, hp: number): ModuleStateName {
+  m.hp = Math.max(0, hp);
+  return refreshModuleState(m);
+}
+
+/**
  * Shared per-intersection module damage: damage-chance roll, moduleDmg roll,
  * then an engine-compartment fire roll. RNG order per module is fixed:
  * chance → moduleDmg → fire.
@@ -575,16 +706,24 @@ function refreshModuleState(m: CombatModuleState): ModuleStateName {
 function rollModuleDamage(
   ctx: ResolutionContext,
   moduleName: ModuleId,
+  weaponHousing = false,
 ): { fireStarted: boolean; ammoRacked: boolean } {
   const res = { fireStarted: false, ammoRacked: false };
+  // A salvo rack can have dozens of intersected tubes, walls and ready-round
+  // volumes. Its damage chance is per projectile, never per mesh triangle.
+  if (ctx.weaponModulesRolled?.has(moduleName)) return res;
+  if (weaponHousing) (ctx.weaponModulesRolled ||= new Set()).add(moduleName);
   const m = ctx.combat.modules[moduleName];
   if (!m) return res;
   const damageRoll = ctx.rng(); // always consumed — fixed order
-  const chance = MODULE_DEFS[moduleName].damageChance * ctx.chanceScale;
+  // RULESETS: a mode without consumables (Turbo Ball) never breaks a module or starts a fire; the
+  // chance draw above is still consumed so replay RNG order matches every other mode.
+  if (ctx.combat.modeCriticalDamage === false) return res;
+  const chance = ctx.combat.modeModuleOnlyDamage ? 1 : (weaponHousing ? Math.max(.85, MODULE_DEFS[moduleName].damageChance) : MODULE_DEFS[moduleName].damageChance) * ctx.chanceScale;
   if (damageRoll >= Math.min(1, chance) || m.hp <= 0) return res;
 
   const moduleDmg =
-    rollUniform(ctx.rng, ctx.shellSpec.moduleDmg ?? ctx.shellSpec.caliberMm) * ctx.dmgScale;
+    rollUniform(ctx.rng, ctx.shellSpec.moduleDmg ?? ctx.shellSpec.caliberMm) * ctx.dmgScale * (ctx.combat.modeModuleOnlyDamage ? 2.5 : 1);
   m.hp = Math.max(0, m.hp - moduleDmg);
   const newState = refreshModuleState(m);
   // dmg is ADDITIVE (killcam_shotinfo r2): the killcam renders the value the
@@ -627,10 +766,11 @@ function rollModuleDamage(
  */
 function rollCrewHit(ctx: ResolutionContext, crewName: string, isHe: boolean): void {
   const roll = ctx.rng(); // always consumed — fixed order
+  if (ctx.combat.modeCriticalDamage === false) return; // RULESETS: no consumables, no casualties
   if (!(crewName in ctx.combat.crew) || ctx.combat.crew[crewName] === false) return;
   // EQUIPMENT SYSTEM: spall liner halves crew hits from HE splash only —
   // direct penetrations bypass the liner.
-  const chance = isHe
+  const chance = ctx.combat.modeModuleOnlyDamage && !isHe ? 1 : isHe
     ? CREW_HIT_CHANCE_HE * equipMult(ctx.combat, 'crewHe')
     : CREW_HIT_CHANCE;
   if (roll < chance) {
@@ -647,17 +787,30 @@ function rollCrewHit(ctx: ResolutionContext, crewName: string, isHe: boolean): v
  */
 function finalizeTarget(combat: CombatState, ammoRacked: boolean): boolean {
   if (ammoRacked) combat.hp = 0;
-  if (combat.hp <= 0) {
+  if (combat.hp <= 0 && (!combat.modeModuleOnlyDamage || ammoRacked)) {
     combat.hp = 0;
     combat.destroyed = true;
   }
   const names = Object.keys(combat.crew);
-  if (names.length > 0 && names.every((n) => combat.crew[n] === false)) {
+  const viableCrew = names.filter(n => combat.crew[n] !== false).length;
+  const disabledBeyondRepair = combat.modeModuleOnlyDamage && combat.modules.engine?.hp === 0 && combat.modules.gun?.hp === 0;
+  if (names.length > 0 && (viableCrew === 0 || (combat.modeModuleOnlyDamage && names.length > 1 && viableCrew < 2)) || disabledBeyondRepair) {
     combat.destroyed = true;
     combat.hp = 0;
   }
   if (combat.destroyed) combat.fire.burning = false;
   return combat.destroyed;
+}
+
+/**
+ * The target's hull points after this event and the points it lost to it: its points before less its points after
+ * (owner 2026-10-31, "the amount u took off the enemy"). One rule for every hit: a kill takes everything the hull had
+ * left, an ammo rack's or the crew's included. Every damage-dealt figure and total reads hpRemoved
+ * (game/hullPointsRemoved.ts), never the roll.
+ */
+function settleHullPoints(event: HitEvent, combat: CombatState, hpBefore: number): void {
+  event.targetHpAfter = combat.hp;
+  event.hpRemoved = Math.max(0, hpBefore - combat.hp);
 }
 
 /**
@@ -672,6 +825,7 @@ function baseEvent(shell: DamageShell, targetId: string | null): HitEvent {
     kind: 'nonpen',
     shellId: shell.id,
     shellType: shell.spec.type,
+    guided: shell.spec.guided === true,
     caliberMm: shell.spec.caliberMm,
     attackerId: shell.shooterId,
     targetId,
@@ -682,6 +836,7 @@ function baseEvent(shell: DamageShell, targetId: string | null): HitEvent {
     penRollMm: 0,
     damage: 0,
     targetHpAfter: 0,
+    hpRemoved: 0,
     modulesHit: [],
     crewHit: [],
     fireStarted: false,
@@ -762,13 +917,34 @@ function stampHullLocalShotInfo(
 ): void {
   const state = target.state;
   _siEuler.set(-state.visualPitch, state.yaw, state.visualRoll, 'YXZ');
-  _siQuat.setFromEuler(_siEuler);
+  quaternionFromEuler(_siQuat, _siEuler);
   _siMat.compose(state.pos, _siQuat, _siOne).invert();
   _siV.set(event.pos[0], event.pos[1], event.pos[2]).applyMatrix4(_siMat);
   event.localPos = [_siV.x, _siV.y, _siV.z];
   if (vel.lengthSq() <= 1e-9) return;
   _siDir.copy(vel).normalize().applyQuaternion(_siQuat.invert());
   event.localDir = [_siDir.x, _siDir.y, _siDir.z];
+}
+
+/**
+ * Where a round struck a track, for plateMaterial's road wheels: the strike's height and lateral normal in the hull frame,
+ * with the running gear's lowest and highest points (its traced prism, else the legacy track plate). Presentation only.
+ */
+function trackStrikeOf(hit: PlateHit, armor: DamageArmorModel): TrackStrike | null {
+  const link = hit.plate.moduleLink;
+  if ((link !== 'trackL' && link !== 'trackR') || hit.impactFrame !== 'hull' || !isFiniteNumber(hit.impactLocalY)) return null;
+  // a prism's outline is its side view [z, y]; a plate's corners are [x, y, z]: the height is the second either way
+  let outline: readonly (readonly number[])[] = hit.plate.verts;
+  for (const shape of armor.trackShapes ?? []) {
+    if (shape.plate === hit.plate) { outline = shape.poly; break; }
+  }
+  let yMin = Infinity, yMax = -Infinity;
+  for (const point of outline) {
+    if (point[1] < yMin) yMin = point[1];
+    if (point[1] > yMax) yMax = point[1];
+  }
+  return Number.isFinite(yMin) && Number.isFinite(yMax)
+    ? { y: hit.impactLocalY, normalX: hit.impactLocalNormalX ?? 0, yMin, yMax } : null;
 }
 
 function stampShotInfo(
@@ -779,6 +955,7 @@ function stampShotInfo(
   vel: Vector3,
 ): void {
   if (hit.kind === 'plate') {
+    event.material = plateMaterial(hit.plate, trackStrikeOf(hit, target.spec.armor));
     event.zone = hit.plate.name;
     event.plateKind = hit.plate.kind;
     event.physicalMm = hit.plate.physicalMm;
@@ -789,6 +966,7 @@ function stampShotInfo(
     event.nominalMm = b.kindClass === 'KE' ? hit.plate.keMm : hit.plate.ceMm;
   } else if (hit.kind === 'module') {
     event.zone = hit.barrel ? 'gun_barrel' : hit.module;
+    if (hit.barrel) event.material = 'armour';
   }
   stampArticulationShotInfo(event, hit);
   stampHullLocalShotInfo(event, target, vel);
@@ -842,6 +1020,9 @@ function deflectShell(shell: DamageShell, hit: PlateHit): void {
  */
 function ensurePenRoll(shell: DamageShell, rng: Rng): void {
   if (shell.penRollDone) return;
+  // The solo battle recycles shell objects and clears penRollDone on reuse.
+  // A new projectile must never inherit another shot's launcher damage rolls.
+  shell.weaponModuleRolls?.clear();
   // True arc length accumulated by stepShell (gravity-bent paths are longer
   // than age × muzzle velocity); fall back for shells that never stepped.
   const distM = shell.distM > 0 ? shell.distM : shell.ageS * shell.spec.velocityMps;
@@ -901,7 +1082,8 @@ function processModuleTraceHit(
 ): TraceAction {
   const external = hit.external === true || hit.module === 'gun';
   if (external || resolution.hullPen) {
-    mergeModuleOutcome(resolution.event, rollModuleDamage(resolution, hit.module));
+    const weapon = hit.module === 'roofGun' || resolution.target.spec.armor?.externalWeapons?.some(part => part.module === hit.module);
+    mergeModuleOutcome(resolution.event, rollModuleDamage(resolution, hit.module, weapon));
   } else {
     resolution.straddlers.push(hit);
   }
@@ -943,7 +1125,7 @@ function resolveRicochetPlate(
   if (behavior.kindClass === 'CE' || shell.bounces >= RICOCHET_MAX_BOUNCES) shell.dead = true;
   shell.remainingPenMm = resolution.pen;
   event.destroyed = finalizeTarget(combat, event.ammoRacked);
-  event.targetHpAfter = combat.hp;
+  settleHullPoints(event, combat, resolution.hpBefore);
   return TRACE_RETURN;
 }
 
@@ -956,7 +1138,7 @@ function resolveEraPlate(
   const { event, shell, shellSpec, behavior, combat } = resolution;
   combat.eraSpent.add(plate.name);
   recordEraActivation(event, hit);
-  if (shellSpec.tandem) return TRACE_CONTINUE;
+  if (shellSpec.tandem && !plate.era?.antiTandem) return TRACE_CONTINUE;
   const era = plate.era || { keReduction: 0, ceFlatMm: 0 };
   if (behavior.kindClass === 'CE') resolution.pen -= era.ceFlatMm;
   else resolution.pen *= 1 - era.keReduction;
@@ -985,16 +1167,32 @@ function resolveScreenPlate(
   const plate = hit.plate;
   if (plate.kind !== 'spaced' && plate.kind !== 'external') return null;
   const penBefore = resolution.pen;
+  if (resolution.shellSpec.tracer === 'DRONE' && plate.droneInterception
+      && !resolution.hullPen && resolution.hits.find(isPlateHit) === hit
+      && resolution.rng() < plate.droneInterception) {
+    resolution.pen = 0;
+    resolution.event.kind = 'spaced_absorb';
+    resolution.decided = true;
+    stampImpact(resolution.event, hit, effMm, penBefore);
+    stampShotInfo(resolution.event, hit, resolution.shellSpec, resolution.target, resolution.shell.vel);
+    return TRACE_BREAK;
+  }
   resolution.pen -= effMm;
   if (resolution.shellSpec.type === 'HEAT') {
     const gapM = heatGapAfter(resolution.hits, hit);
     resolution.pen *= Math.max(0, 1 - HEAT_GAP_LOSS_PER_M * gapM);
   }
-  // Stryker disable next-line ConditionalExpression: a missing link is absent from combat.modules, so rollModuleDamage is the same no-op.
+  // A missing link is absent from combat.modules, so rollModuleDamage is the same no-op.
   if (plate.moduleLink) {
-    mergeModuleOutcome(resolution.event, rollModuleDamage(resolution, plate.moduleLink));
+    mergeModuleOutcome(resolution.event, rollModuleDamage(resolution, plate.moduleLink, plate.weaponHousing));
   }
-  if (resolution.pen > 0 || resolution.hullPen) return TRACE_CONTINUE;
+  if (resolution.pen > 0 || resolution.hullPen) {
+    // presentation: the first screen the round went through on its way in (an exit screen past the hull is not one)
+    if (!resolution.hullPen && !resolution.decided && resolution.event.screenMaterial === undefined) {
+      resolution.event.screenMaterial = plateMaterial(plate, trackStrikeOf(hit, resolution.target.spec.armor));
+    }
+    return TRACE_CONTINUE;
+  }
   stampImpact(resolution.event, hit, effMm, penBefore);
   return TRACE_BREAK;
 }
@@ -1020,8 +1218,8 @@ function resolveMainPlate(
       event.kind = 'pen';
       stampImpact(event, hit, effMm, resolution.pen);
       stampShotInfo(event, hit, resolution.shellSpec, resolution.target, shell.vel);
-      event.damage = dmgRoll;
-      combat.hp -= dmgRoll;
+      event.damage = hullDamageTaken(combat, dmgRoll);
+      combat.hp -= event.damage;
       resolution.decided = true;
       flushStraddlers(resolution, hit.t);
     }
@@ -1086,14 +1284,14 @@ function applySeamInternalDamage(
     return;
   }
   event.kind = 'pen';
-  event.damage = dmgRoll;
-  combat.hp -= dmgRoll;
+  event.damage = hullDamageTaken(combat, dmgRoll);
+  combat.hp -= event.damage;
   for (const hit of resolution.hits) {
     if (hit.kind === 'module' && isInternalSeamHit(hit)) {
       mergeModuleOutcome(event, rollModuleDamage(resolution, hit.module));
       continue;
     }
-    // Stryker disable next-line ConditionalExpression: other module hits have no crew key and are the same no-op in rollCrewHit.
+    // Other module hits have no crew key and are the same no-op in rollCrewHit.
     if (hit.kind === 'crew') {
       rollCrewHit(resolution, hit.crew, false);
     }
@@ -1114,7 +1312,7 @@ function resolveSeamCompatibilityHit(resolution: LiveShellResolution): boolean {
   event.penRollMm = resolution.pen;
   applySeamInternalDamage(resolution, seamMm);
   event.destroyed = finalizeTarget(combat, event.ammoRacked);
-  event.targetHpAfter = combat.hp;
+  settleHullPoints(event, combat, resolution.hpBefore);
   return true;
 }
 
@@ -1128,12 +1326,29 @@ function resolveUndecidedTrace(resolution: LiveShellResolution): boolean {
   if (behavior.kindClass === 'KE' && shell.remainingPenMm > 0) {
     event.kind = 'screen_pierce';
     event.destroyed = finalizeTarget(combat, event.ammoRacked);
-    event.targetHpAfter = combat.hp;
+    settleHullPoints(event, combat, resolution.hpBefore);
     shell.distM += resolution.overshootM;
     return true;
   }
   event.kind = hits.some(isPlateHit) ? 'spaced_absorb' : 'nonpen';
   return false;
+}
+
+/** Fragment cone after a real armor penetration; authored compartments decide casualties. */
+function realisticFragments(resolution: LiveShellResolution): void {
+  if(!resolution.combat.modeModuleOnlyDamage || !resolution.hullPen || !resolution.entryPoint || !resolution.target.spec.armor)return;
+  const direction=resolution.shell.vel.clone().normalize();
+  const depth=Math.max(1.6,Math.min(4,resolution.shellSpec.caliberMm*.025));
+  const offset=new Vector3();
+  for(const box of blastTargets(tankPoseFromState(resolution.target.state),resolution.target.spec.armor)){
+    offset.subVectors(box.point,resolution.entryPoint);
+    const along=offset.dot(direction),width=.18+Math.max(0,along)*.48;
+    if(along<-.05 || along>depth || offset.lengthSq()-along*along>width*width)continue;
+    if(box.kind==='module'){
+      if(box.external || resolution.event.modulesHit.some(hit=>hit.module===box.name))continue;
+      mergeModuleOutcome(resolution.event,rollModuleDamage(resolution,box.name as ModuleId));
+    }else if(!resolution.event.crewHit.includes(box.name))rollCrewHit(resolution,box.name,false);
+  }
 }
 
 function canCarryThrough(resolution: LiveShellResolution): boolean {
@@ -1192,6 +1407,14 @@ function resolveCarryThrough(resolution: LiveShellResolution): void {
   shell.prevPos.copy(shell.pos);
 }
 
+function weaponDamageRolls(shell: DamageShell, target: DamageTarget): Set<ModuleId> | undefined {
+  if (!target.spec.armor?.externalWeapons?.length) return undefined;
+  const targets = shell.weaponModuleRolls ||= new Map();
+  let rolled = targets.get(target.id);
+  if (!rolled) { rolled = new Set(); targets.set(target.id, rolled); }
+  return rolled;
+}
+
 /**
  * Resolve a kinetic/HEAT (or direct-fire HE) shell against one tank. Walks the
  * ordered traceTank intersections: ricochet on raw angle (3× overmatch
@@ -1209,6 +1432,43 @@ function resolveCarryThrough(resolution: LiveShellResolution): void {
  * @param {function} rng () => [0,1)
  * @returns {object} HitEvent
  */
+/**
+ * A round striking a reference plate outside any hull (the proving ground's plate rack, 2026-10-20): the hulls' law
+ * against one plate, so the rack answers what a hull of that armour would. The once-per-shot rolls first (ensurePenRoll,
+ * the same draws in the same order), the arc length trimmed to the strike as resolveShellHit trims it; then the ricochet
+ * test on the raw angle (overmatch suppresses it; a ricochet deflects the round off the face as off a hull, and a jet or
+ * the third bounce ends it), else the effective thickness after normalization and the slope law: a roll at or above it
+ * penetrates, a blast round's ('he_pen') included. The round stops at the plate unless it glanced off. No hull, no
+ * damage: the event names `targetId` and carries the roll, the thickness and the angle.
+ */
+export function resolvePlateStrike(shell: DamageShell, hit: PlateHit, targetId: string, rng: Rng): HitEvent {
+  const spec = shell.spec;
+  const behavior = behaviorOf(spec.type);
+  shell.distM = Math.max(0, shell.distM - Math.max(0, shell.prevPos.distanceTo(shell.pos) - shell.prevPos.distanceTo(hit.point)));
+  ensurePenRoll(shell, rng);
+  const event = baseEvent(shell, targetId);
+  // a plate has no hull to damage: no damage roll to report (the round's roll is kept on the shell for any later hit)
+  event.dmgRoll = 0;
+  const pen = shell.remainingPenMm;
+  event.zone = hit.plate.name;
+  event.plateKind = hit.plate.kind;
+  event.material = plateMaterial(hit.plate);
+  event.physicalMm = hit.plate.physicalMm;
+  event.nominalMm = behavior.kindClass === 'KE' ? hit.plate.keMm : hit.plate.ceMm;
+  if (behavior.kindClass !== 'HE' && wouldRicochet(spec, hit.impactAngleDeg, hit.plate)) {
+    event.kind = 'ricochet';
+    stampImpact(event, hit, 0, pen);
+    deflectShell(shell, hit);
+    if (behavior.kindClass === 'CE' || shell.bounces >= RICOCHET_MAX_BOUNCES) shell.dead = true;
+    return event;
+  }
+  const { effMm } = effectiveThickness(spec, hit.plate, hit.impactAngleDeg);
+  event.kind = pen >= effMm ? (behavior.kindClass === 'HE' ? 'he_pen' : 'pen') : 'nonpen';
+  stampImpact(event, hit, effMm, pen);
+  shell.dead = true;
+  return event;
+}
+
 export function resolveShellHit(
   shell: DamageShell,
   target: DamageTarget,
@@ -1218,6 +1478,7 @@ export function resolveShellHit(
   const spec = shell.spec;
   const combat = target.combat;
   const behavior = behaviorOf(spec.type);
+  hits = droneImpactTrace(shell, target, hits);
 
   // Arc-length correction (killcam_shotinfo r2): stepShell accumulated the
   // FULL step before this sweep resolved — trim the unused remainder past the
@@ -1258,6 +1519,7 @@ export function resolveShellHit(
     dmgRoll,
     overshootM,
     combat,
+    weaponModulesRolled: weaponDamageRolls(shell, target),
     shellSpec: spec,
     rng,
     modulesHit: event.modulesHit,
@@ -1269,8 +1531,9 @@ export function resolveShellHit(
     entryPoint: null,
     decided: false,
     limitM: postPenetrationLimitM(spec.caliberMm),
-    // Stryker disable next-line ArrayDeclaration: the injected string has no hit kind and is an identical no-op when deferred intersections flush.
+    // The injected string has no hit kind and is an identical no-op when deferred intersections flush.
     straddlers: [],
+    hpBefore: Math.max(0, combat.hp),
   };
   if (walkLiveShellTrace(resolution)) return event;
   shell.remainingPenMm = Math.max(0, resolution.pen);
@@ -1288,9 +1551,10 @@ export function resolveShellHit(
   // was not stopped by any deeper layer, and still has pen left may exit and
   // strike a second vehicle. Capped to one carry-through per shell; HEAT jets
   // never survive the target.
+  realisticFragments(resolution);
   resolveCarryThrough(resolution);
   event.destroyed = finalizeTarget(combat, event.ammoRacked);
-  event.targetHpAfter = combat.hp;
+  settleHullPoints(event, combat, resolution.hpBefore);
   return event;
 }
 
@@ -1385,7 +1649,7 @@ function sweepHeBlast(
   skipModule: ModuleId | null | undefined,
 ): void {
   const armor = target.spec.armor;
-  // Stryker disable next-line ArrayDeclaration: the empty seed contains no real ModuleId and cannot affect deduplication.
+  // The empty seed contains no real ModuleId and cannot affect deduplication.
   const rolled = new Set(skipModule ? [skipModule] : []);
   const useBoxes = !!(armor && (armor.modules?.length || armor.crew?.length));
   if (useBoxes) sweepAuthoredHeBlast(ctx, event, target, center, radiusM, rolled);
@@ -1464,10 +1728,10 @@ function walkWreckTrace(
       pen = remainingPen;
       continue;
     }
-    // Stryker disable next-line ConditionalExpression: crew intersections have no barrel flag, so either form immediately continues.
+    // Crew intersections have no barrel flag, so either form immediately continues.
     if (hit.kind !== 'module' || !hit.barrel) continue;
     pen -= barrelScreenMm(hit);
-    // Stryker disable next-line EqualityOperator: exact-zero penetration is terminal on this inert obstacle either way.
+    // Exact-zero penetration is terminal on this inert obstacle either way.
     if (pen <= 0) {
       event.kind = 'nonpen';
       event.pos = [hit.point.x, hit.point.y, hit.point.z];
@@ -1482,6 +1746,7 @@ function walkWreckTrace(
 function resolveWreckHit(shell: DamageShell, hits: ArmorHit[]): HitEvent {
   const behavior = behaviorOf(shell.spec.type);
   const event = baseEvent(shell, null);
+  event.material = 'wreck';
   if (behavior.kindClass === 'HE') return resolveWreckHeHit(shell, hits, event);
   const remainingPen = walkWreckTrace(shell, hits, event, behavior);
   if (remainingPen === null) return event;
@@ -1568,7 +1833,7 @@ function findHeBurstPlate(
     }
     if (!coincidentEraSurface(hits, index, hit)) eraArmorMm += hit.plate.physicalMm;
   }
-  // Stryker disable next-line ObjectLiteral: an ERA-only trace is deliberately discarded by resolveDirectHeTarget after ERA activation is recorded.
+  // An ERA-only trace is deliberately discarded by resolveDirectHeTarget after ERA activation is recorded.
   return { plateHit: null, eraArmorMm };
 }
 
@@ -1585,8 +1850,8 @@ function applyHePenetration(
   event.kind = 'he_pen';
   stampImpact(event, plateHit, effMm, shell.remainingPenMm);
   stampShotInfo(event, plateHit, shell.spec, target, shell.vel);
-  event.damage = dmgRoll;
-  target.combat.hp -= dmgRoll;
+  event.damage = hullDamageTaken(target.combat, dmgRoll);
+  target.combat.hp -= event.damage;
   const limitM = postPenetrationLimitM(shell.spec.caliberMm);
   for (const hit of hits) {
     const spanEnd = hit.tExit ?? hit.t;
@@ -1596,7 +1861,7 @@ function applyHePenetration(
       mergeModuleOutcome(event, rollModuleDamage(ctx, hit.module));
       continue;
     }
-    // Stryker disable next-line ConditionalExpression: the only remaining hit variant is a plate, whose absent crew key is an identical no-op in rollCrewHit.
+    // The only remaining hit variant is a plate, whose absent crew key is an identical no-op in rollCrewHit.
     if (hit.kind === 'crew') rollCrewHit(ctx, hit.crew, false);
   }
 }
@@ -1614,7 +1879,7 @@ function applyHeSurfaceBurst(
 ): void {
   const plate = plateHit.plate;
   event.kind = 'he_splash';
-  const radiusM = blastRadiusM(shell.spec.caliberMm);
+  const radiusM = shellBlastRadiusM(shell.spec);
   const stack = heScreenStack(hits, plateHit);
   const armorMm = plate.physicalMm + eraArmorMm + stack.armorMm;
   const falloff = Math.max(0, 1 - Math.min(1, stack.gapM / radiusM));
@@ -1623,9 +1888,9 @@ function applyHeSurfaceBurst(
     * spall * equipMult(target.combat, 'heSplash');
   stampImpact(event, plateHit, effMm, shell.remainingPenMm);
   stampShotInfo(event, plateHit, shell.spec, target, shell.vel);
-  event.damage = dmg;
-  target.combat.hp -= dmg;
-  // Stryker disable next-line ConditionalExpression: a missing link is absent from combat.modules, so rollModuleDamage is the same no-op.
+  event.damage = hullDamageTaken(target.combat, dmg);
+  target.combat.hp -= event.damage;
+  // A missing link is absent from combat.modules, so rollModuleDamage is the same no-op.
   if (plate.moduleLink) {
     mergeModuleOutcome(event, rollModuleDamage(ctx, plate.moduleLink));
   }
@@ -1641,6 +1906,7 @@ function heDirectHit(
 ): HitEvent {
   const spec = shell.spec;
   const combat = target.combat;
+  const hpBefore = Math.max(0, combat.hp);
   const event = baseEvent(shell, target.id);
   const ctx: ResolutionContext = {
     combat,
@@ -1655,7 +1921,7 @@ function heDirectHit(
   const { plateHit, eraArmorMm } = findHeBurstPlate(hits, combat, event);
 
   if (!plateHit) {
-    event.targetHpAfter = combat.hp;
+    settleHullPoints(event, combat, hpBefore);
     return event;
   }
 
@@ -1667,7 +1933,7 @@ function heDirectHit(
   }
 
   event.destroyed = finalizeTarget(combat, event.ammoRacked);
-  event.targetHpAfter = combat.hp;
+  settleHullPoints(event, combat, hpBefore);
   return event;
 }
 
@@ -1696,7 +1962,7 @@ function expandArmorAabb(aabb: ArmorAabb | null, vertex: readonly number[]): Arm
 }
 
 function hullAabbOf(armor: DamageArmorModel): ArmorAabb | null {
-  // Stryker disable next-line ConditionalExpression: cache reuse changes allocation/work only; the returned geometry is intentionally identical.
+  // Cache reuse changes allocation/work only; the returned geometry is intentionally identical.
   if (armor.__hullAabb !== undefined) return armor.__hullAabb;
   let aabb: ArmorAabb | null = null;
   if (Array.isArray(armor.hullPlates)) {
@@ -1736,7 +2002,7 @@ function nearestPointTrace(
   if (!aabb) return null;
   const st = tank.state;
   _siEuler.set(-st.visualPitch, st.yaw, st.visualRoll, 'YXZ');
-  _siQuat.setFromEuler(_siEuler);
+  quaternionFromEuler(_siQuat, _siEuler);
   _heMat.compose(st.pos, _siQuat, _siOne);
   _heInv.copy(_heMat).invert();
   _heLocal.copy(burstPoint).applyMatrix4(_heInv);
@@ -1744,7 +2010,7 @@ function nearestPointTrace(
   for (let a = 0; a < 3; a++) {
     let lo = aabb.min[a] + HE_NEAREST_INSET_M;
     let hi = aabb.max[a] - HE_NEAREST_INSET_M;
-    // Stryker disable next-line ConditionalExpression,EqualityOperator: a sub-inset axis falls back to the same center trace; equality assigns the identical midpoint.
+    // A sub-inset axis falls back to the same center trace; equality assigns the identical midpoint.
     if (lo > hi) lo = hi = (aabb.min[a] + aabb.max[a]) * 0.5;
     const c = _heLocal.getComponent(a);
     const clamped = Math.min(hi, Math.max(lo, c));
@@ -1754,7 +2020,7 @@ function nearestPointTrace(
   _heNearest.applyMatrix4(_heMat);
   _heTo.subVectors(_heNearest, burstPoint);
   const dLen = _heTo.length();
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: a zero-length nearest vector otherwise produces a NaN trace that also returns no hit.
+  // A zero-length nearest vector otherwise produces a NaN trace that also returns no hit.
   if (dLen < 1e-6) return null;
   // Extend 1 m past the nearest surface point so the segment fully crosses
   // the plate it lands on.
@@ -1823,10 +2089,10 @@ function traceHeSplashPlate(
   const armor = tank.spec.armor;
   _center.copy(tank.state.pos);
   _center.y += armor.turretPivot ? armor.turretPivot[1] : 1.2;
-  // Stryker disable next-line ConditionalExpression,EqualityOperator: this broadphase only skips exact tracing; removing it preserves results, and exact contact proceeds to the strict surface gate.
+  // This broadphase only skips exact tracing; removing it preserves results, and exact contact proceeds to the strict surface gate.
   if (_center.distanceTo(burstPoint) - (armor.boundingRadiusM ?? 4) > radiusM) return null;
   const pose = tankPoseFromState(tank.state);
-  // Stryker disable next-line ArrayDeclaration: the empty seed is overwritten by the center fallback before any result can be emitted.
+  // The empty seed is overwritten by the center fallback before any result can be emitted.
   let hits = nearestPointTrace(burstPoint, tank, pose) ?? [];
   let plateHit = hits.find((hit): hit is PlateHit =>
     hit.kind === 'plate' && hit.plate.kind !== 'era') ?? null;
@@ -1843,7 +2109,7 @@ function traceHeSplashPlate(
   }
   if (!plateHit) return null;
   const surfaceDistM = plateHit.point.distanceTo(burstPoint);
-  // Stryker disable next-line EqualityOperator: exact-radius contact has zero falloff and is rejected as no-effect by the caller.
+  // Exact-radius contact has zero falloff and is rejected as no-effect by the caller.
   return surfaceDistM < radiusM ? { hits, plateHit, surfaceDistM } : null;
 }
 
@@ -1858,6 +2124,7 @@ function resolveHeSplashTarget(
   const traced = traceHeSplashPlate(burstPoint, tank, radiusM);
   if (!traced) return null;
   const { hits, plateHit, surfaceDistM } = traced;
+  const hpBefore = Math.max(0, tank.combat.hp);
   const event = baseEvent(shell, tank.id);
   const ctx: ResolutionContext = {
     combat: tank.combat,
@@ -1879,9 +2146,9 @@ function resolveHeSplashTarget(
   stampImpact(event, plateHit, armorMm, shell.remainingPenMm);
   _siDir.subVectors(plateHit.point, burstPoint);
   stampShotInfo(event, plateHit, shell.spec, tank, _siDir);
-  event.damage = dmg;
-  tank.combat.hp -= dmg;
-  // Stryker disable next-line ConditionalExpression: a missing link is absent from combat.modules, so rollModuleDamage is the same no-op.
+  event.damage = hullDamageTaken(tank.combat, dmg);
+  tank.combat.hp -= event.damage;
+  // A missing link is absent from combat.modules, so rollModuleDamage is the same no-op.
   if (plateHit.plate.moduleLink) {
     ctx.chanceScale = 1;
     ctx.dmgScale = 1;
@@ -1889,7 +2156,7 @@ function resolveHeSplashTarget(
   }
   sweepHeBlast(ctx, event, tank, burstPoint, radiusM, hits, plateHit.plate.moduleLink);
   event.destroyed = finalizeTarget(tank.combat, event.ammoRacked);
-  event.targetHpAfter = tank.combat.hp;
+  settleHullPoints(event, tank.combat, hpBefore);
   return event.damage > 0 || event.modulesHit.length > 0 || event.crewHit.length > 0
     ? event
     : null;
@@ -1925,12 +2192,14 @@ export function resolveHeBurst(
     events,
   );
 
-  if (direct === 'penetration') return events; // blast went inside — no external splash
+  if (direct === 'penetration' && !spec.blastRadiusM) return events; // blast went inside — no external splash
 
-  const radiusM = blastRadiusM(spec.caliberMm);
+  const radiusM = shellBlastRadiusM(spec);
   for (const tank of tanks) {
-    if (direct === 'surface' && tank === directTarget) continue;
+    if (direct && tank === directTarget) continue;
     if (tank.combat.destroyed) continue;
+    // a hull out of play takes no splash, as the direct trace skips it (improve-271 plan 011)
+    if (tank.modeActive === false) continue;
     const event = resolveHeSplashTarget(shell, burstPoint, tank, radiusM, dmgRoll, rng);
     if (event) events.push(event);
   }
@@ -1944,24 +2213,24 @@ export function resolveHeBurst(
  *
  * @param {object} entity TankEntity-shaped {spec, combat}
  * @param {function} rng
- * @returns {{damage: number, extinguished: boolean, destroyed: boolean}}
+ * @returns {{damage: number, extinguished: boolean, destroyed: boolean, ammoRacked: boolean}}
  */
 export function tickFire(
   entity: { combat?: CombatState | null },
   rng: Rng,
-): { damage: number; extinguished: boolean; destroyed: boolean } {
+): { damage: number; extinguished: boolean; destroyed: boolean; ammoRacked: boolean } {
   const combat = entity.combat;
   if (!combat || !combat.fire.burning || combat.destroyed) {
-    return { damage: 0, extinguished: false, destroyed: combat ? combat.destroyed : false };
+    return { damage: 0, extinguished: false, destroyed: combat ? combat.destroyed : false, ammoRacked: false };
   }
-  const damage = combat.maxHp * FIRE_TICK_HP_FRAC;
+  const damage = combat.modeModuleOnlyDamage ? 0 : combat.maxHp * FIRE_TICK_HP_FRAC;
   combat.hp = Math.max(0, combat.hp - damage);
 
   let ammoRacked = false;
   for (const name of ['engine', 'fuelTank', 'ammoRack'] as const satisfies readonly ModuleId[]) {
     const m = combat.modules[name];
     if (!m || m.hp <= 0) continue;
-    m.hp = Math.max(0, m.hp - FIRE_TICK_MODULE_DMG);
+    m.hp = Math.max(0, m.hp - FIRE_TICK_MODULE_DMG * (combat.modeModuleOnlyDamage ? 4 : 1));
     const state = refreshModuleState(m);
     if (name === 'ammoRack' && state === 'red') ammoRacked = true;
   }
@@ -1976,7 +2245,8 @@ export function tickFire(
   }
   const destroyed = finalizeTarget(combat, ammoRacked);
   if (destroyed) extinguished = true;
-  return { damage, extinguished, destroyed };
+  // (death-flow-275 R8) a rack the fire cooked off destroys the hull as an ammo-rack kill (sim/fireCredit.ts fireDeathCause)
+  return { damage, extinguished, destroyed, ammoRacked: destroyed && ammoRacked };
 }
 
 /**
@@ -2003,7 +2273,7 @@ export function tickModuleRepairs(
   repaired: string[] = [],
 ): string[] {
   repaired.length = 0;
-  if (!combat || combat.destroyed || !combat.modules) return repaired;
+  if (!combat || combat.destroyed || !combat.modules || combat.modeModuleOnlyDamage) return repaired;
   const rate = equipMult(combat, 'repair');
   for (const name in combat.modules) {
     if (!Object.prototype.hasOwnProperty.call(combat.modules, name)) continue;
@@ -2045,15 +2315,39 @@ export function repairAllModules(combat: CombatState | null | undefined): string
   return fixed;
 }
 
+/** Repair the named modules to full HP (a spare-track-links kit: both tracks); returns the ones repaired. */
+export function repairModules(combat: CombatState | null | undefined, names: readonly string[]): string[] {
+  const fixed: string[] = [];
+  if (!combat || !combat.modules) return fixed;
+  for (const name of names as readonly ModuleId[]) {
+    const m = combat.modules[name];
+    if (!m || m.state === 'ok') continue;
+    m.hp = m.maxHp;
+    refreshModuleState(m);
+    fixed.push(name);
+  }
+  return fixed;
+}
+
+/** Strain a module to a share of its HP (a Governor Override's engine); true when its HP dropped. */
+export function strainModule(combat: CombatState | null | undefined, name: string, hpFraction: number): boolean {
+  const m = combat?.modules?.[name as ModuleId];
+  if (!m) return false;
+  const hp = Math.min(m.hp, m.maxHp * Math.max(0, Math.min(1, hpFraction)));
+  if (!(hp < m.hp)) return false;
+  m.hp = hp;
+  refreshModuleState(m);
+  return true;
+}
+
 /**
- * Switch the loaded shell slot. Every actual ammunition-type change begins a
- * complete load cycle for the selected channel, including guided launchers
- * and full autoloader magazines. Empty channels cannot become active.
+ * Select ammunition without starting, resetting, or skipping a weapon's load
+ * cycle. Ammo types in one gun share its timer and magazine; a separate
+ * launcher retains its own progress even while deselected. Only firing or an
+ * explicit magazine-reload command starts a cycle. Empty slots stay inactive.
  * @param {object} combatState CombatState
  * @param {0|1|2} slot shell slot
- * @param {object} [spec] TankSpec — when given, the restart re-derives the
- *   full per-shell/crew/rack/equipment reload for the new slot; legacy
- *   callers without it keep the old same-duration restart.
+ * @param {object} [spec] TankSpec — bounds selection to the authored loadout.
  * @returns whether the requested slot is stocked and selected
  */
 export function selectShell(
@@ -2074,12 +2368,10 @@ export function selectShell(
   combatState.shellSlot = slot;
   const nextReload = combatState.reloadChannels?.[slot];
   if (nextReload) combatState.reload = nextReload;
-  if (spec) startReload(combatState, spec);
-  else combatState.reload.t = combatState.reload.totalS;
   return true;
 }
 
-/** Select the first stocked shell channel and start its full load cycle. */
+/** Select the first stocked shell channel, preserving its current load cycle. */
 export function selectFirstAvailableShell(
   combatState: CombatState,
   spec?: DamageTankSpec,
@@ -2090,9 +2382,15 @@ export function selectFirstAvailableShell(
   return slot;
 }
 
+/** What a load cycle's duration reads from the combat state: the crew, the modules and the equipment. */
+type ReloadEffects = Pick<CombatState, 'crew' | 'modules' | 'equipMults'>;
+/** The gun fields a load cycle's duration reads. */
+export type ReloadGunSpec = Pick<DamageGunSpec, 'reloadS' | 'shells' | 'autoloader' | 'launcherMuzzles' | 'fixedLaunchCanisters'
+  | 'launcherSalvo'>;
+
 /** Shared crew, module, and equipment multiplier for a new load cycle. */
 function reloadMultiplier(
-  combatState: CombatState,
+  combatState: ReloadEffects,
   guided: boolean,
 ): number {
   let mult = 1;
@@ -2113,14 +2411,54 @@ function reloadMultiplier(
   return mult;
 }
 
+/** A one-round cycle: the round's own reloadS (an IFV's belt, its missile rail) or the gun's, under the effects now. */
+function shellCycleS(combatState: ReloadEffects, gun: ReloadGunSpec, loaded: DamageShellSpec | undefined): number {
+  return ((loaded && loaded.reloadS) || gun.reloadS) * reloadMultiplier(combatState, loaded?.guided === true);
+}
+
+/** A whole magazine's load, under the effects now (`gun` carries an autoloader). */
+function magazineCycleS(combatState: ReloadEffects, gun: ReloadGunSpec, slot: number): number {
+  return Math.max(0.05, Number(gun.autoloader?.fullReloadS) || gun.reloadS)
+    * reloadMultiplier(combatState, isUnguidedRocket(gun, gun.shells?.[slot]));
+}
+
+/**
+ * The reload the next shot starts, under the crew, module and equipment effects now: the duration startPostShotReload
+ * would give the cycle (the same helpers), read without starting it. The reticle shows it while the gun is loaded
+ * (owner 2026-11-20: the reload time a player plans the next shot by).
+ * - A conventional gun, a named secondary weapon (reloadGroup): the selected round's cycle.
+ * - A guided round: its launcher's full cycle. On a rack salvo (launcherSalvo) the short interval while a missile of the
+ *   group stays after the shot, the group reload on its last.
+ * - A cannon magazine: the intra-clip cycle while a round stays after the shot, the whole magazine's load on the last.
+ * The branches are startPostShotReload's, in its order (aimController/hudAmmoOutPaint selftests hold the two equal on
+ * every hull's every weapon, mid-clip and mid-salvo).
+ */
+export function nextShotReloadS(
+  combatState: ReloadEffects & Pick<CombatState, 'shellSlot' | 'magazine' | 'launcherSalvoShots'>,
+  spec: { gun: ReloadGunSpec },
+): number {
+  const gun = spec.gun;
+  const loaded = gun.shells?.[combatState.shellSlot];
+  const magazine = combatState.magazine;
+  const autoloader = gun.autoloader;
+  const salvo = gun.launcherSalvo;
+  if (loaded?.guided === true && salvo && ((combatState.launcherSalvoShots ?? 0) + 1) % salvo.rounds !== 0) {
+    return salvo.intervalS * reloadMultiplier(combatState, true);
+  }
+  if (loaded?.guided === true || loaded?.reloadGroup || !magazine || !autoloader) {
+    return shellCycleS(combatState, gun, loaded);
+  }
+  return magazine.rounds <= 1 ? magazineCycleS(combatState, gun, combatState.shellSlot)
+    : intraClipCycleS(autoloader, gun.reloadS);
+}
+
 function beginMagazineReload(combatState: CombatState, spec: DamageTankSpec): boolean {
   const magazine = combatState.magazine;
   const autoloader = spec.gun && spec.gun.autoloader;
   if (!magazine || !autoloader) return false;
   magazine.rounds = 0;
   const channel = combatState.gunReload || combatState.reload;
-  const totalS = Math.max(0.05, Number(autoloader.fullReloadS) || spec.gun.reloadS)
-    * reloadMultiplier(combatState, false);
+  const totalS = magazineCycleS(combatState, spec.gun, combatState.shellSlot);
   channel.totalS = totalS;
   channel.t = totalS;
   channel.kind = 'magazine';
@@ -2206,11 +2544,26 @@ export function startPostShotReload(combatState: CombatState, spec: DamageTankSp
   // cannon has an autoloader. They neither consume nor wait on cannon-magazine
   // state; their authored per-shell duration is the complete launcher cycle.
   if (loaded?.guided === true) {
-    beginShellReload(combatState, spec, loaded);
+    const salvo = spec.gun.launcherSalvo;
+    if (salvo) {
+      const shots = (combatState.launcherSalvoShots ?? 0) + 1;
+      combatState.launcherSalvoShots = shots % salvo.rounds;
+      beginShellReload(combatState, spec, loaded);
+      if (combatState.launcherSalvoShots !== 0) {
+        const duration = salvo.intervalS * reloadMultiplier(combatState, true);
+        combatState.reload.t = duration;
+        combatState.reload.totalS = duration;
+        combatState.reload.kind = 'intraClip';
+      }
+    } else beginShellReload(combatState, spec, loaded);
     return;
   }
   const magazine = combatState.magazine;
   const autoloader = spec.gun && spec.gun.autoloader;
+  if (loaded?.reloadGroup) {
+    beginShellReload(combatState, spec, loaded);
+    return;
+  }
   if (!magazine || !autoloader) {
     startReload(combatState, spec);
     return;
@@ -2220,7 +2573,7 @@ export function startPostShotReload(combatState: CombatState, spec: DamageTankSp
     beginMagazineReload(combatState, spec);
     return;
   }
-  const totalS = Math.max(0.05, Number(autoloader.intraClipS) || spec.gun.reloadS);
+  const totalS = intraClipCycleS(autoloader, spec.gun.reloadS);
   combatState.reload.totalS = totalS;
   combatState.reload.t = totalS;
   combatState.reload.kind = 'intraClip';
@@ -2238,7 +2591,7 @@ export function startPostShotReload(combatState: CombatState, spec: DamageTankSp
  */
 export function startReload(combatState: CombatState, spec: DamageTankSpec): void {
   const loaded = spec.gun.shells && spec.gun.shells[combatState.shellSlot];
-  if (combatState.magazine && spec.gun.autoloader && loaded?.guided !== true) {
+  if (combatState.magazine && spec.gun.autoloader && loaded?.guided !== true && !loaded?.reloadGroup) {
     beginMagazineReload(combatState, spec);
     return;
   }
@@ -2250,13 +2603,11 @@ function beginShellReload(
   spec: DamageTankSpec,
   loaded: DamageShellSpec | undefined,
 ): void {
-  const mult = reloadMultiplier(combatState, loaded?.guided === true);
   // PER-SHELL RELOAD (IFV support role): a shell carrying its own reloadS
   // governs its slot — autocannon belts cycle in fractions of a second while
   // the ATGM rail on the same vehicle keeps its own 2-3 s cycle. Vehicles
   // without per-shell data keep the single gun-level duration.
-  const baseS = (loaded && loaded.reloadS) || spec.gun.reloadS;
-  const totalS = baseS * mult;
+  const totalS = shellCycleS(combatState, spec.gun, loaded);
   combatState.reload.totalS = totalS;
   combatState.reload.t = totalS;
   combatState.reload.kind = 'shell';
@@ -2319,7 +2670,7 @@ function applyEstimatedEra(
   behavior: ShellBehavior,
   plate: DamageArmorPlate,
 ): number {
-  if (shellSpec.tandem) return pen;
+  if (shellSpec.tandem && !plate.era?.antiTandem) return pen;
   const era = plate.era || { keReduction: 0, ceFlatMm: 0 };
   return behavior.kindClass === 'CE'
     ? Math.max(0, pen - era.ceFlatMm)
@@ -2370,7 +2721,7 @@ function estimateLayeredPenRatio(
       const gapM = nextSolidLayerGapM(layers, i);
       pen *= Math.max(0, 1 - HEAT_GAP_LOSS_PER_M * gapM);
     }
-    // Stryker disable next-line EqualityOperator: exact-zero and negative residual penetration both map to the same zero ratio.
+    // Exact-zero and negative residual penetration both map to the same zero ratio.
     if (pen <= 0) return 0;
   }
 
@@ -2394,6 +2745,209 @@ export function estimatePenRatio(
   return estimateLayeredPenRatio(shellSpec, distM, layers, behavior);
 }
 
+/** The strata estimateHurtChance prices the pen roll over (its resolution: 1/HURT_ROLL_STRATA). */
+const HURT_ROLL_STRATA = 20;
+/** One estimateHurtChance walk (module scratch): the hull penetrated (and where: the main plate it entered by), the
+ * plate the round glances from and its pen there, and what it reaches before it stops — modules (each once, with its
+ * exposed-weapon flag) and, past a penetration, crew. */
+const hurtWalk = { hullPen: false, entry: null as PlateHit | null, bounce: null as PlateHit | null, bouncePen: 0 };
+const hurtModules: ModuleId[] = [], hurtWeapons: boolean[] = [], hurtCrew: string[] = [], hurtEra: string[] = [];
+const hurtStraddlers: ArmorHit[] = [];
+const _hurtDir = new Vector3(), _hurtBounce = new Vector3(), _hurtFrom = new Vector3(), _hurtTo = new Vector3(), _hurtOffset = new Vector3();
+/** The combat fields estimateHurtChance reads (a roof station's target carries no more). */
+type HurtCombat = Partial<Pick<CombatState, 'modules' | 'crew' | 'destroyed' | 'modeCriticalDamage' | 'modeModuleOnlyDamage'>>
+  & { eraSpent?: ReadonlySet<string> };
+
+function noteHurtModule(module: ModuleId, weapon: boolean): void {
+  if (!hurtModules.includes(module)) { hurtModules.push(module); hurtWeapons.push(weapon); }
+}
+function noteHurtCrew(crew: string): void {
+  if (!hurtCrew.includes(crew)) hurtCrew.push(crew);
+}
+/** A module or crew hit the round reaches with the hull penetrated (rollModuleDamage, rollCrewHit). */
+function noteInside(hit: ArmorHit): void {
+  if (hit.kind === 'module') noteHurtModule(hit.module, false);
+  else if (hit.kind === 'crew') noteHurtCrew(hit.crew);
+}
+
+/** walkLiveShellTrace's path for a round arriving with `pen` (no RNG, nothing mutated): ricochet on the raw angle, ERA
+ * banks (each spent once), screens and outer plates (their moduleLink rolled), the gun barrel's screen, the exposed
+ * weapons and gun, then the main plate's verdict, or the seam catch when no main plate decides. Past a penetration the
+ * walk goes on as the live one does — the modules and crew it crosses within the post-penetration reach, the internal
+ * hits it straddled on the way in (flushStraddlers), further plates while pen lasts — so a mode in which a penetration
+ * does no hull damage (Realistic: modules and crew only) is priced by what the round reaches inside — within the tick's
+ * swept segment it entered by (the live resolution sees only that segment's hits: `lineM`, the traced line's length,
+ * and `stepM`, the round's travel per tick from the line's start). Fills hurtWalk, hurtModules and hurtCrew. */
+function walkForHurt(
+  shellSpec: DamageShellSpec,
+  behavior: ShellBehavior,
+  combat: HurtCombat,
+  armor: DamageArmorModel,
+  hits: ArmorHit[],
+  pen: number,
+  lineM: number,
+  stepM: number,
+): void {
+  hurtWalk.hullPen = false; hurtWalk.entry = null; hurtWalk.bounce = null;
+  hurtStraddlers.length = 0;
+  const limitM = postPenetrationLimitM(shellSpec.caliberMm);
+  let segmentEnd = Infinity;
+  for (const hit of hits) {
+    const entry = hurtWalk.entry;
+    if (entry && (hit.point.distanceTo(entry.point) > limitM || hit.t > segmentEnd)) break;
+    if (hit.kind === 'module') {
+      if (hit.external === true || hit.module === 'gun' || hurtWalk.hullPen) {
+        noteHurtModule(hit.module, hit.module === 'roofGun' || !!armor.externalWeapons?.some(part => part.module === hit.module));
+      } else hurtStraddlers.push(hit);
+      if (!hit.barrel || hurtWalk.hullPen) continue;
+      pen -= barrelScreenMm(hit);
+      if (pen > 0) continue;
+      return;
+    }
+    if (hit.kind === 'crew') {
+      if (hurtWalk.hullPen) noteHurtCrew(hit.crew);
+      else hurtStraddlers.push(hit);
+      continue;
+    }
+    const plate = hit.plate;
+    if (plate.kind === 'era' && (combat.eraSpent?.has(plate.name) || hurtEra.includes(plate.name))) continue;
+    if (!hurtWalk.hullPen && wouldRicochet(shellSpec, hit.impactAngleDeg, plate)) {
+      hurtWalk.bounce = hit; hurtWalk.bouncePen = pen;
+      return;
+    }
+    if (plate.kind === 'era') {
+      hurtEra.push(plate.name);
+      if (shellSpec.tandem && !plate.era?.antiTandem) continue;
+      pen = applyEstimatedEra(pen, shellSpec, behavior, plate);
+      if (pen > 0 || hurtWalk.hullPen) continue;
+      return;
+    }
+    const { effMm } = effectiveThickness(shellSpec, plate, hit.impactAngleDeg);
+    if (plate.kind === 'spaced' || plate.kind === 'external') {
+      pen -= effMm;
+      if (shellSpec.type === 'HEAT') pen *= Math.max(0, 1 - HEAT_GAP_LOSS_PER_M * heatGapAfter(hits, hit));
+      if (plate.moduleLink) noteHurtModule(plate.moduleLink, !!plate.weaponHousing);
+      if (pen > 0 || hurtWalk.hullPen) continue;
+      return;
+    }
+    if (pen < effMm) return;
+    if (!hurtWalk.hullPen) {
+      hurtWalk.hullPen = true; hurtWalk.entry = hit;
+      // the penetration decides the tick's resolution: nothing past the end of its swept segment is reached
+      if (stepM > 0 && lineM > 0) segmentEnd = Math.ceil(hit.t * lineM / stepM) * stepM / lineM;
+      for (const straddler of hurtStraddlers) if ((straddler.tExit ?? -Infinity) > hit.t) noteInside(straddler);
+    }
+    pen -= effMm;
+  }
+  if (hurtWalk.hullPen) return;
+  // resolveSeamCompatibilityHit: no main plate decided, internal hits behind an open shell
+  if (hits.some(isInternalSeamHit) && !hasClosedCollisionShell(armor) && pen >= seamArmorMm(armor)) {
+    hurtWalk.hullPen = true;
+    for (const hit of hits) if ((hit.kind === 'module' && isInternalSeamHit(hit)) || hit.kind === 'crew') noteInside(hit);
+  }
+}
+
+/** rollModuleDamage's chance for a module the round reaches: none once it is at 0 hp or the mode keeps modules intact. */
+function moduleHurtChance(
+  combat: HurtCombat,
+  module: ModuleId,
+  weapon: boolean,
+): number {
+  const state = combat.modules?.[module];
+  if (!state || state.hp <= 0 || combat.modeCriticalDamage === false) return 0;
+  if (combat.modeModuleOnlyDamage) return 1;
+  const chance = MODULE_DEFS[module].damageChance;
+  return Math.min(1, weapon ? Math.max(.85, chance) : chance);
+}
+/** rollCrewHit's chance for a crew member a kinetic round reaches past a penetration. */
+function crewHurtChance(combat: HurtCombat, crew: string): number {
+  if (combat.modeCriticalDamage === false || !combat.crew || !(crew in combat.crew) || combat.crew[crew] === false) return 0;
+  return combat.modeModuleOnlyDamage ? 1 : CREW_HIT_CHANCE;
+}
+
+/**
+ * VH.14 hold fire (owner, 2026-10-19: "Make roof guns hold fire where their rounds cannot hurt"): the chance a round of
+ * `shellSpec` flying from→to (`distM` from its muzzle) hurts `target`, its armour in `pose` — the pose it holds when the
+ * round arrives; `stepM` the round's travel per sim tick (the live resolution walks one tick's swept segment at a time;
+ * 0: the whole line). resolveShellHit's own walk over traceTank's intersections, priced over ensurePenRoll's ±25 % roll
+ * (HURT_ROLL_STRATA strata): a hull penetration hurts (where the mode deals hull damage; in Realistic, by the modules
+ * and crew the round reaches inside and realisticFragments' cone from where it entered); so does each module the round
+ * reaches before it stops (an outer plate's moduleLink, the gun and the exposed weapons) at rollModuleDamage's chance
+ * while it has hit points; a round that glances (raw-angle ricochet) is followed once off that plate into the rest of
+ * the vehicle. A wreck never hurts; a target without armour always does; a line that meets no part of the vehicle
+ * never does. No RNG and nothing mutated; the traces allocate, so run it per shot, never per tick.
+ */
+export function estimateHurtChance(
+  shellSpec: DamageShellSpec,
+  distM: number,
+  target: { spec: { armor?: DamageArmorModel | null }; combat: HurtCombat },
+  pose: TankArmorPose,
+  from: Vector3,
+  to: Vector3,
+  stepM = 0,
+): number {
+  const armor = target.spec.armor, combat = target.combat;
+  if (combat.destroyed) return 0;
+  if (!armor) return 1;
+  const hits = traceTank(from, to, pose, armor, combat.eraSpent) as ArmorHit[];
+  if (!hits.length) return 0;
+  const behavior = behaviorOf(shellSpec.type);
+  // a burst on the hull rolls the blast sweep over its modules
+  if (behavior.kindClass === 'HE') return 1;
+  const insideOnly = combat.modeModuleOnlyDamage === true;
+  const nominal = penAtDistanceMm(shellSpec, distM), lineM = from.distanceTo(to);
+  let glance: PlateHit | null = null, after: ArmorHit[] = [], fragmentsFrom: PlateHit | null = null;
+  let fragments: { kind: 'module' | 'crew'; name: string; external: boolean; point: Vector3 }[] = [];
+  let chance = 0;
+  for (let stratum = 0; stratum < HURT_ROLL_STRATA; stratum++) {
+    hurtModules.length = 0; hurtWeapons.length = 0; hurtCrew.length = 0; hurtEra.length = 0;
+    walkForHurt(shellSpec, behavior, combat, armor, hits, nominal * (ROLL_LOW + ROLL_SPAN * (stratum + .5) / HURT_ROLL_STRATA), lineM, stepM);
+    const bounce = hurtWalk.bounce;
+    if (!hurtWalk.hullPen && bounce && behavior.kindClass === 'KE') {
+      // deflectShell: the velocity mirrored about the plate's outward normal, the flight resumed just off the surface;
+      // the plate it glances from is the same for every stratum that reaches it, so the bounce is traced once
+      if (bounce !== glance) {
+        glance = bounce;
+        const normal = bounce.normal;
+        _hurtBounce.subVectors(to, from).normalize();
+        _hurtBounce.addScaledVector(normal, -2 * _hurtBounce.dot(normal));
+        _hurtFrom.copy(bounce.point).addScaledVector(normal, 0.02);
+        _hurtTo.copy(_hurtFrom).addScaledVector(_hurtBounce, 2 * (armor.boundingRadiusM || 4));
+        after = traceTank(_hurtFrom, _hurtTo, pose, armor, combat.eraSpent) as ArmorHit[];
+      }
+      // deflectShell restarts the flight at the plate: its next tick's segment begins there
+      if (after.length) walkForHurt(shellSpec, behavior, combat, armor, after, hurtWalk.bouncePen, _hurtFrom.distanceTo(_hurtTo), stepM);
+    }
+    if (hurtWalk.hullPen && !insideOnly) { chance += 1; continue; }
+    if (hurtWalk.hullPen && hurtWalk.entry) {
+      // realisticFragments: the cone from the entry point along the flight (the glanced one past a ricochet), as deep
+      // as the calibre allows
+      if (hurtWalk.entry !== fragmentsFrom) {
+        fragmentsFrom = hurtWalk.entry;
+        fragments = [];
+        if (after.includes(fragmentsFrom)) _hurtDir.copy(_hurtBounce);
+        else _hurtDir.subVectors(to, from).normalize();
+        const depth = Math.max(1.6, Math.min(4, shellSpec.caliberMm * .025));
+        for (const box of blastTargets(pose, armor)) {
+          _hurtOffset.subVectors(box.point, fragmentsFrom.point);
+          const along = _hurtOffset.dot(_hurtDir), width = .18 + Math.max(0, along) * .48;
+          if (along < -.05 || along > depth || _hurtOffset.lengthSq() - along * along > width * width) continue;
+          if (box.kind === 'crew' || !box.external) fragments.push(box);
+        }
+      }
+      for (const box of fragments) {
+        if (box.kind === 'module') noteHurtModule(box.name as ModuleId, false);
+        else noteHurtCrew(box.name);
+      }
+    }
+    let spared = 1;
+    for (let i = 0; i < hurtModules.length; i++) spared *= 1 - moduleHurtChance(combat, hurtModules[i]!, hurtWeapons[i]!);
+    for (const crew of hurtCrew) spared *= 1 - crewHurtChance(combat, crew);
+    chance += 1 - spared;
+  }
+  return chance / HURT_ROLL_STRATA;
+}
+
 /**
  * HE blast radius from caliber: 0.66·(caliber/30)^1.3 m, clamped to 1–8 m
  * (shells doc §6). Degenerate calibers clamp to the same floor instead of
@@ -2401,7 +2955,10 @@ export function estimatePenRatio(
  * @param {number} caliberMm
  * @returns {number} radius in meters
  */
+export function shellBlastRadiusM(spec: {caliberMm:number;blastRadiusM?:number}):number {
+  return Number.isFinite(spec.blastRadiusM) ? Math.max(1,Math.min(40,spec.blastRadiusM!)) : blastRadiusM(spec.caliberMm);
+}
 export function blastRadiusM(caliberMm: number): number {
   const caliber = Math.max(0, Number(caliberMm) || 0);
-  return Math.min(8, Math.max(1, 0.66 * Math.pow(caliber / 30, 1.3)));
+  return Math.min(8, Math.max(1, 0.66 * detMath.pow(caliber / 30, 1.3)));
 }

@@ -1,10 +1,13 @@
 // Recovered from the owner-preserved Studio packet da7e96085; current TypeScript
 // runtime and shared FIFO own execution. Capture/encode must not overlap probes.
-import { acquireCaptureLock, refreshCaptureLock, releaseCaptureLock } from './capture-lock.mjs';
-await acquireCaptureLock(45 * 60 * 1000);
-process.once('exit', releaseCaptureLock);
-const captureLeaseRefresh = setInterval(refreshCaptureLock, 30000);
-captureLeaseRefresh.unref();
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
+let hold; // the capture hold (tools/capture-hold.mjs openCaptureHold: refresh, cap, signals, release at exit)
+import { BOOT_LOADED_EXPRESSION, readinessExpression, waitForBootLoaded } from './game-readiness.mjs';
+hold = await openCaptureHold({ label: 'feature-promo-capture', timeoutMs: 45 * 60 * 1000 });
+
+
+
 
 // Record the live application surfaces used by the 35-second feature promo.
 //
@@ -16,22 +19,25 @@ captureLeaseRefresh.unref();
 //   npm run dev -- --host 127.0.0.1 --port 8129
 //   node tools/feature-promo-capture.mjs --base http://127.0.0.1:8129
 //   node tools/feature-promo-capture.mjs --battle-only --base http://127.0.0.1:8129
+//   node tools/feature-promo-capture.mjs --native-battle --base http://127.0.0.1:8129 --out shots/native-gameplay
 //   node tools/feature-promo-capture.mjs --garage-only --base http://127.0.0.1:8129
 
 
 import {
-  mkdirSync, renameSync, unlinkSync, writeFileSync,
+  mkdirSync, renameSync, unlinkSync, writeFileSync, readFileSync,
 } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import puppeteer from 'puppeteer';
 import {nativeBrowserLaunchOptions} from './native-browser-launch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '..');
 const args = process.argv.slice(2);
-const BATTLE_ONLY = args.includes('--battle-only');
+const NATIVE_BATTLE = args.includes('--native-battle');
+const BATTLE_ONLY = args.includes('--battle-only') || NATIVE_BATTLE;
 const GARAGE_ONLY = args.includes('--garage-only');
 const opt = (name, fallback) => {
   const index = args.indexOf(`--${name}`);
@@ -46,13 +52,14 @@ const FPS = 60;
 const consoleErrors = [];
 const optionalAnalyticsErrors = [];
 let battleReceipt = null;
+let nativeVideoProbe = null;
 const delay = (ms) => new Promise((done) => setTimeout(done, ms));
 
 mkdirSync(OUT_DIR, { recursive: true });
 
 function normalizeContainer(path) {
   const remuxed = `${path}.remux.webm`;
-  refreshCaptureLock();
+  hold?.refresh();
   const result = spawnSync('ffmpeg', [
     '-hide_banner', '-loglevel', 'error', '-y', '-i', path,
     '-map', '0:v:0', '-c', 'copy', remuxed,
@@ -65,7 +72,7 @@ function normalizeContainer(path) {
 }
 
 async function waitForGame(page) {
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 180_000 });
+  await waitForBootLoaded(page, { timeout: 180_000 });
   await delay(1_200);
 }
 
@@ -186,6 +193,20 @@ async function recordStudioCanvas(page, name) {
 }
 
 async function recordBattleCanvas(page, name, durationMs, action = null) {
+  // Native campaign footage records the complete live page, including changing
+  // HUD values and scope overlays. No low-resolution upscale or frozen HUD.
+  if (NATIVE_BATTLE) {
+    const viewport = page.viewport();
+    if (viewport.width !== WIDTH || viewport.height !== HEIGHT) throw new Error('Native battle requires a 1920×1080 viewport');
+    await page.screenshot({ path: join(OUT_DIR, 'battle-opening.png') });
+    const path = await record(page, name, durationMs, action);
+    await page.screenshot({ path: join(OUT_DIR, 'battle-impact.png') });
+    const probe = spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height,avg_frame_rate,nb_frames:format=duration', '-of', 'json', path], { encoding: 'utf8' });
+    if (probe.status !== 0) throw new Error('Native battle video could not be probed');
+    nativeVideoProbe = JSON.parse(probe.stdout);
+    if (nativeVideoProbe.streams?.[0]?.width !== WIDTH || nativeVideoProbe.streams?.[0]?.height !== HEIGHT) throw new Error('Native battle recording changed resolution');
+    return { path };
+  }
   const path = join(OUT_DIR, `${name}.webm`);
   const reticlePath = join(OUT_DIR, `${name}-reticle.webm`);
   const hudPath = join(OUT_DIR, `${name}-hud.png`);
@@ -203,7 +224,7 @@ async function recordBattleCanvas(page, name, durationMs, action = null) {
     style.textContent = [
       'html,body{background:transparent!important}',
       '#app>canvas{visibility:hidden!important}',
-      '.cot-ret{visibility:hidden!important}',
+      '.cot-ret,.cot-hitmark{visibility:hidden!important}',
       '.cot-prebattle{display:none!important}',
     ].join('');
     document.head.append(style);
@@ -278,7 +299,7 @@ async function goto(page, path) {
   });
 }
 
-const browser = await puppeteer.launch(nativeBrowserLaunchOptions({
+const browser = await launchGuardedBrowser(puppeteer, nativeBrowserLaunchOptions({
   headless: 'new',
   args: [
     '--use-gl=angle',
@@ -305,9 +326,13 @@ try {
   // a separately captured DOM layer preserves the real roster and controls.
   await goto(page, '/?nogate=1');
   await waitForGame(page);
-  await page.evaluate(() => window.__DEBUG?.selectGarageTank?.('m1a2_sepv2'));
+  await page.evaluate(() => window.__DEBUG?.selectGarageTank?.('m1a1_abrams_aim'));
   await delay(1_000);
-  await page.setViewport({ width: 800, height: 450, deviceScaleFactor: 1 });
+  await page.setViewport({ width: NATIVE_BATTLE ? WIDTH : 800, height: NATIVE_BATTLE ? HEIGHT : 450, deviceScaleFactor: 1 });
+  if (NATIVE_BATTLE) await page.evaluate(() => {
+    const post = window.__DEBUG.post;
+    post.pinDynScale(1); post.resetPerfTrims(); post.setAdaptiveSuspended(true);
+  });
   await delay(900);
   if (!BATTLE_ONLY) {
     // The interactive garage normally centers its hero in the UI-free stage
@@ -349,12 +374,12 @@ try {
   if (!GARAGE_ONLY) {
 
   // Battle entry: the real loading screen, progress motion, and battlefield art.
-  await page.evaluate(() => window.__DEBUG?.selectGarageTank?.('m1a2_sepv2'));
+  await page.evaluate(() => window.__DEBUG?.selectGarageTank?.('m1a1_abrams_aim'));
   await page.evaluate(() => window.__DEBUG?.garage?.setSelectedMap?.('steppe'));
   await delay(800);
   const startBattle = async () => {
-    const start = await page.$('button[aria-label="Start Bots battle"]');
-    if (!start) throw new Error('Start Bots battle button was not found');
+    const start = await page.$('button.cot-battle');
+    if (!start) throw new Error('Garage Battle action was not found');
     await start.click();
   };
   if (BATTLE_ONLY) await startBattle();
@@ -363,14 +388,13 @@ try {
   // Battle HUD: request 60 fps directly from the WebGL canvas. The DOM HUD is
   // captured as a transparent overlay and recombined by the promo compositor.
   await page.waitForFunction(
-    "window.__DEBUG?.game?.phase === 'battle'",
+    readinessExpression('battleRevealed'),
     { timeout: 180_000 },
   );
   await delay(2_000);
-  // Garage and battle are the heaviest live surfaces. Capture them at 450p so
-  // Chromium can sustain real frame pacing; the compositor performs the only
-  // Lanczos upscale to the 1080p master.
-  await page.setViewport({ width: 800, height: 450, deviceScaleFactor: 1 });
+  // Native mode preserves full-resolution world and live HUD throughout capture.
+  // The legacy compositor retains its lower-resolution performance path.
+  await page.setViewport({ width: NATIVE_BATTLE ? WIDTH : 800, height: NATIVE_BATTLE ? HEIGHT : 450, deviceScaleFactor: 1 });
   await delay(1_500);
   const battleStage = await page.evaluate(() => {
     const D = window.__DEBUG;
@@ -663,7 +687,7 @@ try {
   // pullback—using M1A2 SEPv2 as the hero tank.
   await goto(page, '/?studio=1&map=coastal&nogate=1');
   await page.waitForFunction(
-    "window.__GAME_READY === true && window.__STUDIO?.active === true && window.__STUDIO.mapId === 'coastal'",
+    `${BOOT_LOADED_EXPRESSION} && window.__STUDIO?.active === true && window.__STUDIO.mapId === 'coastal'`,
     { timeout: 180_000 },
   );
   // Keep Studio on the same 540p capture budget as the live battle. The
@@ -673,8 +697,8 @@ try {
   await page.evaluate(async () => {
     const S = window.__STUDIO;
     const actors = [
-      { id: 'm1a2_sepv2', name: 'alpha', pos: [132, -52], facingDeg: 90, camo: 'summer' },
-      { id: 'leclerc_xlr', name: 'bravo', pos: [188, -52], facingDeg: -90, camo: 'summer' },
+      { id: 'm1a1_abrams_aim', name: 'alpha', pos: [132, -52], facingDeg: 90, camo: 'summer' },
+      { id: 'leclerc_sxxi', name: 'bravo', pos: [188, -52], facingDeg: -90, camo: 'summer' },
     ];
     await S.load({ map: 'coastal', seed: 25137, actors, fxTime: 0, timeScale: 0 });
     S.directDuel({ variant: 0 });
@@ -686,8 +710,9 @@ try {
   await delay(1_200);
   await recordStudioCanvas(page, 'studio');
 
-  // Gallery: keep the recurring public-facing hero on M1A2 Abrams SEPv2.
-  await goto(page, '/gallery?id=m1a2_sepv2');
+  // Gallery: keep the recurring public-facing hero on the model it has always shown (schema-1 m1a2_sepv2, named the
+  // M1A1 Abrams AIM since the 2026-10-13 rename).
+  await goto(page, '/gallery?id=m1a1_abrams_aim&ids=4');
   await page.waitForFunction(
     "document.querySelector('#autoRotate') && document.querySelector('canvas')",
     { timeout: 180_000 },
@@ -718,7 +743,11 @@ try {
   }
   }
 
-  writeFileSync(join(OUT_DIR,'capture-report.json'),JSON.stringify({consoleErrors,optionalAnalyticsErrors,battleReceipt},null,2));
+  writeFileSync(join(OUT_DIR,'capture-report.json'),JSON.stringify({consoleErrors,optionalAnalyticsErrors,battleReceipt,
+    capture: { nativeComposite: NATIVE_BATTLE, requestedFps: FPS, nativeVideoProbe,
+      width: NATIVE_BATTLE ? WIDTH : 800, height: NATIVE_BATTLE ? HEIGHT : 450,
+      notice: 'Controlled combat demonstration using the real battle simulation. Native mode records the live HUD; vehicles and firing lane are staged.',
+      toolSha256: createHash('sha256').update(readFileSync(fileURLToPath(import.meta.url))).digest('hex') } },null,2));
   if (consoleErrors.length) {
     throw new Error(
       `captured pages emitted ${consoleErrors.length} console error(s): ` +

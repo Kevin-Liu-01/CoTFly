@@ -8,7 +8,7 @@ interface BakedMaterialLifecycle {
   release(material: THREE.Material): void;
 }
 
-export interface GarageDressingOptimizationOptions {
+interface GarageDressingOptimizationOptions {
   /**
    * World-space bounding-sphere radius below which a static fitting no longer
    * submits to the Garage shadow cascades. The color pass remains untouched.
@@ -16,7 +16,9 @@ export interface GarageDressingOptimizationOptions {
   minimumShadowRadiusM?: number;
   /** Fixed decorative compositions whose internal articulation is never
    * changed after the quiet Garage builder finishes. Their exact opaque
-   * surfaces may share draw owners while the supplied roots remain movable. */
+   * surfaces may share draw owners while the supplied roots remain movable.
+   * An owner nested inside another merges alone, so it stays movable inside
+   * its parent owner. */
   staticDisplayOwners?: readonly THREE.Object3D[];
   /** Detached alternate layouts that still own shared geometry resources. */
   additionalResourceRoots?: readonly THREE.Object3D[];
@@ -43,6 +45,8 @@ export interface GarageDressingOptimizationReceipt {
 }
 
 const _worldScale = new THREE.Vector3();
+const _worldPosition = new THREE.Vector3();
+const _worldQuaternion = new THREE.Quaternion();
 const _rootWorldInverse = new THREE.Matrix4();
 const _instanceMatrix = new THREE.Matrix4();
 
@@ -134,16 +138,24 @@ function canMergeStaticMesh(mesh: THREE.Mesh, root: THREE.Object3D): boolean {
   return geometryLayoutKey(mesh.geometry) !== null;
 }
 
+/**
+ * Visible inside its owner. The owner's own visibility is a per-Garage switch (a left-band task, a bay's alternate
+ * task, Verdant's interior), so a hidden owner still merges its contents: the merged batches live under the owner and
+ * follow its switch (2026-10-10: Frosthollow's band task, hidden while Verdant optimized, drew 28 unmerged parts).
+ */
 function isVisibleWithin(object: THREE.Object3D, owner: THREE.Object3D): boolean {
   for (let current: THREE.Object3D | null = object; current; current = current.parent) {
-    if (!current.visible) return false;
     if (current === owner) return true;
+    if (!current.visible) return false;
   }
   return false;
 }
 
 function canMergeStaticDisplayMesh(mesh: THREE.Mesh, owner: THREE.Object3D): boolean {
   if (isSpecializedMesh(mesh)) return false;
+  // An already-merged local composition (a workshop crew) keeps its own draw so the frustum culls it on its own;
+  // folded into a workshop-wide batch it would draw every bay's crew in every view.
+  if (mesh.userData.keepDisplayMesh === true) return false;
   if (!mesh.geometry || Array.isArray(mesh.material) || !mesh.material) return false;
   if (mesh.children.length > 0 || mesh.morphTargetInfluences) return false;
   if (!isVisibleWithin(mesh, owner) || mesh.material.transparent || mesh.material.visible === false) {
@@ -324,14 +336,28 @@ function mergeStaticWorkshopProps(root: THREE.Object3D): {
   };
 }
 
+/** Whether `object` sits inside another display owner nested below `owner`. */
+function insideNestedDisplayOwner(
+  object: THREE.Object3D,
+  owner: THREE.Object3D,
+  otherOwners: ReadonlySet<THREE.Object3D>,
+): boolean {
+  for (let current: THREE.Object3D | null = object; current && current !== owner; current = current.parent) {
+    if (otherOwners.has(current)) return true;
+  }
+  return false;
+}
+
 function collectStaticDisplayBatches(
   owner: THREE.Object3D,
+  otherOwners: ReadonlySet<THREE.Object3D>,
 ): Map<THREE.Material, Map<string, StaticMergeBatch>> {
   const byMaterial = new Map<THREE.Material, Map<string, StaticMergeBatch>>();
   owner.updateWorldMatrix(true, true);
   owner.traverse((object) => {
     const mesh = object as THREE.Mesh;
-    if (!mesh.isMesh || !canMergeStaticDisplayMesh(mesh, owner)) return;
+    if (!mesh.isMesh || insideNestedDisplayOwner(mesh, owner, otherOwners)
+        || !canMergeStaticDisplayMesh(mesh, owner)) return;
     const layout = geometryLayoutKey(mesh.geometry);
     if (!layout) return;
     const material = mesh.material as THREE.Material;
@@ -486,20 +512,22 @@ function mergeStaticDisplayBatch(
   };
 }
 
-function mergeStaticDisplayOwner(
+function* mergeStaticDisplayOwnerSteps(
   owner: THREE.Object3D,
+  otherOwners: ReadonlySet<THREE.Object3D>,
   firstMergeIndex: number,
   materialLifecycle?: BakedMaterialLifecycle,
-): MergedDisplayOwner {
-  const byMaterial = collectStaticDisplayBatches(owner);
+): Generator<void, MergedDisplayOwner, void> {
+  const byMaterial = collectStaticDisplayBatches(owner, otherOwners);
   const sourceGeometries = new Set<THREE.BufferGeometry>();
   const generatedGeometries: TrackedGeometry[] = [];
   let meshesMerged = 0;
   let mergeBatches = 0;
   let elementsMerged = 0;
-  _rootWorldInverse.copy(owner.matrixWorld).invert();
   for (const byState of byMaterial.values()) {
     for (const batch of byState.values()) {
+      // (each batch reads the owner's inverse afresh: a cooperative pass yields between batches)
+      _rootWorldInverse.copy(owner.matrixWorld).invert();
       const merged = mergeStaticDisplayBatch(
         owner,
         batch,
@@ -512,6 +540,7 @@ function mergeStaticDisplayOwner(
       meshesMerged += merged.meshesMerged;
       mergeBatches += 1;
       elementsMerged += merged.elementsMerged;
+      yield;
     }
   }
   return {
@@ -541,18 +570,21 @@ function pruneEmptyDisplayGroups(owner: THREE.Object3D): void {
  * state are unchanged; only redundant leaf draw owners and empty rig groups
  * disappear from the live scene graph.
  */
-function mergeStaticDisplayOwners(
+function* mergeStaticDisplayOwnersSteps(
   owners: readonly THREE.Object3D[],
   generated: TrackedGeometry[],
   materialLifecycle?: BakedMaterialLifecycle,
-): StaticMergeResult {
+): Generator<void, StaticMergeResult, void> {
   let meshesMerged = 0;
   let mergeBatches = 0;
   let elementsMerged = 0;
   const sourceGeometries = new Set<THREE.BufferGeometry>();
 
-  for (const owner of new Set(owners)) {
-    const merged = mergeStaticDisplayOwner(owner, mergeBatches + 1, materialLifecycle);
+  const ownerSet = new Set(owners);
+  for (const owner of ownerSet) {
+    const otherOwners = new Set(ownerSet);
+    otherOwners.delete(owner);
+    const merged = yield* mergeStaticDisplayOwnerSteps(owner, otherOwners, mergeBatches + 1, materialLifecycle);
     for (const geometry of merged.sourceGeometries) sourceGeometries.add(geometry);
     generated.push(...merged.generatedGeometries);
     meshesMerged += merged.meshesMerged;
@@ -609,7 +641,13 @@ function isAuthoredShadowOwner(object: THREE.Mesh): boolean {
  * shade is beneath useful screen resolution. Authored vehicle shadow proxies
  * and explicitly retained casters are never pruned.
  */
-export function optimizeGarageDressing(
+/**
+ * (2026-10-27, the room-stalls lane) The optimization as steps, each a bounded piece of the one pass: the freeze and
+ * shadow cut in runs of OPTIMIZE_OBJECTS_PER_STEP objects, the prop instancing, the prop merge, and each display merge
+ * batch. The work, its order and its output are optimizeGarageDressing's; a caller that yields between steps keeps
+ * the pass out of one long task (the rooms census's leave: optimizeWorkshopDisplays, 206-330 ms in one task).
+ */
+export function* optimizeGarageDressingSteps(
   root: THREE.Object3D,
   {
     minimumShadowRadiusM = 0.4,
@@ -617,14 +655,20 @@ export function optimizeGarageDressing(
     additionalResourceRoots = [],
     bakedMaterialLifecycle,
   }: GarageDressingOptimizationOptions = {},
-): GarageDressingOptimizationReceipt {
+): Generator<void, GarageDressingOptimizationReceipt, void> {
   const cutoff = Math.max(0, minimumShadowRadiusM);
   let objectsFrozen = 0;
   let shadowCastersBefore = 0;
   let shadowCastersAfter = 0;
 
-  root.updateMatrixWorld(true);
-  root.traverse((object) => {
+  // (2026-10-25, lockdown-251) ancestors too, so each caster's world matrix below is what getWorldScale's own walk up
+  // its parents would compose: that walk, per caster, was most of the Garage's idle optimize task (169 ms)
+  root.updateWorldMatrix(true, true);
+  const objects: THREE.Object3D[] = [];
+  root.traverse((object) => { objects.push(object); });
+  for (let index = 0; index < objects.length; index++) {
+    if (index > 0 && index % OPTIMIZE_OBJECTS_PER_STEP === 0) yield;
+    const object = objects[index]!;
     if (object !== root && object.matrixAutoUpdate) {
       object.updateMatrix();
       object.matrixAutoUpdate = false;
@@ -632,24 +676,32 @@ export function optimizeGarageDressing(
     }
 
     const mesh = object as THREE.Mesh;
-    if (!mesh.isMesh || !mesh.castShadow || !mesh.geometry) return;
+    if (!mesh.isMesh || !mesh.castShadow || !mesh.geometry) continue;
     shadowCastersBefore += 1;
     if (!isAuthoredShadowOwner(mesh)) {
       if (!mesh.geometry.boundingSphere) mesh.geometry.computeBoundingSphere();
-      mesh.getWorldScale(_worldScale);
+      mesh.matrixWorld.decompose(_worldPosition, _worldQuaternion, _worldScale);
       const radius = (mesh.geometry.boundingSphere?.radius ?? Infinity)
         * Math.max(_worldScale.x, _worldScale.y, _worldScale.z);
       if (Number.isFinite(radius) && radius < cutoff) mesh.castShadow = false;
     }
     if (mesh.castShadow) shadowCastersAfter += 1;
-  });
+  }
+  objects.length = 0;
+  yield;
 
   const instancing = instanceStaticWorkshopProps(root);
+  yield;
   const merging = mergeStaticWorkshopProps(root);
+  yield;
   const generated = root.userData.optimizationDisposables ||= [];
-  const displayMerging = mergeStaticDisplayOwners(staticDisplayOwners, generated, bakedMaterialLifecycle);
+  const displayMerging = yield* mergeStaticDisplayOwnersSteps(staticDisplayOwners, generated, bakedMaterialLifecycle);
+  const rangedInstances = new Set<THREE.InstancedMesh>();
   for (const owner of staticDisplayOwners) owner.traverse(object => {
-    if (object instanceof THREE.InstancedMesh) installStaticInstanceRange(object);
+    // A nested owner is reached from its parent owner too; install once.
+    if (!(object instanceof THREE.InstancedMesh) || rangedInstances.has(object)) return;
+    rangedInstances.add(object);
+    installStaticInstanceRange(object);
   });
   const releaseCandidates = new Set([
     ...merging.sourceGeometries,
@@ -680,4 +732,19 @@ export function optimizeGarageDressing(
   };
   root.userData.optimizationReceipt = receipt;
   return receipt;
+}
+
+/** The objects the freeze and shadow cut take a step (a Verdant dressing holds several thousand). */
+const OPTIMIZE_OBJECTS_PER_STEP = 400;
+
+/** The whole optimization at once (optimizeGarageDressingSteps, drained). */
+export function optimizeGarageDressing(
+  root: THREE.Object3D,
+  options: GarageDressingOptimizationOptions = {},
+): GarageDressingOptimizationReceipt {
+  const steps = optimizeGarageDressingSteps(root, options);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
 }

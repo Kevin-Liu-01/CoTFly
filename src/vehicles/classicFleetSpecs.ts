@@ -1,13 +1,8 @@
 // Additional first-party classic tank and assault-gun combat rows. Visual
 // geometry remains in the demand-loaded procedural family builders.
 import { TANK_SPECS, ALL_TANK_IDS, fitArmorToDims } from './specs.ts';
-import {
-  rightCheekPlate as chR,
-  leftCheekPlate as chL,
-  rightSidePlate as sR,
-  leftSidePlate as sL,
-  type ArmorEnvelope,
-} from './specHelpers.ts';
+import { LEOPARD2_PROTO_ARMOR } from './leopard2ProtoArmor.ts';
+import type { ArmorEnvelope } from './specHelpers.ts';
 import type {
   FleetDimensions,
   FleetGunSpec,
@@ -49,7 +44,7 @@ function make(
   if (patch.visual) s.visual = { ...visual, ...patch.visual };
   // A patched armor arrives as a top-level spread over a DONOR's armor — its
   // plate/box arrays are shared references. Deep-copy before the dims fit
-  // below may mutate them (charioteer would otherwise rescale the Jagdtiger).
+  // below may mutate them (a patched variant would otherwise rescale its donor).
   if (patch.armor) s.armor = copy(patch.armor);
   // MODULE HITBOXES (module_hitbox r1): visuals render at spec.dims (geometry
   // gate) while copied armor stayed donor-sized — refit the copy so hit
@@ -58,130 +53,55 @@ function make(
   return s;
 }
 
-function m60a3Armor(): ArmorEnvelope {
-  const armor = copy(requireFleetSpec('m60a1').armor);
-  // First-generation Blazer-style protection: a meaningful shaped-charge
-  // defeat layer with only a modest kinetic effect.  The broad records are
-  // sector hit surfaces; each name maps to a dense visual cassette cluster
-  // in profiles/patton.ts and is independently consumed after detonation.
-  const blazer = { keReduction: 0.08, ceFlatMm: 300 };
-  const era = { kind: 'era', era: blazer, keMm: 18, ceMm: 18 };
-  armor.turretPlates = [
-    chL('m60a3_turret_era_front_L', 18,
-      0.34, 1.86, 1.43, 0.02, 0.14, 0.90, 0.12, 0, era),
-    chR('m60a3_turret_era_front_R', 18,
-      0.34, 1.86, 1.43, 0.02, 0.14, 0.90, 0.12, 0, era),
-    sL('m60a3_turret_era_side_L', 18,
-      1.42, 0.14, 1.36, 0.90, -1.58, 0.12, era),
-    sR('m60a3_turret_era_side_R', 18,
-      1.42, 0.14, 1.36, 0.90, -1.58, 0.12, era),
-    ...armor.turretPlates,
-  ];
-  return armor;
-}
-
 const SPECS: FleetTankSpec[] = [
-  make('is3', 'is3_bergman', 'IS-3 (Bergman)', 'USSR', { visual: { number: '703' } }),
-  make('sturmtiger', 'isu152', 'ISU-152', 'USSR',
-    { hp: 1450, weightTons: 47.3, topSpeedKmh: 37, reverseSpeedKmh: 14, gun: { caliberMm: 152, reloadS: 15.5 },
-      dims: { hullLengthM: 6.77, overallLengthM: 9.05, widthM: 3.07, heightM: 2.48 } }),
-  make('jagdtiger', 'isu122s', 'ISU-122S', 'USSR',
-    { hp: 1400, weightTons: 46, topSpeedKmh: 37, reverseSpeedKmh: 14, gun: { caliberMm: 122, reloadS: 9.5 },
-      dims: { hullLengthM: 6.77, overallLengthM: 9.85, widthM: 3.07, heightM: 2.48 } }),
-  make('chieftain_mk10', 'centurion3', 'Centurion Mk.3', 'UK',
+  make('chieftain_mk9', 'centurion3', 'Centurion Mk.3', 'UK',
     { hp: 1500, weightTons: 51, topSpeedKmh: 35, gun: { caliberMm: 84, reloadS: 7.0 },
       dims: { hullLengthM: 7.56, overallLengthM: 9.83, widthM: 3.38, heightM: 2.94 } }),
-  make('chieftain_mk10', 'centurion5', 'Centurion Mk.5/2', 'UK',
+  // release 262: the L7 stands 2.06 m past the front guards (the 9.83 m was the 20-pdr's; profiles/centurionFamily.ts)
+  make('chieftain_mk9', 'centurion5_2', 'Centurion Mk.5/2', 'UK',
     { hp: 1650, weightTons: 52, topSpeedKmh: 35, gun: { caliberMm: 105, reloadS: 7.4 },
-      dims: { hullLengthM: 7.56, overallLengthM: 9.83, widthM: 3.38, heightM: 2.94 } }),
-  make('panther_g', 'comet', 'A34 Comet', 'UK',
-    { hp: 1150, weightTons: 33.5, topSpeedKmh: 51, gun: { caliberMm: 77, reloadS: 5.2 },
-      dims: { hullLengthM: 6.55, overallLengthM: 7.66, widthM: 3.05, heightM: 2.68 } }),
-  make('panther_g', 'challenger_cruiser', 'A30 Challenger', 'UK',
-    { hp: 1050, weightTons: 33, topSpeedKmh: 52, gun: { caliberMm: 76.2, reloadS: 5.8 },
-      dims: { hullLengthM: 8.03, overallLengthM: 8.15, widthM: 2.91, heightM: 2.77 } }),
-  make('jagdtiger', 'charioteer', 'FV4101 Charioteer', 'UK',
+      dims: { hullLengthM: 7.56, overallLengthM: 9.62, widthM: 3.38, heightM: 2.94 } }),
+  // release 274 (Kevin, 2026-11-20, via Main): PT 10 / T 17 (profiles/leopard2Prototype.ts). The overall length is the
+  // drawn 120 mm's muzzle (hull z 5.85) to the stern (z -3.86); the PTs ran about 1.5 t over their MLC 50 target (about
+  // 47.5 t; joint-forces.com, "Bundeswehr Leopard 2 MBT At 40"); the kinetic round carries the 120 mm's first type
+  // designation, DM13, in place of the 1987 DM33 (its game numbers stand)
+  make('leo2a2', 'leopard2_proto', 'Leopard 2 Prototype', 'Germany',
     {
-      hp: 1250, weightTons: 30, topSpeedKmh: 56,
-      gun: { caliberMm: 84, reloadS: 7.0 },
-      // Gameplay ancestry supplies balance defaults only; the Charioteer has
-      // a rotating turret and must not inherit the Jagdtiger's casemate flag.
-      armor: { ...requireFleetSpec('jagdtiger').armor, turretless: false },
-      dims: { hullLengthM: 6.55, overallLengthM: 9.20, widthM: 3.05, heightM: 2.58 },
-    }),
-  make('leo2a4', 'leopard2_proto', 'Leopard 2 Prototype', 'Germany',
-    {
-      hp: 2050, weightTons: 55, topSpeedKmh: 68, gun: { reloadS: 6.8 },
-      dims: { hullLengthM: 7.72, overallLengthM: 10.67, widthM: 3.70, heightM: 2.48 },
-      // The prototype now owns its elongated visual rig instead of silently
-      // inheriting the production A4 pivot and bustle envelope.
-      armor: {
-        ...requireFleetSpec('leo2a4').armor,
-        turretPivot: [0, 1.72, 0.55], gunPivot: [0, 0.26, 1.00],
-        barrelLenM: 5.26, tHalfW: 1.22, tFrontZ: 1.18, tRearZ: -2.75,
+      hp: 2050, weightTons: 49, topSpeedKmh: 68,
+      gun: {
+        reloadS: 6.8,
+        shells: requireFleetSpec('leo2a2').gun.shells.map((round) => (round.name === 'DM33 APFSDS'
+          ? { ...round, name: 'DM13 APFSDS-T' } : { ...round })),
       },
+      dims: { hullLengthM: 7.72, overallLengthM: 9.71, widthM: 3.70, heightM: 2.48 },
     }),
   // m1a1_aim REMOVED BY OWNER 2026-08-06 ('also remove the AIM abrams') —
   // builder code dormant in abrams.js; packet historical.
   make('m60a1', 'm46_patton', 'M46 Patton', 'USA',
+    // release 262: the M73 mount's +20 / -10 deg (Hunnicutt via docs/references/tanks/m46_patton.md)
     { hp: 1450, weightTons: 44, topSpeedKmh: 48, gun: { caliberMm: 90, reloadS: 7.0 },
+      gunElevationDeg: 20, gunDepressionDeg: 10,
+      // measured by tools/gun-depression-sweep.mjs (26 mm from the hull) on the release-262 build: the full -10 deg ahead
+      // and abeam (-9 at 24-32 deg off the bow), the engine deck's grilles over the rear
+      gunPitchByYawDeg: [[0, -10], [22, -10], [24, -9.5], [28, -9], [31, -9], [32, -9.1], [35, -10], [106, -10],
+        [107, -9], [108, -8.5], [109, -8.2], [117, -8.1], [119, -6.6], [124, -5.3], [129, -5.2], [154, -5.1],
+        [156, -4.8], [160, -4.5], [161, -3.7], [162, -3.4], [163, -3.2], [180, -3.5]],
       dims: { hullLengthM: 6.33, overallLengthM: 8.48, widthM: 3.51, heightM: 3.18 },
       // bakeDirt deck equalizer (f243966): the Bergman refs paint from the
       // shared canvas with NO deck penalty — knob-on is ref-parity for this
       // print class (m47-top census gap 1029 -> 401 measured).
       visual: { bakeDirtDeckEq: true } }),
   make('m60a1', 'm47_patton', 'M47 Patton', 'USA',
+    // release 262: the M78 mount's +19 / -10 deg (TM 9-2350-200-12 and Hunnicutt; the 1952 TM 9-718A gives -5, see
+    // docs/references/tanks/m47_patton.md)
     { hp: 1550, weightTons: 46, topSpeedKmh: 48, gun: { caliberMm: 90, reloadS: 6.8 },
+      gunElevationDeg: 19, gunDepressionDeg: 10,
+      // measured by tools/gun-depression-sweep.mjs (26 mm from the hull) on the release-262 build: the full -10 deg over
+      // the front 113 deg either side, the engine deck's grilles over the rear
+      gunPitchByYawDeg: [[0, -10], [113, -10], [114, -8.8], [115, -8.4], [120, -8.3], [123, -7.9], [124, -6.9],
+        [125, -6.4], [127, -5.6], [128, -5.4], [161, -5.2], [162, -4.9], [163, -4.7], [169, -4.7], [180, -5]],
       dims: { hullLengthM: 6.33, overallLengthM: 8.51, widthM: 3.51, heightM: 3.35 },
       visual: { bakeDirtDeckEq: true } }),
-  make('m4a3e8', 'm26_pershing', 'M26 Pershing', 'USA',
-    { hp: 1600, weightTons: 41.9, topSpeedKmh: 40,
-      gun: {
-        caliberMm: 90, reloadS: 6.8, baseAccuracy: 0.34, aimTimeS: 2.2,
-        shells: requireFleetSpec('m4a3e8').gun.shells.map((round, index) => ({
-          ...round,
-          ...(index === 0 ? {
-            name: 'M82 APCBC', caliberMm: 90, pen100Mm: 190, pen1000Mm: 160,
-            dmg: 240, moduleDmg: 90, velocityMps: 853,
-          } : index === 1 ? {
-            name: 'M304 HVAP', caliberMm: 90, pen100Mm: 245, pen1000Mm: 205,
-            dmg: 220, moduleDmg: 90, velocityMps: 1021,
-          } : {
-            name: 'M71 HE', caliberMm: 90, pen100Mm: 45, pen1000Mm: 45,
-            dmg: 320, moduleDmg: 105, velocityMps: 823,
-          }),
-        })),
-      },
-      // heightM uses the over-mounted-M2 convention (matching the m46/m47
-      // rows): published 2.78 is the no-MG datum, but the gate measures the
-      // build's roof INCLUDING the pintle M2 (~14 body columns) — batch-8
-      // packet proves no build satisfies both 2.78 and turretCurves >= 90.
-      // 3.08 = extract bodyTopM 3.078 (m26 r2 re-derivation, 166 columns
-      // above 3.0 are real mounted-M2 print geometry; lands with batch-42).
-      dims: { hullLengthM: 6.33, overallLengthM: 8.65, widthM: 3.51, heightM: 3.08 } }),
-  make('m4a3e8', 'm45_patton', 'M45 Patton', 'USA',
-    { hp: 1650, weightTons: 42, topSpeedKmh: 40,
-      gun: {
-        caliberMm: 105, reloadS: 8.4, baseAccuracy: 0.39, aimTimeS: 2.6,
-        shells: requireFleetSpec('m4a3e8').gun.shells.map((round, index) => ({
-          ...round,
-          ...(index === 0 ? {
-            name: 'T32 AP', caliberMm: 105, pen100Mm: 175, pen1000Mm: 145,
-            dmg: 370, moduleDmg: 125, velocityMps: 731,
-          } : index === 1 ? {
-            name: 'T29E3 HEAT', type: 'HEAT', caliberMm: 105,
-            pen100Mm: 230, pen1000Mm: 230, dmg: 350, moduleDmg: 125,
-            velocityMps: 853,
-          } : {
-            name: 'M1 HE', caliberMm: 105, pen100Mm: 53, pen1000Mm: 53,
-            dmg: 460, moduleDmg: 150, velocityMps: 472,
-          }),
-        })),
-      },
-      // stub 105mm howitzer barely clears the bow; the seated oracle's muzzle
-      // reads ~6.6 overall (batch-8 packet), not the earlier 6.4 estimate.
-      // heightM: over-mounted-M2 convention, same ruling as m26 above.
-      dims: { hullLengthM: 6.33, overallLengthM: 6.6, widthM: 3.51, heightM: 3.0 } }),
   make('m60a1', 'm60a3', 'M60A3', 'USA',
     { hp: 2200, weightTons: 52.6, topSpeedKmh: 50,
       hullTraverseDegS: 42, turretTraverseDegS: 40,
@@ -194,18 +114,42 @@ const SPECS: FleetTankSpec[] = [
               : { dmg: 530 }),
         })),
       },
-      armor: m60a3Armor(),
+      // release 265 (Main, 2026-10-28): the owner's M60A3 model carries no reactive armour and US M60A3s never fielded
+      // it, so the 233 cassettes are gone; the A3 keeps the A1's casting armour
       dims: { hullLengthM: 6.946, overallLengthM: 9.436, widthM: 3.631, heightM: 3.27 } }),
 ];
 
-// Register only first-party procedural gameplay rows. Historical source assets
-// remain offline comparison inputs and have no runtime registration path.
+// The prototype owns its elongated visual rig and its own envelope (leopard2ProtoArmor.ts, pinned in release 262 when
+// leo2a2 moved to the new Leopard construction): make() fits leo2a2's copy to the prototype's dims, and that copy is
+// replaced whole, so the prototype no longer depends on when leo2a2's spec is re-enveloped.
+const leopardPrototype = SPECS.find(spec => spec.id === 'leopard2_proto')!;
+leopardPrototype.armor = copy(LEOPARD2_PROTO_ARMOR);
+
+// Register only first-party procedural gameplay rows; nothing else has a
+// runtime registration path.
 for (const spec of SPECS) {
   tankSpecs[spec.id] ||= spec;
   if (!ALL_TANK_IDS.includes(spec.id)) ALL_TANK_IDS.push(spec.id);
 }
 
-export const CLASSIC_FLEET_TANK_IDS = SPECS.map((spec) => spec.id);
+// Owner 2026-09-22 ("the muzzle marker is the tube end"), round-46 follow-up
+// 2026-09-23: the M60A1's authority barrel fired 14.9 cm ahead of its visible
+// mouth. make('leo1a5', 'm60a1') copies the Leopard 1A5 gunBarrel.lengthM
+// (5.0944 after the dims refit) while usKit's M68 tube seats rig_muzzle at
+// world z 5.3865 — the fleet lip finishes the mouth ON that marker (ring
+// 5.3873, flat cap 20 mm behind it) — and the authority fires from
+// turretPivot.z + gunPivot.z = 0.44086 along the gun axis: 0.44086 + 5.0944 =
+// 5.5352. The barrel is the marker minus the pivots (4.94564 m). Written HERE,
+// after the M46/M47/M60A3 donor copies above (and after the hoisted
+// supplemental chain-load that makes the M60A2 from the same donor), so the
+// fix does not rescale the other Pattons' barrels: m46/m47 carry their own
+// guns and their own 69-80 cm donor gaps and need their own measured ends.
+const M60_TUBE_END_MARKER_Z = 5.3865;
+for (const id of ['m60a1']) {
+  const patton = requireFleetSpec(id);
+  patton.armor.gunBarrel.lengthM = M60_TUBE_END_MARKER_Z
+    - (patton.armor.turretPivot[2] + patton.armor.gunPivot[2]);
+}
 
 // Chain-load the following supplemental rows for every fleet facade.
 import './supplementalFleetSpecs.ts';

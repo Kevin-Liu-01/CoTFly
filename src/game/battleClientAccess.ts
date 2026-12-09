@@ -6,6 +6,8 @@ import {
   hasAmmunition,
   shellAmmunitionCapacity,
 } from '../sim/ammunition.ts';
+import { rulesetUnlimitedFor } from '../sim/matchRuleset.ts';
+import { createLazyChunk } from '../lazy/lazyChunk.ts';
 
 type RuntimeModule = typeof import('./battleClientRuntime.ts');
 type RuntimeLoader = () => Promise<RuntimeModule>;
@@ -30,11 +32,12 @@ export interface BattleClientAccess {
   readonly specialActionKind: RuntimeModule['specialActionKind'];
   readonly hasAmmunition: RuntimeModule['hasAmmunition'];
   readonly shellAmmunitionCapacity: RuntimeModule['shellAmmunitionCapacity'];
+  /** Whether one entity's rounds are unlimited under the ruleset (sim/matchRuleset; the AC-130 refills its gunship only). */
+  readonly rulesetUnlimitedFor: typeof rulesetUnlimitedFor;
   readonly isPostwarVehicleEra: RuntimeModule['isPostwarVehicleEra'];
   readonly hasConsumableRule: (slot: number) => boolean;
-  readonly cooldownRemaining: RuntimeModule['cooldownRemaining'];
-  readonly resetConsumableCooldowns: RuntimeModule['resetConsumableCooldowns'];
-  readonly startConsumableCooldown: RuntimeModule['startConsumableCooldown'];
+  /** A slot's item on the page battle's tank (game/soloConsumables.ts). */
+  readonly useSoloConsumable: RuntimeModule['useSoloConsumable'];
   readonly advancePreBattleCountdown: RuntimeModule['advancePreBattleCountdown'];
   readonly resolveVisiblePreBattleSeconds: RuntimeModule['resolveVisiblePreBattleSeconds'];
   readonly advanceTankPresentationPose: RuntimeModule['advanceTankPresentationPose'];
@@ -44,6 +47,10 @@ export interface BattleClientAccess {
   readonly mobileAutoAimCenter: RuntimeModule['mobileAutoAimCenter'];
   readonly pickMobileAutoAimTarget: RuntimeModule['pickMobileAutoAimTarget'];
   readonly requestTankSelfRight: RuntimeModule['requestTankSelfRight'];
+  readonly requestTankJump: RuntimeModule['requestTankJump'];
+  readonly pressSelfRight: RuntimeModule['pressSelfRight'];
+  readonly requestHullTurbo: RuntimeModule['requestHullTurbo'];
+  readonly requestHullAirSpin: RuntimeModule['requestHullAirSpin'];
 }
 
 /**
@@ -64,22 +71,14 @@ export function createBattleClientAccess(
 
   let runtime: RuntimeModule | null = null;
   let aim: AimController | null = null;
-  let pending: Promise<RuntimeModule> | null = null;
-
-  const preload = (): Promise<RuntimeModule> => {
-    if (runtime) return Promise.resolve(runtime);
-    if (pending) return pending;
-    const request = load().then((loaded) => {
-      aim = loaded.createAimController(getAimDependencies());
-      runtime = loaded;
-      return loaded;
-    });
-    pending = request;
-    request.catch(() => {
-      if (pending === request) pending = null;
-    });
-    return request;
-  };
+  // (2026-11-02 audit R6, round 2 U35) one lazy/lazyChunk.ts chunk: a failed transfer is asked again under the one policy
+  // (at once after one failure, then past its backoff; a removed chunk shows the reload action), not at once by every call
+  const chunk = createLazyChunk(() => load().then((loaded) => {
+    aim = loaded.createAimController(getAimDependencies());
+    runtime = loaded;
+    return loaded;
+  }));
+  const preload = (): Promise<RuntimeModule> => chunk.load();
 
   const requireRuntime = (): RuntimeModule => {
     if (!runtime) throw new Error('Battle client runtime is not ready.');
@@ -98,6 +97,7 @@ export function createBattleClientAccess(
     gunCenterRay: (...args) => requireAim().gunCenterRay(...args),
     muzzlePathBlockDist: (...args) => requireAim().muzzlePathBlockDist(...args),
     update(frame) { if (aim) aim.update(frame); },
+    observe(frame, tankId, view) { if (aim) aim.observe(frame, tankId, view); },
   };
 
   return {
@@ -122,11 +122,11 @@ export function createBattleClientAccess(
     // in the Garage before the full Battle runtime has been demand-loaded.
     hasAmmunition,
     shellAmmunitionCapacity,
+    // ... as is the per-entity unlimited-rounds read the shell cards carry (the composition root imports its module)
+    rulesetUnlimitedFor,
     isPostwarVehicleEra: (...args) => requireRuntime().isPostwarVehicleEra(...args),
-    hasConsumableRule: (slot) => !!requireRuntime().CONSUMABLE_RULES[slot],
-    cooldownRemaining: (...args) => requireRuntime().cooldownRemaining(...args),
-    resetConsumableCooldowns: (...args) => requireRuntime().resetConsumableCooldowns(...args),
-    startConsumableCooldown: (...args) => requireRuntime().startConsumableCooldown(...args),
+    hasConsumableRule: (slot) => Number.isInteger(slot) && slot >= 0 && slot < requireRuntime().CONSUMABLE_SLOTS,
+    useSoloConsumable: (...args) => requireRuntime().useSoloConsumable(...args),
     advancePreBattleCountdown: (...args) => requireRuntime().advancePreBattleCountdown(...args),
     resolveVisiblePreBattleSeconds: (...args) => requireRuntime().resolveVisiblePreBattleSeconds(...args),
     advanceTankPresentationPose: (...args) => requireRuntime().advanceTankPresentationPose(...args),
@@ -136,5 +136,9 @@ export function createBattleClientAccess(
     mobileAutoAimCenter: (...args) => requireRuntime().mobileAutoAimCenter(...args),
     pickMobileAutoAimTarget: (...args) => requireRuntime().pickMobileAutoAimTarget(...args),
     requestTankSelfRight: (...args) => requireRuntime().requestTankSelfRight(...args),
+    requestTankJump: (...args) => requireRuntime().requestTankJump(...args),
+    pressSelfRight: (...args) => requireRuntime().pressSelfRight(...args),
+    requestHullTurbo: (...args) => requireRuntime().requestHullTurbo(...args),
+    requestHullAirSpin: (...args) => requireRuntime().requestHullAirSpin(...args),
   };
 }

@@ -5,11 +5,11 @@ import ts from 'typescript-compiler-api';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { CSM } from 'three/examples/jsm/csm/CSM.js';
+import { bindMaterialEnvIntensity } from '../engine/materialEnvIntensity.ts';
 
 // Source-owned material/chaining and ideal cosine checks, not a Canvas/GPU
 // render or proof of final scene brightness. Existing crop raster tests own
 // the painter, alpha/mip input, seeded placement and terrain-support policy.
-const propsSource = readFileSync(new URL('./props.ts', import.meta.url), 'utf8');
 const lightingSource = readFileSync(new URL('../engine/lighting.ts', import.meta.url), 'utf8');
 function declaration(source, name, method = false) {
   const tree = ts.createSourceFile('owner.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -23,12 +23,22 @@ function declaration(source, name, method = false) {
   assert.equal(matches.length, 1, `unambiguous actual ${name} owner`);
   return matches[0];
 }
-const replaceSource = declaration(propsSource, '_mustReplace');
-const hookSource = declaration(propsSource, 'cropAttributeNormal');
-const finalizeSource = declaration(propsSource, 'finalizeCropFields');
+// (props lane A, #18b, 2026-10-14: the crop material's owner is maps/cropKit.ts, extracted from props.ts unchanged)
+const cropSource = readFileSync(new URL('./maps/cropKit.ts', import.meta.url), 'utf8');
+const replaceSource = declaration(cropSource, '_mustReplace');
+const hookSource = declaration(cropSource, 'cropAttributeNormal');
+const finalizeSource = declaration(cropSource, 'finalizeCropFields');
 const setupSource = declaration(lightingSource, 'setupShadowMaterial', true);
-const createSetup = new Function('csm', 'buildCoverageMipmaps',
+// round 69 (2026-09-25): the method also binds the ground-bounce rig; the sandbox injects inert stubs for it.
+// (2026-10-03: and the cloud shade's — cloudShadeMap.ts; off here, as on the phone tier; 2026-10-05: its unit count)
+// (2026-10-08: and the material's own share of the sky light — the real binding, materialEnvIntensity.ts)
+// (271: and the muzzle light's near field on every lit program — muzzleNearField.ts; inert here)
+const createSetupWith = new Function('csm', 'buildCoverageMipmaps', 'attachGroundBounceUniforms', 'groundBounceUniforms',
+  'cloudShadeOn', 'attachCloudShadeUniforms', 'cloudShadeUniforms', 'programTextureUnits', 'physicalParsWithoutDfgLut', 'THREE',
+  'cascadeCount', 'scene', 'CLOUD_SHADE_SAMPLER_BUDGET', 'bindMaterialEnvIntensity', 'attachMuzzleNearField',
   `${stripTypeScriptTypes(`const owner = { ${setupSource} };`)}\nreturn owner.setupShadowMaterial;`);
+const createSetup = (csmArg, mips, attach, bounce) => createSetupWith(csmArg, mips, attach, bounce, false, () => {}, {},
+  () => ({ fragment: 0, vertex: 0, total: 0, dfg: false }), () => null, THREE, 3, {}, 16, bindMaterialEnvIntensity, () => {});
 function cropApi(group, engineCtx, finalize = finalizeSource, three = THREE) {
   return new Function('THREE', 'mergeGeometries', 'group', 'engineCtx',
     `${stripTypeScriptTypes(`${replaceSource}\n${hookSource}\n${finalize}`)}
@@ -69,7 +79,7 @@ function fixture(finalize = finalizeSource) {
         'actual setup wrapper must run CSM before the crop hook');
       compile(shader, renderer);
     };
-  } }, (map, cutoff) => mipCalls.push([map, cutoff]));
+  } }, (map, cutoff) => mipCalls.push([map, cutoff]), () => {}, {});
   const api = cropApi(group, { setupShadowMaterial: setup }, finalize);
   api.finalizeCropFields(texture, rows);
   const mesh = group.children[0];
@@ -87,11 +97,11 @@ function assertContract(f) {
   assert.ok(material instanceof THREE.MeshStandardMaterial);
   for (const [key, value] of Object.entries({ alphaTest: .42, alphaToCoverage: true,
     side: THREE.DoubleSide, vertexColors: true, roughness: 1, metalness: 0,
-    envMapIntensity: .5, transparent: false, opacity: 1, depthTest: true, depthWrite: true,
-    flatShading: false, normalMap: null, bumpMap: null })) assert.equal(material[key], value, key);
+    envMapIntensity: 1, transparent: false, opacity: 1, depthTest: true, depthWrite: true, // (2026-10-08: the full sky, as it always drew)
+    flatShading: false, normalMap: null, bumpMap: null })) assert.ok(material[key] === value, key);
   assert.equal(material.color.getHex(), 0xffffff);
   assert.equal(material.emissive.getHex(), 0);
-  assert.strictEqual(material.map, texture);
+  assert.ok(material.map === texture);
   assert.deepEqual(Object.values(material).filter(value => value?.isTexture), [texture],
     'one retained texture, no extra normal/environment sampler owner');
   assert.equal(material.customProgramCacheKey(), 'world-crop-authored-normal-v1');

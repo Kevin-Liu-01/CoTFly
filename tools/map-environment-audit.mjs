@@ -13,6 +13,7 @@
 //   node tools/map-environment-audit.mjs --maps=coastal --shots --horizon-only --horizon-scopes --horizon-view=es --horizon-scope-ndc=0.4,-0.2
 //   node tools/map-environment-audit.mjs --shots --establishing-only
 //   node tools/map-environment-audit.mjs --tier=mobile --width=1024 --height=768 --shots
+//   node tools/map-environment-audit.mjs --tier=desktop --preset=low --shots --establishing-only
 // --establishing-only captures one canonical wide shot per map, requires --shots,
 // and rejects --horizon-only, --horizon-scopes, or --horizon-quadrants.
 // --horizon-view=en|es|wn|ws narrows horizon views only and requires --shots.
@@ -24,6 +25,7 @@
 // are optional because the numeric gate is useful in CI while visual review is
 // a release gate owned by humans/critic agents.
 
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -50,7 +52,9 @@ import {
 } from './environment-shot-camera.mjs';
 import { evaluateQuality } from './map-environment-quality.mjs';
 import { selectWaterShoreViews } from './water-shore-camera.mjs';
-import { acquireCaptureLock, refreshCaptureLock, releaseCaptureLock } from './capture-lock.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
+let hold; // the capture hold (tools/capture-hold.mjs openCaptureHold: refresh, cap, signals, release at exit)
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 const args = process.argv.slice(2);
 const valueArg = (name, fallback) => {
@@ -85,6 +89,10 @@ const syncGpu = flagArg('sync-gpu');
 const production = flagArg('production');
 const tier = valueArg('tier', 'auto');
 if (!['auto', 'desktop', 'mobile'].includes(tier)) throw new Error('tier must be auto, desktop or mobile');
+const preset = valueArg('preset', '');
+if (preset && !['low', 'medium', 'high', 'ultra'].includes(preset)) {
+  throw new Error('preset must be low, medium, high or ultra');
+}
 const width = Number.parseInt(valueArg('width', '1440'), 10);
 const height = Number.parseInt(valueArg('height', '900'), 10);
 const sampleCount = Math.max(30, Number.parseInt(valueArg('samples', '75'), 10));
@@ -109,13 +117,13 @@ for (const file of ['map-environment-audit.mjs', 'map-environment-acquisition.mj
 const acquisition = {
   protocol: ACQUISITION_PROTOCOL, harnessHash: harnessHash.digest('hex'),
   viewport: { width, height, dpr: 1 },
-  sampleCount, repeats, settleMs, syncGpu, tier, captureShots, production, garageArchiveTarget, maps: requested,
+  sampleCount, repeats, settleMs, syncGpu, tier, preset, captureShots, production, garageArchiveTarget, maps: requested,
   ...horizonFocus,
 };
 if (baseline) requireComparableRun(baseline, acquisition);
 fs.mkdirSync(outDir, { recursive: true });
 
-let server, browser, page, lockRefresher;
+let server, browser, page;
 const pageErrors = [];
 const readBuildIndexHash = () => production
   ? createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'dist/index.html'))).digest('hex') : null;
@@ -126,7 +134,7 @@ const report = {
   revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: ROOT, encoding: 'utf8' }).trim(),
   dirtyPaths: execFileSync('git', ['status', '--short'], { cwd: ROOT, encoding: 'utf8' }).trim().split('\n').filter(Boolean),
   viewport: { width, height, dpr: 1 },
-  sampleCount, repeats, syncGpu, tier, establishingOnly, horizonOnly, horizonScopes, ...horizonFocus,
+  sampleCount, repeats, syncGpu, tier, preset, establishingOnly, horizonOnly, horizonScopes, ...horizonFocus,
   acquisition,
   buildIndexHash: readBuildIndexHash(),
   captureLock: 'cot-shots',
@@ -810,10 +818,7 @@ async function captureMapShots(mapId) {
 }
 
 try {
-  await acquireCaptureLock(20 * 60 * 1000);
-  process.on('exit', releaseCaptureLock);
-  lockRefresher = setInterval(refreshCaptureLock, 60_000);
-  lockRefresher.unref();
+  hold = await openCaptureHold({ label: 'map-environment-audit', timeoutMs: 20 * 60 * 1000 });
   // Let the OS select an available ephemeral port. The former random range
   // included Chromium-blocked 6566, failing navigation before game boot.
   const selectedPort = 0;
@@ -837,7 +842,7 @@ try {
   if (!production) await server.listen();
   const address = server.httpServer.address();
   const port = address.port;
-  browser = await puppeteer.launch({
+  browser = await launchGuardedBrowser(puppeteer, {
     headless: 'new',
     // The natural workshop deadline is 180 s; preserve its own bounded error.
     protocolTimeout: 240000,
@@ -850,6 +855,11 @@ try {
   page = await browser.newPage();
   await page.setViewport({ width, height, deviceScaleFactor: 1 });
   await page.evaluateOnNewDocument(primePinnedSceneStorage, PINNED_SCENE);
+  if (preset) {
+    await page.evaluateOnNewDocument((qualityPreset, selectedTier) => {
+      localStorage.setItem(selectedTier === 'mobile' ? 'cot.gfxMobilePreset' : 'cot.gfxPreset', qualityPreset);
+    }, preset, tier);
+  }
   page.setDefaultTimeout(180000);
   page.on('pageerror', error => pageErrors.push(String(error)));
   page.on('console', message => {
@@ -858,7 +868,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/${tier === 'auto' ? '' : `?tier=${tier}`}`, {
     waitUntil: 'domcontentloaded', timeout: 120000,
   });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+  await waitForBootLoaded(page, { timeout: 120000 });
   await page.evaluate(configurePinnedScene, PINNED_SCENE);
   await page.evaluate(waitForTimingGarage);
   await page.evaluate(() => window.__SHOTS.set('garage'));
@@ -973,8 +983,7 @@ try {
         server.httpServer.close(error => error ? reject(error) : resolve());
       });
     } finally {
-      clearInterval(lockRefresher);
-      releaseCaptureLock();
+      await hold?.release();
     }
   }
 }

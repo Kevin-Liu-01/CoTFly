@@ -1,11 +1,13 @@
+import {assertHollowMuzzle} from '../../../tools/physical-muzzle.test-support.mjs';
 import assert from 'node:assert/strict';
 import * as T from 'three';
 import {createTank} from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Independent source-frame and held-out source-ray values. This test uses the
 // actual registered ID, never the superseded photo builder or source geometry.
 const yawPoint=[0,1.705,-.12],pitchPoint=[.00787,2.02397,1.24],muzzle=5.48842252;
-const near=(a,b,e,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=e,`${label}: ${a} vs ${b} ±${e}`);
 const ray=(meshes,origin,axis,far=20)=>new T.Raycaster(new T.Vector3(...origin),
   new T.Vector3(...axis),0,far).intersectObjects(meshes,false)[0];
 
@@ -28,11 +30,7 @@ function sourceSurfaces(root,all){
     near(ray([turret],[3,y,z],[-1,0,0])?.point.x,right,.008,'held-out source right side plane');
     near(ray([turret],[-3,y,z],[1,0,0])?.point.x,left,.008,'held-out source left side plane');
   }
-  // Physical metal is behind the opening; no dark cap at the muzzle lip.
-  assert.ok(!ray(all,[pitchPoint[0],pitchPoint[1],muzzle-.006],[0,0,-1],.30),
-    'deep muzzle approach remains real air');
-  near(ray([root.getObjectByName('gunDark')],[pitchPoint[0],pitchPoint[1],muzzle+.02],
-    [0,0,-1])?.point.z,5.145,.00001,'explicit inferred blind stock inside measured source solid/hollow bracket');
+  assertHollowMuzzle(root,muzzle);
   assert.ok(!ray([turret],[.60,1.81,-2.45],[0,0,1],.37),
     'source rising bustle underside stays empty above deck');
   // Both sight hoods contain real recesses with a glass back and solid jambs.
@@ -82,7 +80,8 @@ function articulation(t){
 }
 
 for(const quality of ['high','low']){
-  const t=createTank('strv122_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const t=createTank('strv122',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
   try{
     t.root.updateMatrixWorld(true);const all=[];
     t.root.traverse(o=>{if(o.isMesh&&!o.name.startsWith('procShadow_')&&!o.userData.vehicleMarking)all.push(o);});

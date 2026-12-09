@@ -1,0 +1,580 @@
+{
+ "libraryId": "claude-of-tanks-deploy-r1",
+ "schemaVersion": 1,
+ "author": "Kevin B. Liu",
+ "copyright": "Copyright © 2026 Kevin B. Liu",
+ "license": "LicenseRef-Claude-of-Tanks-Proprietary-Content-1.0",
+ "description": "The Deploy screen's mode pictures (brand-ui S3, 245 and 246, the Premiere direction's 04-deploy page): each core mode's picture, a 640x360 cut of the approved in-engine still the direction chose for it; each other mode's tile, Proving Ground among them, a 480x270 cut of a battle frame of that mode with the HUD hidden (the media lane's captures: the rows with `capture`; tools/deploy-mode-art.mjs keeps them); and the Campaign tab's briefing plates, op-0N-1280, one Scene Studio still per operation; and each mode's plate background on the Deploy screen, <id>-1600 (1600x900, the `-panel` rows: the core modes' a cut of their card stills, the others the media lane's HUD-free battle frames; owner 2026-10-26).",
+ "generatedBy": "the core cards: ffmpeg (scale lanczos) + cwebp -q 80 -m 6; the tiles and plates: the media lane (shots/media-r5/landing-r6/site-all/publish-stills.py); the core plate backgrounds: ffmpeg (scale lanczos) + cwebp -q 70 -m 6",
+ "dimensions": {
+  "width": 640,
+  "height": 360
+ },
+ "count": 40,
+ "items": [
+  {
+   "id": "standard",
+   "file": "standard-640.webp",
+   "mode": "standard",
+   "source": "public/media/versus-r1/vs02-verdant-challenger-t80u-r6.webp"
+  },
+  {
+   "id": "standard-panel",
+   "file": "standard-1600.webp",
+   "mode": "standard",
+   "source": "a 1600x900 cut of the still its card shows (public/media/versus-r1/vs02-verdant-challenger-t80u-r6.webp)",
+   "width": 1600,
+   "height": 900,
+   "bytes": 82848
+  },
+  {
+   "id": "zone_control",
+   "file": "zone_control-640.webp",
+   "mode": "zone_control",
+   "source": "public/media/versus-r1/f7-t90m-column-r5.webp"
+  },
+  {
+   "id": "zone_control-panel",
+   "file": "zone_control-1600.webp",
+   "mode": "zone_control",
+   "source": "a 1600x900 cut of the still its card shows (public/media/versus-r1/f7-t90m-column-r5.webp)",
+   "width": 1600,
+   "height": 900,
+   "bytes": 131886
+  },
+  {
+   "id": "capture_the_flag",
+   "file": "capture_the_flag-640.webp",
+   "mode": "capture_the_flag",
+   "source": "public/media/versus-r1/vs06-coastal-type10-ztz99a2-r7.webp"
+  },
+  {
+   "id": "capture_the_flag-panel",
+   "file": "capture_the_flag-1600.webp",
+   "mode": "capture_the_flag",
+   "source": "a 1600x900 cut of the still its card shows (public/media/versus-r1/vs06-coastal-type10-ztz99a2-r7.webp)",
+   "width": 1600,
+   "height": 900,
+   "bytes": 79750
+  },
+  {
+   "id": "frontline_assault",
+   "file": "frontline_assault-640.webp",
+   "mode": "frontline_assault",
+   "source": "public/media/site50-r14/stills/s225-verdant-duel.webp"
+  },
+  {
+   "id": "frontline_assault-panel",
+   "file": "frontline_assault-1600.webp",
+   "mode": "frontline_assault",
+   "source": "a 1600x900 cut of the still its card shows (public/media/site50-r14/stills/s225-verdant-duel.webp)",
+   "width": 1600,
+   "height": 900,
+   "bytes": 75576
+  },
+  {
+   "id": "turbo_ball-tile",
+   "file": "turbo_ball-480.webp",
+   "mode": "turbo_ball",
+   "source": "in-engine battle capture, HUD hidden (battle-243b/modes/turbo_ball #14, 3840x2160)",
+   "capture": {
+    "run": "battle-243b",
+    "slot": "modes/turbo_ball",
+    "candidate": 14,
+    "crop": null
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "turbo_ball-panel",
+   "file": "turbo_ball-1600.webp",
+   "mode": "turbo_ball",
+   "source": "in-engine battle capture on main abccee56a1 (release 257), HUD hidden: a K2 Black Panther leaps over the whole ball beside the red goal hoop on Kestrel Airfield, the map ambience off (airfield, day, player k2_black_panther; battle-257c/modes/turbo_ball #19, 3840x2160)",
+   "capture": {
+    "run": "battle-257c",
+    "slot": "modes/turbo_ball",
+    "candidate": 19,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 209848
+  },
+  {
+   "id": "gun_game-tile",
+   "file": "gun_game-480.webp",
+   "mode": "gun_game",
+   "source": "in-engine battle capture, HUD hidden (battle-243c/modes/gun_game #13, 3840x2160)",
+   "capture": {
+    "run": "battle-243c",
+    "slot": "modes/gun_game",
+    "candidate": 13,
+    "crop": [
+     614,
+     216,
+     3072,
+     1728
+    ]
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "gun_game-panel",
+   "file": "gun_game-1600.webp",
+   "mode": "gun_game",
+   "source": "in-engine battle capture on main abccee56a1 (release 257), HUD hidden: the player fires its howitzer stage beside the green weapon-stage beacon (oasis, sunset, player k2_black_panther; battle-257/modes/gun_game #13, 3840x2160)",
+   "capture": {
+    "run": "battle-257",
+    "slot": "modes/gun_game",
+    "candidate": 13,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 240556
+  },
+  {
+   "id": "mars-tile",
+   "file": "mars-480.webp",
+   "mode": "mars",
+   "source": "in-engine battle capture, HUD hidden (battle-243c/modes/mars #4, 3840x2160)",
+   "capture": {
+    "run": "battle-243c",
+    "slot": "modes/mars",
+    "candidate": 4,
+    "crop": null
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "mars-panel",
+   "file": "mars-1600.webp",
+   "mode": "mars",
+   "source": "in-engine battle capture on main abccee56a1 (release 257), HUD hidden: a tank mid-hop in low gravity against the sun's glow (mars, day, player t14_armata; battle-257/modes/mars #5, 3840x2160)",
+   "capture": {
+    "run": "battle-257",
+    "slot": "modes/mars",
+    "candidate": 5,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 165038
+  },
+  {
+   "id": "juggernaut-tile",
+   "file": "juggernaut-480.webp",
+   "mode": "juggernaut",
+   "source": "in-engine battle capture, HUD hidden (battle-243c/modes/juggernaut #1, 3840x2160)",
+   "capture": {
+    "run": "battle-243c",
+    "slot": "modes/juggernaut",
+    "candidate": 1,
+    "crop": [
+     672,
+     400,
+     2880,
+     1620
+    ]
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "juggernaut-panel",
+   "file": "juggernaut-1600.webp",
+   "mode": "juggernaut",
+   "source": "in-engine battle capture on main abccee56a1 (release 257), HUD hidden: the glowing boss tank fires inside its ring under its beacon (foundry, night, player merkava4_barak; battle-257/modes/juggernaut #1, 3840x2160)",
+   "capture": {
+    "run": "battle-257",
+    "slot": "modes/juggernaut",
+    "candidate": 1,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 156260
+  },
+  {
+   "id": "infected-tile",
+   "file": "infected-480.webp",
+   "mode": "infected",
+   "source": "in-engine battle capture, HUD hidden (battle-243c/modes/infected #7, 3840x2160)",
+   "capture": {
+    "run": "battle-243c",
+    "slot": "modes/infected",
+    "candidate": 7,
+    "crop": null
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "infected-panel",
+   "file": "infected-1600.webp",
+   "mode": "infected",
+   "source": "in-engine battle capture on main abccee56a1 (release 257), HUD hidden: a survivor with its headlights on the road as a glowing infected tank closes and fires (urban, night, player leo2a6; battle-257/modes/infected #11, 3840x2160)",
+   "capture": {
+    "run": "battle-257",
+    "slot": "modes/infected",
+    "candidate": 11,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 95890
+  },
+  {
+   "id": "endless_horde-tile",
+   "file": "endless_horde-480.webp",
+   "mode": "endless_horde",
+   "source": "in-engine battle capture, HUD hidden (battle-243c/modes/endless_horde #9, 3840x2160)",
+   "capture": {
+    "run": "battle-243c",
+    "slot": "modes/endless_horde",
+    "candidate": 9,
+    "crop": [
+     691,
+     108,
+     3072,
+     1728
+    ]
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "endless_horde-panel",
+   "file": "endless_horde-1600.webp",
+   "mode": "endless_horde",
+   "source": "in-engine battle capture on main abccee56a1 (release 257), HUD hidden: the player's tank holds the road as a column of hostiles streams across the field behind it (railyard, sunset, player challenger3; battle-257/modes/endless_horde #5, 3840x2160)",
+   "capture": {
+    "run": "battle-257",
+    "slot": "modes/endless_horde",
+    "candidate": 5,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 229206
+  },
+  {
+   "id": "realistic-tile",
+   "file": "realistic-480.webp",
+   "mode": "realistic",
+   "source": "in-engine battle capture, HUD hidden (battle-243c/modes/realistic #14, 3840x2160)",
+   "capture": {
+    "run": "battle-243c",
+    "slot": "modes/realistic",
+    "candidate": 14,
+    "crop": [
+     864,
+     270,
+     2880,
+     1620
+    ]
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "realistic-panel",
+   "file": "realistic-1600.webp",
+   "mode": "realistic",
+   "source": "in-engine battle capture on main abccee56a1 (release 257), HUD hidden: a knocked-out tank burns by a hut in the snowy forest under a black smoke column, no markers anywhere (winter, day, player strv122; battle-257b/modes/realistic #13, 3840x2160)",
+   "capture": {
+    "run": "battle-257b",
+    "slot": "modes/realistic",
+    "candidate": 13,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 236730
+  },
+  {
+   "id": "drone-tile",
+   "file": "drone-480.webp",
+   "mode": "drone",
+   "source": "in-engine Scene Studio still on release 251, HUD-free: an FPV drone dives on a burning T-80U by the kolkhoz gate on Verdant Fields, a Challenger 3 below (site50/drone-251b-out/drone-ve, 3840x2160, 2 ms)",
+   "capture": {
+    "run": "drone-251b",
+    "slot": "deploy/drone",
+    "candidate": "ve",
+    "crop": null
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "drone-panel",
+   "file": "drone-1600.webp",
+   "mode": "drone",
+   "source": "in-engine Scene Studio still on release 251, HUD-free: an FPV drone dives on a burning T-80U by the kolkhoz gate on Verdant Fields, a Challenger 3 below (site50/drone-251c-out/drone-ve, 3840x2160, 2 ms; the map ambience off: no floating specks)",
+   "capture": {
+    "run": "drone-251c",
+    "slot": "deploy/drone",
+    "candidate": "ve",
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 186930
+  },
+  {
+   "id": "ac130-tile",
+   "file": "ac130-480.webp",
+   "mode": "ac130",
+   "source": "in-engine battle capture, HUD hidden (battle-243c/modes/ac130 #9, 3840x2160)",
+   "capture": {
+    "run": "battle-243c",
+    "slot": "modes/ac130",
+    "candidate": 9,
+    "crop": null
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "ac130-panel",
+   "file": "ac130-1600.webp",
+   "mode": "ac130",
+   "source": "in-engine battle capture on main abccee56a1 (release 257), HUD hidden: the gunship's thermal view down on the convoy at a crossroads, a tracer and a burst (airfield, night, player leo2a7v; battle-257/modes/ac130 #11, 3840x2160)",
+   "capture": {
+    "run": "battle-257",
+    "slot": "modes/ac130",
+    "candidate": 11,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 34004
+  },
+  {
+   "id": "air_support-tile",
+   "file": "air_support-480.webp",
+   "mode": "air_support",
+   "source": "in-engine battle capture on the air-support-270 lane (release 270), HUD and markers hidden: the AC-130 banking in its orbit over Verdant Fields at evening, the woods and fields it works below (tools/air-support-shots.mjs --aircraft, gunship 'close', 1600x900)",
+   "capture": {
+    "run": "air-support-270/a3",
+    "slot": "aircraft-gunship-close",
+    "candidate": null,
+    "crop": null
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "air_support-panel",
+   "file": "air_support-1600.webp",
+   "mode": "air_support",
+   "source": "in-engine battle capture on the air-support-270 lane (release 270), HUD and markers hidden: the AC-130 banking in its orbit over Verdant Fields at evening, the woods and fields it works below (tools/air-support-shots.mjs --aircraft, gunship 'close', 1600x900)",
+   "capture": {
+    "run": "air-support-270/a3",
+    "slot": "aircraft-gunship-close",
+    "candidate": null,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 89852
+  },
+  {
+   "id": "combined_arms-tile",
+   "file": "combined_arms-480.webp",
+   "mode": "combined_arms",
+   "source": "in-engine battle capture on the combined-arms-276 lane (release 276), HUD and markers hidden: a crew's FPV drone over Verdant Fields at day as a strafing run tears two lines of dust across the slope below it, the run's chevrons on the grass (tools/marketing-shots/mode-battle-shots.mjs deploy/combined_arms r4 #4, 3840x2160). Provisional: Kevin's pick pending",
+   "capture": {
+    "run": "combined-arms-276/r5",
+    "slot": "deploy/combined_arms",
+    "candidate": 4,
+    "crop": null
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "combined_arms-panel",
+   "file": "combined_arms-1600.webp",
+   "mode": "combined_arms",
+   "source": "in-engine battle capture on the combined-arms-276 lane (release 276), HUD and markers hidden: a crew's FPV drone over Verdant Fields at day as a strafing run tears two lines of dust across the slope below it, the run's chevrons on the grass (tools/marketing-shots/mode-battle-shots.mjs deploy/combined_arms r4 #4, 3840x2160). Provisional: Kevin's pick pending",
+   "capture": {
+    "run": "combined-arms-276/r5",
+    "slot": "deploy/combined_arms",
+    "candidate": 4,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 231444
+  },
+  {
+   "id": "proving_ground-tile",
+   "file": "proving_ground-480.webp",
+   "mode": "proving_ground",
+   "source": "in-engine battle capture on main ffe6b0576b (release 259), HUD hidden: a Leclerc fires on the armour plate rack from the firing line of the Kestrel Airfield range, the lane boards 100 to 650 m and their target hulls down the runway, the map ambience off (airfield, day, player leclerc_sxxi; battle-259s/deploy/proving_ground #14, 3840x2160)",
+   "capture": {
+    "run": "battle-259s",
+    "slot": "deploy/proving_ground",
+    "candidate": 14,
+    "crop": null
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "proving_ground-panel",
+   "file": "proving_ground-1600.webp",
+   "mode": "proving_ground",
+   "source": "in-engine battle capture on main ffe6b0576b (release 259), HUD hidden: a Leclerc fires on the armour plate rack from the firing line of the Kestrel Airfield range, the lane boards 100 to 650 m and their target hulls down the runway, the map ambience off (airfield, day, player leclerc_sxxi; battle-259s/deploy/proving_ground #14, 3840x2160)",
+   "capture": {
+    "run": "battle-259s",
+    "slot": "deploy/proving_ground",
+    "candidate": 14,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900,
+   "bytes": 185348
+  },
+  {
+   "id": "op-01",
+   "file": "op-01-1280.webp",
+   "operation": "first_light",
+   "index": 1,
+   "map": "verdant",
+   "enemy": "russia",
+   "attacker": "usa",
+   "cast": [
+    "m1a2_abrams_sepv3",
+    "m1a2_abrams_sepv2",
+    "m1a2_abrams_sepv3"
+   ],
+   "source": "Scene Studio still, 2560x1440 (campaign-briefing round 1, hulls advancing)",
+   "objective": "line-1",
+   "width": 1280,
+   "height": 720
+  },
+  {
+   "id": "op-02",
+   "file": "op-02-1280.webp",
+   "operation": "iron_ridge",
+   "index": 2,
+   "map": "alpine",
+   "enemy": "germany",
+   "attacker": "russia",
+   "cast": [
+    "t90m",
+    "t72b3m_2022",
+    "t90m"
+   ],
+   "source": "Scene Studio still, 2560x1440 (campaign-briefing round 1, hulls standing)",
+   "objective": "line-1",
+   "width": 1280,
+   "height": 720
+  },
+  {
+   "id": "op-03",
+   "file": "op-03-1280.webp",
+   "operation": "steinburg",
+   "index": 3,
+   "map": "urban",
+   "enemy": "germany",
+   "attacker": "china",
+   "cast": [
+    "ztz99a2",
+    "ztz99a",
+    "type96b"
+   ],
+   "source": "Scene Studio still, 2560x1440 (campaign-briefing round 1, hulls standing)",
+   "objective": "line-1",
+   "width": 1280,
+   "height": 720
+  },
+  {
+   "id": "op-04",
+   "file": "op-04-1280.webp",
+   "operation": "tarkhan_steppe",
+   "index": 4,
+   "map": "steppe",
+   "enemy": "russia",
+   "attacker": "uk",
+   "cast": [
+    "challenger3",
+    "challenger2e",
+    "challenger3"
+   ],
+   "source": "Scene Studio still, 2560x1440 (campaign-briefing round 1, hulls standing)",
+   "objective": "line-1",
+   "width": 1280,
+   "height": 720
+  },
+  {
+   "id": "op-06",
+   "file": "op-06-1280.webp",
+   "operation": "delta_crossing",
+   "index": 6,
+   "map": "delta",
+   "enemy": "usa",
+   "attacker": "russia",
+   "cast": [
+    "t14_armata",
+    "t90m",
+    "t90m"
+   ],
+   "source": "Scene Studio still, 2560x1440 (campaign-briefing round 1, hulls standing)",
+   "objective": "line-1",
+   "width": 1280,
+   "height": 720
+  },
+  {
+   "id": "op-05",
+   "file": "op-05-1280.webp",
+   "operation": "frontier_basin",
+   "index": 5,
+   "map": "frontier",
+   "enemy": "china",
+   "attacker": "south_korea",
+   "cast": [
+    "k2_black_panther",
+    "k1a1",
+    "k2_black_panther"
+   ],
+   "source": "Scene Studio still, 2560x1440 (campaign-briefing round 1, hulls standing)",
+   "objective": "line-1",
+   "width": 1280,
+   "height": 720
+  },
+  {
+   "id": "sword_tanks-tile",
+   "file": "sword_tanks-480.webp",
+   "mode": "sword_tanks",
+   "source": "in-engine battle capture on the sword-tanks-281 lane (release 281), HUD and markers hidden: a Leopard 2 at Verdant Fields at sunset, its blade raised, beside a burning tank thrown into the air with its blade out (tools/marketing-shots/mode-battle-shots.mjs modes/sword_tanks r3 #12, 3840x2160). Provisional: Kevin's pick pending",
+   "capture": {
+    "run": "sword-tanks-281/r3",
+    "slot": "modes/sword_tanks",
+    "candidate": 12,
+    "crop": null
+   },
+   "width": 480,
+   "height": 270
+  },
+  {
+   "id": "sword_tanks-panel",
+   "file": "sword_tanks-1600.webp",
+   "mode": "sword_tanks",
+   "source": "in-engine battle capture on the sword-tanks-281 lane (release 281), HUD and markers hidden: a Leopard 2 at Verdant Fields at sunset, its blade raised, beside a burning tank thrown into the air with its blade out (tools/marketing-shots/mode-battle-shots.mjs modes/sword_tanks r3 #12, 3840x2160). Provisional: Kevin's pick pending",
+   "capture": {
+    "run": "sword-tanks-281/r3",
+    "slot": "modes/sword_tanks",
+    "candidate": 12,
+    "crop": null
+   },
+   "width": 1600,
+   "height": 900
+  }
+ ]
+}

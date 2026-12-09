@@ -1,4 +1,5 @@
-import { acquireCaptureLock as acquireLock, refreshCaptureLock, releaseCaptureLock as releaseLock } from './capture-lock.mjs';
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 // VISUAL EVALUATOR driver (owner directive 2026-08-03: "strong visual
 // evaluators … correct angles … exact geometries … rounded structures").
 // Runs tools/visual-evaluator-page.html at the OFFICIAL critic camera set and
@@ -16,13 +17,11 @@ import { acquireCaptureLock as acquireLock, refreshCaptureLock, releaseCaptureLo
 // ticket lock shared with the other capture harnesses (BUILD-STANDARD §F).
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { resolve, join } from 'node:path';
 
-await acquireLock(30 * 60 * 1000);
-process.on('exit', releaseLock);
-const refresher = setInterval(() => { refreshCaptureLock(); }, 60 * 1000);
-refresher.unref();
+const hold = await openCaptureHold({ label: 'visual-evaluator', timeoutMs: 30 * 60 * 1000 });
 
 const argOf = (k) => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : null; };
 const SELFTEST = process.argv.includes('--selftest');
@@ -31,10 +30,13 @@ if (!TANK_ID) { console.error('usage: node tools/visual-evaluator.mjs --id=<id> 
 const VIEWS = argOf('views');
 const OUT = resolve(`shots/visual-eval-${TANK_ID}`);
 mkdirSync(OUT, { recursive: true });
+const cacheDir = mkdtempSync(join(tmpdir(), 'cot-visual-eval-vite-'));
 
 const t0 = Date.now();
 const server = await createServer({
   root: process.cwd(),
+  cacheDir,
+  optimizeDeps: { noDiscovery: true },
   logLevel: 'error',
   server: { port: 7455 + Math.floor(Math.random() * 40), strictPort: false, hmr: false, watch: { ignored: ['**/*'] } },
 });
@@ -42,7 +44,7 @@ await server.listen();
 const port = server.config.server.port;
 console.log(`[visual-eval] vite up on :${port}`);
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -100,6 +102,7 @@ try {
 } finally {
   await browser.close();
   await server.close();
-  releaseLock();
+  rmSync(cacheDir, { recursive: true, force: true });
+  await hold.release();
 }
 process.exit(exitCode);

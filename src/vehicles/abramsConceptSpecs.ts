@@ -1,5 +1,6 @@
-// Abrams-family concept rows. The former M1A2 remains available as
-// m1a2_legacy while AbramsX uses the first-party procedural family builder.
+// Abrams-family concept rows. AbramsX uses the first-party procedural family
+// builder; the m1a2_legacy anchor retired with the hidden fleet (2026-09-23).
+import { M1A3_TURRET_VERTICAL_OFFSET_M } from './abramsUpgradeDatums.ts';
 import { TANK_SPECS, ALL_TANK_IDS } from './specs.ts';
 import {
   plate as par,
@@ -48,9 +49,9 @@ function armorM1A3(): ArmorEnvelope {
     sL('modular_skirt_L', 42, 2.03, 0.52, 2.03, 1.54, -3.74, 3.72,
       { keMm: 155, ceMm: 420, kind: 'spaced' }),
     sR('slat_cage_R', 12, 2.16, 0.70, 2.16, 1.56, -3.96, -2.08,
-      { keMm: 12, ceMm: 230, kind: 'spaced' }),
+      { keMm: 12, ceMm: 230, kind: 'spaced', droneInterception: .55 }),
     sL('slat_cage_L', 12, 2.16, 0.70, 2.16, 1.56, -3.96, -2.08,
-      { keMm: 12, ceMm: 230, kind: 'spaced' }),
+      { keMm: 12, ceMm: 230, kind: 'spaced', droneInterception: .55 }),
     sR('track_R', 24, 1.75, 0.08, 1.75, 1.16, -3.88, 3.88,
       { kind: 'external', moduleLink: 'trackR' }),
     sL('track_L', 24, 1.75, 0.08, 1.75, 1.16, -3.88, 3.88,
@@ -66,16 +67,25 @@ function armorM1A3(): ArmorEnvelope {
       { keMm: 1010, ceMm: 1380 }),
     chL('integrated_cheek_L', 720, 0.27, 2.18, 1.59, 1.05, -0.10, 0.78, 0.16, 0.11,
       { keMm: 1010, ceMm: 1380 }),
+    // 2026-09-23: the mantlet articulation (64303600d) moved the fixed throat stock into the pitching shield, so this
+    // gun-follow plate is now what the AbramsX's rounds meet at the turret front (the integrated cheeks no longer stand
+    // behind it there). Its protection follows the shield: measured on the balance range, 520/690 left the M1A3 at
+    // 0 of 12 against the AbramsX, 700/900 at 0, 800/1050 at 1 of 12, 880/1150 at 5 of 12 (reviewed band 0.2–0.8;
+    // 6 of 12 before the articulation). See docs/history/sync-audit-2026-09-23.md.
+    // 2026-10-06 (integration): main's M1A3 turret taper and planar cheeks turned this plate toward the AbramsX's line
+    // of fire (impact angle 45 -> 33 deg, effective 1058 -> 906 mm at the same calibrated 774 mm), and the M1A3 fell to
+    // 1 of 12 on main and 2 of 12 here (PR head 7 of 12). Measured on the range, scaling the plate: x1.05 -> 3 of 12,
+    // x1.075 -> 6 of 12, x1.1 -> 8 of 12, x1.2 -> 11 of 12. Restored at x1.075 (880/1150 -> 946/1236).
     fr('gun_cradle', 410, 0.31, 0.06, 2.22, 0.65, 2.17,
-      { keMm: 520, ceMm: 690, gunFollow: true }),
+      { keMm: 946, ceMm: 1236, gunFollow: true }),
     sR('turret_side_R', 330, 1.60, -0.08, 1.48, 0.73, -3.12, 1.10,
       { keMm: 470, ceMm: 720 }),
     sL('turret_side_L', 330, 1.60, -0.08, 1.48, 0.73, -3.12, 1.10,
       { keMm: 470, ceMm: 720 }),
     sR('turret_cage_R', 12, 1.86, 0.12, 1.86, 0.84, -3.34, -1.08,
-      { keMm: 12, ceMm: 230, kind: 'spaced' }),
+      { keMm: 12, ceMm: 230, kind: 'spaced', droneInterception: .55 }),
     sL('turret_cage_L', 12, 1.86, 0.12, 1.86, 0.84, -3.34, -1.08,
-      { keMm: 12, ceMm: 230, kind: 'spaced' }),
+      { keMm: 12, ceMm: 230, kind: 'spaced', droneInterception: .55 }),
     rr('isolated_autoloader_bustle', 85, 1.48, 0.04, -3.13, 0.73, -3.20,
       { keMm: 95, ceMm: 125 }),
     rf('turret_roof', 65, 1.47, 0.79, -3.12, 1.10,
@@ -84,9 +94,12 @@ function armorM1A3(): ArmorEnvelope {
 
   return {
     boundingRadiusM: 7.65,
-    turretPivot: [0, 1.67, -0.15],
-    gunPivot: [0, 0.28, 0.78],
-    gunBarrel: { lengthM: 5.65, radiusM: 0.115 },
+    // 2026-10-28 (m1e3-264): the M1E3's own turret at the M1 ring station, its trunnion 0.56 m behind the family's and
+    // its 4.95 m gun 2.4 m past the bow (profiles/abrams.ts M1E3_TURRET). Geometry datums only; the combat
+    // barrel follows the drawn gun.
+    turretPivot: [0, 1.632, 0.35],
+    gunPivot: [0, 0.30, 1.00],
+    gunBarrel: { lengthM: 4.95, radiusM: 0.115 },
     hullPlates,
     turretPlates,
     modules: [
@@ -112,8 +125,8 @@ function armorM1A3(): ArmorEnvelope {
 }
 
 const m1a3: AbramsConceptSpec = {
-  id: 'm1a3', name: 'M1A3 Abrams', nation: 'USA', era: 'next-generation', role: 'mbt',
-  variantOf: 'm1a2',
+  id: 'm1a3', name: 'M1E3 Abrams', nation: 'USA', era: 'next-generation', role: 'mbt',
+  variantOf: 'm1a1_abrams_hc',
   hp: 2950,
   enginePowerHp: 1800, weightTons: 61.5, topSpeedKmh: 75, reverseSpeedKmh: 40,
   hullTraverseDegS: 48,
@@ -133,20 +146,23 @@ const m1a3: AbramsConceptSpec = {
     sensorFusion: true, unmannedAerialSystemLink: true,
   },
   gun: {
-    caliberMm: 130, reloadS: 17.5, baseAccuracy: 0.23, aimTimeS: 1.25,
+    // Main 2026-10-29: the January 2026 demonstrator keeps the 120 mm, so the M1E3 fires the SEPv3's M829A4
+    // (the programme's 130 mm XM1301 is the spec, not the fit). The guided round and the weight stay with the
+    // stats proposal for the balance session; their calibre follows the tube.
+    caliberMm: 120, reloadS: 17.5, baseAccuracy: 0.23, aimTimeS: 1.25,
     autoloader: { magazineSize: 4, intraClipS: 2.25, fullReloadS: 17.5 },
-    bloom: { ...tankSpecs.m1a2.gun.bloom, move: 0.045, hullRot: 0.055, turret: 0.04, afterShot: 1.8 },
+    bloom: { ...tankSpecs.m1a1_abrams_hc.gun.bloom, move: 0.045, hullRot: 0.055, turret: 0.04, afterShot: 1.8 },
     shells: [
-      shell('XM1301 APFSDS-T', 'APFSDS', 130,
-        apfsdsPens(840)[0], apfsdsPens(840)[1], 620, 1900,
-        { pen2000Mm: apfsdsPens(840)[2], count: 24 }),
-      shell('XM1210 MRM-H Hypersonic GATGM', 'HEAT', 130,
+      shell('M829A4 APFSDS', 'APFSDS', 120,
+        apfsdsPens(750)[0], apfsdsPens(750)[1], 540, 1670,
+        { pen2000Mm: apfsdsPens(750)[2], count: 24 }),
+      shell('XM1210 MRM-H Hypersonic GATGM', 'HEAT', 120,
         1050, 1050, 650, 2050,
-        { guided: true, guidanceTurnRateRadS: 0.34, reloadS: 2.8, count: 6, soundProfile: 'spike-launch' }),
-      shell('XM1302 AMP', 'HE', 130, 82, 82, 760, 1050, { count: 18 }),
+        { guided: true, guidanceTurnRateRadS: 0.34, reloadS: 2.8, count: 6, soundProfile: 'spike-launch', launcherTubes: 0 }),
+      shell('M1147 AMP', 'HE', 120, 82, 82, 760, 1050, { count: 18 }),
     ],
   },
-  dims: { hullLengthM: 8.08, overallLengthM: 10.85, widthM: 4.32, heightM: 3.46 },
+  dims: { hullLengthM: 8.08, overallLengthM: 10.85, widthM: 4.32, heightM: 3.46 + M1A3_TURRET_VERTICAL_OFFSET_M },
   armor: armorM1A3(),
   visual: {
     scheme: 'solid', base: '#464b3c', weather: '#555b49', patches: [],
@@ -154,7 +170,7 @@ const m1a3: AbramsConceptSpec = {
   },
 };
 
-const abramsx: AbramsConceptSpec = clone(tankSpecs.m1a2);
+const abramsx: AbramsConceptSpec = clone(tankSpecs.m1a1_abrams_hc);
 abramsx.id = 'abramsx';
 abramsx.name = 'AbramsX';
 // AbramsX carries its own passive modular armor shell.  Do not inherit the
@@ -176,7 +192,7 @@ abramsx.armor.gunPivot = [0, -0.02, 2.189];
 // value described only the bare turret roof and caused batch-20 to crush the
 // defining AbramsX superstructure into a box.
 abramsx.dims = { ...abramsx.dims, heightM: 3.47 };
-abramsx.variantOf = 'm1a2';
+abramsx.variantOf = 'm1a1_abrams_hc';
 abramsx.hp = 2750;
 abramsx.weightTons = 49;
 abramsx.enginePowerHp = 1500;
@@ -206,7 +222,7 @@ abramsx.visual = {
 };
 
 // Keep the procedural gameplay rows available in every build.
-for (const spec of [tankSpecs.m1a2_legacy, m1a3, abramsx] satisfies AbramsConceptSpec[]) {
+for (const spec of [m1a3, abramsx] satisfies AbramsConceptSpec[]) {
   tankSpecs[spec.id] = tankSpecs[spec.id] || spec;
   if (!ALL_TANK_IDS.includes(spec.id)) ALL_TANK_IDS.push(spec.id);
 }

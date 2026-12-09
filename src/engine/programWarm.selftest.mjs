@@ -8,6 +8,7 @@ import {
   snapshotRendererPrograms,
   warmNewRendererProgramUniforms,
 } from './programWarm.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
 
 const targetCalls = [];
 const targetRenderer = {
@@ -89,6 +90,106 @@ forwardGl.pending = true;
 assert.equal([...forwardOwner.linkerBreathingSlices(3)].length, 3,
   'pending ANGLE links receive a bounded number of scheduler slices');
 forwardOwner.invalidate();
+
+{
+  // (2026-10-20, black-screen-228 round 2, eng D4) includeHidden: the live combat warm compiles the idle effect pools
+  // too (a shock ring, a muzzle ring, a smoke volume sits hidden until it fires); the default walk stays visible-only
+  forwardGl.pending = false;
+  const compiled = [];
+  const renderer = {
+    ...forwardRenderer,
+    compile(root, camera, targetScene) { compiled.push(root.name); forwardRenderer.compile.call(this, root, camera, targetScene); },
+  };
+  const shown = { isMesh: true, name: 'shown-dust' };
+  const idle = { isMesh: true, name: 'idle-shock-ring' };
+  const pool = { name: 'fx', traverse(callback) { callback(this); callback(shown); callback(idle); },
+    traverseVisible(callback) { callback(this); callback(shown); } };
+  const owner = createForwardProgramWarmOwner({ renderer, scene: pool, camera: 'live-camera', getTarget: () => 'composer-hdr',
+    now: () => { warmClock += 1; return warmClock; } });
+  [...owner.initializeSteps(pool)];
+  assert.deepEqual(compiled, ['shown-dust'], 'the default walk compiles the visible renderables only');
+  compiled.length = 0;
+  owner.invalidate();
+  const fresh = createForwardProgramWarmOwner({ renderer, scene: pool, camera: 'live-camera', getTarget: () => 'composer-hdr',
+    now: () => { warmClock += 1; return warmClock; } });
+  [...fresh.initializeSteps(pool, null, { includeHidden: true })];
+  assert.deepEqual(compiled, ['shown-dust', 'idle-shock-ring'], 'includeHidden compiles the idle pools as well');
+  fresh.invalidate();
+  forwardGl.pending = true;
+}
+
+{
+  // (2026-10-26, the boot ABBA) prepareCompiledSteps: the first use of programs an earlier compile made. Every compiled
+  // material's whole cache under the root, hidden objects included, each material once; never-compiled materials and
+  // already-reflected programs cost no native call; and no second compile. initializeSteps after the same full compile
+  // finds no new program, so it prepares none (why the boot's first use did nothing in 91c59b9309)
+  const reflected = [];
+  const queried = [];
+  const programOf = (name, id) => ({ id, program: { name },
+    getUniforms() { reflected.push(name); return {}; }, getAttributes() { return {}; } });
+  const lod0 = programOf('lod0', 1);
+  const lod1 = programOf('lod1', 2);
+  const lod1Shadowed = programOf('lod1-shadowed', 3);
+  const shared = programOf('shared', 4);
+  const programs = [lod0, lod1, lod1Shadowed, shared];
+  const caches = new Map([
+    ['mat-lod0', new Map([['k0', lod0]])],
+    ['mat-lod1', new Map([['k1', lod1], ['k1s', lod1Shadowed]])],
+    ['mat-shared', new Map([['ks', shared]])],
+  ]);
+  const material = (name) => ({ name });
+  const materials = Object.fromEntries(['mat-lod0', 'mat-lod1', 'mat-shared', 'mat-cold'].map((name) => [name, material(name)]));
+  let compiles = 0;
+  const renderer = {
+    ...targetRenderer,
+    info: { programs },
+    properties: { get(m) { const cache = caches.get(m.name); return cache ? { programs: cache } : {}; } },
+    gl: {
+      getExtension: () => ({ COMPLETION_STATUS_KHR: 0x91B1 }),
+      getProgramParameter(handle) { queried.push(handle.name); return true; },
+    },
+    getContext() { return this.gl; },
+    compile() { compiles += 1; },
+  };
+  const shown = { isMesh: true, material: materials['mat-lod0'] };
+  const hiddenLevel = { isMesh: true, visible: false, material: [materials['mat-lod1'], materials['mat-shared']] };
+  const twin = { isMesh: true, material: materials['mat-shared'] };
+  const cold = { isMesh: true, material: materials['mat-cold'] };
+  const group = { name: 'not-renderable', material: materials['mat-cold'] };
+  const root = { traverse(visit) { for (const object of [this, group, shown, hiddenLevel, twin, cold]) visit(object); },
+    traverseVisible(visit) { for (const object of [this, group, shown, twin, cold]) visit(object); } };
+  let clock = 0;
+  const owner = createForwardProgramWarmOwner({ renderer, scene: root, camera: 'camera', getTarget: () => 'hdr',
+    now: () => { clock += 1; return clock; } });
+  [...owner.initializeSteps(root, null, { includeHidden: true })];
+  assert.deepEqual(reflected, [], 'initializeSteps after the full compile finds no new program to prepare');
+  const timing = {};
+  const steps = owner.prepareCompiledSteps(root, { timing });
+  let step = steps.next();
+  assert.equal(step.done, false, 'a frame before the first native query');
+  assert.deepEqual(reflected, []);
+  while (!step.done) step = steps.next();
+  assert.deepEqual(step.value, { status: 'complete', pending: 0 });
+  assert.equal(compiles, 4, 'only initializeSteps compiled (its four renderables); the first use compiles nothing');
+  assert.deepEqual([...reflected].sort(), ['lod0', 'lod1', 'lod1-shadowed', 'shared'],
+    'every compiled cache entry, the hidden LOD level and its variants included, each once');
+  assert.deepEqual([...queried].sort(), ['lod0', 'lod1', 'lod1-shadowed', 'shared'], 'one completion query each');
+  assert.equal(timing.uniformCount, 4);
+  reflected.length = 0;
+  queried.length = 0;
+  const again = owner.prepareCompiledSteps(root, { timing: {} });
+  let next = again.next();
+  while (!next.done) next = again.next();
+  assert.deepEqual(next.value, { status: 'complete', pending: 0 });
+  assert.deepEqual([reflected, queried], [[], []], 'reflected programs are reused: no native call');
+  owner.invalidate();
+  const stale = steps; // (a finished generator stays finished)
+  assert.equal(stale.next().done, true);
+  const fresh = owner.prepareCompiledSteps(root);
+  next = fresh.next();
+  while (!next.done) next = fresh.next();
+  assert.equal(queried.length, 4, 'an invalidated lifetime proves its programs again');
+}
 
 function timedForwardFixture({ compileFailure = null, clockFailure = false } = {}) {
   let clock = 0;
@@ -212,6 +313,17 @@ for (const diagnostic of ['frozen', 'clock-failure']) {
   assert.deepEqual(timing, { extensionMs: 3, queryMs: 7, maxQueryMs: 7, queryCount: 1,
     pollMs: 12, maxPollMs: 12, pollCount: 1, yields: 1 },
     'closing a yielded generator does not include external waiting time');
+}
+
+{
+  // (2026-10-26, the room-stalls lane: one Garage restore poll walked every program a battle left, 1.13 s in one task) a
+  // slice spends at most its query budget (8 ms on this fixture's 7 ms queries: two), then yields and goes on from there
+  const fixture = timedForwardFixture();
+  fixture.renderer.pending = false;
+  fixture.renderer.info.programs.push({ program: {} }, { program: {} }, { program: {} }, { program: {} });
+  const timing = {};
+  assert.equal([...fixture.owner.linkerBreathingSlices(10, timing)].length, 2, 'five linked programs, two a slice: two yields');
+  assert.equal(timing.queryCount, 5, 'every program is still asked once');
 }
 
 {
@@ -347,7 +459,7 @@ function firstUseFixture({ names = ['back', 'front', 'instanced'], extension = t
   const renderer = {
     target: 'prior', face: 3, mip: 2,
     info: { programs: [unrelated, ...programs] },
-    properties: { get(value) { assertActive(); assert.equal(value, material); return materialProperties; } },
+    properties: { get(value) { assertActive(); assert.ok(value === material); return materialProperties; } },
     getContext() { assertActive(); return gl; },
     getRenderTarget() { assertActive(); return this.target; },
     getActiveCubeFace() { return this.face; },
@@ -365,7 +477,7 @@ function firstUseFixture({ names = ['back', 'front', 'instanced'], extension = t
   function assertRestored() {
     assert.deepEqual([renderer.target, renderer.face, renderer.mip], ['prior', 3, 2]);
     assert.equal(camera.layers.mask, 1);
-    assert.equal(mesh.parent, scene);
+    assert.ok(mesh.parent === scene);
   }
   const owner = createForwardProgramWarmOwner({
     renderer, scene, camera, getTarget: () => 'hdr',
@@ -403,6 +515,68 @@ function firstUseFixture({ names = ['back', 'front', 'instanced'], extension = t
   assert.equal(timing.programsAfter, 4, 'zero new wrapper count does not mean uniform tables were initialized');
 }
 
+// (battle-spikes-253) The completion queries wait for the GPU to catch up (gpuCatchUp.ts): a poll asks only after the
+// fence its previous poll left has signalled. A held poll queries nothing and takes no round; the result is unchanged.
+function fencedPolls(gl, events, holdFor = 2) {
+  let waits = 0;
+  Object.assign(gl, {
+    SYNC_GPU_COMMANDS_COMPLETE: 0x9117, TIMEOUT_EXPIRED: 0x911B, ALREADY_SIGNALED: 0x911A,
+    fenceSync() { waits = 0; events.push(['fence']); return {}; },
+    flush() {},
+    clientWaitSync() {
+      const go = ++waits > holdFor;
+      events.push([go ? 'go' : 'held']);
+      return go ? this.ALREADY_SIGNALED : this.TIMEOUT_EXPIRED;
+    },
+    deleteSync() {},
+  });
+}
+function assertQueriesAfterGo(events) {
+  let last = null;
+  let queries = 0;
+  for (const [kind] of events) {
+    if (kind === 'fence' || kind === 'go' || kind === 'held') last = kind === 'fence' ? last : kind;
+    if (kind === 'query') { queries++; assert.equal(last, 'go', 'a completion query only in a poll the GPU had caught up to'); }
+  }
+  assert.ok(queries > 0);
+  assert.ok(events.some(([kind]) => kind === 'held'), 'some polls were held');
+}
+{
+  const f = firstUseFixture();
+  fencedPolls(f.gl, f.events);
+  const timing = {};
+  f.drain(f.prepare({ timing }));
+  assert.deepEqual(f.events.filter(([kind]) => kind === 'uniform').map(([, name]) => name),
+    ['back', 'front', 'instanced'], 'the held polls change nothing the preparation proves');
+  assertQueriesAfterGo(f.events);
+  assert.ok(timing.gpuBehind >= 3, `held polls are counted (${timing.gpuBehind})`);
+}
+{
+  const fixture = timedForwardFixture();
+  const gl = fixture.renderer.getContext();
+  fencedPolls(gl, fixture.events, 1);
+  const timing = {};
+  assert.equal([...fixture.owner.linkerBreathingSlices(6, timing)].length, 6);
+  assertQueriesAfterGo(fixture.events);
+  assert.equal(fixture.events.filter(([kind]) => kind === 'query').length, 2, 'two of six slices asked');
+  assert.equal(timing.gpuBehind, 4);
+}
+
+{
+  // one gate per context: a drain after another finds the last mark signalled and asks at once (a gate per drain spent
+  // each drain's first poll placing a mark: one per wreck visual doubled a room's wreck warm, nav-perf's root-s)
+  const fixture = timedForwardFixture();
+  const gl = fixture.renderer.getContext();
+  fencedPolls(gl, fixture.events, 0);
+  const queries = () => fixture.events.filter(([kind]) => kind === 'query').length;
+  assert.equal([...fixture.owner.linkerBreathingSlices(2, {})].length, 2);
+  assert.equal(queries(), 1, 'the context\'s first drain marks the queue on its first poll');
+  const timing = {};
+  assert.equal([...fixture.owner.linkerBreathingSlices(2, timing)].length, 2);
+  assert.equal(queries(), 3, 'the next drain asks on both of its polls');
+  assert.equal(timing.gpuBehind, undefined);
+}
+
 function visibleRootFixture() {
   const f = firstUseFixture();
   f.mesh.name = 'terrain';
@@ -433,22 +607,22 @@ function visibleRootFixture() {
   const passes = [{ layerMask: 2, target: { name: 'terrain-scene-aa' } }];
   const compiled = [];
   f.renderer.compile = (root, camera, targetScene) => {
-    assert.equal(targetScene, f.scene, 'selected-root submission retains the real target scene');
+    assert.ok(targetScene === f.scene, 'selected-root submission retains the real target scene');
     assert.equal(targetScene.fog, fog);
-    assert.equal(targetScene.environment, environment);
+    assert.ok(targetScene.environment === environment);
     assert.equal(f.renderer.target, passes[0].target, 'use the supplied AA destination unchanged');
     assert.equal(camera.layers.mask, passes[0].layerMask);
-    assert.notEqual(root, f.mesh, 'native compile receives a flat selection, not the recursive terrain root');
+    assert.ok(root !== f.mesh, 'native compile receives a flat selection, not the recursive terrain root');
     const lights = [];
     const visitLight = object => { if (object.isLight) lights.push(object); };
     targetScene.traverseVisible(visitLight);
     root.traverseVisible(visitLight);
-    assert.deepEqual(lights, [light], 'the selection neither duplicates nor hides real lights');
+    assert.deepEqual(graphLabels(lights), graphLabels([light]), 'the selection neither duplicates nor hides real lights');
     const objects = [];
     root.traverse(object => objects.push(object));
-    assert.deepEqual(objects, [f.mesh, child],
+    assert.deepEqual(graphLabels(objects), graphLabels([f.mesh, child]),
       'only visible selected-root objects on the supplied pass are submitted; no hidden descendants or siblings');
-    assert.equal(child.parent, f.mesh, 'selection never reparents original objects');
+    assert.ok(child.parent === f.mesh, 'selection never reparents original objects');
     compiled.push(objects);
     f.state.compile();
     return new Set(objects.map(object => object.material));
@@ -853,6 +1027,7 @@ for (const work of ['ready', 'pending', 'failed', 'stale']) {
   assert.equal(timing.uniformYields, 120);
   assert.equal(timing.queryCount, 32 * 120);
   assert.equal(timing.uniformPending, 32);
+  assert.equal(timing.pendingPrograms, undefined, 'a non-strict drain names nothing');
 }
 
 function capturedNewFixture(count = 1) {
@@ -1570,12 +1745,20 @@ for (const remaining of ['batch', 'pass', 'empty-pass']) {
 {
   const f = firstUseFixture({ names: ['old', 'newest'], clockFrozen: true });
   f.programs.forEach((program, id) => { program.id = id; });
+  f.programs[0].cacheKey = 'MeshStandardMaterial,old-variant';
   f.state.queryMs = f.state.uniformMs = 0;
   f.state.query = () => false;
-  const result = preparationResult(f.prepare({ strict: true }));
+  const timing = {};
+  const result = preparationResult(f.prepare({ strict: true, timing }));
   assert.deepEqual(result, { status: 'incomplete', pending: 2, reason: 'budget' });
   assert.equal(f.events.filter(([kind]) => kind === 'query').length, 1024,
     'one finite strict guard permits the real five-second deadline at high refresh rates');
+  // 2026-10-13 (the MP stream): an incomplete strict preparation names what it left pending (material name, cache key,
+  // the newest link answer it read) from what it already queried — no extra native query (the count above holds)
+  assert.deepEqual(timing.pendingPrograms, [
+    { name: 'old', cacheKey: 'MeshStandardMaterial,old-variant', linked: null },
+    { name: 'newest', cacheKey: '', linked: false },
+  ], `the pending programs are named (${JSON.stringify(timing.pendingPrograms)})`);
   assert.equal(f.events.some(([kind]) => kind === 'uniform'), false,
     'negative control: generator exhaustion cannot mean the pending programs were reflected');
 }
@@ -1589,6 +1772,36 @@ for (const remaining of ['batch', 'pass', 'empty-pass']) {
   assert.equal(result.reason, 'budget');
   const queries = f.events.filter(([kind]) => kind === 'query').length;
   assert.ok(queries > 120 && queries < 1024, 'the elapsed deadline, not a one-second round cap, governs normal cadence');
+}
+
+// 2026-10-14 (the MP stream; deploy 223's rejoin idled through its 5 s compile window and the 5 s retry with the same 37
+// programs never finishing): a strict drain that opts in (stallMs, the covered network entry's windows) stops 2 s after
+// its last finished link; a cohort that keeps linking keeps its window. Opt-in since the 224 returning-tab Garage freeze:
+// a drain without stallMs (the Garage hero, every other caller) waits out its 5 s deadline as before
+{
+  const run = (linkAt, stallMs = 2000) => {
+    const f = firstUseFixture({ names: Object.keys(linkAt) });
+    f.state.queryMs = 0;
+    f.state.query = (name) => f.now() >= linkAt[name];
+    const result = preparationResult(f.prepare({ strict: true, ...(stallMs ? { stallMs } : {}) }), () => f.advance(9));
+    return { result, elapsed: f.now() };
+  };
+  const garage = run({ a: Infinity }, 0);
+  assert.equal(garage.result.reason, 'budget');
+  assert.ok(garage.elapsed >= 5000, `without stallMs the drain keeps its whole 5 s window (${garage.elapsed} ms): the Garage hero is never cut short`);
+  const garageLate = run({ a: 4400 }, 0);
+  assert.deepEqual(garageLate.result, { status: 'complete', pending: 0 }, 'a link at 4.4 s still completes a drain without stallMs');
+  const never = run({ a: Infinity, b: Infinity });
+  assert.deepEqual(never.result, { status: 'incomplete', pending: 2, reason: 'budget' });
+  assert.ok(never.elapsed >= 2000 && never.elapsed < 2200, `nothing links: the drain stops after 2 s, not 5 (${never.elapsed} ms)`);
+  const steady = run({ a: 1500, b: 3000, c: 4400 });
+  assert.deepEqual(steady.result, { status: 'complete', pending: 0 }, 'a link every 1.5 s keeps the window past 2 s');
+  assert.ok(steady.elapsed >= 4400, `steady linking ran to the last link (${steady.elapsed} ms)`);
+  const gap = run({ a: 1000, b: Infinity });
+  assert.deepEqual(gap.result, { status: 'incomplete', pending: 1, reason: 'budget' });
+  assert.ok(gap.elapsed >= 3000 && gap.elapsed < 3200, `the 2 s count from the last finished link (${gap.elapsed} ms)`);
+  const late = run({ a: 4800 });
+  assert.equal(late.result.reason, 'budget', 'a first link later than the cutoff is left to the next window or the covered reveal');
 }
 
 {
@@ -1764,8 +1977,8 @@ function garageCohortFixture({ count = 65, compileMs = 0, shared = false } = {})
     info: { programs: [] }, getContext: () => gl,
     getRenderTarget: () => null, setRenderTarget() {},
     compile(root, activeCamera, activeScene) {
-      assert.equal(activeScene, scene);
-      assert.equal(activeCamera, camera);
+      assert.ok(activeScene === scene);
+      assert.ok(activeCamera === camera);
       events.push(['compile', root.name]);
       state.clock += compileMs;
       const materials = new Set();

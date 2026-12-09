@@ -1,13 +1,15 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
 import type { MaterialVisual, PlateFeatures } from './materialPainter.ts';
 
-export interface MaterialPainterDimensions { albedo: number; map: number }
+interface MaterialPainterDimensions { albedo: number; map: number }
 export interface MaterialPainterRequest {
   identity: string;
   visual: MaterialVisual;
   seed: number;
   dimensions: MaterialPainterDimensions;
   plateLines: boolean;
+  /** Round 35: hull-independent camo pattern stream (see materialPainter.MaterialBasePaintRequest). */
+  camoStreamSeed?: number;
 }
 export interface MaterialPainterResult {
   identity: string;
@@ -19,7 +21,6 @@ export interface MaterialPainterResult {
 }
 export interface MaterialPainterMessage {
   requestId: number;
-  fontUrl: string;
   request: MaterialPainterRequest;
 }
 export type MaterialPainterReply =
@@ -51,12 +52,12 @@ export function isMaterialPainterRequest(value: RuntimeValue): value is Material
   if (!record(value) || !record(value.visual)) return false;
   return typeof value.identity === 'string' && value.identity.length > 0 && value.identity.length <= 8192
     && typeof value.visual.base === 'string' && finite(value.seed)
+    && (value.camoStreamSeed === undefined || finite(value.camoStreamSeed))
     && typeof value.plateLines === 'boolean' && dimensions(value.dimensions)
     && finiteTree(value.visual, 0, { left: 100_000 });
 }
 export function isMaterialPainterMessage(value: RuntimeValue): value is MaterialPainterMessage {
   return record(value) && Number.isSafeInteger(value.requestId) && Number(value.requestId) > 0
-    && typeof value.fontUrl === 'string' && value.fontUrl.length <= 4096
     && isMaterialPainterRequest(value.request);
 }
 

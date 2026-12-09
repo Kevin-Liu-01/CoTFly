@@ -7,13 +7,12 @@ import {MODERN2_BUILDERS} from '../modern2.ts';
 import {getSpec} from '../specs.ts';
 import {createTankState} from '../../sim/movement.ts';
 import {matrix,rollerSuspensionFixtures} from '../returnRollerPhysicsTest.mjs';
+import {findStaticMergePart} from '../staticMergeParts.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-// Authenticated before the apron edit at 6bba0ee6d, seed4242, native HIGH/LOW.
-// These cover every original transformed builder emission, not a refreshed
-// image/shape golden. Only the named new folds/risers are excluded;
-// the two removed rails are reconstructed at their exact original slots.
-const ORIGINAL={high:['510e86fc834e35722777f8398b0f31e54b241ace2005b97e0296e17ba5df70b0',276],
- low:['57acb1c9b45cee483376641832b3461eedc491dab85122ea6baa7e69cec0f230',272]};
+// The frozen pre-apron emission digest (and its reconstruction of the two removed rails) is retired: whole-tank
+// change detection of mbt70 is the fleet geometry ledger's. The omit-build below is the live same-run baseline
+// for the additive claims (gear inputs, gear rows and primary hull bytes unchanged by the four new parts).
 const material=new T.MeshBasicMaterial({side:T.FrontSide});
 const v=a=>new T.Vector3(...a);
 const ray=(meshes,p,d,far)=>new T.Raycaster(v(p),v(d),0,far).intersectObjects(meshes,false);
@@ -23,7 +22,7 @@ const hash=g=>{const h=createHash('sha256');for(const key of Object.keys(g.attri
 const stats={builds:0,poses:0,receiverSamples:0,negativeControls:0,riserReceiverWitnesses:[],rows:[]};
 
 function capture(quality,omit=false){
- let port,cfg,gear;const old=KIT.buildRunningGear,emissions=[],receivers=[],added=[],legacyRails=[];
+ let port,cfg,gear;const old=KIT.buildRunningGear,receivers=[],added=[];
  KIT.buildRunningGear=(p,c)=>{cfg=c;gear=old(p,c);return gear;};
  registerProfiledBuilders({mbt70:P=>{port=P;MODERN2_BUILDERS.mbt70(new Proxy(P,{get(target,key){
   if(!['add','addMudguard','addEquipment','addCupola','addGunExtra','addGunExtraDark'].includes(key))return Reflect.get(target,key);
@@ -34,17 +33,6 @@ function capture(quality,omit=false){
     assert.match(args[0],/^mbt70_upper_fender_(return|mount)_(-1|1)$/);const mesh=new T.Mesh(geometry,material);mesh.name=args[0];mesh.updateMatrixWorld(true);added.push(mesh);
     if(omit){g.dispose();return;}
    }else{
-    emissions.push([key,args.slice(0,at),hash(geometry)]);
-    if(key==='addMudguard'&&/^mbt70_m1_rear_fender_(-1|1)$/.test(args[0])){
-     // Exact inverse of the obsolete local rail, anchored at its original
-     // emission position. The unchanged literal hash authenticates all
-     // dimensions, transforms and ordering; unrelated stripping still fails.
-     const side=args[0].endsWith('_-1')?-1:1;
-     const rail=KIT.xform(KIT.box(.06,.08,5.46),side*1.69,1.39,.10);
-     emissions.push(['add',['hullDetail'],hash(rail)]);
-     const mesh=new T.Mesh(rail,material);mesh.updateMatrixWorld(true);legacyRails.push(mesh);
-     if(omit)target.add('hullDetail',rail.clone());
-    }
     if(args[at-1]==='hull'){const mesh=new T.Mesh(geometry,material);mesh.name=key==='addMudguard'?args[0]:'';mesh.updateMatrixWorld(true);receivers.push(mesh);}
     else geometry.dispose();
    }
@@ -54,11 +42,10 @@ function capture(quality,omit=false){
  try{
   const tank=createTank('mbt70',null,{quality,geometryReceipt:true,proceduralOnly:true,camoSeed:4242,batchStatic:true,battleDetailLod:true});
   tank.root.updateMatrixWorld(true);stats.builds++;
-  assert.equal(createHash('sha256').update(JSON.stringify(emissions)).digest('hex'),ORIGINAL[quality][0],'Every original authored emission remains exact');
-  assert.equal(emissions.length,ORIGINAL[quality][1]);assert.equal(added.length,4);
+  assert.equal(added.length,4);
   let disposed=false;
-  return{tank,port,cfg,gear,added,receivers,legacyRails,receipt:port.hullG.userData.runningGearReceipts[0],
-   dispose(){if(disposed)return;disposed=true;tank.dispose();for(const m of [...added,...receivers,...legacyRails])m.geometry.dispose();}};
+  return{tank,port,cfg,gear,added,receivers,receipt:port.hullG.userData.runningGearReceipts[0],
+   dispose(){if(disposed)return;disposed=true;tank.dispose();for(const m of [...added,...receivers])m.geometry.dispose();}};
  }finally{KIT.buildRunningGear=old;registerProfiledBuilders({mbt70:MODERN2_BUILDERS.mbt70});}
 }
 function closed(g,triangles=152,minimumVolume=.01){
@@ -131,7 +118,8 @@ function contacts(c){
    }
    assert.ok(ray([m],[side*1.73,y+.05,z],[0,-1,0],.075).length,'Actual continuous top closure');stats.receiverSamples++;
   }
-  for(const [end,z,y]of[['front',2.58,1.36],['rear',-2.60,1.64]]){
+  // 2026-10-22: the front guard follows the MBT-70's clean upper glacis (its flange 1.362-1.445 at z 2.58)
+  for(const [end,z,y]of[['front',2.58,1.40],['rear',-2.60,1.64]]){
    const fender=c.receivers.find(o=>o.name===`mbt70_m1_${end}_fender_${side}`);assert.ok(fender);
    checkWebLap(fender,m,side,z,y);stats.receiverSamples++;
    const coplanar=new T.Mesh(m.geometry.clone().translate(-side*.002,0,0),material);coplanar.updateMatrixWorld(true);
@@ -158,24 +146,6 @@ function contacts(c){
    assert.ok(roof&&roof.point.y-.016<box.max.y&&roof.point.y>box.max.y,'Entire riser top overlaps the real roof without a coincident exposed top');stats.receiverSamples++;
   }
  }
-}
-function legacyRailIntersections(c){
- // Exact finite native shoe triangles against the removed physical rails,
- // with 0.5 mm inward shrink so mere touching cannot pass this negative.
- let hits=0;const tri=new T.Triangle();
- for(const rail of c.legacyRails){const box=new T.Box3().setFromBufferAttribute(rail.geometry.attributes.position).expandByScalar(-.0005);
-  for(const name of ['gearTrackPads','gearTrackPadsSimplified']){
-   const mesh=c.port.hullG.getObjectByName(name),p=mesh.geometry.attributes.position,ix=mesh.geometry.index;
-   const local=new T.Box3().setFromBufferAttribute(p);
-   for(let i=0;i<mesh.count;i++){
-    const m=matrix(mesh,i,c.port.hullG);if(!local.clone().applyMatrix4(m).intersectsBox(box))continue;
-    for(let j=0;j<(ix?.count??p.count);j+=3){
-     [tri.a,tri.b,tri.c].forEach((point,k)=>point.fromBufferAttribute(p,ix?ix.getX(j+k):j+k).applyMatrix4(m));
-     if(box.intersectsTriangle(tri))hits++;
-    }
-   }
-  }
- }return hits;
 }
 function gearRows(c){
  const out=[];c.port.hullG.traverse(m=>{if(!m.isMesh||!/^gear/.test(m.name))return;
@@ -222,8 +192,8 @@ function motion(c){
  const targets=c.added.map(m=>new T.Box3().setFromBufferAttribute(m.geometry.attributes.position));
  const roads=c.port.hullG.getObjectByName('gearRoadWheelTires');c.gear.resetPose();c.tank.root.updateMatrixWorld(true);
  const rest=Array.from({length:roads.count},(_,i)=>new T.Vector3().setFromMatrixPosition(matrix(roads,i,c.port.hullG)).y);
- const state=createTankState(getSpec('mbt70'),new T.Vector3(),0),strokes=[];let minimum=Infinity,legacyRailTriangleHits=0;
- const fixtures=rollerSuspensionFixtures(c);assert.equal(fixtures[1].targetM,.65);assert.equal(fixtures[2].targetM,-.65);
+ const state=createTankState(getSpec('mbt70'),new T.Vector3(),0),strokes=[];let minimum=Infinity;
+ const fixtures=rollerSuspensionFixtures(c);assert.equal(fixtures[1].targetM,.45);assert.equal(fixtures[2].targetM,-.65);
  for(const f of [...fixtures,...[-10,10].map(deg=>({name:`pitch${deg}`,targetM:null,sample:fixtures[0].sample,pitch:deg*Math.PI/180}))]){
   c.gear.resetPose();for(let tick=0;tick<180;tick++)c.gear.conform(state,f.sample,f.pitch??0,0,1/60);
   c.gear.update(0,0);c.tank.root.updateMatrixWorld(true);
@@ -233,17 +203,16 @@ function motion(c){
   for(let phase=0;phase<16;phase++){
    const scroll=c.receipt.shoePitchM*phase/16;c.gear.update(scroll,-scroll,1/60);c.tank.root.updateMatrixWorld(true);
    minimum=Math.min(minimum,separation(c,targets));stats.poses++;
-   if(f.name==='flat')legacyRailTriangleHits+=legacyRailIntersections(c);
   }
  }
  const intruding=targets.map(b=>b.clone().translate(new T.Vector3(-Math.sign(b.max.x)*.1,0,0)));
  assert.throws(()=>separation(c,intruding),/positive separation/,'Inboard web/roof regression fails closed');stats.negativeControls++;
  const extended=targets.map(b=>b.clone().expandByVector(new T.Vector3(.01,0,.5)));
  assert.throws(()=>separation(c,extended),/positive separation/,'Wide stern extension into end hardware fails closed');stats.negativeControls++;
- assert.ok(legacyRailTriangleHits>0,'Actual continuous near/far shoes penetrate the obsolete rails by more than 0.5 mm');stats.negativeControls++;
- return{minimumM:minimum,legacyRailTriangleHits,strokes};
+ return{minimumM:minimum,strokes};
 }
 for(const quality of ['high','low']){
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const current=capture(quality),old=capture(quality,true);
   try{
   if(quality==='high')assert.ok(current.tank.root.userData.battleDetailGroupCount>0,'Native batched battle detail groups actually installed');
@@ -254,11 +223,13 @@ for(const quality of ['high','low']){
   assert.equal(ray([old.port.hullG.getObjectByName('hull')],[1.80,1.2,-.14],[-1,0,0],.065).length,0,'Omitting only new stock leaves old side opening');stats.negativeControls++;
   const hull=current.port.hullG.getObjectByName('hull');
   assert.equal(hash(hull.geometry),hash(old.port.hullG.getObjectByName('hull').geometry),'Primary hull bytes and original armor silhouette unchanged');
-  const guards=['hullTrackGuardL','hullTrackGuardR'].map(name=>current.port.hullG.getObjectByName(name));
-  for(const guard of guards){assert.equal(guard.parent,current.port.hullG);
-   assert.equal(guard.userData.combatHitboxRole,'nonArmor');assert.equal(guard.material,current.port.mats.hull);
-   assert.equal(guard.userData.appearanceRole,'armorPaint');assert.equal(guard.userData.trackGuard,true);
-   assert.ok(guard.geometry.attributes.uv&&guard.geometry.attributes.color,'Native merged camouflage projection and dirt color retained');}
+  // The battle build folds the two contiguous guard buckets into one draw (staticDrawMerge.ts): read each through the side table.
+  const guardParts=['hullTrackGuardL','hullTrackGuardR'].map(name=>findStaticMergePart(current.port.hullG,name));
+  const guards=guardParts.map(found=>found.mesh);
+  guardParts.forEach(({mesh:guard,part})=>{const data=part?part.userData:guard.userData;assert.ok(guard.parent === current.port.hullG);
+   assert.equal(data.combatHitboxRole,'nonArmor');assert.ok(guard.material === current.port.mats.hull);
+   assert.equal(data.appearanceRole,'armorPaint');assert.equal(data.trackGuard,true);
+   assert.ok(guard.geometry.attributes.uv&&guard.geometry.attributes.color,'Native merged camouflage projection and dirt color retained');});
   const state=createTankState(getSpec('mbt70'),new T.Vector3(),0);
   for(const distance of[15,75,300]){
    current.tank.syncFromState(state,1/60,distance);current.tank.root.updateMatrixWorld(true);
@@ -269,7 +240,7 @@ for(const quality of ['high','low']){
   // MBT70's visual cassette blocks are plain authored stock, not registered
   // gameplay ERA clusters. An empty strip loop would be a vacuous proof.
   assert.deepEqual(current.tank.root.userData.eraClusterNames??[],[],'No destructive ERA coverage applies to this model');
-  const disposed=[0,0];guards.forEach((g,i)=>g.geometry.addEventListener('dispose',()=>disposed[i]++));current.dispose();assert.deepEqual(disposed,[1,1],'Native merged owners dispose closure geometry exactly once');
+  const disposed=[0,0];guardParts.forEach(({mesh,part},i)=>(part?part.geometry:mesh.geometry).addEventListener('dispose',()=>disposed[i]++));current.dispose();assert.deepEqual(disposed,[1,1],'Native merged owners dispose closure geometry exactly once');
   stats.rows.push({quality,triangles:328,...moving});
  }finally{current.dispose();old.dispose();}
 }

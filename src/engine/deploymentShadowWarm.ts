@@ -1,10 +1,10 @@
 import * as THREE from 'three';
+import { castShadowHeldByOthers, holdCastShadowOff, releaseCastShadowHold } from './castShadowHolds.ts';
 import type {
   Camera,
   DirectionalLight,
   Material,
   Object3D,
-  OrthographicCamera,
   Scene,
   WebGLRenderer,
 } from 'three';
@@ -12,6 +12,13 @@ import { createOffscreenSceneWarmer, warmSceneOffscreenBatched, type OffscreenSc
 import { prepareDeploymentUploadPrograms, type DeploymentUploadProgramReceipt } from './deploymentUploadPrograms.ts';
 import { nextPaintFrame } from './frameScheduler.ts';
 import { renderShadowOnlyWarm, SHADOW_ONLY_LAYER } from './renderLayers.ts';
+import { getDeviceTier } from './quality.ts';
+
+/**
+ * (mobile-gpu-reset-278) The phone tier's buffer upload per presented frame in the deployment upload: a phone's entry
+ * copied +68 MB of vertex data in a quarter second here (tools/phone-entry-gpu.mjs). Desktop keeps the time budget alone.
+ */
+export const PHONE_UPLOAD_FRAME_BYTES = 8 * 1024 * 1024;
 
 type BudgetYield = (covered?: boolean) => Promise<void>;
 type WarmRender = (() => void) & { dispose?: () => void };
@@ -81,7 +88,7 @@ interface ShadowDrawAttribution {
   renders: ShadowRenderSample[];
 }
 
-export interface DeploymentShadowWarmReceipt {
+interface DeploymentShadowWarmReceipt {
   cascades: number;
   cascadeMs?: number[];
   maxMs: number;
@@ -99,23 +106,30 @@ export interface DeploymentShadowWarmReceipt {
 }
 
 export interface DeploymentShadowWarmOwner {
-  warmDepthProgramSteps(): Generator<void, void, void>;
+  // (the rare warm's depth-program pass lives in depthProgramWarm.ts, with the combat warm runtime)
   prime(yieldForBudget?: BudgetYield | null): Promise<DeploymentShadowWarmReceipt>;
   dispose(): void;
 }
 
-export interface DeploymentShadowWarmOptions {
+interface DeploymentShadowWarmOptions {
   renderer: WebGLRenderer;
   scene: Scene;
   camera: Camera;
   lighting: DeploymentLighting;
   warmRender: (() => void) & Pick<OffscreenSceneWarmer, 'prepareProgramsSteps'>;
-  getWorldGroup(): Object3D | null;
   noteFovPrimed(fov: number): void;
   simDt: number;
   now?: () => number;
   yieldProgramFrame?: () => Promise<void>;
   shadowOnlyWarmRender?: WarmRender;
+  /** (mobile-gpu-reset-278) The upload's bytes per frame; default the phone tier's budget, unbounded elsewhere. */
+  uploadFrameBytes?: () => number;
+  /**
+   * (shader-key-mask-279-fb) Casters that exist only at a later first use, laid for the prime and taken away after it
+   * (the undo it returns; null: none laid): the fracture's warm casters, whose default depth program with normals a
+   * flying body linked at a battle's first collapse (tools/destruction-first-use.browser.selftest.mjs).
+   */
+  stageCasters?: () => (() => void) | null;
 }
 
 type DirectDraw = WebGLRenderer['renderBufferDirect'];
@@ -264,22 +278,6 @@ function observeShadowRender(
   }
 }
 
-function ownsLight(root: Object3D): boolean {
-  let result = false;
-  root.traverse((object) => {
-    if ((object as Object3D & { isLight?: boolean }).isLight) result = true;
-  });
-  return result;
-}
-
-function visibleContentRoots(scene: Scene): Object3D[] {
-  const lightRoots = new Set(scene.children.filter(ownsLight));
-  return scene.children.filter((candidate) =>
-    candidate.visible !== false
-      && !(candidate as Object3D & { isCamera?: boolean }).isCamera
-      && !lightRoots.has(candidate));
-}
-
 function createCasterBatches(scene: Scene, camera: Camera): CasterState {
   const casters: CasterState['casters'] = [];
   const lods: CasterState['lods'] = [];
@@ -346,12 +344,13 @@ export function createDeploymentShadowWarmOwner({
   camera,
   lighting,
   warmRender,
-  getWorldGroup,
   noteFovPrimed,
   simDt,
   now = () => performance.now(),
   yieldProgramFrame = nextPaintFrame,
   shadowOnlyWarmRender: injectedShadowWarm,
+  uploadFrameBytes = () => (getDeviceTier() === 'mobile' ? PHONE_UPLOAD_FRAME_BYTES : Infinity),
+  stageCasters,
 }: DeploymentShadowWarmOptions): DeploymentShadowWarmOwner {
   const shadowOnlyCamera = new THREE.PerspectiveCamera(1, 1, 0.5, 2);
   shadowOnlyCamera.position.set(100_000, 100_000, 100_000);
@@ -374,98 +373,6 @@ export function createDeploymentShadowWarmOwner({
   uploadMaterial.name = 'DeploymentBufferUpload';
   let disposed = false;
   const disposedError = new Error('Deployment shadow warmer was disposed');
-
-  const warmDepthProgramSteps = function* (): Generator<void, void, void> {
-    const lights = lighting.csm?.lights ?? [];
-    const light = lights[lights.length - 1];
-    if (!light?.shadow) return;
-    const siblingShadowState = [];
-    for (const sibling of lights) {
-      if (sibling === light || !sibling.shadow) continue;
-      siblingShadowState.push({
-        shadow: sibling.shadow,
-        autoUpdate: sibling.shadow.autoUpdate,
-      });
-      sibling.shadow.autoUpdate = false;
-      sibling.shadow.needsUpdate = false;
-    }
-    const shadowCamera = light.shadow.camera as OrthographicCamera;
-    const saved = {
-      left: shadowCamera.left,
-      right: shadowCamera.right,
-      top: shadowCamera.top,
-      bottom: shadowCamera.bottom,
-      near: shadowCamera.near,
-      far: shadowCamera.far,
-      autoUpdate: light.shadow.autoUpdate,
-    };
-    shadowCamera.left = -520;
-    shadowCamera.right = 520;
-    shadowCamera.top = 520;
-    shadowCamera.bottom = -520;
-    shadowCamera.near = 0.5;
-    shadowCamera.far = 1_600;
-    shadowCamera.updateProjectionMatrix();
-    light.shadow.autoUpdate = false;
-
-    const roots = visibleContentRoots(scene);
-    const renderRoot = (root: Object3D, visibleChildren: Set<Object3D> | null = null): void => {
-      const hiddenRoots: Object3D[] = [];
-      const hiddenChildren: Object3D[] = [];
-      for (const candidate of roots) {
-        if (candidate === root || candidate.visible === false) continue;
-        candidate.visible = false;
-        hiddenRoots.push(candidate);
-      }
-      if (visibleChildren) {
-        for (const child of root.children) {
-          if (visibleChildren.has(child) || child.visible === false) continue;
-          child.visible = false;
-          hiddenChildren.push(child);
-        }
-      }
-      try {
-        light.shadow.needsUpdate = true;
-        warmRender();
-      } catch {
-        // The following live shadow render remains the compatibility fallback.
-      } finally {
-        for (const child of hiddenChildren) child.visible = true;
-        for (const candidate of hiddenRoots) candidate.visible = true;
-      }
-    };
-
-    try {
-      const worldGroup = getWorldGroup();
-      for (const root of roots) {
-        if (root === worldGroup && root.children.length > 1) {
-          const visible = root.children.filter((child) => child.visible !== false);
-          const cohortSize = Math.max(1, Math.ceil(visible.length / 4));
-          for (let index = 0; index < visible.length; index += cohortSize) {
-            renderRoot(root, new Set(visible.slice(index, index + cohortSize)));
-            yield;
-          }
-        } else {
-          renderRoot(root);
-          yield;
-        }
-      }
-    } finally {
-      shadowCamera.left = saved.left;
-      shadowCamera.right = saved.right;
-      shadowCamera.top = saved.top;
-      shadowCamera.bottom = saved.bottom;
-      shadowCamera.near = saved.near;
-      shadowCamera.far = saved.far;
-      shadowCamera.updateProjectionMatrix();
-      light.shadow.autoUpdate = saved.autoUpdate;
-      light.shadow.needsUpdate = true;
-      for (const state of siblingShadowState) {
-        state.shadow.autoUpdate = state.autoUpdate;
-        state.shadow.needsUpdate = true;
-      }
-    }
-  };
 
   async function yieldCovered(yieldForBudget: BudgetYield | null): Promise<void> {
     if (disposed) throw disposedError;
@@ -495,6 +402,13 @@ export function createDeploymentShadowWarmOwner({
     const batchMs = await warmSceneOffscreenBatched(renderer, scene, camera, {
       maxObjects: 12,
       maxWeight: 45_000,
+      // (perf-245) every object's buffers, not only the deployment camera's: the far side of the map uploaded at its
+      // first live draw
+      uncull: true,
+      // (mobile-gpu-reset-278) a phone's uploads spread over frames by bytes, not only by the loader's time budget
+      frameBytes: Number.isFinite(uploadFrameBytes())
+        ? { budget: uploadFrameBytes(), nextFrame: async () => { await yieldProgramFrame(); await yieldCovered(yieldForBudget); } }
+        : null,
       async prepareObjects(objects) {
         preparation = await prepareDeploymentUploadPrograms(objects, uploadMaterial,
           warmRender, () => yieldCovered(yieldForBudget), now, yieldProgramFrame);
@@ -520,19 +434,31 @@ export function createDeploymentShadowWarmOwner({
     observeRender: ObserveShadowWarm,
   ): Promise<number[]> {
     const batchTimes: number[] = [];
-    for (const { object } of state.casters) object.castShadow = false;
+    // (2026-11-02 audit R4) the warm holds its casters off across its awaits by name (castShadowHolds.ts): a caster
+    // another owner holds off meanwhile (an articulated shadow batch's source) stays off, and the release restores only
+    // what the holds wrote
+    for (const { object } of state.casters) holdCastShadowOff(object, state);
     shadowOnlyCamera.layers.mask = camera.layers.mask;
     for (const batch of state.batches) {
-      for (const object of batch) object.castShadow = true;
+      for (const object of batch) if (!castShadowHeldByOthers(object, state)) object.castShadow = true;
+      // (2026-10-24, perf-245) every caster draws into the cascade, not only those its frustum holds: a caster kind
+      // found only away from the spawn (a rock field, a stone wall, a crown's dapple, a wreck) made its depth pipeline
+      // when a camera was thrown onto it — cut off by the GPU's own clip here, its vertices alone are the cost
+      const culled = batch.filter((object) => object.frustumCulled);
+      for (const object of culled) object.frustumCulled = false;
       firstLight.shadow.needsUpdate = true;
       const startedAt = now();
-      observeRender('caster-batch', batchTimes.length, firstLight);
+      try {
+        observeRender('caster-batch', batchTimes.length, firstLight);
+      } finally {
+        for (const object of culled) object.frustumCulled = true;
+        firstLight.shadow.needsUpdate = false;
+        for (const object of batch) object.castShadow = false;
+      }
       batchTimes.push(Math.round(now() - startedAt));
-      firstLight.shadow.needsUpdate = false;
-      for (const object of batch) object.castShadow = false;
       await yieldCovered(yieldForBudget);
     }
-    for (const { object } of state.casters) object.castShadow = true;
+    for (const { object } of state.casters) releaseCastShadowHold(object, state);
     return batchTimes;
   }
 
@@ -545,23 +471,24 @@ export function createDeploymentShadowWarmOwner({
     for (const light of lights) {
       light.shadow.needsUpdate = true;
       const startedAt = now();
-      observeRender('cascade', cascadeTimes.length, light);
+      try { observeRender('cascade', cascadeTimes.length, light); } finally { light.shadow.needsUpdate = false; }
       cascadeTimes.push(Math.round(now() - startedAt));
-      light.shadow.needsUpdate = false;
       await yieldCovered(yieldForBudget);
     }
     return cascadeTimes;
   }
 
+  // (2026-11-02 audit R4) a field goes back only while it still holds the value the warm wrote (the deploymentWarm.ts
+  // generators' rule); another owner's write across the warm's awaits stands
   function restoreCasterState(state: CasterState): void {
-    for (const { object } of state.casters) object.castShadow = true;
-    for (const { object, autoUpdate } of state.lods) object.autoUpdate = autoUpdate;
+    for (const { object } of state.casters) releaseCastShadowHold(object, state);
+    for (const { object, autoUpdate } of state.lods) if (object.autoUpdate === false) object.autoUpdate = autoUpdate;
   }
 
   function restoreShadowState(states: readonly SavedShadowState[]): void {
     for (const state of states) {
-      state.shadow.autoUpdate = state.autoUpdate;
-      state.shadow.needsUpdate = state.needsUpdate;
+      if (state.shadow.autoUpdate === false) state.shadow.autoUpdate = state.autoUpdate;
+      if (state.shadow.needsUpdate === false) state.shadow.needsUpdate = state.needsUpdate;
     }
   }
 
@@ -606,6 +533,7 @@ export function createDeploymentShadowWarmOwner({
     let casterState: CasterState | null = null;
     let cascadeMs: number[] = [];
     let casterBatchMs: number[] = [];
+    let unstage: (() => void) | null = null;
     const drawAttribution: ShadowDrawAttribution = {
       renderLimit: 64, drawLimit: 256,
       phaseLimits: { 'geometry-upload': { renders: 32, draws: 128 },
@@ -626,6 +554,7 @@ export function createDeploymentShadowWarmOwner({
     };
     try {
       primeLighting(lights);
+      unstage = stageCasters?.() ?? null;
       const upload = await uploadDeploymentGeometry(observeRender, lights[0], yieldForBudget);
       geometryUploadBatchMs = upload.batchMs;
       uploadProgramPreparation = upload.preparation;
@@ -639,13 +568,13 @@ export function createDeploymentShadowWarmOwner({
     } finally {
       if (casterState) restoreCasterState(casterState);
       if (!primed) restoreShadowState(prior);
+      unstage?.();
     }
     return { ...warmReceipt(startedAt, cascadeMs, casterBatchMs, casterState, geometryUploadBatchMs, drawAttribution),
       uploadProgramPreparation };
   };
 
   return {
-    warmDepthProgramSteps,
     prime,
     dispose() {
       if (disposed) return;

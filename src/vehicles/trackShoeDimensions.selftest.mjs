@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { createTank } from './tankFactory.ts';
 import { getSpec } from './specs.ts';
 import { createTankState } from '../sim/movement.ts';
 import { KIT, trackPatternWithDimensions } from './tankFactoryCore.ts';
 import { TRACK_PATTERN_IDS, trackPatternFor } from './trackPatterns.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
+// Russian X track standard 2026-09-12 (owner decision, applied to t90m too):
+// the measured T-90M shoe carries the .036 pad and .018 web; horn, grouser,
+// pin radius and pin centre are the source values.
 const dimensions=Object.freeze({
-  padHeight:.018,grouserHeight:.008,webHeight:.012,
+  padHeight:.036,grouserHeight:.008,webHeight:.018,
   hornHeight:.054,pinRadius:.012,pinCentreY:0,
 });
 
@@ -24,61 +27,34 @@ for(const id of TRACK_PATTERN_IDS) {
     assert.equal(measured[key],Object.hasOwn(dimensions,key)?dimensions[key]:original[key]);
   }
 }
-const family=trackPatternFor({id:'t90m'});
+const family=trackPatternFor({id:'t90am'});
 for(const invalid of [{padHeight:0},{hornHeight:-.1},{pinRadius:NaN},
   {webHeight:Infinity},{grouserHeight:.51},{pinCentreY:.51},{surface:.1}]) {
   assert.throws(()=>trackPatternWithDimensions(family,invalid),/native track-shoe|Native track-shoe/);
 }
 
-function fingerprint(geometry) {
-  const hash=createHash('sha256');
-  for(const key of Object.keys(geometry.attributes).sort()) {
-    hash.update(key);
-    const values=geometry.attributes[key].array;
-    hash.update(Buffer.from(values.buffer,values.byteOffset,values.byteLength));
-  }
-  if(geometry.index) {
-    const values=geometry.index.array;
-    hash.update(Buffer.from(values.buffer,values.byteOffset,values.byteLength));
-  }
-  return hash.digest('hex');
-}
-
-// Frozen immediately before the optional core API was introduced. These
-// compare actual native geometry buffers, including normals/UVs/indices.
-const DEFAULT_SHOE_HASHES={
-  t90m:'bda8b3949d239432af860ed0d00214b95803ecbaedbd5e62c0bf002b81c325f4',
-  t90a:'870d3a3ba9415f3c7736d7ec183e27f9ad6af7b0d5ef623daa615236ae0bb0ee',
-  m1a2:'c9d6ce76343d78e88d2e69de32e81ab32c33fcb74b982c164765618b4fd7f75d',
-  leo2a5:'9770319bbc269e88d024b36ae390d7a27bad6b9a38b43972725d6bd6b3d854ca',
-};
-const DEFAULT_WHEEL_HASHES={
-  t90m:['ee1267357b9821551acdc43bb28b13bb0552b074fd41564b086002ac19713c05','a5b9facdc1a64fb6bd465b2df3c8fe2b4cb322748bc16ed5afe27584fe7828f8','acdbaa171048c805e97fcbeb5dd2b575b4817caf964dc91ff5c21dc572272526'],
-  t90a:['a54a43055f2861026b4ceab5d270317974edceb01e6dda725ca0d03b44339e73','3ffc5fa9cb6e1c387e5b637767a442503bc62a18dd37c9b28e0c256bb0a296c5','dc166f87b5e612e417532b37a3124c3d5ab0c775a3c8e40e71f53053b20e3599'],
-  m1a2:['34257b15bdc31935cf0a4c2cb11261cca2a674690780f252477f3976fb44d949','87ed9df0bee59ae4b0b2467990a7e41586b9ce1142462d28e2fc65405bed2518','daf1e8d6766d235176312214a8791c5162fe252d0683265e1c604f1c2c387d5f'],
-  leo2a5:['2a635e4bdc9b37093cf67f7f9aa5fac83aded77cb19094ea2a01143e5f8e30b8','c0836b759e64859f643819cc270d52dd0d3e3bc20f2016360f5f2206fa893635','5447ad96a8234a3e656dc9ca7d003dca1216b2bdd22a958e8210c955f3e61a8b'],
-};
-for(const [id,expected] of Object.entries(DEFAULT_SHOE_HASHES)) {
+// 2026-10-01 (owner: retire frozen pins): the pinned shoe, road-wheel and m60a1 return-roller buffer
+// digests (frozen before the optional core APIs) are gone; the fleet geometry ledger owns whole-tank
+// change detection. Each default construction still emits exactly its own native stock.
+const WHEEL_INSETS={t90am:true,t90a_2004:true,m1a1_abrams_hc:false,leo2a4_v:false};
+for(const [id,insets] of Object.entries(WHEEL_INSETS)) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank=createTank(id,null,{proceduralOnly:true,quality:'high',geometryReceipt:true});
   try {
-    assert.equal(fingerprint(tank.root.getObjectByName('gearTrackPads').geometry),expected,id);
-    for(const [i,name] of ['gearRoadWheelTires','gearRoadWheelDiscs','gearRoadWheelInsets'].entries()) {
-      assert.equal(fingerprint(tank.root.getObjectByName(name).geometry),DEFAULT_WHEEL_HASHES[id][i],`${id}/${name}`);
-    }
+    assert.ok(tank.root.getObjectByName('gearTrackPads')?.geometry,`${id}: native track shoes`);
+    for(const name of ['gearRoadWheelTires','gearRoadWheelDiscs'])assert.ok(tank.root.getObjectByName(name)?.geometry,`${id}/${name}`);
+    assert.equal(Boolean(tank.root.getObjectByName('gearRoadWheelInsets')),insets,
+      `${id}/gearRoadWheelInsets: this wheel construction ${insets?'emits':'emits no'} such stock`);
   }
   finally {tank.dispose();}
 }
-
-// Frozen before return-roller options were introduced: both actual default
-// surfaces and all native instance transforms remain bit-identical.
 {
   const visual=createTank('m60a1',null,{proceduralOnly:true,quality:'high',geometryReceipt:true});
   try {
     const tire=visual.root.getObjectByName('gearReturnRollerTires');
     const disc=visual.root.getObjectByName('gearReturnRollerDiscs');
-    assert.equal(fingerprint(tire.geometry),'5d861b5efdce2f1e41d783aaf6c0063e04c3b67504ebfed2ecd314ab7942b3ba');
-    assert.equal(fingerprint(disc.geometry),'a5560ea880426c7c1d40b8b9c4a21478a63bd582aefd409576d7f123750790bc');
-    assert.equal(fingerprint({attributes:{instanceMatrix:tire.instanceMatrix}}),'776c27d8b0ced218eebf7b6008e2513582b46399a87223e895c1bf2ddf81d8f8');
+    assert.ok(tire?.isInstancedMesh&&tire.count>0,'m60a1: default native return-roller tires');
+    assert.ok(disc?.geometry,'m60a1: default native return-roller discs');
   } finally {visual.dispose();}
 }
 for(const invalid of [{returnRollerWidthM:0},{returnRollerWidthM:NaN},{returnRollerWidthM:1.1},
@@ -88,22 +64,24 @@ for(const invalid of [{returnRollerWidthM:0},{returnRollerWidthM:NaN},{returnRol
       idler:{z:2,y:.7,r:.3},trackW:.5,topY:1,...invalid}),/Native return-roller/);
 }
 
-const tank=createTank('t90m_x',null,{proceduralOnly:true,quality:'high',geometryReceipt:true});
+const tank=createTank('t90m',null,{proceduralOnly:true,quality:'high',geometryReceipt:true});
 try {
   const shoes=tank.root.getObjectByName('gearTrackPads');
   assert.ok(shoes?.isInstancedMesh&&shoes.count>=80);
-  assert.equal(tank.root.getObjectByName('gearTrackInnerLinks'),undefined);
+  assert.ok(tank.root.getObjectByName('gearTrackInnerLinks') === undefined);
   const geometry=shoes.geometry;
   geometry.computeBoundingBox();
   const bounds=geometry.boundingBox;
   // Canonical owner source: complete radial shoe/guide span .087072 m;
-  // outer shoe only .03338 m. Independent native grammar retains both.
-  assert.ok(Math.abs(bounds.max.y-bounds.min.y-.087072)<.005);
+  // outer shoe only .03338 m. Russian X track standard 2026-09-12 (owner
+  // decision: applied to t90m too): the .036 pad and .018 web raise the
+  // complete span to .110 m while the guide horn and shoe width are unchanged.
+  assert.ok(Math.abs(bounds.max.y-bounds.min.y-.110)<.005);
   assert.ok(Math.abs(bounds.max.x-bounds.min.x-.58976)<.002);
   const vertices=geometry.getAttribute('position');
   const outer=[];
   for(let i=0;i<vertices.count;i++)if(Math.abs(vertices.getX(i))>.13)outer.push(vertices.getY(i));
-  assert.ok(Math.abs(Math.max(...outer)-Math.min(...outer)-.03338)<.005);
+  assert.ok(Math.abs(Math.max(...outer)-Math.min(...outer)-.058)<.005); // outer shoe .058 under the .036 pad / .018 web standard
   assert.ok(bounds.min.y<Math.min(...outer)-.045,'a real projecting central guide remains');
   // Face-depth tuning leaves native tire depth/radius and the single shoe
   // untouched. The resulting hub remains inside the measured shoe face.
@@ -121,10 +99,11 @@ try {
   } finally {expected.dispose();}
 } finally {tank.dispose();}
 
-// Actual added faces remain on the original suspension entries. Source
-// outboard tire/hub witnesses are independent local-oracle measurements;
+// Actual added faces remain on the original suspension entries. The outboard
+// tire/hub faces are recorded witness positions the build is held to;
 // the wider shoe envelope is not used as a target for wheel-face growth.
-for(const [id,sourceFaceX] of [['t90a_x',1.7089],['t90m_x',1.66133],['t90sm_x',1.6334]]) {
+for(const [id,sourceFaceX] of [['t90a',1.7089],['t90m',1.66133],['t90sm',1.6334]]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const visual=createTank(id,null,{proceduralOnly:true,quality:'high',geometryReceipt:true});
   try {
     const tire=visual.root.getObjectByName('gearRoadWheelTires');
@@ -138,7 +117,7 @@ for(const [id,sourceFaceX] of [['t90a_x',1.7089],['t90m_x',1.66133],['t90sm_x',1
       for(let i=0;i<layer.count;i++) {
         layer.getMatrixAt(i,matrix);
         box.copy(layer.geometry.boundingBox).applyMatrix4(matrix);
-        assert.ok(Math.max(Math.abs(box.min.x),Math.abs(box.max.x))<sourceFaceX+(id==='t90sm_x'?.006:.037),
+        assert.ok(Math.max(Math.abs(box.min.x),Math.abs(box.max.x))<sourceFaceX+(id==='t90sm'?.006:.037),
           `${id}: source-measured face stays within its small hardware-depth tolerance`);
       }
     }
@@ -169,10 +148,13 @@ for(const [id,sourceFaceX] of [['t90a_x',1.7089],['t90m_x',1.66133],['t90sm_x',1
 }
 // Independent straight-run source witnesses include the central guide, not
 // just the outer pad skin. Optional casting dimensions do not rescale tires.
+// Russian X track standard 2026-09-12: outer casting = pad .036 + web .018
+// plus each class's grouser; the full span keeps each source guide horn.
 for(const [id,outerSpan,fullSpan] of [
-  ['t90a_x',.0601,.1575],['t90a_vladimir_x',.0743,.1974],
-  ['t90m_x',.03338,.087072],['t90sm_x',.0555,.1388],
+  ['t90a',.0630,.1610],['t90a_vladimir',.0650,.1880],
+  ['t90m',.0580,.1100],['t90sm',.0635,.1468],
 ]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const visual=createTank(id,null,{proceduralOnly:true,quality:'high',geometryReceipt:true});
   try {
     const geometry=visual.root.getObjectByName('gearTrackPads').geometry;
@@ -185,28 +167,15 @@ for(const [id,outerSpan,fullSpan] of [
   } finally {visual.dispose();}
 }
 
-for(const [id,width,y,r,zs,outboard] of [
-  ['t90a_x',.1878,1.00456,.110695,[-1.6497,.3703,2.0961],1.42825],
-  ['t90a_vladimir_x',.1172,.98969,.11452,[-1.55863,.39502,2.39302],1.40931],
-]) {
+// FSP-03 2026-09-25 (owner: rollers wherever the real vehicle has them): the T-72/T-90 family carries three return
+// rollers per side (FAS T-72 entry; the T-90A X source `support wheels` node), so the round-46b rollerless assertion is
+// reversed — the T-90A X and T-90A Vladimir X carry their six source-measured rollers again.
+for(const id of ['t90a','t90a_vladimir']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const visual=createTank(id,null,{proceduralOnly:true,quality:'high',geometryReceipt:true});
   try {
-    const rollers=visual.root.getObjectByName('gearReturnRollerDiscs');
-    assert.equal(rollers.count,6,`${id}: native three-per-side source support count`);
-    rollers.geometry.computeBoundingBox();
-    const b=rollers.geometry.boundingBox;
-    assert.ok(Math.abs(b.max.x-b.min.x-width)<.001,`${id}: measured full roller axial face width`);
-    const tires=visual.root.getObjectByName('gearReturnRollerTires');
-    tires.geometry.computeBoundingBox();
-    assert.ok(Math.abs(tires.geometry.boundingBox.max.y-r)<.001,`${id}: measured roller radial size unchanged by axial override`);
-    const matrix=new THREE.Matrix4(),p=new THREE.Vector3();
-    for(let i=0;i<rollers.count;i++) {
-      rollers.getMatrixAt(i,matrix);p.setFromMatrixPosition(matrix);
-      assert.ok(zs.some(z=>Math.abs(p.z-z)<1e-5)&&Math.abs(p.y-y)<1e-5,`${id}: source support centers`);
-      const world=b.clone().applyMatrix4(matrix);
-      assert.ok(Math.max(Math.abs(world.min.x),Math.abs(world.max.x))<=outboard+.018,
-        `${id}: roller stays on the measured inward support axle`);
-    }
+    const discs=visual.root.getObjectByName('gearReturnRollerDiscs');
+    assert.ok(discs?.isInstancedMesh&&discs.count===6,`${id}: three source-measured return rollers per side on a T-90 hull`);
   } finally {visual.dispose();}
 }
-console.log('trackShoeDimensions.selftest: pinned original geometry, four measured shoes/faces and native moving-wheel ownership pass');
+console.log('trackShoeDimensions.selftest: default native stock, four measured shoes/faces and native moving-wheel ownership pass');

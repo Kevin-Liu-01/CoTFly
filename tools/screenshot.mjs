@@ -1,8 +1,9 @@
-import { acquireCaptureLock as acquireLock, refreshCaptureLock, releaseCaptureLock as releaseLock } from './capture-lock.mjs';
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 // Headless screenshot harness for critic agents.
 // Usage: node tools/screenshot.mjs [--out shots] [--views name1,name2]
 //   [--width 1920] [--height 1080] [--dpr 1] [--dyn-scale 0.8]
-//   [--tank k2] [--roster t90m,challenger_3,leo2a7v]
+//   [--tank xk2_black_panther] [--roster t90am,challenger3_proto,leo2_improved]
 // Starts a vite dev server, loads the game in headless Chromium, waits for
 // window.__GAME_READY, then iterates window.__SHOTS.views (or --views subset),
 // calling window.__SHOTS.set(name) before each capture.
@@ -13,6 +14,7 @@ import puppeteer from 'puppeteer';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { requireRequestedViews, requireNativeCapture } from './map-art-guards.mjs';
+import { waitForBootLoaded } from './game-readiness.mjs';
 
 // Exclusive run lock (controls_gunnery r3): parallel harness instances on one
 // machine starve each other's vite/Chromium cold starts into spurious
@@ -28,15 +30,9 @@ import { requireRequestedViews, requireNativeCapture } from './map-art-guards.mj
 // ticket-aware tools, while old-protocol tools remain mutually excluded by
 // the same atomic directory.
 
-await acquireLock(20 * 60 * 1000);
-process.on('exit', releaseLock);
-// performance_budget r4: a full 13-view capture under machine load can exceed
-// the 5-minute staleness horizon — without a refresher a sibling reclaims the
-// LIVE lock mid-capture and two Chromium instances share the GPU (this is one
-// of the ways review-window perf evidence kept getting contended). Same
-// refresher tools/perfprobe.mjs has carried since r2.
-const lockRefresher = setInterval(() => { refreshCaptureLock(); }, 60 * 1000);
-lockRefresher.unref();
+// (2026-11-02 audit U38, round 3) the one hold wrapper refreshes the lock (performance_budget r4: a 13-view capture
+// under load outlives the 5-minute staleness horizon), owns its cap and signals, and releases it at exit
+const hold = await openCaptureHold({ label: 'screenshot', timeoutMs: 20 * 60 * 1000 });
 
 const args = process.argv.slice(2);
 function opt(name, fallback) {
@@ -85,7 +81,7 @@ const actualPort = server.config.server.port;
 const url = `http://localhost:${actualPort}/`;
 console.log(`[shots] vite up at ${url}`);
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -105,10 +101,13 @@ try {
   // timeout — cold vite transforms under machine load can legitimately exceed
   // the old 30 s budget, and stale-dep 504s from a failed attempt are not
   // capture errors.
+  // (2026-10-15: a run that waited hours for the capture lock met a cold transform past 90 s twice; COT_SHOTS_NAV_TIMEOUT_MS
+  // raises both budgets for such a run)
+  const navMs = Number(process.env.COT_SHOTS_NAV_TIMEOUT_MS) || 90000;
   for (let attempt = 0; ; attempt++) {
     try {
-      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
-      await page.waitForFunction('window.__GAME_READY === true', { timeout: 90000 });
+      await page.goto(url, { waitUntil: 'domcontentloaded', timeout: navMs });
+      await waitForBootLoaded(page, { timeout: navMs });
       break;
     } catch (err) {
       if (attempt >= 1) throw err;
@@ -167,6 +166,17 @@ try {
         { timeout: 20000, polling: 200 },
       ).catch(() => console.warn('[shots] garage GLB queue did not settle within 20 s — capturing anyway'));
     }
+    // the damage panel's tank diagram draws once its masks and tints have loaded, after the fixed settle on a loaded
+    // machine (2026-10-15, the manual's 17 and 19: the HUD's diagram blank in both). Where the panel is on screen, wait
+    // (bounded) for its own readiness; on timeout capture anyway (never hang).
+    await page.waitForFunction(
+      `(() => {
+        const p = window.__DEBUG && window.__DEBUG.damagePanel;
+        if (!p || !p.root || !p.root.isConnected || p.root.offsetParent === null || typeof p.debugState !== 'function') return true;
+        return !!p.debugState().masksReady;
+      })()`,
+      { timeout: 10000, polling: 200 },
+    ).catch(() => console.warn(`[shots] ${view}: the damage panel's diagram was not ready within 10 s — capturing anyway`));
     await new Promise((r) => setTimeout(r, settleMs));
     const file = `${outDir}/${view}.png`;
     const renderState = await page.evaluate(() => {
@@ -220,16 +230,16 @@ try {
     // tank_models r3: guard against a future dead-flank/stand-in restage.
     // camo r3 amendment: the from-scratch rebuild program (owner mandate)
     // re-registers vehicles as procedural while their curve-true builds land
-    // — m1a2 flipped to {source:'procedural'} on 2026-08-04. Require the GLB
+    // — m1a1_abrams_hc flipped to {source:'procedural'} on 2026-08-04. Require the GLB
     // swap ONLY while a GLB source is registered; a procedural registration
     // gets the garage view's visible-hero check instead (real model, not a
     // stub or an empty flank).
     if (view === 'tank_closeup_modern') {
       const closeupOk = await page.evaluate(async () => {
-        const t = window.__DEBUG.game.tankById.get('m1a2');
+        const t = window.__DEBUG.game.tankById.get('m1a1_abrams_hc');
         if (!t || !t.visual) return false;
         const S = await import('/src/vehicles/specs.ts');
-        const src = (S.MODEL_SOURCE || {}).m1a2;
+        const src = (S.MODEL_SOURCE || {}).m1a1_abrams_hc;
         const wantsGlb = !!(src && src.source && src.source !== 'procedural');
         let swapped = false, vis = 0;
         t.visual.root.traverse((o) => {
@@ -252,5 +262,6 @@ try {
   }
   await browser.close();
   await server.close();
+  await hold.release();
 }
 process.exit(failed || consoleErrors.length ? 1 : 0);

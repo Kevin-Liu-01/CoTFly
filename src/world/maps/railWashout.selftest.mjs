@@ -1,8 +1,16 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { createHeightField, mulberry32 } from '../terrain.ts';
 import { dressMapExtras, railSegmentIsDry } from './mapKits.ts';
 import skybridge from './skybridge.ts';
+import { geometryHash as hashGeometry } from '../../../tools/receipt-kit.test-support.mjs';
+
+// The fixture: Skybridge's floor under its broad round-1 lakes (PR #9's head), the field the yard's lines were laid
+// across and washed out of. The map-revival lane's round 2 pulled the lakes into a sheer-walled trough (r 58, a sharp
+// bank) and round 3 took the railway off Skybridge (Page never had one), so the field is the washout policy's fixture
+// rather than the map as it stands: the trough knoll goes and the old lakes come back.
+const wetYard = { ...skybridge, terrain: { ...skybridge.terrain,
+  lakes: [{ x: -34, z: 62, r: 92, depth: 2.2 }, { x: 36, z: 146, r: 88, depth: 2.2 }],
+  landforms: skybridge.terrain.landforms.filter((landform) => !(landform.kind === 'knoll' && landform.height < 0)) } };
 
 const bucketNames = ['plaster', 'plaster2', 'plaster3', 'roof', 'stone', 'wood',
   'dark', 'glass', 'curtain', 'straw', 'baked'];
@@ -27,17 +35,6 @@ function build(heightField, seed, mapId = 'skybridge') {
   return { buckets, calls, next: random() };
 }
 
-function hashGeometry(geometry) {
-  const hash = createHash('sha256');
-  for (const name of Object.keys(geometry.attributes).sort()) {
-    hash.update(name);
-    const values = geometry.attributes[name].array;
-    hash.update(new Uint8Array(values.buffer, values.byteOffset, values.byteLength));
-  }
-  if (geometry.index) hash.update(new Uint8Array(geometry.index.array.buffer));
-  return hash.digest('hex');
-}
-
 function isBallast(geometry) {
   return geometry.parameters?.width === 3 && geometry.parameters?.height === 0.16;
 }
@@ -48,7 +45,7 @@ function isRail(geometry) {
 
 let removed = 0;
 for (const seed of [1337, 2049, 7719]) {
-  const heightField = createHeightField(seed, skybridge);
+  const heightField = createHeightField(seed, wetYard);
   const original = build({ ...heightField, getWaterMaskAt: () => 0 }, seed);
   const washed = build(heightField, seed);
   const legacy = seed === 1337 ? build(heightField, seed, 'railyard') : null;
@@ -87,7 +84,11 @@ for (const seed of [1337, 2049, 7719]) {
       }
       // Coal has its own all-map dry-footprint policy. This fixture continues
       // to isolate Skybridge's rail washout from every other dressing family.
-      const nonCoal = geometries => geometries.filter(geometry => geometry.name !== 'rail-coal-stockpile');
+      // (2026-10-16, Lane C: the coal family includes the regional bunker and bay drawn beside a heap. Since 4a07690e2
+      // (LOOKS r2 b-west, coalBays.ts COAL_FORMS) Railyard draws its sleeper bunker as 'rail-coal-bay' and Skybridge
+      // does not, so the bays are set aside with the heaps.)
+      const COAL = new Set(['rail-coal-stockpile', 'rail-coal-bay']);
+      const nonCoal = geometries => geometries.filter(geometry => !COAL.has(geometry.name));
       if (legacy) assert.deepEqual(nonCoal(legacy.buckets[name]).map(hashGeometry),
         nonCoal(original.buckets[name]).map(hashGeometry),
         `${name}: non-Skybridge rails ignore washout, even with the same wet height field`);
@@ -96,8 +97,9 @@ for (const seed of [1337, 2049, 7719]) {
     // Audit the emitted geometry itself on a denser grid than the policy:
     // edge/corner water cannot hide between the tested center-line samples.
     for (const geometry of afterBallast) {
-      assert.equal(geometry.attributes.position.count, 24,
-        'the skipped color-draw count matches the actual ballast BoxGeometry');
+      // (the looks lane, 227: the bed is a crowned section, its stone's colour draws still the box's 24)
+      assert.equal(geometry.userData.colourDraws ?? geometry.attributes.position.count, 24,
+        'the skipped color-draw count matches the ballast\'s actual colour draws');
       geometry.computeBoundingBox();
       const { min, max } = geometry.boundingBox;
       for (let iz = 0; iz <= 24; iz++) for (let ix = 0; ix <= 6; ix++) {

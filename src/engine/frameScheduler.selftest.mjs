@@ -4,7 +4,10 @@ import {
   createOpaqueLoadingYielder,
   nextFrame,
   nextPaintFrame,
+  onPaintStall,
+  PAINT_WAIT_BUDGET_MS,
 } from './frameScheduler.ts';
+import { createBackgroundYielder } from './backgroundYield.ts';
 
 async function withFrameHost({ animationFrame = true, taskScheduler = false,
   hidden = false, documentAvailable = true, frameError = null } = {}, run) {
@@ -121,17 +124,67 @@ await withFrameHost({ taskScheduler: true }, async ({ frames, timers, tasks }) =
   assert.equal(completed, true);
 });
 
+// Entry resilience (2026-09-25): a visible deadline used to reject the wait, which failed the whole entry on a
+// busy GPU. The first miss extends the wait by one budget and reports it; the second reports again and continues.
 await withFrameHost({}, async ({ frames, timers, cancelledFrames, listeners }) => {
-  const pending = nextPaintFrame();
-  const rejected = assert.rejects(pending, /Visible paint frame did not arrive within 1000 ms/);
+  const stalls = [];
+  const unsubscribe = onPaintStall((event) => stalls.push(event));
+  let completed = false;
+  const pending = nextPaintFrame().then(() => { completed = true; });
+  assert.equal(PAINT_WAIT_BUDGET_MS, 1000);
   timers[0].callback();
-  await rejected;
-  assert.equal(timers[0].cancelled, true);
+  await Promise.resolve();
+  assert.equal(completed, false, 'the first missed budget does not settle the wait');
+  assert.deepEqual(stalls, [{ phase: 'extended', waitedMs: 1000 }], 'the first miss is reported as an extension');
+  assert.deepEqual(timers.map(({ delay }) => delay), [1000, 1000], 'the wait is re-armed for exactly one more budget');
+  assert.equal(listeners.size, 1, 'the extended wait keeps its visibility listener');
+  frames[0]();
+  await Promise.resolve();
+  assert.equal(completed, false, 'the real frame still crosses the post-frame task before continuing');
+  timers.find(({ delay }) => delay === 0).callback();
+  await pending;
+  assert.equal(completed, true, 'a frame arriving inside the extension completes the wait normally');
+  assert.equal(timers[1].cancelled, true);
   assert.deepEqual(cancelledFrames, [1]);
   assert.equal(listeners.size, 0);
-  frames[0](); timers[0].callback();
+  assert.equal(stalls.length, 1, 'a frame inside the extension is not reported as a stall');
+  unsubscribe();
+});
+
+await withFrameHost({}, async ({ frames, timers, cancelledFrames, listeners }) => {
+  const stalls = [];
+  const unsubscribe = onPaintStall((event) => stalls.push(event));
+  let completed = false;
+  const pending = nextPaintFrame().then(() => { completed = true; });
+  timers[0].callback();
+  timers[1].callback();
   await Promise.resolve();
-  assert.equal(timers.length, 1, 'a failed or late visible frame cannot schedule heavy continuation');
+  assert.deepEqual(stalls, [{ phase: 'extended', waitedMs: 1000 }, { phase: 'continued', waitedMs: 2000 }],
+    'a second missed budget is reported as a continuation');
+  assert.equal(completed, false, 'continuation still crosses a task boundary');
+  assert.deepEqual(timers.map(({ delay }) => delay), [1000, 1000, 0]);
+  timers[2].callback();
+  await pending;
+  assert.equal(completed, true, 'loading continues without the frame instead of failing');
+  assert.deepEqual(cancelledFrames, [1]);
+  assert.equal(listeners.size, 0);
+  frames[0](); timers[0].callback(); timers[1].callback();
+  await Promise.resolve();
+  assert.equal(timers.length, 3, 'late frame/deadline callbacks cannot schedule heavy continuation twice');
+  unsubscribe();
+});
+
+await withFrameHost({}, async ({ timers }) => {
+  const unsubscribe = onPaintStall(() => { throw new Error('observer failure'); });
+  let completed = false;
+  const pending = nextPaintFrame().then(() => { completed = true; });
+  timers[0].callback();
+  timers[1].callback();
+  await Promise.resolve();
+  timers.find(({ delay }) => delay === 0).callback();
+  await pending;
+  assert.equal(completed, true, 'a throwing stall observer never breaks the wait');
+  unsubscribe();
 });
 
 await withFrameHost({}, async ({ frames, timers, cancelledFrames, listeners, setHidden }) => {
@@ -253,20 +306,16 @@ await withFrameHost({ taskScheduler: true }, async ({ frames, tasks, timers }) =
   assert.deepEqual(timers.map(({ delay }) => delay), [34]);
 });
 
-for (const failureAt of ['timeout', 'task']) {
+{
   await withFrameHost({ taskScheduler: true }, async ({ frames, tasks, timers, cancelledFrames, listeners }) => {
     let clock = 0;
     const yieldWork = createOpaqueLoadingYielder(12, 80, { now: () => clock });
     const expected = new Error('post-frame task rejected');
     clock = 80;
     const pending = yieldWork();
-    const rejected = assert.rejects(pending, failureAt === 'timeout'
-      ? /Visible paint frame did not arrive within 1000 ms/ : error => error === expected);
-    if (failureAt === 'timeout') timers[0].callback();
-    else {
-      frames[0](); await Promise.resolve();
-      tasks[0].reject(expected);
-    }
+    const rejected = assert.rejects(pending, error => error === expected);
+    frames[0](); await Promise.resolve();
+    tasks[0].reject(expected);
     await rejected;
     assert.equal(timers[0].cancelled, true);
     assert.deepEqual(cancelledFrames, [1]);
@@ -278,6 +327,21 @@ for (const failureAt of ['timeout', 'task']) {
     assert.equal(frames.length, 2, 'failed default frame/task leaves both deadlines unsatisfied');
     frames[1](); await Promise.resolve();
     tasks.at(-1)(); await retry;
+  });
+  // 2026-09-25: a visible deadline inside the opaque yielder extends once and then continues the loading slice.
+  await withFrameHost({ taskScheduler: true }, async ({ frames, tasks, timers }) => {
+    let clock = 0, completed = false;
+    const yieldWork = createOpaqueLoadingYielder(12, 80, { now: () => clock });
+    clock = 80;
+    const pending = yieldWork().then(() => { completed = true; });
+    timers[0].callback();
+    timers[1].callback();
+    await Promise.resolve();
+    assert.equal(completed, false);
+    assert.equal(tasks.length, 1, 'the continued wait still crosses the post-frame task');
+    tasks[0](); await pending;
+    assert.equal(completed, true, 'covered loading continues after two missed paint budgets');
+    assert.equal(frames.length, 1);
   });
 }
 
@@ -405,5 +469,82 @@ for (const kind of ['task', 'frame']) {
   await yieldWork();
   assert.deepEqual(calls, [kind, kind], 'a failed yield does not pretend its deadline was serviced');
 }
+
+// (battle-spikes-253; nav-perf's phone census) background work behind the live Garage: a slice ends at its budget or
+// when input is pending; a press, seen in the capture phase, holds the next slice until the press's paint (its animation
+// callback and the task after it); the work resumes as a task, never inside the animation callback
+await withFrameHost({}, async ({ frames, timers }) => {
+  const presses = {};
+  const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  globalThis.window = { addEventListener(type, callback, options) { presses[type] = { callback, options }; } };
+  const priorNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  let inputWaiting = false;
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { scheduling: { isInputPending: () => inputWaiting } } });
+  try {
+    let clock = 0;
+    const yieldWork = createBackgroundYielder(4, { now: () => clock });
+    assert.equal(presses.pointerdown?.options.capture, true, 'a pointerdown is seen in the capture phase');
+    assert.equal(presses.keydown?.options.capture, true, 'and a keydown');
+    await yieldWork();
+    assert.equal(timers.length + frames.length, 0, 'under its budget with nothing pending a slice goes on');
+    clock = 4;
+    let resumed = false;
+    let pending = yieldWork().then(() => { resumed = true; });
+    await flush();
+    assert.equal(frames.length, 0, 'the work resumes as a task, not in an animation callback');
+    assert.equal(timers.length, 1);
+    timers[0].ran = true; timers[0].callback(); await pending; assert.equal(resumed, true);
+    // a press: the next slice waits for the press's paint
+    presses.pointerdown.callback();
+    resumed = false;
+    pending = yieldWork().then(() => { resumed = true; });
+    await flush();
+    assert.equal(resumed, false, 'a press holds background work');
+    assert.equal(frames.length, 1, 'until its animation callback');
+    frames[0](); await flush();
+    assert.equal(resumed, false, 'and the task after its paint');
+    const paintTask = timers.find((timer) => timer.delay === 0 && !timer.cancelled && !timer.ran);
+    paintTask.ran = true; paintTask.callback(); await flush();
+    const resumeTask = timers.findLast((timer) => timer.delay === 0 && !timer.ran);
+    assert.ok(resumeTask, 'then it resumes as a task');
+    resumeTask.ran = true; resumeTask.callback(); await pending;
+    assert.equal(resumed, true);
+    // input waiting behind the task ends a slice early, inside its budget
+    inputWaiting = true;
+    const before = timers.length;
+    pending = yieldWork();
+    await flush();
+    assert.equal(timers.length, before + 1, 'pending input ends the slice');
+    timers.at(-1).callback(); await pending;
+  } finally {
+    delete globalThis.window;
+    if (priorNavigator) Object.defineProperty(globalThis, 'navigator', priorNavigator); else delete globalThis.navigator;
+  }
+});
+
+// (battle-spikes-253) a background-priority task that never runs (a covered load keeping the thread busy) never stalls
+// the work: it resumes after the bounded wait
+await withFrameHost({}, async ({ timers }) => {
+  const priorScheduler = Object.getOwnPropertyDescriptor(globalThis, 'scheduler');
+  const posted = [];
+  Object.defineProperty(globalThis, 'scheduler', { configurable: true, writable: true,
+    value: { postTask(_callback, options) { posted.push(options.priority); return new Promise(() => {}); } } });
+  try {
+    let clock = 0;
+    const yieldWork = createBackgroundYielder(4, { now: () => clock });
+    clock = 4;
+    let resumed = false;
+    const pending = yieldWork().then(() => { resumed = true; });
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+    assert.deepEqual(posted, ['background'], 'the work asks for a background-priority task');
+    const bound = timers.find((timer) => timer.delay === 50);
+    assert.ok(bound, 'with a bounded wait beside it');
+    assert.equal(resumed, false);
+    bound.callback(); await pending;
+    assert.equal(resumed, true, 'the bound resumes the work when the background task never runs');
+  } finally {
+    if (priorScheduler) Object.defineProperty(globalThis, 'scheduler', priorScheduler); else delete globalThis.scheduler;
+  }
+});
 
 console.log('[frameScheduler] all tests passed');

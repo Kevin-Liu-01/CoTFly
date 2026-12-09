@@ -4,24 +4,24 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 type RandomSource = () => number;
 type Rgb = readonly [number, number, number];
 
-export type RoofPlaneKind = 'gable' | 'skillion' | 'sawtooth' | 'dormer';
+type RoofPlaneKind = 'gable' | 'skillion' | 'sawtooth' | 'dormer';
 
-export interface RoofPlanePitchReceipt {
+interface RoofPlanePitchReceipt {
   axis: 'x' | 'z';
   outwardSign: -1 | 1;
   angleRad: number;
   kind: RoofPlaneKind;
 }
 
-export interface RoofPlanePitchAudit extends RoofPlanePitchReceipt {
+interface RoofPlanePitchAudit extends RoofPlanePitchReceipt {
   wallEdgeY: number;
   outwardEdgeY: number;
   drop: number;
   measuredAngleRad: number;
 }
 
-export type SkillionRoofPitchReceipt = Omit<RoofPlanePitchReceipt, 'kind'>;
-export type SkillionRoofPitchAudit = Omit<RoofPlanePitchAudit, 'kind'>;
+type SkillionRoofPitchReceipt = Omit<RoofPlanePitchReceipt, 'kind'>;
+type SkillionRoofPitchAudit = Omit<RoofPlanePitchAudit, 'kind'>;
 
 export function scaleUV<T extends THREE.BufferGeometry>(
   geometry: T,
@@ -188,6 +188,46 @@ export function gablePrism(
   return scaleUV(geometry, uvScale, uvScale);
 }
 
+/**
+ * Where a gable roof's slab sits so that its underside lies on the gable's own slope: through the wall top's line and the
+ * apex, and out over the eave. (The buildings stream, 2026-10-13, the building integrity check: the generic builders
+ * pitched their slabs from the eave's tip to `rise` over the apex. That is shallower than the gables, so the slabs stood
+ * 5-25 cm over the wall tops along both eaves, a dark slot into the attic under every eave.) The slab runs from `extra`/2
+ * past the ridge line out to the old slab's outermost reach, so the roof's plan extent stays the old one: a regional kit
+ * sizes its building to its generic base's bounds, and a yard plans round that building (round two: 5 cm more eave lost
+ * a Glacier Pass yard its shed). `pitch` is the slab's angle, `length` its whole length along the slope, and `out` and
+ * `up` the slab's centre from the ridge line and the wall top.
+ */
+export function gableSlabSeat(
+  halfSpan: number,
+  roofH: number,
+  over: number,
+  thick: number,
+  extra = 0.15,
+  rise = 0.1,
+): { pitch: number; length: number; out: number; up: number } {
+  const pitch = Math.atan2(roofH, halfSpan), run = halfSpan + over, tan = roofH / halfSpan;
+  const was = Math.atan2(roofH + rise, run);
+  const reach = run + extra / 2 * Math.cos(was) + thick / 2 * Math.sin(was);
+  const eave = reach - thick * Math.sin(pitch), ridge = -extra / 2 * Math.cos(pitch), mid = (eave + ridge) / 2;
+  return {
+    pitch,
+    length: (eave - ridge) / Math.cos(pitch),
+    out: mid + Math.sin(pitch) * thick / 2,
+    up: roofH - mid * tan + Math.cos(pitch) * thick / 2,
+  };
+}
+
+/**
+ * The attic closed under a gable roof's slabs from gable to gable (its floor is the eaves' boarded soffit). New to the
+ * plan builders' placement stream, so it takes none of its UV draws.
+ */
+export function gableAttic(span: number, roofH: number, depth: number): THREE.ExtrudeGeometry {
+  const attic = gablePrism(span, roofH, Math.max(0.2, depth - 0.6), 0.4);
+  attic.userData.uvJitter = 'none';
+  return attic;
+}
+
 export function jitterUV<T extends THREE.BufferGeometry>(geometry: T, rng: RandomSource): T {
   const uv = geometry.attributes.uv;
   if (!uv) return geometry;
@@ -216,7 +256,9 @@ function paintVertices<T extends THREE.BufferGeometry>(geometry: T, color: Rgb):
 /**
  * Distance representation for the sourced telephone pole. The authored mesh
  * remains authoritative at readable range; beyond that, its 6,528 triangles
- * collapse to the same trunk/crossarm/insulator silhouette in 340 triangles.
+ * collapse to the same trunk/crossarm/insulator silhouette in 352 triangles
+ * (the scenery lane, wave 66: a ten-sided, smooth, tapered trunk, as round as
+ * the near model's).
  */
 export function makeTelephonePoleDistanceGeometry(): THREE.BufferGeometry {
   const wood: Rgb = [0.43, 0.34, 0.23];
@@ -227,7 +269,7 @@ export function makeTelephonePoleDistanceGeometry(): THREE.BufferGeometry {
     parts.push(paintVertices(geometry, color));
   };
 
-  const trunk = new THREE.CylinderGeometry(0.11, 0.18, 7.15, 7, 1, false);
+  const trunk = new THREE.CylinderGeometry(0.11, 0.18, 7.15, 10, 1, false);
   trunk.translate(0, 3.43, 0);
   add(trunk, wood);
 

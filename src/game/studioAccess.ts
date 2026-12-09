@@ -3,6 +3,10 @@ interface StudioRuntime {
   active: boolean;
   tick(deltaSeconds: number, frameWallDtSeconds?: number): void;
   enter(options?: RuntimeValue): Promise<RuntimeValue> | RuntimeValue;
+  /** Leave for the Garage; resolves once that exit has run (absent on the inactive placeholder). */
+  exit?(): Promise<RuntimeValue> | RuntimeValue;
+  /** The scene the boot URL carries (studio.ts bootScene); absent on the inactive placeholder. */
+  bootScene?(): { readonly map: Promise<string | null>; open(fallbackMap: string): Promise<void> } | null;
 }
 
 interface StudioModule {
@@ -19,7 +23,7 @@ interface KeyboardEventTarget {
   removeEventListener(type: 'keydown', listener: EventListener, options?: boolean): void;
 }
 
-export interface StudioAccessOptions {
+interface StudioAccessOptions {
   loadModule(): Promise<StudioModule>;
   preloadFxModule(): Promise<RuntimeValue>;
   ensureFxRuntime(): Promise<RuntimeValue>;
@@ -28,13 +32,20 @@ export interface StudioAccessOptions {
   getPhase(): string;
   keyTarget?: KeyboardEventTarget | null;
   onEntryError?: (error: RuntimeValue) => void;
+  /** While F8's (or the Studio link's) press waits for the Studio's code, before the entry's own cover takes over. */
+  onPending?: (pending: boolean) => void;
+  /** (264) Whether the Studio's code did not arrive: a chunk is not asked for again in this document, so the press reloads
+   *  the page once online instead of asking again (main.ts: the kit's pressFailed on the Studio links). */
+  pressFailed?: () => boolean;
 }
 
-export interface StudioAccess {
+interface StudioAccess {
   readonly presentation: StudioPresentation;
   preloadModule(): Promise<StudioModule>;
   preloadIntent(): void;
   loadRuntime(): Promise<StudioRuntime>;
+  /** Enter the Studio from the Garage (the Garage's Studio button; F8 there takes the same way). */
+  open(): void;
   installKeyboard(): void;
   uninstallKeyboard(): void;
 }
@@ -45,7 +56,8 @@ const INACTIVE_STUDIO: StudioRuntime = Object.freeze({
   enter() { return Promise.resolve(); },
 });
 
-/** Retryable lazy boundary for Studio code, FX acquisition, and F8 ownership. */
+/** Lazy boundary for Studio code, FX acquisition, and F8 ownership. A load that threw is forgotten; a chunk that did not
+ *  arrive is not asked for again in this document, and the press reloads the page instead (`pressFailed`). */
 export function createStudioAccess({
   loadModule,
   preloadFxModule,
@@ -55,6 +67,8 @@ export function createStudioAccess({
   getPhase,
   keyTarget = typeof window !== 'undefined' ? window : null,
   onEntryError = (error) => console.error('[studio] lazy entry failed', error),
+  onPending = () => {},
+  pressFailed = () => false,
 }: StudioAccessOptions): StudioAccess {
   let runtime: StudioRuntime = INACTIVE_STUDIO;
   let modulePromise: Promise<StudioModule> | null = null;
@@ -96,18 +110,35 @@ export function createStudioAccess({
     return request;
   };
 
+  const open = (): void => {
+    if (getPhase() !== 'garage') return;
+    if (pressFailed()) return;
+    // the press answers at once (the loading census 262: F8 gave no sign until the entry's cover, seconds later on a slow
+    // network)
+    onPending(true);
+    loadRuntime()
+      .then((loaded) => {
+        onPending(false);
+        // (2026-11-02 audit F1 review) the module and the effects loaded over seconds: a battle that started meanwhile
+        // keeps its scene, and the press is dropped as it would have been then
+        if (getPhase() !== 'garage') return undefined;
+        return loaded.enter();
+      })
+      .catch((error: RuntimeValue) => { onPending(false); onEntryError(error); });
+  };
+
   const onKeyDown: EventListener = (rawEvent): void => {
     const event = rawEvent as KeyboardEvent;
     if (event.code !== 'F8' || event.repeat || getPhase() !== 'garage') return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    loadRuntime()
-      .then((loaded) => loaded.enter())
-      .catch(onEntryError);
+    open();
   };
 
   const installKeyboard = (): void => {
     if (keyboardInstalled || !keyTarget) return;
+    // typing-keys: F8 only, a key no field types; the Studio opens from the Garage's search too
+    // typing-keys: F8 only, a key no field types; the Studio opens from the Garage's search too
     keyTarget.addEventListener('keydown', onKeyDown, true);
     keyboardInstalled = true;
   };
@@ -125,6 +156,7 @@ export function createStudioAccess({
       preloadFxModule().catch(() => null);
     },
     loadRuntime,
+    open,
     installKeyboard,
     uninstallKeyboard,
   };

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 for (const quality of ['high', 'low']) {
-  const tank = createTank('t90a_vladimir_x', null, { proceduralOnly: true, geometryReceipt: true, quality });
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('t90a_vladimir', null, { proceduralOnly: true, geometryReceipt: true, quality });
   try {
     tank.root.updateMatrixWorld(true);
     const hull = tank.root.getObjectByName('hull');

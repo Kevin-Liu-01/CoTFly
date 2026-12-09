@@ -3,10 +3,13 @@
 // only the reviewed pole geometry changes between captures.
 //
 // Usage: node tools/world-pole-visual-audit.mjs --out=/tmp/pole-audit
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { waitForBootLoaded } from './game-readiness.mjs';
+import { cotEvidencePath } from './durable-paths.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback = '') => {
@@ -15,7 +18,7 @@ const option = (name, fallback = '') => {
   const index = args.indexOf(`--${name}`);
   return index >= 0 ? args[index + 1] : fallback;
 };
-const outputDir = resolve(option('out', '/tmp/cot-pole-audit'));
+const outputDir = resolve(option('out', cotEvidencePath('cot-pole-audit')));
 const width = Number(option('width', '1920'));
 const height = Number(option('height', '1080'));
 mkdirSync(outputDir, { recursive: true });
@@ -33,7 +36,7 @@ const server = await createServer({
 });
 await server.listen();
 const port = server.httpServer.address().port;
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -44,7 +47,7 @@ try {
   await page.goto(`http://127.0.0.1:${port}/`, {
     waitUntil: 'domcontentloaded', timeout: 120000,
   });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+  await waitForBootLoaded(page, { timeout: 120000 });
   const receipt = await page.evaluate(async () => {
     await window.__SHOTS.set('battlefield');
     const debug = window.__DEBUG;

@@ -7,13 +7,19 @@ import {getSpec} from '../vehicles/specs.ts';
 import {createTankState,SIM_DT} from '../sim/movement.ts';
 import {conformStudioActor,resetStudioActorSupport} from './studioActorSupport.ts';
 
+// The hull's track contact, published on its spec as finalizeCombatAnatomy publishes it (sim/trackContact.ts): the only
+// footprint the movement solve reads (275; before, the actor carried a stamped copy, which this spec without a receipt
+// fell back to).
+const SPEC=(() => {
+  const base=getSpec('m1a1_abrams_hc');
+  return {...base,armor:{...base.armor,trackContact:{halfLenM:2.4,halfWidM:1.4,zCenterM:0,bottomYM:.18}}};
+})();
 function actor(x=0,z=0,yaw=0) {
-  const spec=getSpec('m1a2');
+  const spec=SPEC;
   const state=createTankState(spec,new Vector3(x,0,z),yaw);
   state.speed=4; state.yawRate=.15; state.turretYaw=.6; state.gunPitch=.07;
   state.trackScroll.l=8; state.trackScroll.r=12;
-  return {spec,state,input:{throttle:0,steer:0,brake:true},combat:null,
-    contactGeom:{halfLenM:2.4,halfWidM:1.4,zCenterM:0,bottomYM:.18,gearBottomYM:.18}};
+  return {spec,state,input:{throttle:0,steer:0,brake:true},combat:null};
 }
 for(const rigid of [false,true])for(const height of [()=>0,(x,z)=>.1*x+.05*z]) {
   const a=actor(12,9,.35),s=a.state;
@@ -44,7 +50,8 @@ for(const rigid of [false,true])for(const height of [()=>0,(x,z)=>.1*x+.05*z]) {
   const source=readFileSync(new URL('./studio.ts',import.meta.url),'utf8');
   const start=source.indexOf('  function applyStoryboardActorSample('),end=source.indexOf('  function applyStoryboardFrame(',start);
   const make=new Function('actors','sampleActorTrack','conformStudioActor','actorTrackFor','actorRootPosition','_v3','hfProxy',`
-    const DEG=Math.PI/180,SIM_DT=1/60,_actorSample={},clampGunDeg=(spec,v)=>v;
+    const DEG=Math.PI/180,SIM_DT=1/60,_actorSample={},clampGunDeg=(spec,v)=>v,actorSupport=()=>hfProxy;
+    const filming=false; // the film renderer's latch (live timeline here)
     ${stripTypeScriptTypes(source.slice(start,end))}
     return applyStoryboardActors;
   `);
@@ -79,7 +86,7 @@ for(const rigid of [false,true])for(const height of [()=>0,(x,z)=>.1*x+.05*z]) {
 
 
 {
-  const spec=getSpec('strv103'),a=actor();a.spec=spec;
+  const spec=getSpec('strv103b'),a=actor();a.spec=spec;
   const terrain={getHeightAt:()=>0,getGroundType:()=> 'hard'};
   const solve=()=>{
     resetStudioActorSupport(a,.08);conformStudioActor(a,terrain,0);
@@ -91,3 +98,20 @@ for(const rigid of [false,true])for(const height of [()=>0,(x,z)=>.1*x+.05*z]) {
 }
 
 console.log('studioActorSupport.selftest: real support, authored motion, fixed cadence, reverse replay and hydraulic staging pass');
+
+// Media r5: a hull staged over a bridge seats on the deck (the height field there is the gorge floor); other
+// primitives keep the battle rule, so a tank beside a wall or building never jumps onto its top.
+{
+  const {studioSupportBelly} = await import('./studioActorSupport.ts');
+  const {setCompoundShape, setObbShape} = await import('../world/collision.ts');
+  const deck = setCompoundShape({min:[0,-38,0],max:[0,1.2,0],kind:'bridge'}, [
+    {kind:'obb',cx:0,cz:0,hw:9,hl:100,yaw:0,y0:-2,y1:0},
+    {kind:'obb',cx:8.6,cz:0,hw:0.4,hl:100,yaw:0,y0:0,y1:1.2},
+  ]);
+  const wall = setObbShape({min:[0,0,0],max:[0,3,0],kind:'wallstone'}, 20, 0, 3, 3, 0);
+  assert.equal(studioSupportBelly([deck], 0, -40, -37), 0.25, 'over the deck the belly starts on the deck');
+  assert.equal(studioSupportBelly([deck, wall], 0, -40, -37), 0.25, 'only bridge records lift the seat');
+  assert.equal(studioSupportBelly([wall], 20, 0, 0.2), 0.2, 'a wall never lifts a staged hull');
+  assert.equal(studioSupportBelly([deck], 40, 0, -37), -37, 'beside the bridge the battle rule stands');
+  assert.equal(studioSupportBelly([deck], 0, -40, 5), 5, 'a hull already above the deck keeps its belly');
+}

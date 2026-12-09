@@ -1,24 +1,25 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import * as T from 'three';
 import {createTank} from './tankFactory.ts';
 import {TANK_SPECS} from './specs.ts';
+import {CAMO_UV_REPEATS_PER_M} from './camoWorldScale.ts';
 import {registerProfiledBuilders} from './tankFactoryCore.ts';
 import {buildLeopard2A6X} from './profiles/leopardA6X.ts';
 import {buildLeclercX} from './profiles/leclercX.ts';
 import {buildType10X} from './profiles/type10X.ts';
 import {AMX40_X_PROFILES} from './profiles/amx40X.ts';
-import {GUARD_PRE_PAINT_SHA,beforeRegisteredGuardPaint} from './registeredGuardPaint.test-support.mjs';
 import {installCanvasFixture} from './canvasFixture.test-support.mjs';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
-for(const name of Object.keys(GUARD_PRE_PAINT_SHA)){const source=readFileSync(new URL('./profiles/'+name,import.meta.url),'utf8');
- beforeRegisteredGuardPaint(name,source);assert.throws(()=>beforeRegisteredGuardPaint(name,source+'\n'),'undeclared source edits reject');}
+// 2026-10-01 (owner: retire frozen pins): the pinned pre-paint profile source digests (and their
+// undeclared-edit negative control) are gone. The live differential stays: each build is compared with
+// the same build whose declared painted guards are returned to hullDetail, so the paint stays material-only.
 const cases=[
- {id:'leo2a6_x',build:buildLeopard2A6X,label:['a6-fixed-front-guard','a6-fixed-upper-sheet'],count:8},
- {id:'leclerc_x',build:buildLeclercX,label:'leclerc-fixed-bow-guard',count:2},
- {id:'amx40_x',build:AMX40_X_PROFILES.amx40_x.build,label:'amx40-fixed-folded-skirt',count:4},
- {id:'type10_x',build:buildType10X,label:['type10-painted-folded-skirt','type10-painted-upper-fascia','type10-painted-rear-fascia'],count:14},
+ {id:'leo2a6',build:buildLeopard2A6X,label:['a6-fixed-front-guard','a6-fixed-upper-sheet'],count:8},
+ {id:'leclerc_xlr',build:buildLeclercX,label:'leclerc-fixed-bow-guard',count:2},
+ {id:'amx40',build:AMX40_X_PROFILES.amx40.build,label:'amx40-fixed-folded-skirt',count:4},
+ {id:'type10',build:buildType10X,label:['type10-painted-folded-skirt','type10-painted-upper-fascia','type10-painted-rear-fascia'],count:14},
 ];
 const changed=new Set(['hullDetail','hullPaintedDetail']),keys=['fixedPaintedPanel','materialOnlyPaintMigration','materialOnlyPaintSourceBucket'];
 const methods=new Set(['add','addEquipment','addMudguard','addHatch','addCupola','addExternalArmor','addModuleVisual']);
@@ -60,20 +61,31 @@ function other(root){const rows=[];root.updateMatrixWorld(true);root.traverse(o=
   materials.map(m=>[m.name,m.userData.appearanceRole]),o.geometry.groups,
   o.userData.combatHitboxRole,o.count??null,o.instanceMatrix?Array.from(o.instanceMatrix.array):null]);});return rows;}
 function paint(tank,prior){const o=tank.root.getObjectByName('hullPaintedDetail');assert.ok(o?.isMesh);
- assert.equal(o.material.name,'cot:armor-paint');assert.equal(o.material.map,tank.root.getObjectByName('hull').material.map);assert.ok(o.material.map?.isTexture);
+ assert.equal(o.material.name,'cot:armor-paint');assert.ok(o.material.map === tank.root.getObjectByName('hull').material.map);assert.ok(o.material.map?.isTexture);
  assert.equal(o.userData.combatHitboxRole,'nonArmor');assert.equal(o.userData.materialOnlyPaintMigration,true);
  assert.equal(o.userData.materialOnlyPaintSourceBucket,'hullDetail');assert.equal(o.parent.isLOD,true);
  assert.equal(o.parent.parent.name,'rig_hull');assert.deepEqual(o.parent.levels.map(l=>l.distance),prior.parent.levels.map(l=>l.distance));
  const uv=o.geometry.attributes.uv,p=o.geometry.attributes.position,n=o.geometry.attributes.normal;
  assert.ok(uv&&Array.from(uv.array).every(Number.isFinite));
- const scale=TANK_SPECS[tank.root.name.slice(5)].visual.camoScale??.34,us=new Set(),vs=new Set();
- for(let i=0;i<p.count;i++){const nx=Math.abs(n.getX(i)),ny=Math.abs(n.getY(i)),nz=Math.abs(n.getZ(i));
+ const scale=CAMO_UV_REPEATS_PER_M,us=new Set(),vs=new Set(); // round 35 (2026-09-21): fleet camo density, not the hull's authored scale
+ // 2026-10-16 (226 gate): since VEHICLES r4c (29fd96006, factoryGeometry.ts faceBoxUV) a camouflaged non-indexed merge
+ // projects per triangle, the axis from the triangle's face normal (an indexed one keeps the per-vertex normal)
+ const fa=new T.Vector3(),fb=new T.Vector3(),fc=new T.Vector3();
+ const axisNormal=(i)=>{if(o.geometry.index)return[Math.abs(n.getX(i)),Math.abs(n.getY(i)),Math.abs(n.getZ(i))];
+  const f=i-i%3;fa.fromBufferAttribute(p,f);fb.fromBufferAttribute(p,f+1).sub(fa);fc.fromBufferAttribute(p,f+2).sub(fa);
+  const fn=fb.cross(fc);return[Math.abs(fn.x),Math.abs(fn.y),Math.abs(fn.z)];};
+ for(let i=0;i<p.count;i++){const[nx,ny,nz]=axisNormal(i);
   const u=ny>=nx&&ny>=nz?p.getX(i):nx>=nz?p.getZ(i):p.getX(i),v=ny>=nx&&ny>=nz?p.getZ(i):p.getY(i);
-  assert.equal(uv.getX(i),Math.fround(u*scale),'exact spatial camouflage U');assert.equal(uv.getY(i),Math.fround(v*scale),'exact spatial camouflage V');
+  // 2026-10-16 (226 gate): the rendered-build surface finish (a8e69a599, merged in 26bca0d25: relaxFlatFans) slides a
+  // vertex inside a flat fan up to 0.15 mm along the surface after the projection, so a vertex's UV reads its
+  // pre-slide position: exact to that slide (0.15 mm x the camo density), never more
+  const slide=.00015*scale+1e-6;
+  assert.ok(Math.abs(uv.getX(i)-Math.fround(u*scale))<=slide,'exact spatial camouflage U');assert.ok(Math.abs(uv.getY(i)-Math.fround(v*scale))<=slide,'exact spatial camouflage V');
   us.add(uv.getX(i));vs.add(uv.getY(i));}
  assert.ok(us.size>1&&vs.size>1,'both texture axes vary over the actual stock; a box need not have >8 unique scalar values');return o;}
 const restore=installCanvasFixture(),rows=[];let rays=0,emissions=0;
 try{for(const row of cases)for(const quality of['high','low'])for(const camo of['factory','winter']){
+ await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
  const before=build(row,quality,camo,true),after=build(row,quality,camo);
  try{
   assert.equal(after.selected.length,row.count);assert.deepEqual(after.selected,before.selected);
@@ -95,5 +107,5 @@ try{for(const row of cases)for(const quality of['high','low'])for(const camo of[
   rows.push({id:row.id,quality,camo,selected:row.count,decorTriangles:after.tank.root.userData.__decorSummary.tris});
  }finally{before.tank.dispose();after.tank.dispose();}
 }}finally{restore();}
-console.log(JSON.stringify({pass:true,originalSources:GUARD_PRE_PAINT_SHA,emissions,posedSpentReceivingRays:rays,rows,
+console.log(JSON.stringify({pass:true,emissions,posedSpentReceivingRays:rays,rows,
  limitation:'Material-only fixed guards, not flexible flaps. Full physical differential and actual UV/material checks; separate native pixels required.'}));

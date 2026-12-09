@@ -1,157 +1,129 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
 import { installResponsiveLayout } from '../ui/responsiveLayout.ts';
+import { closeSurface, openSurface, type TransientSurface } from '../ui/components/surfaceStack.ts';
+import { importWhenOnline } from '../ui/components/loadFailure.ts';
 import { bindStaticI18nAuto } from './staticI18n.ts';
 import { getLocale, setLocale, t } from '../ui/i18n.ts';
 import {
   currentLocationHrefForLocale,
   hrefForLocale,
   localizeDocumentLinks,
-  resolveLocalePath,
   synchronizeLocaleRoute,
 } from '../ui/localeRouting.ts';
+import { isSupportedLocale, type SupportedLocale } from '../ui/localePrefix.ts';
+
+// The public shell's behaviour (brand-ui BUI-W1). The bar and its menu sheet are static markup
+// (src/presentation/publicShell.ts writes them into every public entry), so they paint before this module runs; it
+// only localizes links, wires the language links and the phone menu sheet, marks the scrolled bar and mounts the
+// deferred GitHub star count.
 
 installResponsiveLayout();
-const localeRouteChanged = synchronizeLocaleRoute(getLocale());
+/** True when the page is moving to its other-locale route (the rest of the page then stands down). */
+export const localeRouteChanged = synchronizeLocaleRoute(getLocale());
 if (!localeRouteChanged) {
   bindStaticI18nAuto();
   localizeDocumentLinks(document, getLocale());
 }
 
+// (a count whose module did not arrive stands down as one that did not load: githubStars.ts's 'unavailable' state)
 const mountStars = (): Promise<RuntimeValue> => import('../ui/githubStars.ts')
-  .then(({ mountGitHubStars }) => mountGitHubStars(document));
+  .then(({ mountGitHubStars }) => mountGitHubStars(document))
+  .catch(() => document.querySelectorAll<HTMLElement>('[data-github-stars]').forEach((node) => {
+    node.dataset.githubStarsState = 'unavailable';
+    node.removeAttribute('aria-busy');
+  }));
 
-function mountLocaleSwitcher(): void {
-  const links = document.querySelector<HTMLElement>('.public-nav__links');
-  if (!links || links.querySelector('.public-nav__locale')) return;
-
-  const current = getLocale();
-  const next = current === 'zh-CN' ? 'en-US' : 'zh-CN';
-  const wrapper = document.createElement('div');
-  wrapper.className = 'public-nav__locale-wrap';
-  const button = document.createElement('button');
-  button.className = 'public-nav__locale';
-  button.type = 'button';
-  button.dataset.locale = current;
-  button.setAttribute('aria-label', t(next === 'zh-CN'
-    ? 'publicNav.language.switchToChinese'
-    : 'publicNav.language.switchToEnglish'));
-  button.title = button.getAttribute('aria-label') || '';
-  button.innerHTML =
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/>' +
-    '<path d="M3.8 12h16.4M12 3.5c2.2 2.4 3.3 5.2 3.3 8.5S14.2 18.1 12 20.5M12 3.5C9.8 5.9 8.7 8.7 8.7 12s1.1 6.1 3.3 8.5"/></svg>' +
-    `<span data-locale-option="en-US"${current === 'en-US' ? ' class="is-current"' : ''}>EN</span>` +
-    '<i aria-hidden="true">/</i>' +
-    `<span data-locale-option="zh-CN"${current === 'zh-CN' ? ' class="is-current"' : ''}>中文</span>`;
-  button.addEventListener('click', () => {
-    setLocale(next);
-    window.location.assign(currentLocationHrefForLocale(window.location, next));
-  });
-
-  const credit = document.createElement('a');
-  credit.className = 'public-nav__locale-credit';
-  credit.href = 'https://generaltranslation.com/';
-  credit.target = '_blank';
-  credit.rel = 'noreferrer';
-  credit.setAttribute('aria-label', `${t('publicNav.language.creditEyebrow')} ${t('publicNav.language.creditName')}`);
-  credit.innerHTML =
-    '<img src="/brand/partners/general-translation.png" alt="" draggable="false">' +
-    `<span><small>${t('publicNav.language.creditEyebrow')}</small>` +
-    `<strong>${t('publicNav.language.creditName')}</strong></span>`;
-  wrapper.append(button, credit);
-
-  links.insertBefore(wrapper, links.querySelector('.public-nav__github, .public-nav__cta'));
-}
-
-function mountMobileNavigation(): void {
-  const links = document.querySelector<HTMLElement>('.public-nav__links');
-  if (!links || links.querySelector('.public-nav__menu-trigger')) return;
-
-  const directLinks = [...links.children].filter((node) => node.matches?.('a'));
-  const pageLinks = directLinks.filter((node) =>
-    !node.classList.contains('public-nav__github') && !node.classList.contains('public-nav__cta'));
-  const home = pageLinks.find((node) =>
-    resolveLocalePath(node.getAttribute('href') || '').pathname === '/home');
-
-  const trigger = document.createElement('button');
-  trigger.className = 'public-nav__menu-trigger';
-  trigger.type = 'button';
-  trigger.setAttribute('aria-label', t('publicNav.openMenu'));
-  trigger.setAttribute('aria-expanded', 'false');
-  trigger.setAttribute('aria-controls', 'public-nav-menu');
-  trigger.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6.5h16M4 12h16M4 17.5h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
-
-  const menu = document.createElement('div');
-  menu.className = 'public-nav__menu';
-  menu.id = 'public-nav-menu';
-  menu.setAttribute('role', 'group');
-  menu.setAttribute('aria-label', t('publicNav.menuAria'));
-  menu.hidden = true;
-
-  const addPageLink = (source: Element | undefined): void => {
-    if (!source) return;
-    const item = source.cloneNode(true) as HTMLElement;
-    item.classList.add('public-nav__menu-item');
-    menu.append(item);
-  };
-  addPageLink(home);
-
-  const garage = document.createElement('a');
-  garage.className = 'public-nav__menu-item';
-  garage.href = hrefForLocale('/', getLocale());
-  garage.innerHTML = `<img class="public-nav__icon public-nav__icon--home" src="/brand/nav/garage.svg" alt="">${t('publicNav.garage')}`;
-  menu.append(garage);
-
-  for (const page of pageLinks) {
-    if (page !== home) addPageLink(page);
+/** Language links: each names this page in its locale (a template page learns its own path here) and keeps the choice. */
+function mountLanguageLinks(): void {
+  for (const link of document.querySelectorAll<HTMLAnchorElement>('a[hreflang]')) {
+    const locale = link.getAttribute('hreflang');
+    if (!isSupportedLocale(locale)) continue;
+    link.href = currentLocationHrefForLocale(window.location, locale);
+    link.addEventListener('click', () => setLocale(locale));
   }
-
-  const close = ({ restoreFocus = false }: { restoreFocus?: boolean } = {}): void => {
-    if (menu.hidden) return;
-    menu.hidden = true;
-    trigger.setAttribute('aria-expanded', 'false');
-    trigger.setAttribute('aria-label', t('publicNav.openMenu'));
-    if (restoreFocus) trigger.focus();
-  };
-  const open = (): void => {
-    menu.hidden = false;
-    trigger.setAttribute('aria-expanded', 'true');
-    trigger.setAttribute('aria-label', t('publicNav.closeMenu'));
-  };
-
-  trigger.addEventListener('click', () => {
-    if (menu.hidden) open();
-    else close();
-  });
-  menu.addEventListener('click', (event) => {
-    if (event.target instanceof Element && event.target.closest('a')) close();
-  });
-  document.addEventListener('pointerdown', (event) => {
-    if (menu.hidden || (event.target instanceof Node && links.contains(event.target))) return;
-    close();
-  });
-  window.addEventListener('keydown', (event) => {
-    if (event.code !== 'Escape' || menu.hidden) return;
-    event.preventDefault();
-    close({ restoreFocus: true });
-  });
-  window.addEventListener('cot:layoutchange', (event) => {
-    const layoutEvent = event as CustomEvent<{ overlayPanels?: boolean }>;
-    if (!layoutEvent.detail?.overlayPanels) close();
-  });
-
-  links.append(trigger, menu);
+  // the bar's language menu (a <details>) closes on Escape and on a press outside it, like the kit's menus
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>('.public-nav__langmenu')) {
+    document.addEventListener('pointerdown', (event) => {
+      if (menu.open && event.target instanceof Node && !menu.contains(event.target)) menu.open = false;
+    });
+    menu.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !menu.open) return;
+      menu.open = false;
+      menu.querySelector('summary')?.focus();
+    });
+  }
 }
 
-mountLocaleSwitcher();
-mountMobileNavigation();
+/** The phone and tablet menu sheet: the trigger opens it; Escape, a press outside it, a link or a desktop layout closes it. */
+function mountMenuSheet(): void {
+  const trigger = document.querySelector<HTMLButtonElement>('.public-nav__menu-trigger');
+  const menu = document.getElementById('public-nav-menu');
+  if (!trigger || !menu) return;
+  // a transient surface (src/ui/components/surfaceStack.ts): opening it closes an open menu (the Gallery's rival), opening
+  // another closes it, and Escape and a press outside it are the stack's
+  const surface: TransientSurface = {
+    id: 'public-nav-menu',
+    element: () => menu,
+    owns: (node) => trigger.contains(node),
+    close: (reason) => set(false, reason === 'escape'),
+  };
+  const set = (open: boolean, restoreFocus = false): void => {
+    if (open) openSurface(surface, trigger); else closeSurface(surface);
+    menu.hidden = !open;
+    trigger.setAttribute('aria-expanded', String(open));
+    trigger.setAttribute('aria-label', t(open ? 'publicNav.closeMenu' : 'publicNav.openMenu'));
+    if (!open && restoreFocus) trigger.focus();
+    // the focus moves into the sheet it opened, on its first destination
+    if (open) menu.querySelector<HTMLElement>('a[href], button')?.focus({ preventScroll: true });
+  };
+  trigger.addEventListener('click', () => set(Boolean(menu.hidden)));
+  menu.addEventListener('click', (event) => {
+    if (event.target instanceof Element && event.target.closest('a')) set(false);
+  });
+  matchMedia('(width >= 1100px)').addEventListener('change', (event) => { if (event.matches) set(false); });
+}
 
-// Docs topics and other public modules render some anchors after this module.
-// Update the clicked anchor during capture so late content cannot leak back to
-// an unprefixed English route.
+/** The bar knows when the page has scrolled (the landing floats it over its hero until then). */
+function mountScrolledState(): void {
+  const nav = document.querySelector<HTMLElement>('.public-nav');
+  if (!nav) return;
+  let frame = 0;
+  const update = (): void => {
+    frame = 0;
+    nav.toggleAttribute('data-scrolled', window.scrollY > 8);
+  };
+  window.addEventListener('scroll', () => { frame ||= requestAnimationFrame(update); }, { passive: true });
+  update();
+}
+
+/**
+ * Pictograms: the static `svg.cot-i` marks reference the page's inline symbol block; a page whose markup names a glyph
+ * that block lacks, or holds `[data-ui-icon]` slots, loads the shared sprite and icon set lazily, off the critical path.
+ */
+function hydrateIcons(root: ParentNode): void {
+  const slots = [...root.querySelectorAll<HTMLElement>('[data-ui-icon]')];
+  const missing = [...root.querySelectorAll('svg.cot-i use')].some((use) => {
+    const ref = use.getAttribute('href') || '';
+    return ref.startsWith('#') && !document.getElementById(ref.slice(1));
+  });
+  if (!slots.length && !missing) return;
+  // (a set that did not arrive leaves the slots empty: its chunk is not asked for again in this document)
+  importWhenOnline(() => import('../ui/uiIcons.ts').then(({ uiIconSVG }) => {
+    for (const slot of slots) slot.innerHTML = uiIconSVG(slot.dataset.uiIcon || '', 24);
+  }));
+}
+
+hydrateIcons(document);
+mountLanguageLinks();
+mountMenuSheet();
+mountScrolledState();
+
+// Docs topics and other public modules render some anchors after this module. Update the clicked anchor during
+// capture so late content cannot leak back to an unprefixed English route (a language link names its own locale).
 document.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
   const anchor = event.target.closest<HTMLAnchorElement>('a[href]');
-  if (!anchor) return;
+  if (!anchor || anchor.hasAttribute('hreflang')) return;
   const href = anchor.getAttribute('href');
   if (!href) return;
   const localized = hrefForLocale(href, getLocale());
@@ -162,3 +134,10 @@ window.setTimeout(() => {
   if ('requestIdleCallback' in window) requestIdleCallback(mountStars, { timeout: 2500 });
   else mountStars();
 }, 2400);
+
+// the kit's hover tip and the mark's roll act only on a hover: they load once the page is idle, off its first load (and
+// once: a page without them works)
+const behaviours = (): void => importWhenOnline(() => import('../ui/components/pageBehaviours.ts')
+  .then(({ installPageBehaviours }) => installPageBehaviours()));
+if ('requestIdleCallback' in window) requestIdleCallback(behaviours, { timeout: 1500 });
+else setTimeout(behaviours, 300);

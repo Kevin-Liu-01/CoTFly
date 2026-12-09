@@ -1,0 +1,1742 @@
+{
+ "libraryId": "claude-of-tanks-versus-r1",
+ "schemaVersion": 1,
+ "tankIdSchema": 3,
+ "author": "Kevin B. Liu",
+ "copyright": "Copyright © 2026 Kevin B. Liu",
+ "license": "LicenseRef-Claude-of-Tanks-Proprietary-Content-1.0",
+ "description": "The versus stills: two of the game's tanks in one fight on its own maps, staged in the Scene Studio and rendered by the game engine; the foundations of the site's social cards and its marketing.",
+ "generatedBy": "tools/media-r5/versus/versus-media.mjs",
+ "sources": "the delivered 1440p masters of the Scene Studio renders (each item's source names its file)",
+ "dimensions": {
+  "width": 1920,
+  "height": 1080
+ },
+ "count": 30,
+ "featured": [
+  "f6-leo2a6-steinburg-r7-top",
+  "vs09-alpine-strv122-t80bv-r7",
+  "vs03-reservoir-k2-vt4a1-r8",
+  "vs04-railyard-leclerc-t14-r7",
+  "vs06-coastal-type10-ztz99a2-r7",
+  "vs08-winter-cv90-bmp3-r7",
+  "vs01-desert-abrams-t90m-r6",
+  "vs05-oasis-merkava-t72b3-r6",
+  "vs02-verdant-challenger-t80u-r6",
+  "vs10-steppe-chieftain-t64-r7",
+  "f7-type90-column-r8",
+  "vs07-autumn-ariete-t62-r7-top"
+ ],
+ "items": [
+  {
+   "id": "f6-leo2a6-steinburg-r6",
+   "round": 6,
+   "map": "urban",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Steinburg, day: Leopard 2A6 v T-90M Proryv",
+    "zh": "斯泰因堡，白天：Leopard 2A6 对 T-90M Proryv"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leo2a6",
+     "displayName": "Leopard 2A6",
+     "paint": "urbanblock"
+    },
+    {
+     "role": "foe",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "digital"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/f6-leo2a6-steinburg-r6.json",
+   "path": "/media/versus-r1/f6-leo2a6-steinburg-r6.webp",
+   "bytes": 433068,
+   "sha256": "65714d862a403a47d0ca7b2239b3386689921e2a5b1abf240d5af8b93c36d440",
+   "width": 1920,
+   "height": 1080,
+   "source": "f6-leo2a6-steinburg-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r6-640.webp",
+     "bytes": 40942
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r6-1280.webp",
+     "bytes": 126516
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r6.webp",
+     "bytes": 433068
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r6-3840.webp",
+     "bytes": 654850
+    }
+   ]
+  },
+  {
+   "id": "f7-t90m-column-r5",
+   "round": 5,
+   "map": "frontier",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Frontier Basin, day: T-90M Proryv v Leopard 2A6",
+    "zh": "边疆盆地，白天：T-90M Proryv 对 Leopard 2A6"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "digital"
+    },
+    {
+     "role": "foe",
+     "id": "leo2a6",
+     "displayName": "Leopard 2A6",
+     "paint": "service_leo2a6m"
+    },
+    {
+     "role": "ally",
+     "id": "t90a",
+     "displayName": "T-90A",
+     "paint": "service_t90m"
+    },
+    {
+     "role": "wreck",
+     "id": "leo2a6",
+     "displayName": "Leopard 2A6",
+     "paint": "service_leo2a6m"
+    },
+    {
+     "role": "wreck",
+     "id": "m1a2_abrams_sepv3",
+     "displayName": "M1A2 Abrams SEPv3",
+     "paint": "service_leo2a6m"
+    },
+    {
+     "role": "wreck",
+     "id": "leo2a7v",
+     "displayName": "Leopard 2A7V",
+     "paint": "service_leo2a6m"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/f7-t90m-column-r5.json",
+   "path": "/media/versus-r1/f7-t90m-column-r5.webp",
+   "bytes": 452888,
+   "sha256": "34307266f3db90d128be79be84472f5839d75d8c71aa2a9f093a23f9bdc6f59f",
+   "width": 1920,
+   "height": 1080,
+   "source": "f7-t90m-column-r5-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/f7-t90m-column-r5-640.webp",
+     "bytes": 38030
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/f7-t90m-column-r5-1280.webp",
+     "bytes": 118344
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/f7-t90m-column-r5.webp",
+     "bytes": 452888
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/f7-t90m-column-r5-3840.webp",
+     "bytes": 667190
+    }
+   ]
+  },
+  {
+   "id": "vs01-desert-abrams-t90m-r6",
+   "round": 6,
+   "map": "desert",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Sirocco Wadi, day: M1A2 Abrams SEPv3 v T-90M Proryv",
+    "zh": "西罗科旱谷，白天：M1A2 Abrams SEPv3 对 T-90M Proryv"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "m1a2_abrams_sepv3",
+     "displayName": "M1A2 Abrams SEPv3",
+     "paint": "service_usa_desert"
+    },
+    {
+     "role": "foe",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "service_t90m"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs01-desert-abrams-t90m-r6.json",
+   "path": "/media/versus-r1/vs01-desert-abrams-t90m-r6.webp",
+   "bytes": 242418,
+   "sha256": "41f395fc5ea1dcd96dd9f53cc270b14c94eb336b7f60a479bfb1313c895a682d",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs01-desert-abrams-t90m-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs01-desert-abrams-t90m-r6-640.webp",
+     "bytes": 19754
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs01-desert-abrams-t90m-r6-1280.webp",
+     "bytes": 61496
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs01-desert-abrams-t90m-r6.webp",
+     "bytes": 242418
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs01-desert-abrams-t90m-r6-3840.webp",
+     "bytes": 343896
+    }
+   ]
+  },
+  {
+   "id": "vs02-verdant-challenger-t80u-r6",
+   "round": 6,
+   "map": "verdant",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Verdant Fields, day: Challenger 3 v T-80U",
+    "zh": "翠野原，白天：Challenger 3 对 T-80U"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "challenger3",
+     "displayName": "Challenger 3",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t80u",
+     "displayName": "T-80U",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs02-verdant-challenger-t80u-r6.json",
+   "path": "/media/versus-r1/vs02-verdant-challenger-t80u-r6.webp",
+   "bytes": 265340,
+   "sha256": "2d5a2f2b12109c2d1ed6b1b2ce2a0d7df66f82900e76f78d512fe0ecca5b6941",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs02-verdant-challenger-t80u-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs02-verdant-challenger-t80u-r6-640.webp",
+     "bytes": 23812
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs02-verdant-challenger-t80u-r6-1280.webp",
+     "bytes": 73532
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs02-verdant-challenger-t80u-r6.webp",
+     "bytes": 265340
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs02-verdant-challenger-t80u-r6-3840.webp",
+     "bytes": 379582
+    }
+   ]
+  },
+  {
+   "id": "vs03-reservoir-k2-ztz99-r6",
+   "round": 6,
+   "map": "reservoir",
+   "hour": "golden",
+   "view": "side",
+   "title": {
+    "en": "Highland Reservoir, golden hour: K2 Black Panther v ZTZ-99 Longwei",
+    "zh": "高地水库，黄金时刻：K2 Black Panther 对 ZTZ-99 Longwei"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "k2_black_panther",
+     "displayName": "K2 Black Panther",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "ztz99_longwei",
+     "displayName": "ZTZ-99 Longwei",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs03-reservoir-k2-ztz99-r6.json",
+   "path": "/media/versus-r1/vs03-reservoir-k2-ztz99-r6.webp",
+   "bytes": 284276,
+   "sha256": "b84be397430af5076563c56e040f5a4ded7ef8e2c9b1c3882ef76c6e9f0ab772",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs03-reservoir-k2-ztz99-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs03-reservoir-k2-ztz99-r6-640.webp",
+     "bytes": 27626
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs03-reservoir-k2-ztz99-r6-1280.webp",
+     "bytes": 80136
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs03-reservoir-k2-ztz99-r6.webp",
+     "bytes": 284276
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs03-reservoir-k2-ztz99-r6-3840.webp",
+     "bytes": 442566
+    }
+   ]
+  },
+  {
+   "id": "vs04-railyard-leclerc-t14-r6",
+   "round": 6,
+   "map": "railyard",
+   "hour": "night",
+   "view": "side",
+   "title": {
+    "en": "Cinder Junction, night: Leclerc SXXI v T-14 Armata",
+    "zh": "灰渣枢纽，夜晚：Leclerc SXXI 对 T-14 Armata"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leclerc_sxxi",
+     "displayName": "Leclerc SXXI",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t14_armata",
+     "displayName": "T-14 Armata",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs04-railyard-leclerc-t14-r6.json",
+   "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r6.webp",
+   "bytes": 412480,
+   "sha256": "f97c1aca425f1d2a81f478629fd236f863cc159dcf4649e7d2bc9be60ee3c690",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs04-railyard-leclerc-t14-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r6-640.webp",
+     "bytes": 36474
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r6-1280.webp",
+     "bytes": 115354
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r6.webp",
+     "bytes": 412480
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r6-3840.webp",
+     "bytes": 601886
+    }
+   ]
+  },
+  {
+   "id": "vs05-oasis-merkava-t72b3-r6",
+   "round": 6,
+   "map": "oasis",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Sunscar Oasis, day: Merkava Mk 4 v T-72B3",
+    "zh": "日痕绿洲，白天：Merkava Mk 4 对 T-72B3"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "merkava4",
+     "displayName": "Merkava Mk 4",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t72b3",
+     "displayName": "T-72B3",
+     "paint": "factory"
+    },
+    {
+     "role": "wreck",
+     "id": "t72b3",
+     "displayName": "T-72B3",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs05-oasis-merkava-t72b3-r6.json",
+   "path": "/media/versus-r1/vs05-oasis-merkava-t72b3-r6.webp",
+   "bytes": 257658,
+   "sha256": "55775a36ee8e48c236fd7fcd71e1e54791993778b904ec6f2abe77d278d6be38",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs05-oasis-merkava-t72b3-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs05-oasis-merkava-t72b3-r6-640.webp",
+     "bytes": 22598
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs05-oasis-merkava-t72b3-r6-1280.webp",
+     "bytes": 69508
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs05-oasis-merkava-t72b3-r6.webp",
+     "bytes": 257658
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs05-oasis-merkava-t72b3-r6-3840.webp",
+     "bytes": 389210
+    }
+   ]
+  },
+  {
+   "id": "vs06-coastal-type10-ztz99a2-r6",
+   "round": 6,
+   "map": "coastal",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Saltmere Bay, day: Type 10 v ZTZ-99A2",
+    "zh": "盐沼湾，白天：Type 10 对 ZTZ-99A2"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "type10",
+     "displayName": "Type 10",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "ztz99a2",
+     "displayName": "ZTZ-99A2",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs06-coastal-type10-ztz99a2-r6.json",
+   "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r6.webp",
+   "bytes": 231244,
+   "sha256": "cb44c0307aef01412dab18d31e41f38e8b16351a6af190d40bff636d98d76c24",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs06-coastal-type10-ztz99a2-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r6-640.webp",
+     "bytes": 17870
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r6-1280.webp",
+     "bytes": 54646
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r6.webp",
+     "bytes": 231244
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r6-3840.webp",
+     "bytes": 336186
+    }
+   ]
+  },
+  {
+   "id": "vs07-autumn-ariete-t62-r6",
+   "round": 6,
+   "map": "autumn",
+   "hour": "golden",
+   "view": "side",
+   "title": {
+    "en": "Amberford, golden hour: C2 Ariete v T-62MV-1",
+    "zh": "安伯福，黄金时刻：C2 Ariete 对 T-62MV-1"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "c2_ariete",
+     "displayName": "C2 Ariete",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t62mv1",
+     "displayName": "T-62MV-1",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs07-autumn-ariete-t62-r6.json",
+   "path": "/media/versus-r1/vs07-autumn-ariete-t62-r6.webp",
+   "bytes": 469152,
+   "sha256": "3330e9bbb6dd6e838cbc794c195a8653dfcb07a015532073a92128ba89eba099",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs07-autumn-ariete-t62-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r6-640.webp",
+     "bytes": 28226
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r6-1280.webp",
+     "bytes": 99456
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r6.webp",
+     "bytes": 469152
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r6-3840.webp",
+     "bytes": 718964
+    }
+   ]
+  },
+  {
+   "id": "vs08-winter-cv90-bmp3-r6",
+   "round": 6,
+   "map": "winter",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Frosthollow, day: CV90 Mk 4 v BMP-3",
+    "zh": "霜谷，白天：CV90 Mk 4 对 BMP-3"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "cv90_mk4",
+     "displayName": "CV90 Mk 4",
+     "paint": "winter"
+    },
+    {
+     "role": "foe",
+     "id": "bmp3",
+     "displayName": "BMP-3",
+     "paint": "winter"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs08-winter-cv90-bmp3-r6.json",
+   "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r6.webp",
+   "bytes": 366114,
+   "sha256": "66df4b816a336bad7e65b058e8c8464154321dbe429b7139ef9f511675af5deb",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs08-winter-cv90-bmp3-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r6-640.webp",
+     "bytes": 26078
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r6-1280.webp",
+     "bytes": 78992
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r6.webp",
+     "bytes": 366114
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r6-3840.webp",
+     "bytes": 493888
+    }
+   ]
+  },
+  {
+   "id": "vs09-alpine-strv122-t80bv-r6",
+   "round": 6,
+   "map": "alpine",
+   "hour": "morning",
+   "view": "side",
+   "title": {
+    "en": "Glacier Pass, morning: Stridsvagn 122 v T-80BV",
+    "zh": "冰川关，上午：Stridsvagn 122 对 T-80BV"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "strv122",
+     "displayName": "Stridsvagn 122",
+     "paint": "winter"
+    },
+    {
+     "role": "foe",
+     "id": "t80bv",
+     "displayName": "T-80BV",
+     "paint": "winter"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs09-alpine-strv122-t80bv-r6.json",
+   "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r6.webp",
+   "bytes": 325000,
+   "sha256": "da056c7c199f8e4005a83c86e012d48aed0c3917681d54d4dc3069f5c2cac3ba",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs09-alpine-strv122-t80bv-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r6-640.webp",
+     "bytes": 24872
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r6-1280.webp",
+     "bytes": 79246
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r6.webp",
+     "bytes": 325000
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r6-3840.webp",
+     "bytes": 465050
+    }
+   ]
+  },
+  {
+   "id": "vs10-steppe-chieftain-t64-r6",
+   "round": 6,
+   "map": "steppe",
+   "hour": "night",
+   "view": "side",
+   "title": {
+    "en": "Tarkhan Steppe, night: Chieftain Mk 10 v T-64BV1",
+    "zh": "塔尔罕草原，夜晚：Chieftain Mk 10 对 T-64BV1"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "chieftain_mk10",
+     "displayName": "Chieftain Mk 10",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t64bv1",
+     "displayName": "T-64BV1",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs10-steppe-chieftain-t64-r6.json",
+   "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r6.webp",
+   "bytes": 303588,
+   "sha256": "b2e978106f9cba21fdc966632612a0390134812d43ac7cabc48815701b345832",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs10-steppe-chieftain-t64-r6-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r6-640.webp",
+     "bytes": 18488
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r6-1280.webp",
+     "bytes": 61174
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r6.webp",
+     "bytes": 303588
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r6-3840.webp",
+     "bytes": 441658
+    }
+   ]
+  },
+  {
+   "id": "f6-leo2a6-steinburg-r7",
+   "round": 7,
+   "map": "urban",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Steinburg, day: Leopard 2A6 v T-90M Proryv",
+    "zh": "斯泰因堡，白天：Leopard 2A6 对 T-90M Proryv"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leo2a6",
+     "displayName": "Leopard 2A6",
+     "paint": "urbanblock"
+    },
+    {
+     "role": "foe",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "digital"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/f6-leo2a6-steinburg-r7.json",
+   "path": "/media/versus-r1/f6-leo2a6-steinburg-r7.webp",
+   "bytes": 390640,
+   "sha256": "641c98c7c9d4dbf2e60ada17fdfc26b6701a6189f01b12576ac8f52d7701fadd",
+   "width": 1920,
+   "height": 1080,
+   "source": "f6-leo2a6-steinburg-r7-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-640.webp",
+     "bytes": 37164
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-1280.webp",
+     "bytes": 112608
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7.webp",
+     "bytes": 390640
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-3840.webp",
+     "bytes": 558038
+    }
+   ]
+  },
+  {
+   "id": "vs04-railyard-leclerc-t14-r7",
+   "round": 7,
+   "map": "railyard",
+   "hour": "golden",
+   "view": "side",
+   "title": {
+    "en": "Cinder Junction, golden hour: Leclerc SXXI v T-14 Armata",
+    "zh": "灰渣枢纽，黄金时刻：Leclerc SXXI 对 T-14 Armata"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leclerc_sxxi",
+     "displayName": "Leclerc SXXI",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t14_armata",
+     "displayName": "T-14 Armata",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs04-railyard-leclerc-t14-r7.json",
+   "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7.webp",
+   "bytes": 292816,
+   "sha256": "11cba26a59dd3e48848f67a806433089c4aa260ec4b3fa89f5cad3e7e7fdce2b",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs04-railyard-leclerc-t14-r7-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7-640.webp",
+     "bytes": 28442
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7-1280.webp",
+     "bytes": 82406
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7.webp",
+     "bytes": 292816
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7-3840.webp",
+     "bytes": 425332
+    }
+   ]
+  },
+  {
+   "id": "vs06-coastal-type10-ztz99a2-r7",
+   "round": 7,
+   "map": "coastal",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Saltmere Bay, day: Type 10 v ZTZ-99A2",
+    "zh": "盐沼湾，白天：Type 10 对 ZTZ-99A2"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "type10",
+     "displayName": "Type 10",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "ztz99a2",
+     "displayName": "ZTZ-99A2",
+     "paint": "factory"
+    },
+    {
+     "role": "wreck",
+     "id": "type10",
+     "displayName": "Type 10",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs06-coastal-type10-ztz99a2-r7.json",
+   "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r7.webp",
+   "bytes": 281948,
+   "sha256": "d6526c4c0add8a6e372509d31391baf14ae85cb859feb17e5612ac05682b844c",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs06-coastal-type10-ztz99a2-r7-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r7-640.webp",
+     "bytes": 22100
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r7-1280.webp",
+     "bytes": 69478
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r7.webp",
+     "bytes": 281948
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs06-coastal-type10-ztz99a2-r7-3840.webp",
+     "bytes": 411060
+    }
+   ]
+  },
+  {
+   "id": "vs07-autumn-ariete-t62-r7",
+   "round": 7,
+   "map": "autumn",
+   "hour": "golden",
+   "view": "side",
+   "title": {
+    "en": "Amberford, golden hour: C2 Ariete v T-62MV-1",
+    "zh": "安伯福，黄金时刻：C2 Ariete 对 T-62MV-1"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "c2_ariete",
+     "displayName": "C2 Ariete",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t62mv1",
+     "displayName": "T-62MV-1",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs07-autumn-ariete-t62-r7.json",
+   "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7.webp",
+   "bytes": 274020,
+   "sha256": "47a45a09e977a03299730baf43de76a8a6c73d1a45c8abd2f76b2839272bdffe",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs07-autumn-ariete-t62-r7-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7-640.webp",
+     "bytes": 26702
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7-1280.webp",
+     "bytes": 77420
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7.webp",
+     "bytes": 274020
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7-3840.webp",
+     "bytes": 396646
+    }
+   ]
+  },
+  {
+   "id": "vs08-winter-cv90-bmp3-r7",
+   "round": 7,
+   "map": "winter",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Frosthollow, day: CV90 Mk 4 v BMP-3",
+    "zh": "霜谷，白天：CV90 Mk 4 对 BMP-3"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "cv90_mk4",
+     "displayName": "CV90 Mk 4",
+     "paint": "winter"
+    },
+    {
+     "role": "foe",
+     "id": "bmp3",
+     "displayName": "BMP-3",
+     "paint": "winter"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs08-winter-cv90-bmp3-r7.json",
+   "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7.webp",
+   "bytes": 207656,
+   "sha256": "ef38bfcd93f327141ed7da3338442314fd9a5995a43977092a40045a4f699092",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs08-winter-cv90-bmp3-r7-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7-640.webp",
+     "bytes": 19976
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7-1280.webp",
+     "bytes": 55102
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7.webp",
+     "bytes": 207656
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7-3840.webp",
+     "bytes": 285844
+    }
+   ]
+  },
+  {
+   "id": "vs09-alpine-strv122-t80bv-r7",
+   "round": 7,
+   "map": "alpine",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Glacier Pass, day: Stridsvagn 122 v T-80BV",
+    "zh": "冰川关，白天：Stridsvagn 122 对 T-80BV"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "strv122",
+     "displayName": "Stridsvagn 122",
+     "paint": "winter"
+    },
+    {
+     "role": "foe",
+     "id": "t80bv",
+     "displayName": "T-80BV",
+     "paint": "winter"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs09-alpine-strv122-t80bv-r7.json",
+   "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7.webp",
+   "bytes": 239942,
+   "sha256": "3bf558d6cd7ae58129ced151e1b4c7d0942adbe20337826fce831d09ae80ce38",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs09-alpine-strv122-t80bv-r7-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7-640.webp",
+     "bytes": 24332
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7-1280.webp",
+     "bytes": 64946
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7.webp",
+     "bytes": 239942
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7-3840.webp",
+     "bytes": 311978
+    }
+   ]
+  },
+  {
+   "id": "vs10-steppe-chieftain-t64-r7",
+   "round": 7,
+   "map": "steppe",
+   "hour": "golden",
+   "view": "side",
+   "title": {
+    "en": "Tarkhan Steppe, golden hour: Chieftain Mk 10 v T-64BV1",
+    "zh": "塔尔罕草原，黄金时刻：Chieftain Mk 10 对 T-64BV1"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "chieftain_mk10",
+     "displayName": "Chieftain Mk 10",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t64bv1",
+     "displayName": "T-64BV1",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs10-steppe-chieftain-t64-r7.json",
+   "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7.webp",
+   "bytes": 404192,
+   "sha256": "995e5c530c1d8e047a647b775c588006255431e9a7ef7e2f199f630745def349",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs10-steppe-chieftain-t64-r7-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7-640.webp",
+     "bytes": 39208
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7-1280.webp",
+     "bytes": 114140
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7.webp",
+     "bytes": 404192
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7-3840.webp",
+     "bytes": 595552
+    }
+   ]
+  },
+  {
+   "id": "vs04-railyard-leclerc-t14-r7-top",
+   "round": 4,
+   "map": "railyard",
+   "hour": "golden",
+   "view": "top",
+   "title": {
+    "en": "Cinder Junction, golden hour, from above: Leclerc SXXI v T-14 Armata",
+    "zh": "灰渣枢纽，黄金时刻，俯瞰：Leclerc SXXI 对 T-14 Armata"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leclerc_sxxi",
+     "displayName": "Leclerc SXXI",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t14_armata",
+     "displayName": "T-14 Armata",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs04-railyard-leclerc-t14-r7-top.json",
+   "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7-top.webp",
+   "bytes": 488380,
+   "sha256": "7a90e6a2ed3eb9afa767a277ba122306b53edad14d54a6b5555ea9cbc72fd2a7",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs04-railyard-leclerc-t14-r7-top-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7-top-640.webp",
+     "bytes": 38540
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7-top-1280.webp",
+     "bytes": 127778
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7-top.webp",
+     "bytes": 488380
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs04-railyard-leclerc-t14-r7-top-3840.webp",
+     "bytes": 683370
+    }
+   ]
+  },
+  {
+   "id": "vs10-steppe-chieftain-t64-r7-top",
+   "round": 4,
+   "map": "steppe",
+   "hour": "golden",
+   "view": "top",
+   "title": {
+    "en": "Tarkhan Steppe, golden hour, from above: Chieftain Mk 10 v T-64BV1",
+    "zh": "塔尔罕草原，黄金时刻，俯瞰：Chieftain Mk 10 对 T-64BV1"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "chieftain_mk10",
+     "displayName": "Chieftain Mk 10",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t64bv1",
+     "displayName": "T-64BV1",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs10-steppe-chieftain-t64-r7-top.json",
+   "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7-top.webp",
+   "bytes": 536044,
+   "sha256": "56e41380db4099d95ce087d34fc7082eefc00bad693cb9ccc78d3bd563d52cd7",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs10-steppe-chieftain-t64-r7-top-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7-top-640.webp",
+     "bytes": 33396
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7-top-1280.webp",
+     "bytes": 119846
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7-top.webp",
+     "bytes": 536044
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs10-steppe-chieftain-t64-r7-top-3840.webp",
+     "bytes": 912608
+    }
+   ]
+  },
+  {
+   "id": "f6-leo2a6-steinburg-r7-top",
+   "round": 3,
+   "map": "urban",
+   "hour": "day",
+   "view": "top",
+   "title": {
+    "en": "Steinburg, day, from above: Leopard 2A6 v T-90M Proryv",
+    "zh": "斯泰因堡，白天，俯瞰：Leopard 2A6 对 T-90M Proryv"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leo2a6",
+     "displayName": "Leopard 2A6",
+     "paint": "urbanblock"
+    },
+    {
+     "role": "foe",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "digital"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/f6-leo2a6-steinburg-r7-top.json",
+   "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-top.webp",
+   "bytes": 391922,
+   "sha256": "c871f9503cb13914b85c8a9b8611bfdef3f9c1b1f0268254f14649346bf87ff3",
+   "width": 1920,
+   "height": 1080,
+   "source": "f6-leo2a6-steinburg-r7-top-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-top-640.webp",
+     "bytes": 42750
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-top-1280.webp",
+     "bytes": 117352
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-top.webp",
+     "bytes": 391922
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-top-3840.webp",
+     "bytes": 534368
+    }
+   ]
+  },
+  {
+   "id": "vs07-autumn-ariete-t62-r7-top",
+   "round": 4,
+   "map": "autumn",
+   "hour": "golden",
+   "view": "top",
+   "title": {
+    "en": "Amberford, golden hour, from above: C2 Ariete v T-62MV-1",
+    "zh": "安伯福，黄金时刻，俯瞰：C2 Ariete 对 T-62MV-1"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "c2_ariete",
+     "displayName": "C2 Ariete",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t62mv1",
+     "displayName": "T-62MV-1",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs07-autumn-ariete-t62-r7-top.json",
+   "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7-top.webp",
+   "bytes": 465302,
+   "sha256": "6660b8d904e078bb0def3057d4056507d2c15669c0e6f5f6343ee73727f3ed27",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs07-autumn-ariete-t62-r7-top-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7-top-640.webp",
+     "bytes": 34278
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7-top-1280.webp",
+     "bytes": 111388
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7-top.webp",
+     "bytes": 465302
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs07-autumn-ariete-t62-r7-top-3840.webp",
+     "bytes": 672360
+    }
+   ]
+  },
+  {
+   "id": "vs08-winter-cv90-bmp3-r7-top",
+   "round": 4,
+   "map": "winter",
+   "hour": "day",
+   "view": "top",
+   "title": {
+    "en": "Frosthollow, day, from above: CV90 Mk 4 v BMP-3",
+    "zh": "霜谷，白天，俯瞰：CV90 Mk 4 对 BMP-3"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "cv90_mk4",
+     "displayName": "CV90 Mk 4",
+     "paint": "winter"
+    },
+    {
+     "role": "foe",
+     "id": "bmp3",
+     "displayName": "BMP-3",
+     "paint": "winter"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs08-winter-cv90-bmp3-r7-top.json",
+   "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7-top.webp",
+   "bytes": 233110,
+   "sha256": "29ef52922f19d689eb72858f51f6b20d0635d25d8731ac5fe5629d913bc5bbe0",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs08-winter-cv90-bmp3-r7-top-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7-top-640.webp",
+     "bytes": 21334
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7-top-1280.webp",
+     "bytes": 59884
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7-top.webp",
+     "bytes": 233110
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs08-winter-cv90-bmp3-r7-top-3840.webp",
+     "bytes": 307794
+    }
+   ]
+  },
+  {
+   "id": "vs09-alpine-strv122-t80bv-r7-top",
+   "round": 4,
+   "map": "alpine",
+   "hour": "day",
+   "view": "top",
+   "title": {
+    "en": "Glacier Pass, day, from above: Stridsvagn 122 v T-80BV",
+    "zh": "冰川关，白天，俯瞰：Stridsvagn 122 对 T-80BV"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "strv122",
+     "displayName": "Stridsvagn 122",
+     "paint": "winter"
+    },
+    {
+     "role": "foe",
+     "id": "t80bv",
+     "displayName": "T-80BV",
+     "paint": "winter"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs09-alpine-strv122-t80bv-r7-top.json",
+   "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7-top.webp",
+   "bytes": 300884,
+   "sha256": "6ff56b49d8b133c05771c22cafa4c55989e4f6f3e95c3d0745a94ab09f750068",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs09-alpine-strv122-t80bv-r7-top-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7-top-640.webp",
+     "bytes": 20882
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7-top-1280.webp",
+     "bytes": 65634
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7-top.webp",
+     "bytes": 300884
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs09-alpine-strv122-t80bv-r7-top-3840.webp",
+     "bytes": 426098
+    }
+   ]
+  },
+  {
+   "id": "vs03-reservoir-k2-vt4a1-r8",
+   "round": 8,
+   "map": "reservoir",
+   "hour": "golden",
+   "view": "side",
+   "title": {
+    "en": "Highland Reservoir, golden hour: K2 Black Panther v VT-4A1",
+    "zh": "高地水库，黄金时刻：K2 Black Panther 对 VT-4A1"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "k2_black_panther",
+     "displayName": "K2 Black Panther",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "vt4a1",
+     "displayName": "VT-4A1",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/vs03-reservoir-k2-vt4a1-r8.json",
+   "path": "/media/versus-r1/vs03-reservoir-k2-vt4a1-r8.webp",
+   "bytes": 322240,
+   "sha256": "c5d4259dad76e7245e883a5b52ad3f690e60b49ea0d2418df229f66b143503e8",
+   "width": 1920,
+   "height": 1080,
+   "source": "vs03-reservoir-k2-vt4a1-r8-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/vs03-reservoir-k2-vt4a1-r8-640.webp",
+     "bytes": 25670
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/vs03-reservoir-k2-vt4a1-r8-1280.webp",
+     "bytes": 81088
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/vs03-reservoir-k2-vt4a1-r8.webp",
+     "bytes": 322240
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/vs03-reservoir-k2-vt4a1-r8-3840.webp",
+     "bytes": 472188
+    }
+   ]
+  },
+  {
+   "id": "f7-type90-column-r8",
+   "round": 8,
+   "map": "frontier",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Frontier Basin, day: Type 90 v T-72BU",
+    "zh": "边疆盆地，白天：Type 90 对 T-72BU"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "type90",
+     "displayName": "Type 90",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t72bu",
+     "displayName": "T-72BU",
+     "paint": "factory"
+    },
+    {
+     "role": "ally",
+     "id": "type90",
+     "displayName": "Type 90",
+     "paint": "factory"
+    },
+    {
+     "role": "wreck",
+     "id": "t72bu",
+     "displayName": "T-72BU",
+     "paint": "factory"
+    },
+    {
+     "role": "wreck",
+     "id": "t80",
+     "displayName": "T-80",
+     "paint": "factory"
+    },
+    {
+     "role": "wreck",
+     "id": "bmp2",
+     "displayName": "BMP-2",
+     "paint": "factory"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/f7-type90-column-r8.json",
+   "path": "/media/versus-r1/f7-type90-column-r8.webp",
+   "bytes": 403742,
+   "sha256": "d68bcc81ec2918f29fdbd53fa454669845fed0f1ce0d103a34cd50c2fa811fd5",
+   "width": 1920,
+   "height": 1080,
+   "source": "f7-type90-column-r8-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/f7-type90-column-r8-640.webp",
+     "bytes": 32936
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/f7-type90-column-r8-1280.webp",
+     "bytes": 100812
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/f7-type90-column-r8.webp",
+     "bytes": 403742
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/f7-type90-column-r8-3840.webp",
+     "bytes": 584080
+    }
+   ]
+  },
+  {
+   "id": "f6-leo2a6-steinburg-r7-boot",
+   "round": 3,
+   "map": "urban",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Steinburg, day: Leopard 2A6 v T-90M Proryv",
+    "zh": "斯泰因堡，白天：Leopard 2A6 对 T-90M Proryv"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leo2a6",
+     "displayName": "Leopard 2A6",
+     "paint": "urbanblock"
+    },
+    {
+     "role": "foe",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "digital"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/f6-leo2a6-steinburg-r7-boot.json",
+   "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-boot.webp",
+   "bytes": 405202,
+   "sha256": "c71be877c23d9664e496d700851cd138ef109563d6b715dd503c6a0d7df3496b",
+   "width": 1920,
+   "height": 1080,
+   "source": "f6-leo2a6-steinburg-r7-boot-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-boot-640.webp",
+     "bytes": 38000
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-boot-1280.webp",
+     "bytes": 114154
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-boot.webp",
+     "bytes": 405202
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/f6-leo2a6-steinburg-r7-boot-3840.webp",
+     "bytes": 580980
+    }
+   ]
+  },
+  {
+   "id": "s199-m1a2-x-desert",
+   "round": 4,
+   "map": "desert",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Sirocco Wadi, day: M1A2 Abrams v T-90M Proryv",
+    "zh": "西罗科旱谷，白天：M1A2 Abrams 对 T-90M Proryv"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "m1a2_abrams",
+     "displayName": "M1A2 Abrams",
+     "paint": "service_usa_desert"
+    },
+    {
+     "role": "ally",
+     "id": "m551a1_tts",
+     "displayName": "M551A1 TTS",
+     "paint": "service_usa_desert"
+    },
+    {
+     "role": "foe",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "service_t90m"
+    },
+    {
+     "role": "foe",
+     "id": "t72b3m_2016",
+     "displayName": "T-72B3M obr. 2016",
+     "paint": "service_t90m"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/s199-m1a2-x-desert.json",
+   "path": "/media/versus-r1/s199-m1a2-x-desert.webp",
+   "bytes": 246458,
+   "sha256": "14ab53dd5f6e55a067b57ae1935e394e05e04bda28e268e2deb832c42c03b56f",
+   "width": 1920,
+   "height": 1080,
+   "source": "s199-m1a2-x-desert-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/s199-m1a2-x-desert-640.webp",
+     "bytes": 24686
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/s199-m1a2-x-desert-1280.webp",
+     "bytes": 68192
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/s199-m1a2-x-desert.webp",
+     "bytes": 246458
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/s199-m1a2-x-desert-3840.webp",
+     "bytes": 341270
+    }
+   ]
+  },
+  {
+   "id": "s49-orchard-sunset-modern-r14",
+   "round": 14,
+   "map": "orchard",
+   "hour": "day",
+   "view": "side",
+   "title": {
+    "en": "Orchard Valley, day: Leclerc XLR v T-72B3",
+    "zh": "果园谷，白天：Leclerc XLR 对 T-72B3"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leclerc_xlr",
+     "displayName": "Leclerc XLR",
+     "paint": "sig_amx10p"
+    },
+    {
+     "role": "ally",
+     "id": "leclerc_s2",
+     "displayName": "Leclerc S2",
+     "paint": "sig_amx10p"
+    },
+    {
+     "role": "ally",
+     "id": "leclerc_sxxi",
+     "displayName": "Leclerc SXXI",
+     "paint": "sig_amx10p"
+    },
+    {
+     "role": "foe",
+     "id": "t72b3",
+     "displayName": "T-72B3",
+     "paint": "service_soviet_coldwar"
+    },
+    {
+     "role": "foe",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "service_soviet_coldwar"
+    }
+   ],
+   "scene": "tools/media-r5/versus/scenes/s49-orchard-sunset-modern-r14.json",
+   "path": "/media/versus-r1/s49-orchard-sunset-modern-r14.webp",
+   "bytes": 283826,
+   "sha256": "34d619fb6d2faac263a0de2247b0e892195c7bca8f53d5bf1b5c137727f811ad",
+   "width": 1920,
+   "height": 1080,
+   "source": "s49-orchard-sunset-modern-r14-1920.webp",
+   "rungs": [
+    {
+     "width": 640,
+     "path": "/media/versus-r1/s49-orchard-sunset-modern-r14-640.webp",
+     "bytes": 28506
+    },
+    {
+     "width": 1280,
+     "path": "/media/versus-r1/s49-orchard-sunset-modern-r14-1280.webp",
+     "bytes": 80580
+    },
+    {
+     "width": 1920,
+     "path": "/media/versus-r1/s49-orchard-sunset-modern-r14.webp",
+     "bytes": 283826
+    },
+    {
+     "width": 3840,
+     "path": "/media/versus-r1/s49-orchard-sunset-modern-r14-3840.webp",
+     "bytes": 406426
+    }
+   ]
+  }
+ ]
+}

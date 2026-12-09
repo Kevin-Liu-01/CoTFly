@@ -11,16 +11,16 @@ const spec = (id, nation, base) => ({
   visual: { scheme: 'digital', base, weather: base, patches: ['#111111', '#eeeeee'] },
 });
 
-const burlak = spec('t90a_burlak', 'Russia', '#435039');
-const t90m = spec('t90m', 'Russia', '#3f5138');
-const abrams = spec('m1a2', 'USA', '#b09466');
-const k2 = spec('k2', 'South Korea', '#465341');
+const burlak = spec('t90a_burlak_proto', 'Russia', '#435039');
+const t90am = spec('t90am', 'Russia', '#3f5138');
+const abrams = spec('m1a1_abrams_hc', 'USA', '#b09466');
+const xk2_black_panther = spec('xk2_black_panther', 'South Korea', '#465341');
 
 assert.equal(garageWorkshopFinishKey(burlak), 'service_t90m');
-assert.equal(garageWorkshopFinishKey(t90m), 'service_t90m',
+assert.equal(garageWorkshopFinishKey(t90am), 'service_t90m',
   'both Russian exhibits must share one immutable service palette');
 assert.equal(garageWorkshopFinishKey(abrams), 'service_usa_desert');
-assert.equal(garageWorkshopFinishKey(k2), 'service_bmp3_rok');
+assert.equal(garageWorkshopFinishKey(xk2_black_panther), 'service_bmp3_rok');
 
 const palette = createGarageWorkshopMaterialPalette(burlak, {});
 assert.equal(palette.textureCount, 0, 'background exhibits must allocate no texture maps');
@@ -29,8 +29,8 @@ assert.equal(palette.hull.type, 'MeshStandardMaterial',
   'service paint must reuse the resident Garage shader family');
 assert.equal(palette.hull.vertexColors, false,
   'service paint must not preserve a builder-specific camouflage colour channel');
-assert.equal(palette.hull, palette.barrel, 'painted armor and gun share one static finish');
-assert.equal(palette.trackLink, palette.spareTrack, 'live and spare track steel share one static material');
+assert.ok(palette.hull === palette.barrel, 'painted armor and gun share one static finish');
+assert.ok(palette.trackLink === palette.spareTrack, 'live and spare track steel share one static material');
 for (const material of new Set([
   palette.hull,
   palette.wheels,
@@ -44,9 +44,9 @@ for (const material of new Set([
   palette.canvasCloth,
   palette.wood,
 ])) {
-  assert.equal(material.map, null, `${material.name} must remain map-free`);
-  assert.equal(material.normalMap, null, `${material.name} must remain normal-map-free`);
-  assert.equal(material.roughnessMap, null, `${material.name} must remain roughness-map-free`);
+  assert.ok(material.map === null, `${material.name} must remain map-free`);
+  assert.ok(material.normalMap === null, `${material.name} must remain normal-map-free`);
+  assert.ok(material.roughnessMap === null, `${material.name} must remain roughness-map-free`);
 }
 palette.dispose();
 

@@ -16,11 +16,13 @@ import {
 type HudBus = Parameters<typeof createBattleHudAccess>[0];
 type HudEngineContext = Parameters<typeof createBattleHudAccess>[1];
 
-export interface MainBattleHudRuntimeOptions {
+interface MainBattleHudRuntimeOptions {
   bus: HudBus;
   engineContext: HudEngineContext;
   perfMeterEnabled(): boolean;
   directionalHitValuesEnabled(): boolean;
+  /** Other tanks' reload strips (Settings › Interface, reload-others-275). */
+  reloadIndicators(): { allyReload: boolean; enemyReload: boolean };
   queueMinimap(): void;
   access?: BattleHudAccess;
 }
@@ -55,13 +57,17 @@ export function createMainBattleHudRuntime(
     options.bus.emit('ui:directionalHitValues', {
       on: options.directionalHitValuesEnabled(),
     });
+    options.bus.emit('ui:reloadIndicators', options.reloadIndicators());
     options.queueMinimap();
     return runtime;
   };
 
   const veil = (hidden: boolean): void => {
     const hud = currentHud();
-    if (hud?.root) hud.root.style.display = hidden ? 'none' : '';
+    // (2026-11-02 audit F8) the HUD decides its root's display from its mode and this veil (hud.ts setVeiled): writing
+    // the style here raced applyMode (a scope flip undid the veil; a veil lifted after the Garage return showed it)
+    if (typeof hud?.setVeiled === 'function') hud.setVeiled(hidden);
+    else if (hud?.root) hud.root.style.display = hidden ? 'none' : '';
     if (hud?.shotInfo?.statsRoot) {
       hud.shotInfo.statsRoot.style.visibility = hidden ? 'hidden' : '';
     }

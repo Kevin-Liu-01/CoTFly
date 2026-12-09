@@ -9,6 +9,9 @@ import {
   SUSPENSION_PATTERN_DEFINITIONS,
   type SuspensionPatternId,
 } from './suspensionPatterns.ts';
+import { runningGearFinishRuleFor, withinRunningGearFinish } from './runningGearFinish.ts';
+import { NATION_WHEEL_AXIAL_FIT } from './nationWheelConstructions.ts';
+import { materialsOf } from './appearanceAudit.ts';
 
 type RunningGearUnitId = string | number | undefined;
 type Side = 'left' | 'right';
@@ -24,6 +27,7 @@ interface RunningGearReceipt {
   wheelZs?: readonly number[];
   suspensionLinkCount?: number;
   suspensionJointCount?: number;
+  suspensionSharedBearings?: number;
   suspensionArmProfile?: string;
   suspensionPlacement?: string;
   [key: string]: RuntimeValue;
@@ -54,12 +58,12 @@ type RenderObject = Object3D & {
   material?: Material | Material[];
 };
 
-export interface WheelQualityIssue {
+interface WheelQualityIssue {
   code: string;
   [key: string]: RuntimeValue;
 }
 
-export interface WheelQualityAudit {
+interface WheelQualityAudit {
   version: 1;
   issues: WheelQualityIssue[];
   patterns: WheelPatternId[];
@@ -79,12 +83,6 @@ const ROAD_WHEEL_NAMES = new Set([
   'gearRoadWheelDiscsRecessed',
   'gearRoadWheelInsets',
 ]);
-
-function materialsOf(object: Object3D): Material[] {
-  const material = (object as RenderObject).material;
-  if (!material) return [];
-  return Array.isArray(material) ? material : [material];
-}
 
 function isWheelPatternId(value: RuntimeValue): value is WheelPatternId {
   return typeof value === 'string' && value in WHEEL_PATTERN_DEFINITIONS;
@@ -118,6 +116,22 @@ function collectWheelPatternIds(receipts: readonly WheelPatternReceipt[]): Set<W
   return patternIds;
 }
 
+/** NATION WHEEL AXIAL FIT (round 40, owner 2026-09-22): a nation construction is drawn between 0.85 and 1.15 of its
+ * donor's axial proportion, and the hull's own width bounds must ask for a fit inside that window — a clamped fit
+ * means the hull's tire width, track width or donor choice is wrong, never the dish. */
+function auditNationWheelAxialFit(receipt: WheelPatternReceipt, issues: WheelQualityIssue[]): void {
+  const standard = receipt.nationStandard as { axialScale?: unknown; axialFitRequested?: unknown; donor?: unknown } | undefined;
+  if (!standard || typeof standard !== 'object') return;
+  const { axialScale, axialFitRequested } = standard;
+  if (typeof axialScale !== 'number' || axialScale < NATION_WHEEL_AXIAL_FIT.min - 1e-6 || axialScale > NATION_WHEEL_AXIAL_FIT.max + 1e-6) {
+    issues.push({ code: 'nation-wheel-axial-fit-outside-window', donor: (standard.donor as RuntimeValue) ?? null, axialScale: (axialScale as RuntimeValue) ?? null });
+  }
+  if (typeof axialFitRequested !== 'number' || Math.abs(axialFitRequested - (axialScale as number)) > 1e-3) {
+    issues.push({ code: 'nation-wheel-axial-fit-clamped', donor: (standard.donor as RuntimeValue) ?? null,
+      axialScale: (axialScale as RuntimeValue) ?? null, axialFitRequested: (axialFitRequested as RuntimeValue) ?? null });
+  }
+}
+
 function auditWheelPatternReceipts(
   receipts: readonly WheelPatternReceipt[],
   issues: WheelQualityIssue[],
@@ -130,6 +144,7 @@ function auditWheelPatternReceipts(
     if (!Number.isInteger(receipt.stations) || (receipt.stations ?? 0) < 2) {
       issues.push({ code: 'invalid-road-wheel-stations', pattern: receipt.id || null });
     }
+    auditNationWheelAxialFit(receipt, issues);
   }
 }
 
@@ -147,12 +162,16 @@ function auditRunningGearReceipts(
         actual: receipt.suspensionLinkCount ?? null,
       });
     }
-    if (receipt.suspensionJointCount !== expectedLinks * 2) {
+    // two joints per arm: its fixed bearing and its moving axle. Paired arms share one fixed bearing, drawn once and
+    // recorded apart (suspensionSharedBearings, 2026-10-10).
+    const sharedBearings = receipt.suspensionSharedBearings ?? 0;
+    if ((receipt.suspensionJointCount ?? 0) + sharedBearings !== expectedLinks * 2
+        || sharedBearings < 0 || sharedBearings > expectedLinks / 2) {
       issues.push({
         code: 'missing-suspension-joints',
         unitId: receipt.unitId ?? null,
         expected: expectedLinks * 2,
-        actual: receipt.suspensionJointCount ?? null,
+        actual: (receipt.suspensionJointCount ?? 0) + sharedBearings,
       });
     }
     if (receipt.suspensionArmProfile !== 'tapered-forged-arm-v1') {
@@ -310,6 +329,58 @@ function auditSuspensionJoints(
   }
 }
 
+/** Per-channel sRGB distance between two hexes (0..255). */
+function hexChannelDistance(a: number, b: number): number {
+  return Math.max(Math.abs(((a >> 16) & 255) - ((b >> 16) & 255)), Math.abs(((a >> 8) & 255) - ((b >> 8) & 255)),
+    Math.abs((a & 255) - (b & 255)));
+}
+
+/** RUNNING-GEAR FINISH (owner 2026-09-22, runningGearFinish.ts): every material on a running-gear mesh — road
+ * wheels and their face layers, return rollers, sprocket and idler bodies and hardware, suspension arms — must
+ * be the finish its role prescribes: fleet rubber on tires and insets, the hull's one scheme wheel paint (the
+ * colour it was tinted to, within 8-bit rounding) or worn steel on painted faces, dark steel on hardware, and
+ * nothing brighter or more saturated than the table's window. Camouflage-mapped paint carries only a
+ * multiplier, so its window is not read. */
+function auditRunningGearFinish(object: Object3D, issues: WheelQualityIssue[]): void {
+  const objectData = object.userData as RunningGearObjectData & { runningGear?: boolean; dynamicWheelFace?: boolean };
+  if (objectData.runningGear !== true && objectData.dynamicWheelFace !== true) return;
+  const name = object.name || object.type;
+  for (const material of materialsOf(object)) {
+    const materialRole = materialAppearanceRole(material);
+    const role = objectData.appearanceRole ?? (typeof materialRole === 'string' ? materialRole : undefined);
+    const rule = runningGearFinishRuleFor(role);
+    if (!rule) continue;
+    if (typeof materialRole !== 'string' || !rule.materialRoles.includes(materialRole)) {
+      issues.push({ code: 'running-gear-finish-role', object: name, role: role ?? null, materialRole: materialRole ?? null, finish: rule.finish });
+      continue;
+    }
+    const color = (material as Material & { color?: { r: number; g: number; b: number; getHex(): number } }).color;
+    if (!color) continue;
+    const hex = color.getHex();
+    if (rule.hex !== undefined) {
+      if (hex !== rule.hex) issues.push({ code: 'running-gear-finish-off-palette', object: name, role: role ?? null, hex, expected: rule.hex });
+      continue;
+    }
+    const mapped = Boolean((material as Material & { map?: unknown }).map);
+    if (mapped) continue; // camouflage-mapped paint: the colour is only a multiplier over the scheme map
+    if (materialRole === 'wheelPaint') {
+      const stamp = (material.userData as { schemeFinishHex?: unknown } | undefined)?.schemeFinishHex;
+      if (typeof stamp !== 'number' || hexChannelDistance(stamp, hex) > 2) {
+        issues.push({ code: 'running-gear-paint-off-scheme', object: name, role: role ?? null, hex, scheme: typeof stamp === 'number' ? stamp : null });
+      }
+      if (!withinRunningGearFinish([color.r, color.g, color.b], rule)) {
+        issues.push({ code: 'running-gear-paint-outside-window', object: name, role: role ?? null, hex, finish: rule.finish });
+      }
+    } else {
+      // worn steel or gunmetal on a painted-face role: dark steel, never a pale or tinted disc
+      const steel = runningGearFinishRuleFor('trackHardware');
+      if (steel && !withinRunningGearFinish([color.r, color.g, color.b], steel)) {
+        issues.push({ code: 'running-gear-steel-outside-window', object: name, role: role ?? null, hex, materialRole });
+      }
+    }
+  }
+}
+
 function auditWheelObject(
   object: Object3D,
   patternIds: ReadonlySet<WheelPatternId>,
@@ -318,6 +389,7 @@ function auditWheelObject(
 ): void {
   const renderObject = object as RenderObject;
   if (!renderObject.isMesh && !renderObject.isInstancedMesh) return;
+  auditRunningGearFinish(object, issues);
   const objectData = object.userData as RunningGearObjectData;
   const name = object.name || '';
   if (!isWheelPartName(name)) return;

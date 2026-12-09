@@ -9,12 +9,12 @@ import { registerHooks } from 'node:module';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import ts from 'typescript-compiler-api';
-import { createCaptureLock } from './capture-lock.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 import { createPropsProfiler, registerProfileCancellation } from './props-build-profile.mjs';
 
 const TOOL = fileURLToPath(import.meta.url);
 const ROOT = process.env.COT_WRECK_PROFILE_ROOT ?? process.argv.find(arg => arg.startsWith('--root='))?.slice(7);
-const INPUTS = Object.freeze({ specId: 't90m', seed: 2526, pop: false, camoSeed: 4532,
+const INPUTS = Object.freeze({ specId: 't90am', seed: 2526, state: 'burnt_out', camoSeed: 4532,
   quality: 'low', geometryQuality: 'low', materialMode: 'geometry-only', proceduralOnly: true, anisotropy: 4 });
 const hash = value => createHash('sha256').update(value).digest('hex');
 const bytes = array => Buffer.from(array.buffer, array.byteOffset, array.byteLength);
@@ -32,8 +32,10 @@ const CALL_STAGES = new Map([
 ]);
 const FACTORY_STAGES = new Set(['boxUV', 'bakeDirt', 'mergeAll', 'buildRunningGear', 'batchMobileStaticChildren',
   'installCoplanarDepthLayers', 'fittedEraSurfaces', 'resolveTankPresentationSetup', 'createNonRenderingTankMaterials']);
-const PROFILE_STAGES = new Set(['buildT90MProryvNative2026', 'buildT90MProryv', 'replaceT90MProryvHull',
-  'replaceT90MProryvTurret', 'enhanceT90MProryvSurface2026', 'finishT90MProryvOwner2026', 'refineT90MProryvArmor2026']);
+// The profiled t90am builds on its source-X twin, the T-90SM (266: the Proryv stack it used to own was retired).
+const PROFILE_SOURCE = 'src/vehicles/profiles/t90X.ts';
+const PROFILE_STAGES = new Set(['buildT90SMX', 'buildT90SMXTurret', 'smFendersAndSkirts', 'modernCheeks', 'modernBins',
+  'modernRoof', 'sourceRoofArmor']);
 
 function identity() {
   assert.ok(ROOT && isAbsolute(ROOT), 'An explicit absolute pinned source root is required');
@@ -138,13 +140,15 @@ export function transformConstructor(source, kind) {
       const name = node.expression.getText(file);
       let enclosing = node.parent;
       while (enclosing && !ts.isFunctionLike(enclosing)) enclosing = enclosing.parent;
-      // Both public entrypoints now drain the same owned generator. Attribute
-      // the stage calls when its body executes, not when an iterator is made.
-      const topStage = /^createTank\w*Stage\d+$/.test(name) && ts.isFunctionDeclaration(enclosing)
-        && ['createTank', 'createTankOwnedSteps'].includes(enclosing.name?.text);
+      // Both public entrypoints drain the same owned generator. Round 46
+      // (docs/CLEANUP-2026-09-22.md §4.1) inlined the machine-generated stage
+      // wrappers, so every plain call the owned body makes directly is one
+      // stage: attribute it when the body executes, not when an iterator is made.
+      const ownedStage = ts.isIdentifier(node.expression) && enclosing && ts.isFunctionDeclaration(enclosing)
+        && ['createTank', 'createTankOwnedSteps', 'buildTankCoreSteps', 'createTankRuntimeSteps'].includes(enclosing.name?.text);
       const explicit = ['finalizeVehicleMarkingSeats', 'applyVerifiedVehicleMarkingSeats', 'installProceduralShadowProxies',
         'normalizeTankAppearance', 'finalizeVehicleNightLighting', 'attachTankDecorations'].includes(name);
-      if (topStage || explicit) instrument(node, name);
+      if (ownedStage || explicit) instrument(node, name);
     }
     ts.forEachChild(node, visit);
   };
@@ -153,6 +157,12 @@ export function transformConstructor(source, kind) {
   for (const edit of edits.sort((a, b) => b.at - a.at)) transformed = transformed.slice(0, edit.at) + edit.text + transformed.slice(edit.at);
   assert.equal(ts.createSourceFile(`${kind}.ts`, transformed, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS).parseDiagnostics.length, 0);
   assert.ok(Object.keys(stages).length >= (kind === 'factory' ? 30 : PROFILE_STAGES.size), 'Expected constructor attribution coverage');
+  // The core (buildTankCoreSteps) and the runtime (createTankRuntimeSteps) both own stages: losing either owner's
+  // attribution must fail, not profile the other alone.
+  if (kind === 'factory') {
+    const expressions = new Set(Object.values(stages).map((stage) => stage.expression));
+    assert.ok(['createTankMaterials', 'applyInteriorFills'].every((name) => expressions.has(name)), 'Expected constructor attribution coverage');
+  }
   return { source: transformed, stages };
 }
 
@@ -192,7 +202,7 @@ async function worker(mode) {
   ]);
   const constructorTargets = new Map([
     [pathToFileURL(join(ROOT, 'src/vehicles/tankFactoryCore.ts')).href, 'factory'],
-    [pathToFileURL(join(ROOT, 'src/vehicles/profiles/t90.ts')).href, 'profile'],
+    [pathToFileURL(join(ROOT, PROFILE_SOURCE)).href, 'profile'],
   ]);
   const hooks = {}, observedModules = new Set(), constructorStages = {};
   const loader = registerHooks({ load(url, context, nextLoad) {
@@ -219,7 +229,7 @@ async function worker(mode) {
     const builderAcquisitionMs = performance.now() - acquisitionStart;
     const start = performance.now();
     baked = bakeTankWreck({ anisotropy: INPUTS.anisotropy, setupShadowMaterial() {} }, INPUTS.specId,
-      { seed: INPUTS.seed, pop: INPUTS.pop });
+      { seed: INPUTS.seed, state: INPUTS.state });
     const bakeMs = performance.now() - start;
     assert.ok(baked, 'Exact real T-90M bake must succeed');
     for (const name of [...BODY_STAGES.values(), ...GEOMETRY_STAGES.values(), ...CALL_STAGES.values()]) {
@@ -260,14 +270,17 @@ async function run(output, constructorOnly = false) {
       'Compaction spans cover the shared compactInputSteps body, excluding entrypoint eligibility checks',
       'Control and normalization-only candidate modify source in memory; no runtime files are changed'] };
   const write = () => writeFileSync(join(output, 'report.json'), `${JSON.stringify(report, null, 2)}\n`);
-  const lock = createCaptureLock(); let refresh, child;
+  let hold; let child;
   const cancellation = registerProfileCancellation(() => child);
   write();
   console.log(`[wreck-build-profile] pid=${process.pid} stage=capture_lock output=${output}`);
   try {
-    await lock.acquire(45 * 60 * 1000);
+    hold = await openCaptureHold({ label: 'wreck-build-profile', timeoutMs: 45 * 60 * 1000, signals: [] /* its own SIGINT/SIGTERM handler stops the run and writes the report */ });
+    // the hold's own stop (past the cap with a waiter) stops the worker as a signal does (round 2 U38)
+    hold.signal.addEventListener('abort', () => {
+      report.errors.push(`Capture hold stopped: ${hold.signal.reason?.message ?? hold.signal.reason}`); cancellation.interrupt();
+    }, { once: true });
     report.captureAcquiredAt = new Date().toISOString(); write();
-    refresh = setInterval(() => lock.refresh(), 30000); refresh.unref();
     assert.equal(cancellation.isInterrupted(), false, 'Interrupted while queued (lock admission itself is not abortable)');
     assert.deepEqual(identity(), pinned, 'Pinned source changed while queued');
     // Reverse the middle pair to reduce simple order bias. Every sample has
@@ -283,7 +296,7 @@ async function run(output, constructorOnly = false) {
     report.outputIdentityVerified = true;
   } catch (error) { report.errors.push(String(error)); }
   finally {
-    clearInterval(refresh); lock.release(); report.captureLeaseReleased = true;
+    await hold?.release(); report.captureLeaseReleased = true;
     cancellation.dispose();
     report.finishedAt = new Date().toISOString(); report.ok = !cancellation.isInterrupted() && !report.errors.length && report.outputIdentityVerified === true; write();
   }
@@ -307,7 +320,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
       transform(geometrySource, mode, 'geometry');
     }
     transformConstructor(readFileSync(join(ROOT, 'src/vehicles/tankFactoryCore.ts'), 'utf8'), 'factory');
-    transformConstructor(readFileSync(join(ROOT, 'src/vehicles/profiles/t90.ts'), 'utf8'), 'profile');
+    transformConstructor(readFileSync(join(ROOT, PROFILE_SOURCE), 'utf8'), 'profile');
     console.log('wreck-build-profile: exact hooks and in-memory candidate syntax pass; no tank built');
   } else { console.error('Use --root=/absolute/pinned-source --out=/absolute/new-output (or --selftest instead of --out).'); process.exitCode = 2; }
 }

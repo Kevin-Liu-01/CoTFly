@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import type { GeometryBuckets } from './exteriorDetailKit.ts';
 
-export interface StructureAssemblyAudit {
+interface StructureAssemblyAudit {
   readonly parts: number;
   readonly groundedParts: number;
   readonly unsupportedParts: number;
@@ -71,7 +71,3 @@ export function auditStructureAssembly(buckets: GeometryBuckets): StructureAssem
   });
 }
 
-export const structureAssemblyLimits = Object.freeze({
-  contactEpsilonM: CONTACT_EPSILON_M,
-  groundEpsilonM: GROUND_EPSILON_M,
-});

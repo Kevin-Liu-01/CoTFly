@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near=(actual,expected,tolerance,label)=>assert.ok(Number.isFinite(actual)&&Math.abs(actual-expected)<=tolerance,
-  `${label}: ${actual} versus independent source ${expected} ± ${tolerance}`);
 function cast(root,origin,direction) {
   return new THREE.Raycaster(new THREE.Vector3(...origin),new THREE.Vector3(...direction),0,8)
     .intersectObject(root,true).filter(hit=>{
@@ -13,7 +13,8 @@ function cast(root,origin,direction) {
 }
 
 for(const quality of ['high','low']) {
-  const tank=createTank('t90m_x',null,{proceduralOnly:true,geometryReceipt:true,quality});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('t90m',null,{proceduralOnly:true,geometryReceipt:true,quality});
   try {
     tank.root.updateMatrixWorld(true);
     const hull=tank.root.getObjectByName('rig_hull'),armor=tank.root.getObjectByName('hull');
@@ -23,7 +24,8 @@ for(const quality of ['high','low']) {
           `${quality}: fender crown bends down without old constant-height forward shelf`);
       }
       const well=cast(armor,[side*1.43,.90,3.3],[0,1,0])[0];
-      near(well?.point.y,1.145,.003,`${quality}: actual open space above idler, not a solid mudguard block`);
+      // (267) the rolled bow sheet is 16 mm (the fender sheet it continues was 22 mm): its underside over the idler
+      near(well?.point.y,1.151,.003,`${quality}: actual open space above idler, not a solid mudguard block`);
       const lip=cast(armor,[side*1.4,.85,3.55],[0,0,1])[0];
       assert.ok(lip?.point.z>3.70,`${quality}: curved forward lip leaves the wheel well open`);
       near(cast(armor,[side*1.4,0,-3.3],[0,1,0])[0]?.point.y,.813344,.003,

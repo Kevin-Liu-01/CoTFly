@@ -1,4 +1,5 @@
-import { acquireCaptureLock as acquireLock, refreshCaptureLock, releaseCaptureLock as releaseLock } from './capture-lock.mjs';
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 // SCENE STUDIO self-test (docs/STUDIO.md §Self-test).
 // Usage: node tools/studio-selftest.mjs [--out shots/studio-selftest] [--keep]
 //
@@ -24,13 +25,11 @@ import puppeteer from 'puppeteer';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { MAP_IDS } from '../src/world/maps/index.ts';
+import { readinessExpression, waitForBootLoaded } from './game-readiness.mjs';
 
 // --- exclusive harness lock (FIFO ticket protocol, see screenshot.mjs) ------
 
-await acquireLock(20 * 60 * 1000);
-process.on('exit', releaseLock);
-const lockRefresher = setInterval(() => { refreshCaptureLock(); }, 60 * 1000);
-lockRefresher.unref();
+const hold = await openCaptureHold({ label: 'studio-selftest', timeoutMs: 20 * 60 * 1000 });
 
 // --- options -----------------------------------------------------------------
 const args = process.argv.slice(2);
@@ -62,7 +61,7 @@ await server.listen();
 const url = `http://localhost:${server.config.server.port}/`;
 console.log(`[studio-selftest] vite up at ${url}`);
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -80,9 +79,9 @@ const DESERT_SCENE = {
   map: 'desert',
   seed: 5000,
   actors: [
-    { id: 't90m', name: 'shooter', pos: [-26, -14], facingDeg: 60, turretDeg: 0, gunDeg: 1.5, camo: 'desert', state: 'intact', smoking: true },
-    { id: 'tiger1', name: 'victim', pos: [26, 16], facingDeg: 285, turretDeg: -20, gunDeg: 0, state: 'intact' },
-    { id: 'm4a3e8', name: 'wreck', pos: [10, -26], facingDeg: 152, turretDeg: 35, gunDeg: -4, state: 'wrecked-burnt', stateAgeS: 240 },
+    { id: 't90am', name: 'shooter', pos: [-26, -14], facingDeg: 60, turretDeg: 0, gunDeg: 1.5, camo: 'desert', state: 'intact', smoking: true },
+    { id: 'kv2', name: 'victim', pos: [26, 16], facingDeg: 285, turretDeg: -20, gunDeg: 0, state: 'intact' },
+    { id: 'centurion5_2', name: 'wreck', pos: [10, -26], facingDeg: 152, turretDeg: 35, gunDeg: -4, state: 'wrecked-burnt', stateAgeS: 240 },
   ],
   effects: [
     { type: 'tank_kill', actor: 'victim', tMs: 60, params: { cause: 'ammorack', pop: true } },
@@ -98,8 +97,8 @@ const WINTER_SCENE = {
   map: 'winter',
   seed: 7100,
   actors: [
-    { id: 'leo2a7', name: 'overwatch', pos: [-12, -6], facingDeg: 52, turretDeg: 0, gunDeg: 2, camo: 'winter', state: 'intact' },
-    { id: 'is2', name: 'burnout', pos: [24, 20], facingDeg: 200, turretDeg: 90, gunDeg: -3, state: 'turret-popped', stateAgeS: 90, burning: true },
+    { id: 'leo2_improved', name: 'overwatch', pos: [-12, -6], facingDeg: 52, turretDeg: 0, gunDeg: 2, camo: 'winter', state: 'intact' },
+    { id: 'kv2', name: 'burnout', pos: [24, 20], facingDeg: 200, turretDeg: 90, gunDeg: -3, state: 'turret-popped', stateAgeS: 90, burning: true },
   ],
   effects: [
     { type: 'sparks', at: [24, 21.5], tMs: 700, params: { caliberMm: 100 } },
@@ -134,7 +133,7 @@ try {
   // 1. boot straight into the studio on desert
   const entryStartedAt = Date.now();
   await page.goto(`${url}?studio=1&map=desert`, { waitUntil: 'domcontentloaded', timeout: 120000 });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: 120000 });
+  await waitForBootLoaded(page, { timeout: 120000 });
   // active flips when the studio takes the frame; mapId lands once the
   // chunked world build behind the busy bar finishes
   await page.waitForFunction(
@@ -187,10 +186,11 @@ try {
       groups: [...panel.querySelectorAll('.pgroup')].map((node) => node.dataset.group),
       hiddenSections: [...panel.querySelectorAll('.pgroup .sec')]
         .filter((node) => getComputedStyle(node).display === 'none').length,
-      mapCards: panel.querySelectorAll('.mapCard').length,
-      selectedMap: panel.querySelector('.mapCard[aria-selected="true"]')?.dataset.mapId,
+      // the battlefield picker's cards (battlefieldPicker.ts), built on the first open
+      mapCards: panel.querySelectorAll('.mapPop .cot-c-picker__opt[data-id]').length,
+      selectedMap: panel.querySelector('.mapPop .cot-c-picker__opt[aria-selected="true"]')?.dataset.id,
       hero: panel.querySelector('.mapBtn .mhero')?.getAttribute('src'),
-      previewsHydrated: [...panel.querySelectorAll('.mapCard img')]
+      previewsHydrated: [...panel.querySelectorAll('.mapPop .cot-c-picker__opt img')]
         .filter((image) => image.getAttribute('src')).length,
     };
     mapButton?.click();
@@ -365,12 +365,12 @@ try {
   // scene. This proves the card routes to the same real setMap() path as the API.
   await page.evaluate(() => {
     document.querySelector('.mapBtn')?.click();
-    const winter = document.querySelector('.mapCard[data-map-id="winter"]');
+    const winter = document.querySelector('.mapPop .cot-c-picker__opt[data-id="winter"]');
     if (!winter) throw new Error('winter map card missing');
     winter.click();
   });
   await page.waitForFunction(
-    "window.__STUDIO.mapId === 'winter' && document.querySelector('.mapCard[data-map-id=\"winter\"]')?.getAttribute('aria-selected') === 'true'",
+    "window.__STUDIO.mapId === 'winter' && document.querySelector('.mapPop .cot-c-picker__opt[data-id=\"winter\"]')?.getAttribute('aria-selected') === 'true'",
     { timeout: 120000 },
   );
   const winterPicker = await page.evaluate(() => ({
@@ -588,8 +588,7 @@ try {
 
   // 11. exit hands back to the garage
   await page.evaluate(() => window.__STUDIO.exit());
-  await page.waitForFunction(() => window.__DEBUG.game.phase === 'garage'
-    && !window.__STUDIO.active, { timeout: 15000 });
+  await page.waitForFunction(`${readinessExpression('garage')} && !window.__STUDIO.active`, { timeout: 15000 });
   const after = await page.evaluate(() => ({
     phase: window.__DEBUG.game.phase, active: window.__STUDIO.active,
   }));
@@ -607,5 +606,6 @@ try {
   }
   await browser.close();
   await server.close();
+  await hold.release();
 }
 process.exit(failed || consoleErrors.length ? 1 : 0);

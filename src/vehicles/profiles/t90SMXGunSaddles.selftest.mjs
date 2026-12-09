@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
 import {addT90SMGunSaddles} from './t90SMXGunSaddles.ts';
+import { nearStrict as near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Independent source misc_b mid-span rays, not builder-derived targets.
 const SOURCE=[
@@ -12,10 +14,6 @@ const SOURCE=[
   [6.19367,2.006304602,1.994680998],
   [6.75148,2.007030526,1.994993112],
 ];
-function near(actual,target,tolerance,label) {
-  assert.ok(Number.isFinite(actual)&&Math.abs(actual-target)<tolerance,
-    `${label}: ${actual} vs source ${target} ± ${tolerance}`);
-}
 function helperParts(material) {
   const root=new THREE.Group();root.position.set(.001,1.90309,1.56);
   addT90SMGunSaddles({add(bucket,geometry,x,y,z){
@@ -74,16 +72,17 @@ function testActualSeating(gun,helper,label,material) {
 }
 function testPoseOwnership(tank,gun,label) {
   const pitch=tank.root.getObjectByName('rig_gun'),recoil=tank.root.getObjectByName('rig_recoil');
-  assert.equal(gun.parent,recoil,`${label}: actual saddle buffer lives under recoil`);
+  assert.ok(gun.parent === recoil,`${label}: actual saddle buffer lives under recoil`);
   const before=new THREE.Vector3(0,.121,1.1008).applyMatrix4(gun.matrixWorld),geometry=gun.geometry;
   recoil.position.z=-.20;tank.root.updateMatrixWorld(true);
   const after=new THREE.Vector3(0,.121,1.1008).applyMatrix4(gun.matrixWorld);
   near(after.z-before.z,-.20,.000001,`${label}: saddles physically recoil with barrel`);
   pitch.rotation.x=-14*Math.PI/180;tank.root.updateMatrixWorld(true);
-  assert.equal(gun.geometry,geometry,`${label}: pitch and recoil preserve creation-time buffers`);
+  assert.ok(gun.geometry === geometry,`${label}: pitch and recoil preserve creation-time buffers`);
 }
 for(const quality of ['high','low']) {
-  const tank=createTank('t90sm_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('t90sm',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
   const material=new THREE.MeshBasicMaterial({side:THREE.DoubleSide}),helper=helperParts(material);
   try {
     tank.root.updateMatrixWorld(true);

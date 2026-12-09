@@ -1,3 +1,5 @@
+import { addFieldRoofWeapon } from './fieldRoofWeapon.ts';
+import { antennaPart } from './antennaPart.ts';
 // Independently authored Revolution geometry, measured against the owner's
 // September 2026 reference. The source remains a local comparison asset: no
 // source topology, textures, or runtime loader is used by this builder.
@@ -7,6 +9,7 @@ import { KIT, FITTINGS, orientedSlab } from './kit.ts';
 import { cappedSmokeLauncherGeometry } from '../smokeLauncherGeometry.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 import { leopardReturnRollers } from './leopardReturnRollers.ts';
+import { addVehicleGhillieSuit } from '../ghillieSuit.ts';
 
 type XY = readonly [number, number];
 type Section = { z: number; ring: readonly XY[] };
@@ -73,6 +76,8 @@ function turretSection(z: number, half: number, bottom: number, top: number, ins
 }
 
 export function buildLeopardRevolution(P: TankBuilderPort): void {
+  // 2026-10-10 (owner): the field net and garnish (ghillieFleetSuits.ts Group C), laid on the assembled build
+  addVehicleGhillieSuit(P);
   P.hullG.position.set(0, 0, 0);
   P.turretG.position.set(0, ROOF_BASE, YAW_Z);
   P.gunG.position.set(0.012, 1.856 - ROOF_BASE, 1.60 - YAW_Z);
@@ -97,7 +102,7 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
     wheelY: 0.421, xc: 1.312, trackW: 0.535, trackTh: 0.072,
     sprocket: { z: -2.7783, y: 0.836, r: 0.3514 },
     idler: { z: 3.202, y: 0.809, r: 0.2777 },
-    topY: 1.157, botY: 0.048, paintedEnds: true, arms: true,
+    topY: 1.157, botY: 0.048, floorY: -0.014 /* authored sole datum (2026-09-17 ground-datum reseat) */, paintedEnds: true, arms: true,
     coveredTop: true,
   },[-1.93,-.29,1.25,2.06]));
 
@@ -115,8 +120,16 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
         [side * 1.95, yTop(front) - 0.17, front], [side * 1.64, yTop(front) - 0.015, front],
       ));
       for (const z of [rear + 0.13, front - 0.13]) {
-        P.addEquipment('hullDetail', box(0.025, 0.045, 0.12), side * 1.956, 1.24, z);
-        P.addEquipment('hullDark', cylX(0.016, 0.028, 8), side * 1.972, 1.24, z);
+        // 2026-10-22 (owner float calls): the brackets stood 5-7 mm off the module's raked outer face (on the front
+        // module, whose top falls with the glacis, above its top edge); each now leans with that face and sits on it,
+        // below the edge, its cap riding its outer face as before.
+        const t = (z - rear) / (front - rear), low = 0.77 + 0.05 * t, high = yTop(z) - 0.17;
+        const y = Math.min(1.24, high - 0.035);
+        const rake = Math.atan2(0.07, high - low), faceX = 1.88 + 0.07 * (y - low) / (high - low);
+        const cx = faceX + 0.0125 / Math.cos(rake);
+        P.addEquipment('hullDetail', box(0.025, 0.045, 0.12), side * cx, y, z, 0, 0, -side * rake);
+        P.addEquipment('hullDark', cylX(0.016, 0.028, 8), side * (cx + 0.016 * Math.cos(rake)), y - 0.016 * Math.sin(rake), z,
+          0, 0, -side * rake);
       }
     }
     // Broad front corner follows the same upper glacis angle, not a box
@@ -127,7 +140,7 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
       [side * 1.10, 1.27, 3.49], [side * 1.825, 1.27, 3.49],
       [side * 1.949, 1.368, 2.90], [side * 1.10, 1.368, 2.90],
     ));
-    P.addMudguard('revolution-front-rubber', 'hullRubber', box(0.60, 0.19, 0.045), side * 1.42, 0.977, 3.606, -0.13);
+    P.hangMudguard('revolution-front-rubber', 'hullRubber', box(0.60, 0.19, 0.045), side * 1.42, 0.977, 3.606, -0.13);
     P.addMudguard('revolution-rear-rubber', 'hullRubber', box(0.54, 0.51, 0.045), side * 1.32, 0.63, -3.30, 0.12);
     for (let j = 0; j < 4; j++) {
       const z = -0.72 - j * 0.98;
@@ -135,7 +148,9 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
       P.addEquipment('hullOpenLatticeDark', box(0.31, 0.038, 0.045), side * 1.83, 1.35, z);
       P.addEquipment('hullOpenLattice', box(0.036, 1.59 - low, 0.035), side * 1.984, (1.59 + low) / 2, z);
     }
-    for (let j = 0; j < 13; j++) {
+    // 2026-10-22 (owner float calls): the lowest course had no length (a 6 cm stub clamped on, 22 mm short of the first
+    // upright); the courses start at the second.
+    for (let j = 1; j < 13; j++) {
       const y = 0.735 + j * 0.069;
       const length = Math.max(0.06, Math.min(3.20, (y - 0.735) * 3.20 / 0.305));
       P.addEquipment('hullOpenLattice', box(0.03, 0.019, length), side * 1.984, y, -0.62 - length / 2);
@@ -146,8 +161,11 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
     P.addEquipment('hullDark', box(0.31, 0.16, 0.065), side * 0.72, 1.128, 3.68, -0.15);
     P.addEquipment('hullGlass', markVehicleNightLens(box(0.18, 0.098, 0.008), 'headlight'), side * 0.72, 1.136, 3.716, -0.15);
     P.addEquipment('hullDetail', box(0.33, 0.025, 0.125), side * 0.72, 1.218, 3.667, -0.15);
+    // Release 240 (the owner: "make sure all tank turrets are clear of hulls"): the eye beside the ring stood 8 cm over the
+    // deck inside the turret's low side (1.53 m off the ring's axis, 3 cm over the deck), so the traverse ran through it;
+    // it sits down in its socket to a 2.3 cm loop.
     for (const z of [2.8, 0.95, -1.20, -3.15]) {
-      P.addEquipment('hullDetail', torus(0.035, 0.012, 12, 6), side * 1.45, z > 2 ? 1.40 : 1.57, z, Math.PI / 2);
+      P.addEquipment('hullDetail', torus(0.035, 0.012, 12, 6), side * 1.45, z > 2 ? 1.40 : z === 0.95 ? 1.513 : 1.57, z, Math.PI / 2);
     }
     P.addEquipment('hullDark', box(0.54, 0.19, 0.05), side * 1.16, 1.04, -3.678);
     for (let j = 0; j < 8; j++) P.addEquipment('hullDetail', box(0.47, 0.013, 0.025), side * 1.16, 0.964 + j * 0.022, -3.711);
@@ -174,13 +192,15 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
     P.addEquipment('hullDark', cylZ(0.09, 0.075, 16), side * 0.89, 0.99, -3.67);
   }
   // Engine deck fans, fitted grilles and hatches are non-ballistic equipment.
+  // (release 240: the fans stand 4 cm lower, on the deck; their discs floated 2 cm over it and their rims stood 3 cm into
+  // the bustle's floor, 1.68, which passes over them as the turret turns)
   for (const x of [-0.60, 0.60]) {
-    P.addEquipment('hullDark', cylY(0.52, 0.52, 0.035, 40), x, 1.66, -2.83);
-    P.addEquipment('hullDetail', torus(0.51, 0.023, 40, 8), x, 1.687, -2.83);
+    P.addEquipment('hullDark', cylY(0.52, 0.52, 0.035, 40), x, 1.62, -2.83);
+    P.addEquipment('hullDetail', torus(0.51, 0.023, 40, 8), x, 1.647, -2.83);
     for (let n = -9; n <= 9; n++) {
       const z = n * 0.05;
       const width = 2 * Math.sqrt(Math.max(0, 0.49 ** 2 - z ** 2));
-      P.addEquipment('hullDetail', box(width, 0.014, 0.014), x, 1.684, -2.83 + z);
+      P.addEquipment('hullDetail', box(width, 0.014, 0.014), x, 1.644, -2.83 + z);
     }
   }
   P.addEquipment('hullDetail', box(0.74, 0.035, 0.56), 0.55, 1.539, 1.02);
@@ -205,6 +225,10 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
   for (const side of [-1, 1]) {
     // AMAP cheek chine: distinctly angular in plan and side elevation, with
     // a full-thickness leading face instead of a hollow triangular visor.
+    // Turret symmetry 2026-09-13 kept the outer chine identical on both sides;
+    // owner 2026-09-15 ("bring back its negative space windows on the front of
+    // the turret"): the +X cheek starts at .94 again so the EMES opening below
+    // is real negative space between the mantlet and the outer armour reveal.
     const inner = side > 0 ? 0.94 : 0.39;
     P.add('turret', orientedSlab(
       [side * inner, 0.014, 1.08 - YAW_Z], [side * 1.615, 0.014, 1.08 - YAW_Z],
@@ -225,6 +249,8 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
   // The large EMES opening is actual negative space, almost one metre deep:
   // a low shelf, one full-height outer cheek, and a rear bulkhead/window.
   // Do not bridge its mouth with a roof polygon or paste glass onto armor.
+  // (Removed by the 2026-09-13 symmetry pass, restored 2026-09-15 on the
+  // owner's call; the outer chine stays symmetric with the -X cheek.)
   P.add('turret', orientedSlab(
     [.385,.014,1.08-YAW_Z],[.945,.014,1.08-YAW_Z],[.945,.140,2.096-YAW_Z],[.385,.140,2.096-YAW_Z],
     [.385,.175,1.08-YAW_Z],[.945,.175,1.08-YAW_Z],[.945,.170,2.096-YAW_Z],[.385,.170,2.096-YAW_Z],
@@ -266,8 +292,9 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
   equip('turretDetail', box(0.22, 0.19, 0.28), 1.083, 2.687, -1.58);
   equip('turretDark', box(0.16, 0.16, 0.24), 0.56, 2.650, -1.55);
   equip('turretGlass', box(0.12, 0.115, 0.012), 0.56, 2.650, -1.423);
-  const mg = FITTINGS.pintleMG({ mats: P.mats, cls: 'mag', scale: 0.74,
-    tone: 'two-tone', elev: 0, ammo: false, shield: false, ring: false, seed: 260905 });
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): a working station (the remote MG)
+  const mg = FITTINGS.pintleMG({ mats: P.mats, cls: 'mg3', scale: 0.74,
+    tone: 'two-tone', elev: 0, ammo: false, shield: false, ring: false, seed: 260905, remoteControlled: true, ridingCradle: true });
   mg.name = 'revolutionRemoteMachineGun';
   mg.position.set(0.858, 2.605 - ROOF_BASE, -1.57 - YAW_Z);
   P.turretG.add(mg);
@@ -297,9 +324,9 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
   // Two distinct radio stations measured from the source, not paired rear
   // whips: forward starboard and aft port, with the latter leaning aft.
   equip('turretDetail', cylY(0.045, 0.058, 0.10, 12), 1.049, 2.192, 0.847);
-  equip('turretDark', cylY(0.006, 0.012, 1.724, 8), 1.049, 3.099, 0.847);
+  equip('turretDark', antennaPart(cylY(0.006, 0.012, 1.724, 8)), 1.049, 3.099, 0.847);
   equip('turretDetail', cylY(0.042, 0.055, 0.10, 12), -0.842, 2.303, -1.984);
-  equip('turretDark', cylY(0.006, 0.012, 1.679, 8), -0.842, 3.190, -2.029, -0.053);
+  equip('turretDark', antennaPart(cylY(0.006, 0.012, 1.679, 8)), -0.842, 3.190, -2.029, -0.053);
   // Gun-owned mantlet rolls and armored cover fill the central cheek slot.
   P.add('gunMount', sectionSolid([
     { z: -0.43, ring: [[-.40,-.24],[.40,-.24],[.415,.25],[-.40,.25]] },
@@ -311,6 +338,7 @@ export function buildLeopardRevolution(P: TankBuilderPort): void {
   P.addEquipment('gunMount', box(0.62, 0.024, 0.47), 0.005, 0.281, 0.06);
   for (const x of [-0.28, 0.28]) P.addEquipment('gunDark', cylX(0.023, 0.10, 10), x, 0.292, -0.17);
   KIT.buildGun(P, { len: 4.51, r: 0.077, baseR: 0.16, sleeve: true, evac: 0.46, evacR: 1.92, collar: true });
+  addFieldRoofWeapon(P,[-.60,.699,-.65],30,'Leopard 2 Revolution remote 30 mm cannon',.33,.70);
   P.muzzleZ = 4.51;
   P.topY = 2.866 - ROOF_BASE;
   P.hullG.userData.revolutionGeometry = {

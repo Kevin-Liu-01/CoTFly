@@ -1,15 +1,17 @@
-// Native diagnostic, not timing: actual completed Garage; pin only the two
-// wall-clock CRT animation uniforms, then eight baseline warm frames per pose
-// and synchronous control/A/B/negative framebuffer captures.
+// Native diagnostic, not timing: actual completed Garage; pin only the
+// slideshow's crossfade and CRT clock uniforms, then eight baseline warm
+// frames per pose and synchronous control/A/B/negative framebuffer captures.
 // Owns the shared FIFO lease; do not wrap in another capture-command lease.
 // node tools/garage-draw-range-probe.mjs --url=http://127.0.0.1:4178 --out=/absolute/fresh-directory
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import puppeteer from 'puppeteer';
-import { createCaptureLock } from './capture-lock.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 import { nativeBrowserLaunchOptions, verifyNativeBrowserLaunch } from './native-browser-launch.mjs';
+import { readinessExpression } from './game-readiness.mjs';
 
 export function garageDrawRangeUrl(input) {
   const url = new URL(input);
@@ -107,15 +109,25 @@ function capturePair({ name, angle, baseCamera }) {
   try {
     if (!callbacks.length) throw new Error('no candidate static merged meshes found');
     if (window.__DEBUG.game.phase !== 'garage') throw new Error('expected actual Garage');
-    // CRT onBeforeRender samples performance.now(), even for render(0). Keep
-    // its original scheduling side effects but compare one identical visible
-    // animation phase, without hiding screens or disabling any post pass.
-    for (const name of ['garage_battle_archive_screen', 'garage_battle_archive_screen_secondary']) {
-      const mesh = garageDressing.group.getObjectByName(name), uniform = mesh?.material?.uniforms?.uTime;
-      if (!mesh || !uniform || typeof uniform.value !== 'number') throw new Error(`missing animated CRT: ${name}`);
-      const before = mesh.onBeforeRender, time = uniform.value;
+    // The slideshow's onBeforeRender may start its crossfade between the two
+    // compared renders and advances its CRT hum bar's clock. Keep its
+    // scheduling side effects but pin one identical visible phase (both
+    // images, the crossfade and the clock), without hiding the screen or
+    // disabling any post pass.
+    for (const name of ['garage_slideshow_screen']) {
+      const mesh = garageDressing.group.getObjectByName(name), uniforms = mesh?.material?.uniforms;
+      const uniform = uniforms?.uTransition;
+      if (!mesh || !uniform || typeof uniform.value !== 'number' || typeof uniforms.uTime?.value !== 'number') {
+        throw new Error(`missing slideshow: ${name}`);
+      }
+      const before = mesh.onBeforeRender, time = uniform.value, clock = uniforms.uTime.value;
+      const imageA = uniforms.uImageA.value, imageB = uniforms.uImageB.value;
       clockCallbacks.push({ mesh, before, uniform, time });
-      mesh.onBeforeRender = function (...args) { before.apply(this, args); uniform.value = time; };
+      mesh.onBeforeRender = function (...args) {
+        before.apply(this, args);
+        uniform.value = time; uniforms.uTime.value = clock;
+        uniforms.uImageA.value = imageA; uniforms.uImageB.value = imageB;
+      };
     }
     result.pinnedAnimationClocks = clockCallbacks.map(({ mesh, time }) => ({ name: mesh.name, time }));
     result.eligibleMeshes = callbacks.map(({ mesh }) => ({ name: mesh.name, id: mesh.uuid,
@@ -211,12 +223,11 @@ async function main() {
     url: url.href, viewport: { width: 1280, height: 720, deviceScaleFactor: 1 },
     toolHash: createHash('sha256').update(await readFile(new URL(import.meta.url))).digest('hex'),
     errors: [], pairs: [], failedRequests: [], failedResponses: [] };
-  const lock = createCaptureLock();
-  let browser, refresher;
+  let hold;
+  let browser;
   try {
-    await lock.acquire();
-    refresher = setInterval(() => lock.refresh(), 30_000); refresher.unref();
-    browser = await puppeteer.launch(nativeBrowserLaunchOptions({ headless: 'new', protocolTimeout: 120_000,
+    hold = await openCaptureHold({ label: 'garage-draw-range-probe', timeoutMs: 10 * 60 * 1000 });
+    browser = await launchGuardedBrowser(puppeteer, nativeBrowserLaunchOptions({ headless: 'new', protocolTimeout: 120_000,
       args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'] }));
     report.nativeLaunch = verifyNativeBrowserLaunch(browser);
     const page = await browser.newPage(); await page.setViewport(report.viewport);
@@ -228,8 +239,8 @@ async function main() {
     });
     const response = await page.goto(url.href, { waitUntil: 'networkidle0', timeout: 120_000 });
     report.buildIndexHash = createHash('sha256').update(await response.buffer()).digest('hex');
-    await page.waitForFunction(() => window.__GAME_READY === true && window.__DEBUG?.garageDressing?.isBuilt()
-      && window.__DEBUG.garageDressing.group.userData.optimizationReceipt, { timeout: 120_000 });
+    await page.waitForFunction(`${readinessExpression('garage')} && window.__DEBUG?.garageDressing?.isBuilt()
+      && window.__DEBUG.garageDressing.group.userData.optimizationReceipt`, { timeout: 120_000 });
     report.baseCamera = await page.evaluate(() => {
       const camera = window.__DEBUG.camera;
       return { position: camera.position.toArray(), quaternion: camera.quaternion.toArray(), projection: camera.projectionMatrix.toArray() };
@@ -253,8 +264,7 @@ async function main() {
   } catch (error) { report.errors.push(String(error)); }
   finally {
     try { await browser?.close(); } catch (error) { report.errors.push(`browser cleanup: ${error}`); }
-    clearInterval(refresher);
-    lock.release();
+    await hold?.release();
     report.failures = checkGarageDrawRangeReport(report); report.passed = report.failures.length === 0;
     await writeFile(resolve(out, 'report.json'), `${JSON.stringify(report, null, 2)}\n`, { flag: 'wx' });
   }

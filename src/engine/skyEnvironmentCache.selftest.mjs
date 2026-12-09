@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createHash } from 'node:crypto';
 import { stripTypeScriptTypes } from 'node:module';
 import ts from 'typescript';
 import * as THREE from 'three';
@@ -48,17 +47,17 @@ for (const invalidate of [f => { f.renderer.info = {}; }, f => f.replaceContext(
 }
 const loss = fixture(); loss.install('day'); loss.lose();
 assert.throws(() => loss.install('day'), /live graphics context/);
-assert.equal(loss.scene.environment, null); assert.equal(loss.targets.length, 1);
+assert.ok(loss.scene.environment === null); assert.equal(loss.targets.length, 1);
 loss.restore(); loss.install('day'); assert.equal(loss.targets.length, 2);
 
 for (const dispose of [t => t.dispose(), t => t.texture.dispose()]) {
   const f = fixture(); f.install('day'); const first = f.targets[0]; dispose(first);
-  assert.equal(f.scene.environment, null); f.install('day');
+  assert.ok(f.scene.environment === null); f.install('day');
   assert.equal(f.targets.length, 2); assert.equal(first.disposals, 1, 'external disposal evicts without duplicate RT disposal');
 }
 const rejected = fixture(); rejected.install('day'); rejected.install('night');
 rejected.install('day', { validate: () => { rejected.scene.environment = null; return false; } });
-assert.equal(rejected.scene.environment, null, 'invalid cache hit preserves the validator rescue, not stale IBL');
+assert.ok(rejected.scene.environment === null, 'invalid cache hit preserves the validator rescue, not stale IBL');
 assert.equal(rejected.targets[0].disposals, 1); rejected.install('day');
 assert.equal(rejected.targets.length, 3, 'rejected targets never become another cache hit');
 
@@ -69,7 +68,7 @@ for (const step of ['create', 'validate']) {
     create: () => { if (step === 'create') throw originalError; return f.create(); },
     validate: () => { throw originalError; },
   }), error => error === originalError);
-  assert.equal(f.scene.environment, previous);
+  assert.ok(f.scene.environment === previous);
   assert.equal(f.scene.environmentIntensity, 0.75);
   if (step === 'validate') assert.equal(f.targets[1].disposals, 1);
 }
@@ -78,13 +77,13 @@ assert.throws(() => throwingDisposal.install('night', {
   create: () => { const t = throwingDisposal.create(); t.addEventListener('dispose', () => { throw new Error('cleanup'); }); return t; },
   validate: () => { throw originalError; },
 }), error => error === originalError, 'cleanup cannot replace the original validation error');
-assert.equal(throwingDisposal.scene.environment, throwingDisposal.targets[0].texture);
+assert.ok(throwingDisposal.scene.environment === throwingDisposal.targets[0].texture);
 
 for (const key of ['day', 'night']) {
   const f = fixture(); f.install('day'); const previous = f.targets[0];
   assert.throws(() => f.install(key, { validate: () => { previous.texture.dispose(); throw originalError; } }),
     error => error === originalError);
-  assert.equal(f.scene.environment, null, 'an externally disposed prior environment cannot be resurrected by catch');
+  assert.ok(f.scene.environment === null, 'an externally disposed prior environment cannot be resurrected by catch');
 }
 for (const boundary of ['create', 'validate']) {
   const f = fixture(); f.install('day');
@@ -92,7 +91,7 @@ for (const boundary of ['create', 'validate']) {
     create: () => { const t = f.create(); if (boundary === 'create') f.renderer.info = {}; return t; },
     validate: () => { f.renderer.info = {}; return true; },
   }), /outlived/);
-  assert.equal(f.scene.environment, null); assert.ok(f.targets.every(t => t.disposals === 1));
+  assert.ok(f.scene.environment === null); assert.ok(f.targets.every(t => t.disposals === 1));
 }
 const drain = fixture(); drain.install('day'); drain.install('night');
 drain.targets[0].addEventListener('dispose', () => { throw originalError; });
@@ -104,11 +103,11 @@ drain.install('day'); assert.equal(drain.targets.length, 3);
 const rollback = fixture(); rollback.install('day'); rollback.install('night'); rollback.install('day');
 rollback.targets[1].addEventListener('dispose', () => { throw originalError; });
 assert.throws(() => rollback.install('third'), error => error === originalError);
-assert.equal(rollback.scene.environment, rollback.targets[0].texture, 'eviction failure restores the live prior owner');
+assert.ok(rollback.scene.environment === rollback.targets[0].texture, 'eviction failure restores the live prior owner');
 assert.throws(() => rollback.install('fourth', { validate: () => {
   rollback.targets[0].texture.dispose(); throw originalError;
 } }), error => error === originalError);
-assert.equal(rollback.scene.environment, null, 'rollback retains ownership tracking for a later disposal/failure');
+assert.ok(rollback.scene.environment === null, 'rollback retains ownership tracking for a later disposal/failure');
 
 // Execute the actual sky key/state/bake owner with pinned Sky geometry and
 // recording PMREM. Native render parity remains a separate qualification.
@@ -116,9 +115,13 @@ const source = readFileSync(new URL('./sky.ts', import.meta.url), 'utf8');
 const file = ts.createSourceFile('sky.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const fn = name => file.statements.find(n => ts.isFunctionDeclaration(n) && n.name?.text === name).getText(file);
 const configuredSource = fn('configureSkyUniforms');
-const hash = text => createHash('sha256').update(text).digest('hex');
-// Frozen before this cache change: every radiance formula and injected shader byte.
-assert.equal(hash(configuredSource), 'd946d85018fc2510f8185322f57aa325a701baccb4b2d9e0e959dd8adb376e07');
+// 2026-10-01 (frozen pins retired): the sha256 pin of configureSkyUniforms projected back onto its round-22 text froze
+// every radiance formula and injected shader byte, so any sky redesign failed here. The lunar Earth uniform's wiring is
+// still checked on the current source, and the bake owner below executes the real configureSkyUniforms.
+for (const wiring of ['  u.uEarth ??= { value: 0 };\n  u.uEarth.value = preset.earth;\n', '    shader.uniforms.uEarth = u.uEarth;\n',
+  'uPlanetR, uPlanetTint, uEarth, 1.0 ) * uNight;']) {
+  assert.equal(configuredSource.split(wiring).length, 2, `configureSkyUniforms wires the lunar Earth uniform exactly once: ${wiring.trim()}`);
+}
 const keySource = ['horizonColorKey', 'environmentKey', 'withEnvironmentRenderState', 'disposeEnvironmentSky'].map(fn).join('\n');
 let bakeMethod;
 function visit(node) {
@@ -126,10 +129,12 @@ function visit(node) {
   ts.forEachChild(node, visit);
 }
 visit(file);
-const ownerSource = source.slice(source.indexOf('  let pmrem: '), source.indexOf('  // Sourced-HDRI environment override'));
-function skyFixture() {
+const ownerStart = source.indexOf('  let pmrem: '), ownerEnd = source.indexOf('  // Round 65: the environment of the physically based dome');
+assert.ok(ownerStart >= 0 && ownerEnd > ownerStart, 'the environment owner block is found in sky.ts');
+const ownerSource = source.slice(ownerStart, ownerEnd);
+function skyFixture({ tier = 'desktop' } = {}) {
   const state = { creates: 0, bakes: 0, validations: 0, generatorDisposals: 0,
-    geometryDisposals: 0, materialDisposals: 0, targets: [], inputs: [], failure: '' };
+    atmosphereInfo: null, atmosphereRefreshes: 0, geometryDisposals: 0, materialDisposals: 0, targets: [], inputs: [], failure: '' };
   const scene = new THREE.Scene(); const originalTarget = new THREE.WebGLCubeRenderTarget(8);
   let bound = [originalTarget, 4, 2];
   const renderer = {
@@ -162,6 +167,7 @@ function skyFixture() {
     dispose() { state.generatorDisposals++; }
     fromScene(envScene) {
       state.bakes++; assert.equal(envScene.children.length, 1);
+      assert.equal(state.atmosphereInfo, renderer.info, 'atmosphere LUTs must refresh for this graphics context before the reflection bake');
       const sky = envScene.children[0]; assert.equal(sky.scale.x, 50);
       const u = sky.material.uniforms;
       state.inputs.push([u.uSkyIntensity.value, u.turbidity.value, u.rayleigh.value,
@@ -175,8 +181,17 @@ function skyFixture() {
     }
   }
   const code = `const { renderer, scene, preset, sunDir } = input;
-    const DEFAULT_PRESET = preset, ENV_SKY_SCALE = 50, ENV_INTENSITY_FLOOR = 0.21, HDRI_ENV_URL = null;
-    const loadHdriEnvironment = () => { throw new Error('unexpected HDRI'); };
+    const atmosphereKeySuffixLive = '';
+    // 2026-10-01 (the grounded light model): the owner's environment intensity reads the model's value, null on the
+    // legacy dome this fixture bakes — the authored floor applies exactly as before
+    const physicalEnvIntensity = null;
+    const getDeviceTier = () => input.tier;
+    const refreshAtmosphere = () => { input.refreshAtmosphere(); return false; };
+    const DEFAULT_PRESET = preset, ENV_SKY_SCALE = 50, ENV_INTENSITY_FLOOR = 0.21;
+    // (item 31, 2026-10-11: the lunar Earth's land mask binds a one-texel placeholder until a preset draws the Earth;
+    // this fixture's preset draws none, so the real raster must never be built here)
+    const EARTH_LAND_PLACEHOLDER = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat, THREE.UnsignedByteType);
+    const earthLandTexture = () => { throw new Error('unexpected Earth land raster'); };
     ${configuredSource}\n${keySource}\n${ownerSource}\nconst rig = { ${bakeMethod} };`;
   const make = new Function('THREE', 'Sky', 'SkyEnvironmentCache', 'enforceEnvValidity', 'input',
     stripTypeScriptTypes(code) + '\nreturn { rig, environmentKey: () => environmentKey(renderer, sunDir, preset) };');
@@ -187,14 +202,14 @@ function skyFixture() {
       // The real validator restores target without its cube face/mip.
       renderer.setRenderTarget(renderer.getRenderTarget());
       return true;
-    }, { renderer, scene, preset, sunDir });
+    }, { tier, renderer, scene, preset, sunDir, refreshAtmosphere() { state.atmosphereInfo = renderer.info; state.atmosphereRefreshes++; } });
   return { ...result, state, scene, renderer, preset, sunDir,
     assertRestored() { assert.deepEqual(bound, [originalTarget, 4, 2]); assert.equal(renderer.xr.enabled, true);
       assert.equal(renderer.autoClear, true); assert.equal(renderer.toneMapping, THREE.ACESFilmicToneMapping); } };
 }
 const sky = skyFixture(); sky.rig.bakeEnvironment(); const day = sky.scene.environment;
 sky.preset.skyIntensity = 0.05; sky.rig.bakeEnvironment(); sky.preset.skyIntensity = 1; sky.rig.bakeEnvironment();
-assert.equal(sky.scene.environment, day); assert.equal(sky.state.bakes, 2); assert.equal(sky.state.validations, 3);
+assert.ok(sky.scene.environment === day); assert.equal(sky.state.bakes, 2); assert.equal(sky.state.validations, 3);
 assert.deepEqual(sky.state.inputs[0], [1, 4, 1.2, 0.006 * 1.25, 0.82, ...sky.sunDir.toArray(), 0]);
 assert.equal(sky.state.geometryDisposals, 2); assert.equal(sky.state.materialDisposals, 2); sky.assertRestored();
 for (const field of ['skyIntensity', 'turbidity', 'rayleigh', 'mieCoefficient', 'mieDirectionalG']) {
@@ -216,7 +231,7 @@ for (const failure of ['bake', 'validate', 'geometry', 'restore']) {
   const f = skyFixture(); f.rig.bakeEnvironment(); const previous = f.scene.environment;
   f.preset.skyIntensity = 0.05; f.state.failure = failure;
   assert.throws(() => f.rig.bakeEnvironment(), error => error === originalError, failure);
-  assert.equal(f.scene.environment, previous, `${failure}: original live environment remains installed`);
+  assert.ok(f.scene.environment === previous, `${failure}: original live environment remains installed`);
   assert.equal(f.state.geometryDisposals, 2); assert.equal(f.state.materialDisposals, 2);
   f.assertRestored();
   if (failure === 'validate' || failure === 'geometry') assert.equal(f.state.targets[1].disposals, 1);
@@ -225,6 +240,21 @@ const resetGenerator = skyFixture(); resetGenerator.rig.bakeEnvironment();
 resetGenerator.renderer.info = {}; resetGenerator.rig.bakeEnvironment();
 assert.equal(resetGenerator.state.creates, 2); assert.equal(resetGenerator.state.generatorDisposals, 1);
 assert.equal(resetGenerator.state.targets[0].disposals, 1);
-assert.match(bakeMethod, /if \(HDRI_ENV_URL\)\s*\{\s*loadHdriEnvironment\(HDRI_ENV_URL\);\s*return;/);
-assert.match(source, /null, \(\) => environmentGenerator\(\)\.fromEquirectangular\(tex\)/);
+// (mobile-gpu-reset-278) a phone keeps one baked environment and lets the generator's scratch go after every bake: a
+// second sky re-bakes (no retained hit), the first is released, and every bake makes and disposes its generator
+{
+  const phone = skyFixture({ tier: 'mobile' });
+  phone.rig.bakeEnvironment(); const first = phone.scene.environment;
+  assert.equal(phone.state.creates, 1); assert.equal(phone.state.generatorDisposals, 1, 'the scratch goes after the bake');
+  phone.preset.skyIntensity = 0.05; phone.rig.bakeEnvironment();
+  assert.equal(phone.state.targets[0].disposals, 1, 'one environment kept: the first released when the second installs');
+  phone.preset.skyIntensity = 1; phone.rig.bakeEnvironment();
+  assert.ok(phone.scene.environment !== first, 'the returning sky re-bakes on a phone (no retained second target)');
+  assert.equal(phone.state.bakes, 3); assert.equal(phone.state.creates, 3); assert.equal(phone.state.generatorDisposals, 3);
+  phone.assertRestored();
+  const desk = skyFixture(); desk.rig.bakeEnvironment();
+  assert.equal(desk.state.generatorDisposals, 0, 'a desktop keeps its generator between bakes');
+}
+// (272) the switched-off sourced-HDRI experiment is gone: the procedural bake is the only environment path
+assert.doesNotMatch(source, /HDRI_ENV_URL|loadHdriEnvironment|fromEquirectangular|RGBELoader/);
 console.log('skyEnvironmentCache.selftest: bounded validated day/night reuse, exact keys, context/disposal/failure ownership, actual sky bake/state contracts passed');

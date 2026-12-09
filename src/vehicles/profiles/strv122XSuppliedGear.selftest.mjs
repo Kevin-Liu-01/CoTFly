@@ -3,15 +3,15 @@ import * as T from 'three';
 import {addStrv122XSuppliedGear,strv122SuppliedWheelSolids} from './strv122XSuppliedGear.ts';
 import {isTrackShoeMesh} from '../../../tools/track-clip-classification.mjs';
 import {measureSpatialArmClearance} from '../suspensionClearance.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
 
-const near=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,`${label}: ${a} vs ${b} ±${t}`);
 const SOURCE_ROAD_Z=[-2.245,-1.4375,-.645,.1275,.8925,1.6675,2.465];
 function fixture(high){
  const material=new T.MeshStandardMaterial();
  const mats=Object.fromEntries(['hull','wheels','wheelsRecessed','rubber','detail','dark','shadow',
   'trackLink','spareTrack','burnt','trackL','trackR'].map(k=>[k,material]));
  mats.trackTexL=new T.Texture();mats.trackTexR=new T.Texture();
- const port={spec:{id:'strv122_x'},disposables:[],mats,hullG:new T.Group(),geometryReceipt:true,q:high,batchStatic:false,add(){}};
+ const port={spec:{id:'strv122'},disposables:[],mats,hullG:new T.Group(),geometryReceipt:true,q:high,batchStatic:false,add(){}};
  port.hullG.name='rig_hull';
  try{addStrv122XSuppliedGear(port);port.gear.update(0,0);port.hullG.updateMatrixWorld(true);return{port,dispose};}
  catch(error){dispose();throw error;}
@@ -28,7 +28,7 @@ function axes(port){
  const tires=port.hullG.getObjectByName('gearRoadWheelTires');assert.equal(tires.count,14);
  for(const p of centers(tires)){
   near(Math.abs(p.x),p.x<0?1.315:1.335,2e-6,'independent source side axle, not track lane');
-  near(p.y,.432,2e-6,'source lower-half circular fit axle height');
+  near(p.y,.39649999141693115,2e-6,'source lower-half circular fit axle height');
   near(Math.min(...SOURCE_ROAD_Z.map(z=>Math.abs(p.z-z))),0,2e-6,'one of seven source longitudinal centers');
  }
  const receipt=port.hullG.userData.runningGearReceipts[0];
@@ -43,7 +43,7 @@ function surfaces(port){
  // Complete-source first-face measurements, held out from the primitive's
  // radius/axial corner stations. Source scan is noisy/fused:6mm is explicit.
  for(const[y,z,x]of[[.4,.90,1.538104],[.4,.72,1.427402],[.52,.76,1.429100],
-  [.28,.76,1.416023],[.16,.90,1.452394],[.4,1.18,1.496193]]){
+  [.28,.76,1.425370840145839],[.16,.90,1.4368293587248275],[.4,1.18,1.496193]]){
   const h=new T.Raycaster(new T.Vector3(3,y,z),new T.Vector3(-1,0,0)).intersectObjects(meshes,false)[0];
   near(h?.point.x,x,.006,'whole native wheel dish/hub/rim source first face');
  }

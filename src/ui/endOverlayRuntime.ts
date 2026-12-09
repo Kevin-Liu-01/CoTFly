@@ -10,14 +10,14 @@ interface EndOverlayBus {
   emit(event: string, payload: Record<string, RuntimeValue>): void;
 }
 
-export interface EndOverlayRuntime {
+interface EndOverlayRuntime {
   readonly root: HTMLDivElement;
   readonly returnButton: HTMLButtonElement;
   show(result: BattleResult): void;
   hide(): void;
 }
 
-export interface EndOverlayOptions {
+interface EndOverlayOptions {
   bus: EndOverlayBus;
   onReturnToGarage(): void;
   getRecord?: () => BattleRecord | null;
@@ -26,7 +26,7 @@ export interface EndOverlayOptions {
 
 export function endRecordMarkup(record: BattleRecord | null): string {
   if (!record) return '';
-  const killsText = record.kills === 1 ? t('endOverlay.kills.one') : t('endOverlay.kills.many', { count: formatNumber(record.kills) });
+  const killsText = t('endOverlay.kills', { count: record.kills });
   return `<span style="color:#ffd27a">${killsText}</span>`
     + `<span style="margin-left:14px;color:#cfd9e2">${t('endOverlay.damage', { count: formatNumber(record.damage) })}</span>`;
 }
@@ -48,24 +48,24 @@ export function createEndOverlayRuntime({
 
   const root = ownerDocument.createElement('div');
   root.style.cssText =
-    'position:fixed;inset:0;display:none;z-index:70;align-items:center;justify-content:center;'
-    + 'flex-direction:column;gap:22px;background:rgba(4,7,10,0.55);'
-    + "font-family:'ABC Monument Grotesk','Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#eef4f9;";
+    'position:fixed;inset:0;display:none;z-index:var(--z-report);align-items:center;justify-content:center;'
+    + 'flex-direction:column;gap:var(--s5);background:var(--battle-veil);color:var(--ink-1);';
   root.className = 'cot-end';
 
   const title = ownerDocument.createElement('div');
   title.style.cssText =
-    'font-size:52px;font-weight:800;letter-spacing:0.3em;text-shadow:0 2px 18px rgba(0,0,0,0.8);';
+    'font:700 var(--fs-52)/1 var(--font-display);letter-spacing:var(--track-display);text-transform:uppercase;'
+    + 'text-shadow:var(--battle-text-halo);';
   const recordLine = ownerDocument.createElement('div');
   recordLine.style.cssText =
-    'font-size:15px;font-weight:700;letter-spacing:0.14em;color:#cfd9e2;'
-    + 'text-shadow:0 1px 8px rgba(0,0,0,0.8);';
+    'font:700 var(--fs-15)/1.2 var(--font-ui);letter-spacing:var(--track-label-s);color:var(--ink-2);'
+    + 'text-shadow:var(--battle-text-halo);';
+  // the kit's button (the end screen adopts it into its actions row)
   const returnButton = ownerDocument.createElement('button');
+  returnButton.type = 'button';
+  returnButton.className = 'cot-c-btn cot-c-btn--secondary cot-c-btn--48';
   returnButton.textContent = t('endOverlay.returnToGarage');
-  returnButton.style.cssText =
-    'font-size:16px;font-weight:700;letter-spacing:0.2em;padding:14px 44px;cursor:pointer;'
-    + 'color:#fff7ea;border:1px solid #ffc169;background:linear-gradient(180deg,#ffa02e,#d95f00);'
-    + "font-family:'ABC Monument Grotesk','Segoe UI',Roboto,Helvetica,Arial,sans-serif;";
+  returnButton.dataset.uiSound = 'back';
   root.append(title, recordLine, returnButton);
   ownerDocument.body.appendChild(root);
 
@@ -96,7 +96,11 @@ export function createEndOverlayRuntime({
       root.style.background = 'none';
       root.style.justifyContent = 'flex-end';
       root.style.paddingBottom = '5vh';
-      root.style.display = 'flex';
+      // (2026-11-02 audit F8) once the end screen adopted the Return button (endScreen.ts adoptEndOverlay) this root is an
+      // empty fixed full-screen layer (inset 0, --z-report) that only body.cot-es-armed hid: it stays down, whatever order
+      // endScreen.hide() and this overlay's hide() run in
+      const adopted = returnButton.parentNode != null && returnButton.parentNode !== root;
+      root.style.display = adopted ? 'none' : 'flex';
     },
     hide,
   };

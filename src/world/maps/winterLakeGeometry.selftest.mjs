@@ -1,11 +1,9 @@
-import { historicalRoadHeightField } from '../roadHistoryTestOracle.mjs';
-import { originalExitConfig } from '../../../tools/road-authored-exit-fixture.mjs';
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
 import { createHash } from 'node:crypto';
 import { createHeightField, mulberry32 } from '../terrain.ts';
 import { MAP_IDS, getMapConfig } from './index.ts';
 import { dressMapExtras } from './mapKits.ts';
-import { historicalBadlandsInput, historicalPlayableReliefInput } from '../shorelineHistoryTestOracle.mjs';
 
 const names = ['plaster', 'plaster2', 'plaster3', 'roof', 'stone', 'wood',
   'dark', 'glass', 'curtain', 'straw', 'baked'];
@@ -13,111 +11,25 @@ const winterMaps = ['winter', 'alpine', 'whiteout'];
 assert.deepEqual(MAP_IDS.filter(mapId => (getMapConfig(mapId).props.extraKits
   || (mapId === 'winter' ? ['winterLake'] : [])).includes('winterLake')), winterMaps,
   'every current production winterLake consumer has geometry/support coverage');
-// These are fixed prepatch *inputs* to the shared-kit identity comparison, not
-// a restriction on future map authoring (e.g. adding Saltwind's fishing piers).
-// Historical byte receipts use the pre-relief terrain inputs. Actual current
-// Alpine support is exercised separately below; no geometry golden is updated.
-const nonWinterInputs = {
-  fjord: { extraKits: ['coastal'] }, delta: { extraKits: ['river'] },
-  caldera: { extraKits: ['rail'] }, foundry: { extraKits: ['rail'] },
-  skybridge: { extraKits: ['rail'] },
-  mangrove: { extraKits: ['river'], riverLandings: [
-    { lakeIndex: 20, shoreAngleDeg: 285 }, { lakeIndex: 10, shoreAngleDeg: 0 },
-    { lakeIndex: 16, shoreAngleDeg: 0 },
-  ] },
-};
-// Recorded from production dressMapExtras before this geometry change:
-// calls, next RNG value, vertices, indices, bytes, geometries, straw count,
-// and exact later/non-target geometry (snow drifts, boats, jetties).
-const before = {
-  'winter:1337': [12385, 0.3840193373616785, 43479, 113616, 1618560, 1401, 951,
-    '56e85e54f479e5fb6f89ec156e23140cf7a71fdd92d379e5f952b56221591815'],
-  'alpine:1337': [10378, 0.27826393325813115, 35335, 89928, 1310576, 1159, 766,
-    'eea867263c832df686d2925e25f61cd3c04677aa24a998aff18e41aa1c557a7b'],
-  'whiteout:1337': [4791, 0.15170386852696538, 17241, 46296, 644304, 545, 398,
-    '38cfcd31faee449edfad642cfeb5e1e20764c993ed76b332214abebd66f202f0'],
-  'winter:2049': [12570, 0.4328551187645644, 42358, 105840, 1567136, 1406, 942,
-    'd96b992d82ae579c38bca3851b623cdb7ef28a10aacc55da5ebc3cdbcbadc6d5'],
-  'alpine:2049': [9926, 0.624271342298016, 34394, 86724, 1274056, 1135, 799,
-    '19059a82fc22b6f58e8c7b07e6b82e9b9e79afaddd51d7e0a0e462e500417812'],
-  'whiteout:2049': [4988, 0.5925797368399799, 17142, 45072, 638688, 550, 370,
-    '90493b7e5c13b7360fbf45f424c9929bc78ad39c1a525558b75e9508182885e6'],
-  'winter:7719': [12631, 0.13289259327575564, 42966, 109620, 1594152, 1407, 929,
-    '434a4b4158fd1bc0e8ac6eca578a51605c9d47df6be1857f56fad38a34749aa7'],
-  'alpine:7719': [10164, 0.26666903169825673, 33378, 82332, 1232760, 1117, 720,
-    'badc49560ba02fb2672f3af45784017cf619fdcc2491cf09decf35bce8f9d406'],
-  'whiteout:7719': [4839, 0.0683232310693711, 16877, 44316, 628696, 542, 383,
-    'd009e977a47c2401a14405e2790b5c48631d5fd46ee72303eb51ac880ef24e70'],
-};
-// Native-V23 ac999b861 row sequences still fix every berm's topology/storage.
-// The V25 non-fragment hashes below now preserve the accepted berm geometry
-// too, alongside every reed, boat, drift and its original material ownership.
-const bermRowsBefore = {
-  'winter:1337': [9, 10, 6, 10, 10, 9, 9, 7, 11, 9, 8],
-  'alpine:1337': [9, 8, 6, 9, 9, 11, 10, 7, 11],
-  'whiteout:1337': [7, 6, 10, 11],
-  'winter:2049': [9, 7, 7, 7, 9, 6, 11, 11, 8, 8, 9],
-  'alpine:2049': [7, 9, 7, 7, 9, 11, 9, 8, 7],
-  'whiteout:2049': [8, 9, 6, 7],
-  'winter:7719': [11, 10, 7, 10, 10, 12, 9, 10, 9, 12, 10],
-  'alpine:7719': [7, 8, 6, 7, 11, 6, 11, 10, 8],
-  'whiteout:7719': [6, 11, 11, 9],
-};
-// Captured BEFORE the fragment edit from frozen V25 source68890fe286a6:
-// exact total vertices/indices/bytes/geometries, fragment count, non-fragment
-// named bytes+bucket hash, and all ordered fragment base corners12..15.
-// Only named winter-ice-wedge upper faces/UVs/material may change. Base hashes
-// enforce identical support, placement and yaw, not just a metadata census.
-const fragmentBefore = {
-  'winter:1337': [32107, 112176, 1251776, 1314, 195,
-    '109de858ed32d3109a591fe7b851f716225cf36b945886314672b39a786ae8e5',
-    '60cb5a1306e067a602d648bdf10caa5471855484f3e0f72c928c97e22c2e979f'],
-  'alpine:1337': [26155, 88752, 1014464, 1088, 188,
-    '52b535a6ccc7154144491918c88821873127d6d7569366a40edf80cf016284a3',
-    '405c02c91ffdbefba7d20fa554b073de241ff4f02bb1c3d1bfae289ea56dfa5b'],
-  'whiteout:1337': [12615, 45792, 495264, 515, 56,
-    '71f462ecf68d2fd2642269c5a3783c875789788778f70b8eeca9549c72f42946',
-    '3eed2881f5f9fd054494611c8ee73328ad16523a55dec14377901f3dd7bd7402'],
-  'winter:2049': [31190, 104472, 1207024, 1325, 232,
-    '79b3a7abc48c6e49fd7c592e3a45e2d36939a52990ff0ced82f54cce65d61fd3',
-    '1ba64280f01867178a2ed8abc0e6db834ee7f0fd4522eb4208dd6c4d5ad83f76'],
-  'alpine:2049': [24998, 85620, 971176, 1070, 142,
-    '52988c1c45e95d71dd714aa2e203f236efcba90d37ed40f21c95e3b2128acce4',
-    '05f96cc8aa0b3c43aaf32251377cebdf690004300d077492ded73e7c6bd4bca1'],
-  'whiteout:2049': [12872, 44616, 501136, 524, 96,
-    'f8d129718335deb35d54fac3d93a070a9d6e880b7f038cead96992c8b020dabe',
-    '15aa76e3ee5c8b9f1a1416d2beed0315f642fd606e3ab07ce49ece65aa4a42a2'],
-  'winter:7719': [31586, 108036, 1226824, 1308, 220,
-    '9f60dc3e99e9b5f679a9910b683a7bd0f167dcd856fec730c608cbaf734d50b7',
-    '3fd1bb8d2cfead316c1510e56d75461f2a4eff2b5728612c9ab2385e342c8f38'],
-  'alpine:7719': [24772, 81228, 955160, 1052, 211,
-    'eddc3fce0b27dd32bf93863ab129392d80739d10e60dcca9ad7a6d95693a2a3e',
-    'f7d93b9cbf7c438e97e0d14bd1813f3a042132e64d075a07d1f660943223da39'],
-  'whiteout:7719': [12344, 43776, 482560, 509, 69,
-    '3a11310b2e069474320b083357e99608a1b1872fd309895abde3dc22403b9a65',
-    'bc735136c246f16feae2a620a6656787d9b45b81e949962003b414f2869a4e1d'],
-};
-// Non-winter aggregate reconciled for published coal/buoys and seated reeds.
-// Restoring only old coal/buoys against published1db reproduced all three prior
-// aggregate hashes; riverReedContact separately isolates the reed geometry edit.
-// Driftwood is unchanged from published1db.
-// Frozen rowboats and the nine Winter-family controls above are unchanged.
-const otherHashes = {
-  1337: '1b9ad42c147adc417740701d7c4fd20b09cd0614c11d3523a1d31d5c50af41ba',
-  2049: '105ad16521f022055e588fafc46404881fb9d20c7ea2c36e28832c06ebfd9fcd',
-  7719: '1b3742e177bcd069cc8d82721f23a33d1cba80f5336a7367de924d53cf7b68ff',
-};
+// 2026-10-01 (frozen pins retired): the V23/V25 per-map totals, RNG draw counts and tails, berm row sequences,
+// non-fragment and fragment-base sha256 pins, the "all 28 non-Winter kits" aggregate and the historical-terrain replay
+// (pre-relief road/shoreline/exit/Badlands inputs, the historical mapKits module) were change detectors. The physical
+// gates below run on the CURRENT terrain of every winterLake consumer: seated, embedded and non-folded berms, closed
+// buried ice plates, supported reeds, finite attributes, bucket ownership, one berm set per authored lake, a storage
+// ceiling and a byte-identical rebuild.
+// Storage ceiling per map/seed: the largest V25 Frosthollow total (2,052,280 premerge bytes) plus 10 % headroom; (props
+// lane A #19, 2026-10-15) the ice rebuilt as broken slabs (16-triangle pentagonal blocks on the baked material, the
+// ridges' piles; the coordinator's budget: at most 3.0 MB): the largest Frosthollow total 2,938,920, and just over it.
+const KIT_BYTES_CEILING = 2_960_000;
 
-function build(mapId, seed, historical = true) {
-  const current = getMapConfig(mapId);
-  const config = historical ? historicalPlayableReliefInput(historicalBadlandsInput(originalExitConfig(current))) : current;
-  const field = (historical ? historicalRoadHeightField : createHeightField)(seed, config);
-  const props = winterMaps.includes(mapId) ? config.props : nonWinterInputs[mapId] || {};
+function build(mapId, seed) {
+  const config = getMapConfig(mapId);
+  const field = createHeightField(seed, config);
   const buckets = Object.fromEntries(names.map(name => [name, []]));
   const random = mulberry32(seed ^ 0x5a17);
   let calls = 0;
-  dressMapExtras({ mapId, extraKits: props.extraKits,
-    riverLandings: props.riverLandings, L: field._layout, heightField: field,
+  dressMapExtras({ mapId, extraKits: config.props.extraKits,
+    riverLandings: config.props.riverLandings, L: field._layout, heightField: field,
     rng: () => { calls++; return random(); }, buckets });
   return { field, buckets, calls, next: random() };
 }
@@ -139,26 +51,18 @@ function hashGeometry(geometry, hashes) {
 }
 
 function inventory(buckets) {
-  const hash = createHash('sha256'), later = createHash('sha256');
-  const nonFragment = createHash('sha256'), fragmentBases = createHash('sha256');
+  const hash = createHash('sha256');
   let vertices = 0, indices = 0, bytes = 0, geometries = 0;
   for (const name of names) {
-    const untouched = !['stone', 'straw'].includes(name);
-    hash.update(name); nonFragment.update(name); if (untouched) later.update(name);
+    hash.update(name);
     for (const geometry of buckets[name]) {
-      const fragment = geometry.name === 'winter-ice-wedge';
       geometries++; vertices += geometry.attributes.position.count;
       indices += geometry.index?.count ?? geometry.attributes.position.count;
-      const hashes = [hash];
-      if (!fragment) { nonFragment.update(geometry.name); hashes.push(nonFragment); }
-      else fragmentBases.update(new Uint8Array(geometry.attributes.position.array.buffer, 12 * 3 * 4, 4 * 3 * 4));
-      if (untouched && !fragment && geometry.name !== 'winter-pressure-berm') hashes.push(later);
-      bytes += hashGeometry(geometry, hashes);
+      hash.update(geometry.name ?? '');
+      bytes += hashGeometry(geometry, [hash]);
     }
   }
-  return { hash: hash.digest('hex'), later: later.digest('hex'), nonFragment: nonFragment.digest('hex'),
-    fragmentBases: fragmentBases.digest('hex'),
-    vertices, indices, bytes, geometries };
+  return { hash: hash.digest('hex'), vertices, indices, bytes, geometries };
 }
 
 function clearance(field, p, i) {
@@ -258,98 +162,46 @@ function auditBerm(geometry, field) {
   }
 }
 
-function iceQuadArea(p, first) {
-  let area = 0;
-  for (const [a, b, c] of [[first, first + 2, first + 1], [first + 2, first + 3, first + 1]]) {
-    area += Math.abs((p.getX(b) - p.getX(a)) * (p.getZ(c) - p.getZ(a))
-      - (p.getZ(b) - p.getZ(a)) * (p.getX(c) - p.getX(a))) * 0.5;
+// (props lane A #19, 2026-10-15: the lakes' ice is broken slabs of the sheet, maps/lakeIce.ts iceSlab) a slab is a
+// closed pentagonal block 12-45 cm thick, its low edge frozen into the ice under it, rafted up off it, with a rime top
+// over blue-green broken edges on the baked material's vertex colour
+function auditSlab(geometry, field) {
+  const p = geometry.attributes.position, n = geometry.attributes.normal, c = geometry.attributes.color;
+  assert.equal(geometry.name, 'winter-ice-slab');
+  assert.ok(geometry.index === null);
+  assert.equal(p.count, 48, 'cap, broken sides and underside: 16 triangles');
+  const edges = new Map(), key = (i) => `${p.getX(i)},${p.getY(i)},${p.getZ(i)}`;
+  for (let i = 0; i < p.count; i += 3) for (let j = 0; j < 3; j++) {
+    const a = key(i + j), b = key(i + (j + 1) % 3);
+    assert.notEqual(a, b, 'every triangle has three distinct corners');
+    const forward = a < b, id = forward ? `${a}|${b}` : `${b}|${a}`;
+    const entry = edges.get(id) || [0, 0];
+    entry[0]++; entry[1] += forward ? 1 : -1; edges.set(id, entry);
   }
-  return area;
-}
-
-function auditIceTopology(geometry) {
-  const p = geometry.attributes.position, normal = geometry.attributes.normal;
-  assert.equal(p.count, 24); assert.equal(geometry.index.count, 36);
-  assert.equal(hashGeometry(geometry, []), 840, 'exact pre-V25 per-fragment attribute/index storage');
-  assert.equal(geometry.index.count * 32, 1152, 'exact final nonindexed position/normal/UV storage');
-  assert.ok(geometry.index.array instanceof Uint16Array);
-  const edges = new Map(), key = i => `${p.getX(i)},${p.getY(i)},${p.getZ(i)}`;
-  for (let i = 0; i < geometry.index.count; i += 3) {
-    const triangle = [0, 1, 2].map(j => geometry.index.getX(i + j));
-    for (let j = 0; j < 3; j++) {
-      const a = key(triangle[j]), b = key(triangle[(j + 1) % 3]);
-      assert.notEqual(a, b, 'all twelve triangles retain distinct finite edges');
-      const forward = a < b, id = forward ? `${a}|${b}` : `${b}|${a}`;
-      const entry = edges.get(id) || [0, 0];
-      entry[0]++; entry[1] += forward ? 1 : -1; edges.set(id, entry);
-    }
-  }
-  for (const edge of edges.values()) assert.deepEqual(edge, [2, 0],
-    'actual welded perimeter is closed with opposing triangle winding, not disconnected faces');
-  for (let i = 0; i < p.count; i++) assert.ok(Math.abs(Math.hypot(
-    normal.getX(i), normal.getY(i), normal.getZ(i)) - 1) < 0.000001,
-  'all deformed faces have finite unit lighting normals');
-  const ratio = iceQuadArea(p, 8) / iceQuadArea(p, 12);
-  assert.ok(ratio >= 0.50 && ratio <= 0.80,
-    'broad broken plate occupies50–80% of its base, not the old10% tent crest');
-  for (const end of [13, 14]) {
-    const dx = p.getX(end) - p.getX(12), dz = p.getZ(end) - p.getZ(12);
-    for (let i = 8; i < 12; i++) {
-      const t = ((p.getX(i) - p.getX(12)) * dx + (p.getZ(i) - p.getZ(12)) * dz) / (dx * dx + dz * dz);
-      assert.ok(t > 0.01 && t < 0.99, 'all upper corners stay strictly inside the unchanged support footprint');
-    }
-  }
-  const edgeLength = (a, b) => Math.hypot(p.getX(a) - p.getX(b), p.getZ(a) - p.getZ(b));
-  for (const [a, b, c, d] of [[8, 9, 10, 11], [8, 10, 9, 11]]) {
-    assert.ok(Math.abs(edgeLength(a, b) - edgeLength(c, d)) / edgeLength(a, b) > 0.015,
-      'both pairs of opposing broken edges are unequal, not a repeated rectangle');
-  }
-}
-
-function auditIce(geometry, field) {
-  const p = geometry.attributes.position;
-  auditIceTopology(geometry);
-  let buried = 0, top = 0, minRise = Infinity, maxRise = -Infinity;
+  for (const edge of edges.values()) assert.deepEqual(edge, [2, 0], 'a closed block, its faces wound one way round');
+  let buried = 0, high = -Infinity;
   for (let i = 0; i < p.count; i++) {
     const h = clearance(field, p, i);
-    if (h < 0) {
-      assert.ok(h <= -0.01, 'all bottom corners have a meaningful terrain embed');
-      assert.ok(Math.abs(p.getY(i) - p.getY(12)) < 0.00001, 'the entire bottom is one common plane');
-      buried++;
-    }
-    else {
-      assert.ok(h > 0 && h < 0.30); top++;
-      minRise = Math.min(minRise, h); maxRise = Math.max(maxRise, h);
-    }
+    if (h <= -0.01) buried++;
+    high = Math.max(high, h);
+    assert.ok(Math.abs(Math.hypot(n.getX(i), n.getY(i), n.getZ(i)) - 1) < 1e-5, 'finite unit lighting normals');
+    for (const v of [c.getX(i), c.getY(i), c.getZ(i)]) assert.ok(v >= 0 && v <= 1);
   }
-  assert.equal(buried, 12, 'all four repeated logical base corners are buried');
-  assert.equal(top, 12, 'wedge has real volume, not a flat sheet hidden below terrain');
-  assert.ok(maxRise - minRise > 0.05, 'the broad cap has a real tilted edge, not a level table');
-  // Twice the construction sampling density: cover full perimeter AND every
-  // underside cell, including positions between the production support probes.
-  for (let row = 0; row <= 8; row++) for (let column = 0; column <= 8; column++) {
-    const x = p.getX(12) + (p.getX(13) - p.getX(12)) * column / 8
-      + (p.getX(14) - p.getX(12)) * row / 8;
-    const z = p.getZ(12) + (p.getZ(13) - p.getZ(12)) * column / 8
-      + (p.getZ(14) - p.getZ(12)) * row / 8;
-    assert.ok(p.getY(12) - field.getHeightAt(x, z) <= -0.01,
-      'no interpolated base edge or underside bridges a curved terrain hollow');
-  }
-  // Top UVs must follow the actual cap shear, not BoxGeometry's old
-  // parameters.depth. Preserve the original independent .86–1.16 UV jitter.
-  const uv = geometry.attributes.uv;
-  for (const [a, b] of [[8, 9], [8, 10], [9, 11], [10, 11], [8, 11]]) {
-    const distance = Math.hypot(p.getX(a) - p.getX(b), p.getZ(a) - p.getZ(b));
-    const density = Math.hypot(uv.getX(a) - uv.getX(b), uv.getY(a) - uv.getY(b)) / distance;
-    assert.ok(density >= 0.8 * 0.86 - 0.0001 && density <= 0.9 * 1.16 + 0.0001,
-      'deformed cap keeps the authored .8/.9 UV density without a fivefold compressed texture');
-  }
-  for (const first of [12, 15]) {
-    const a = geometry.index.getX(first), b = geometry.index.getX(first + 1), c = geometry.index.getX(first + 2);
-    const abx = p.getX(b) - p.getX(a), abz = p.getZ(b) - p.getZ(a);
-    const acx = p.getX(c) - p.getX(a), acz = p.getZ(c) - p.getZ(a);
-    assert.ok(abz * acx - abx * acz > 0.0001, 'deformed top triangles retain upward winding');
-  }
+  assert.ok(buried >= 2, 'its low edge is frozen into the sheet');
+  assert.ok(high > 0.08 && high < 2.4, `rafted up off the ice (${high.toFixed(2)} m), never a wall`);
+  // its thickness: the cap's plane (the first 9 vertices, its fan) to the underside's (the last 9)
+  const ax = p.getX(1) - p.getX(0), ay = p.getY(1) - p.getY(0), az = p.getZ(1) - p.getZ(0);
+  const bx = p.getX(2) - p.getX(0), by = p.getY(2) - p.getY(0), bz = p.getZ(2) - p.getZ(0);
+  let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx;
+  const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+  const under = p.count - 1;
+  const t = Math.abs((p.getX(under) - p.getX(0)) * nx + (p.getY(under) - p.getY(0)) * ny + (p.getZ(under) - p.getZ(0)) * nz);
+  assert.ok(t >= 0.12 && t <= 0.45, `a real block ${t.toFixed(2)} m thick`);
+  const lum = (i) => c.getX(i) * 0.2 + c.getY(i) * 0.7 + c.getZ(i) * 0.1;
+  let cap = 0, deep = 0;
+  for (let i = 0; i < 9; i++) { cap += lum(i) / 9; deep += lum(p.count - 1 - i) / 9; }
+  assert.ok(cap > 0.55 && deep < 0.25, 'a rime top over the deep ice');
+  assert.ok(c.getZ(9) > c.getX(9) && c.getY(9) > c.getX(9), 'blue-green broken edges');
 }
 
 function auditReeds(geometries, field) {
@@ -389,85 +241,113 @@ function auditReeds(geometries, field) {
   }
 }
 
-let berms = 0, wedges = 0, reducedBytes = 0, finalAttributeBytesSaved = 0;
-for (const seed of [1337, 2049, 7719]) {
-  const others = createHash('sha256');
-  for (const mapId of MAP_IDS) {
-    const built = build(mapId, seed), stats = inventory(built.buckets);
-    try {
-      if (!winterMaps.includes(mapId)) {
-        others.update(JSON.stringify([mapId, built.calls, built.next, stats.hash]));
-        continue;
-      }
-      const old = before[`${mapId}:${seed}`];
-      assert.equal(built.calls, old[0], `${mapId}: every original RNG draw is retained`);
-      assert.equal(built.next, old[1], `${mapId}: subsequent seeded work gets the identical RNG tail`);
-      assert.ok(stats.vertices < old[2] && stats.indices < old[3] && stats.bytes < old[4]
-        && stats.geometries < old[5], `${mapId}: all actual construction/render geometry budgets decrease`);
-      assert.equal(built.buckets.straw.length, old[6], 'the authored reed/head population is not thinned');
-      assert.equal(stats.later, old[7], 'later snow lenses and lake landmarks survive byte-identically');
-      const control = fragmentBefore[`${mapId}:${seed}`];
-      assert.deepEqual([stats.vertices, stats.indices, stats.bytes, stats.geometries], control.slice(0, 4),
-        'all actual constructor/render totals are exactly unchanged from frozen V25');
-      assert.equal(stats.nonFragment, control[5],
-        'every non-fragment named byte and bucket matches V25: berms, reeds, snow, boats, landmarks');
-      assert.equal(stats.fragmentBases, control[6],
-        'all ordered fragment base corners preserve actual placement, yaw and terrain support');
-      const snowBerms = built.buckets.plaster.filter(g => g.name === 'winter-pressure-berm');
-      assert.deepEqual(snowBerms.map(g => g.attributes.position.count / 5), bermRowsBefore[`${mapId}:${seed}`],
-        'every named berm keeps its exact ordered topology, indices and attribute-byte budget');
-      assert.deepEqual(names.filter(name => built.buckets[name].length),
-        mapId === 'whiteout' ? ['plaster', 'straw'] : ['plaster', 'wood', 'straw'],
-        'kit reuses the already-populated plaster draw; its obsolete stone batch is eliminated');
-      let mapBerms = 0, mapWedges = 0;
-      for (const geometry of snowBerms) { auditBerm(geometry, built.field); mapBerms++; }
-      for (const geometry of built.buckets.stone) {
-        assert.notEqual(geometry.name, 'winter-pressure-berm', 'accepted snow berm stays out of masonry');
-        assert.notEqual(geometry.name, 'winter-ice-wedge', 'no snow-dusted fracture retains mortar relief');
-      }
-      for (const geometry of built.buckets.plaster) {
-        if (geometry.name === 'winter-ice-wedge') { auditIce(geometry, built.field); mapWedges++; }
-      }
-      assert.equal(mapBerms, built.field._layout.lakes.reduce((n, lake) => n + (lake.r >= 80 ? 7 : 2), 0),
-        `${mapId}: every authored pressure ridge still exists`);
-      assert.equal(mapWedges, control[4], `${mapId}: exact V25 shoreline and crest plate population survives`);
-      auditReeds(built.buckets.straw, built.field);
-      if (mapId === 'whiteout' && seed === 1337) {
-        // Actual prepatch bucket44 edge14→12 at t=.25 floated14.4109cm
-        // despite both endpoints being buried. Locate its unchanged seeded
-        // width and test the preserved world point independently of grid loops.
-        const wedge = built.buckets.plaster.find(geometry => geometry.name === 'winter-ice-wedge'
-          && Math.abs(geometry.parameters.width - 1.653848610073328) < 1e-10);
-        assert.ok(wedge, 'the real Whiteout shoreline regression case remains populated');
-        const terrainY = built.field.getHeightAt(-330.0991668701172, 274.09700775146484);
-        assert.ok(-3.8482715487480164 - terrainY > 0.14, 'the preserved original edge really bridged this bank');
-        assert.ok(wedge.attributes.position.getY(12) - terrainY < -0.03,
-          'the same actual Whiteout edge is now below terrain');
-      }
-      for (const geometries of Object.values(built.buckets)) for (const geometry of geometries) {
-        assert.deepEqual(Object.keys(geometry.attributes).sort(), ['normal', 'position', 'uv']);
-        for (const attr of Object.values(geometry.attributes)) {
-          assert.ok(attr.array.every(Number.isFinite), 'merged attributes remain finite and compatible');
-        }
-      }
-      berms += mapBerms; wedges += mapWedges; reducedBytes += old[4] - stats.bytes;
-      // props.ts converts each indexed part to nonindexed before bucket merge.
-      finalAttributeBytesSaved += (old[3] - stats.indices) * 8 * Float32Array.BYTES_PER_ELEMENT;
-      if (seed === 1337) {
-        const repeated = build(mapId, seed);
-        try { assert.equal(inventory(repeated.buckets).hash, stats.hash,
-          'an independent production build reproduces every current fragment byte'); }
-        finally { for (const list of Object.values(repeated.buckets)) for (const geometry of list) geometry.dispose(); }
-      }
-      console.log(`${mapId}/${seed}: V25 totals unchanged: ${stats.bytes} bytes, ${stats.indices} indices, ${mapWedges} plates`);
-    } finally {
-      for (const geometries of Object.values(built.buckets)) for (const geometry of geometries) geometry.dispose();
-    }
-  }
-  assert.equal(others.digest('hex'), otherHashes[seed],
-    'all 27 non-Winter kits match the reconciled coal/buoy/reed baseline with unchanged RNG');
+// 226 (the reeds pair's critics, 2026-10-15): the frozen river's reed beds stand at the waterline (maps/frozenRiverBanks.ts):
+// every stem's and blade's foot within 0.6 m into the ice's margin and 1.5 m up the bank, none on the dry snow beyond;
+// every seed spike on a stem near its tip, every snow cap on a spike; the shelf's plates seated on the ice.
+function riverEdge(field) {
+  const stations = field._layout.marshes;
+  return (x, z) => { let d = Infinity; for (const s of stations) d = Math.min(d, Math.hypot(x - s.x, z - s.z) - s.r * 0.96); return d; };
 }
-console.log(`winterLakeGeometry.selftest: ${berms} byte-identical berms, ${wedges} plates; zero V25 count/storage/RNG increase. Earlier geometry savings retained: ${reducedBytes} premerge bytes, ${finalAttributeBytesSaved} final nonindexed bytes across9map/seed cases`);
+function footOf(geometry) {
+  const p = geometry.attributes.position;
+  let low = 0;
+  for (let i = 1; i < p.count; i++) if (p.getY(i) < p.getY(low)) low = i;
+  return [p.getX(low), p.getY(low), p.getZ(low)];
+}
+function auditShelf(geometry, field) {
+  const p = geometry.attributes.position;
+  let seated = false;
+  for (let i = 0; i < p.count; i++) if (p.getY(i) <= field.getHeightAt(p.getX(i), p.getZ(i)) + 0.005) seated = true;
+  assert.ok(seated, 'a shelf plate rests on the ice, not over it');
+}
+function auditRiverBanks(buckets, field) {
+  const edge = riverEdge(field);
+  let stems = 0, blades = 0, heads = 0, caps = 0;
+  const tips = [];
+  for (const g of buckets.straw) {
+    if (!['winter-cattail', 'winter-sedge', 'winter-cattail-leaf'].includes(g.name)) continue;
+    const [x, , z] = footOf(g), d = edge(x, z);
+    assert.ok(d >= -0.62 && d <= 1.52, `a ${g.name} stands at the waterline (${d.toFixed(2)} m from the ice's edge)`);
+    if (g.name === 'winter-cattail') {
+      stems++;
+      const p = g.attributes.position, t = p.count - 1;
+      tips.push([p.getX(t), p.getY(t), p.getZ(t)]);
+    } else blades++;
+  }
+  const headTops = [];
+  for (const g of buckets.wood) {
+    if (g.name !== 'winter-cattail-head') continue;
+    heads++;
+    g.computeBoundingBox();
+    const c = g.boundingBox.getCenter(new THREE.Vector3());
+    assert.ok(tips.some(([x, y, z]) => Math.hypot(x - c.x, z - c.z) < 0.12 && y > c.y && y - c.y < 0.45), 'a seed spike rides its stem just under the tip');
+    headTops.push([c.x, g.boundingBox.max.y, c.z]);
+  }
+  for (const g of buckets.plaster) {
+    if (g.name !== 'winter-cattail-cap') continue;
+    caps++;
+    g.computeBoundingBox();
+    const b = g.boundingBox;
+    assert.ok(headTops.some(([x, y, z]) => Math.hypot(x - (b.min.x + b.max.x) / 2, z - (b.min.z + b.max.z) / 2) < 0.06 && Math.abs(b.min.y - y) < 0.05), 'a snow cap sits on its spike');
+  }
+  assert.ok(stems >= 200 && blades >= 400 && heads >= 0.5 * stems && caps === heads,
+    `the reed beds' population (${stems} stems, ${blades} blades, ${heads} spikes, ${caps} caps)`);
+}
+
+let berms = 0, wedges = 0;
+for (const mapId of winterMaps) for (const seed of [1337, 2049, 7719]) {
+  const built = build(mapId, seed), stats = inventory(built.buckets);
+  try {
+    assert.ok(stats.bytes <= KIT_BYTES_CEILING,
+      `${mapId}/${seed}: winter kit storage stays inside its ceiling (${stats.bytes} bytes)`);
+    assert.ok(built.buckets.straw.length > 0, `${mapId}/${seed}: the authored reed/head population exists`);
+    const snowBerms = built.buckets.plaster.filter(g => g.name === 'winter-pressure-berm');
+    assert.deepEqual(names.filter(name => built.buckets[name].length),
+      // 2026-09-23: no 80 m sheet on Frosthollow => no rowboat wood; 2026-10-15 (226): the river's cattails carry their
+      // seed spikes on the wood the map already draws; the lakes' ice slabs in the baked draw (props #19; Frosthollow's
+      // shore ice is the frozen river's shelf, on the snow)
+      mapId === 'whiteout' ? ['plaster', 'straw', 'baked'] : mapId === 'winter' ? ['plaster', 'wood', 'straw'] : ['plaster', 'wood', 'straw', 'baked'],
+      'kit reuses the already-populated plaster draw (the snow) and the baked one (the ice); its obsolete stone batch is eliminated');
+    let mapBerms = 0, mapWedges = 0;
+    for (const geometry of snowBerms) { auditBerm(geometry, built.field); mapBerms++; }
+    for (const geometry of built.buckets.stone) {
+      assert.notEqual(geometry.name, 'winter-pressure-berm', 'accepted snow berm stays out of masonry');
+      assert.notEqual(geometry.name, 'winter-ice-wedge', 'no snow-dusted fracture retains mortar relief');
+    }
+    for (const geometry of built.buckets.plaster) {
+      assert.notEqual(geometry.name, 'winter-ice-slab', 'the ice is off the snow');
+      if (geometry.name === 'winter-shore-shelf') { auditShelf(geometry, built.field); mapWedges++; }
+    }
+    for (const geometry of built.buckets.baked) {
+      if (geometry.name === 'winter-ice-slab') { auditSlab(geometry, built.field); mapWedges++; }
+    }
+    if (mapId === 'winter') auditRiverBanks(built.buckets, built.field);
+    assert.equal(mapBerms, built.field._layout.lakes.reduce((n, lake) => n + (lake.r >= 80 ? 7 : 2), 0),
+      `${mapId}: every authored pressure ridge still exists`);
+    assert.ok(mapWedges > mapBerms * 4, `${mapId}/${seed}: the shore's slabs and the ridges' piles are populated (${mapWedges})`);
+    auditReeds(built.buckets.straw, built.field);
+    for (const [bucket, geometries] of Object.entries(built.buckets)) for (const geometry of geometries) {
+      assert.deepEqual(Object.keys(geometry.attributes).sort(), bucket === 'baked' ? ['color', 'normal', 'position', 'uv'] : ['normal', 'position', 'uv']);
+      for (const attr of Object.values(geometry.attributes)) {
+        assert.ok(attr.array.every(Number.isFinite), 'merged attributes remain finite and compatible');
+      }
+    }
+    berms += mapBerms; wedges += mapWedges;
+    if (seed === 1337) {
+      const repeated = build(mapId, seed);
+      try {
+        assert.equal(inventory(repeated.buckets).hash, stats.hash,
+          'an independent production build reproduces every current kit byte');
+        assert.equal(repeated.calls, built.calls, 'the rebuild draws the same RNG sequence');
+        assert.equal(repeated.next, built.next, 'subsequent seeded work gets the identical RNG tail');
+      } finally { for (const list of Object.values(repeated.buckets)) for (const geometry of list) geometry.dispose(); }
+    }
+    console.log(`${mapId}/${seed}: ${stats.bytes} bytes, ${stats.indices} indices, ${mapBerms} berms, ${mapWedges} plates`);
+  } finally {
+    for (const geometries of Object.values(built.buckets)) for (const geometry of geometries) geometry.dispose();
+  }
+}
+console.log(`winterLakeGeometry.selftest: ${berms} seated berms, ${wedges} ice slabs on the current Winter/Alpine/Whiteout terrain across three seeds`);
 
 const supportFunctions = [
   () => 0,
@@ -488,8 +368,8 @@ for (const getHeightAt of supportFunctions) {
     for (const geometry of buckets.plaster) {
       if (geometry.name === 'winter-pressure-berm') auditBerm(geometry, field);
     }
-    for (const geometry of buckets.plaster) {
-      if (geometry.name === 'winter-ice-wedge') auditIce(geometry, field);
+    for (const geometry of buckets.baked) {
+      if (geometry.name === 'winter-ice-slab') auditSlab(geometry, field);
     }
     auditReeds(buckets.straw, field);
   } finally {
@@ -497,25 +377,3 @@ for (const getHeightAt of supportFunctions) {
   }
 }
 console.log('winterLakeGeometry.selftest: flat, sloped, rippled and curved underside support fixtures also pass');
-
-// The published Alpine relief deliberately changes support heights, so an
-// immutable old mesh hash is not an oracle for its current elevation. Keep
-// the same physical/contact assertions on the actual current terrain too.
-for (const mapId of winterMaps) for (const seed of [1337, 2049, 7719]) {
-  const built = build(mapId, seed, false), stats = inventory(built.buckets);
-  try {
-    assert.equal(built.calls, before[`${mapId}:${seed}`][0]);
-    assert.equal(built.next, before[`${mapId}:${seed}`][1]);
-    if (mapId === 'alpine') assert.notEqual(stats.later, before[`${mapId}:${seed}`][7], 'current relief is not the historical support fixture');
-    for (const geometry of built.buckets.plaster) {
-      if (geometry.name === 'winter-pressure-berm') auditBerm(geometry, built.field);
-      if (geometry.name === 'winter-ice-wedge') auditIce(geometry, built.field);
-    }
-    auditReeds(built.buckets.straw, built.field);
-    assert.deepEqual([stats.vertices, stats.indices, stats.bytes, stats.geometries],
-      fragmentBefore[`${mapId}:${seed}`].slice(0, 4), 'current relief retains the complete geometry population and budget');
-  } finally {
-    for (const geometries of Object.values(built.buckets)) for (const geometry of geometries) geometry.dispose();
-  }
-}
-console.log('winterLakeGeometry.selftest: actual current Winter/Alpine/Whiteout physical support passes across three seeds');

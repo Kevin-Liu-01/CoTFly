@@ -1,10 +1,11 @@
+import type { CouchBattle } from './couchSeats.ts';
+import { teamNationsFlags } from '../sim/teamNations.ts';
 import { checkedIntegrationPort } from '../app/checkedIntegrationPort.ts';
 import type { MainFxRuntime } from '../app/mainContracts.ts';
 import type { LazyAudio } from '../audio/lazyAudio.ts';
-import { normalizeGameMode } from '../sim/matchModes.ts';
+import { normalizeGameMode } from '../sim/gameModeCatalog.ts';
 import type { WorkYielder } from '../engine/frameScheduler.ts';
-import { t } from '../ui/i18n.ts';
-import type { BattleLoadRosterRow, BattleLoadScreen } from '../ui/battleLoad.ts';
+import { battleLoadModeLabel, type BattleLoadRosterRow, type BattleLoadScreen } from '../ui/battleLoad.ts';
 import type { MaterialTankSpec } from '../vehicles/materials.ts';
 import type { WorldRuntime } from '../world/map.ts';
 import type { BattlefieldMapConfig } from '../world/maps/index.ts';
@@ -45,11 +46,20 @@ interface BattleLoadTrace {
   fxTextureUpload?: TextureUploadTrace;
   world?: object | null;
   worldTextureUpload?: TextureUploadTrace;
+  /** Round 77c: the far-tree impostor atlas baked behind the veil (ms; baked false without a library). */
+  impostorBake?: { baked: boolean; ms: number };
+  /** (battle-spikes-253) The GPU simulations' pass programs submitted under the cover (WorldRuntime.warmSimulationPrograms). */
+  simulationPrograms?: number;
   totalMs?: number;
   loadingElapsedMs?: number;
   visiblePreBattleS?: number;
   expectedClickToControlMs?: number;
+  /** (battle-spikes-253) a session's first battle's covered warm (combatWarmComposition warmFirstBattleCovered). */
+  firstBattleWarm?: object;
 }
+
+/** The covered first-battle warm's record, as the load trace keeps it. */
+type FirstBattleWarmRecord = object | null;
 
 interface VisualLoadTiming {
   specId: string;
@@ -99,14 +109,16 @@ export interface SoloBattleLoadingRuntimeOptions {
   preloadSettings(): AsyncLoadResult;
   preloadArmorAim(): AsyncLoadResult;
   preloadGarageReturn(): AsyncLoadResult;
-  planRoster(specId: string, randomRoster: boolean): string[];
-  planCamoOverrides(specId: string, mapId: string, randomRoster: boolean): string[];
+  planRoster(specId: string, randomRoster: boolean, campaignOperationId?: string | null, gameMode?: string): string[];
+  planCamoOverrides(specId: string, mapId: string, randomRoster: boolean, campaignOperationId?: string | null, gameMode?: string): string[];
   ensureTankBuilders(specIds: string[]): AsyncLoadResult;
   preloadSoloAuthority(): AsyncLoadResult;
   preloadBattleClient(): AsyncLoadResult;
   preloadBattleWarm(): AsyncLoadResult;
   preloadBattleStart(): AsyncLoadResult;
   ensureKillcam(): AsyncLoadResult;
+  /** Watch mode's camera, controller and bar, loaded with a watched battle's other covered work. */
+  ensureWatch?(): AsyncLoadResult;
   ensureFx(): Promise<FxRuntime>;
   startBattle(
     specId: string,
@@ -116,6 +128,9 @@ export interface SoloBattleLoadingRuntimeOptions {
       preBattleHold: boolean;
       randomRoster: boolean;
       gameMode?: string;
+      campaignOperationId?: string | null;
+      watch?: boolean;
+      couch?: CouchBattle;
     },
   ): void;
   prepareBattleWorldServices(world: WorldRuntime): void;
@@ -128,6 +143,14 @@ export interface SoloBattleLoadingRuntimeOptions {
   ): Promise<void>;
   anisotropy: number;
   rosterRows(team: string): BattleLoadRosterRow[];
+  /**
+   * The battle's both teams before its world loads (rosterState.planBattleSeats as the card's rows, and its TEAM NATIONS
+   * record): the load card lists every seat from its first frame. Null (a watched battle): the card holds its rows open
+   * until the roster stage fills them. The roster stage still draws the seated battle's rows (the same plan).
+   */
+  plannedRosters?(specId: string, request: { randomRoster: boolean; gameMode: string; campaignOperationId: string | null; watch: boolean }): {
+    allies: BattleLoadRosterRow[]; enemies: BattleLoadRosterRow[]; teamNations: Parameters<typeof teamNationsFlags>[0];
+  } | null;
   warmShotCards(specIds: string[]): void;
   getCamoSweep(): Parameters<DeploymentPort['warm']>[0];
   prepareRevealCamera(): void;
@@ -140,6 +163,11 @@ export interface SoloBattleLoadingRuntimeOptions {
   minimumVisiblePreBattleSeconds: number;
   openBattle(seconds: number): void;
   scheduleDeferredWarm(generation: number): void;
+  /**
+   * (battle-spikes-253) A session's first battle finishes the GPU-heavy warm stages behind the veil; later battles skip
+   * it (app/combatWarmComposition.ts warmFirstBattleCovered). Optional: without it the deferred warm does all of it.
+   */
+  warmFirstBattleCovered?(yieldForBudget: WorkYielder, onProgress: (fraction: number) => void): Promise<FirstBattleWarmRecord>;
   nextFrame(): Promise<void>;
   createLoadingYielder(budgetMs: number, maxDelayMs: number): WorkYielder;
   now?: () => number;
@@ -157,19 +185,18 @@ export interface SoloBattleLoadingRuntime {
 export interface SoloBattleLoadingStartOptions {
   randomRoster?: boolean;
   gameMode?: string;
+  /** Campaign ladder operation (Frontline Assault): its difficulty and clock fold into the ruleset. */
+  campaignOperationId?: string | null;
+  /** Watch mode (sim/matchRuleset.ts WATCH_RULES): every seat a bot's. */
+  watch?: boolean;
+  /** Couch mode (sim/matchRuleset.ts COUCH_RULES): the phones' seats and sides. */
+  couch?: CouchBattle;
 }
 
-export function soloBattleLoadingModeLabel(gameMode: string, requestedMapId: string | null): string {
-  const battlefield = requestedMapId === 'random'
-    ? t('battleLoad.battlefieldAny')
-    : t('battleLoad.battlefieldSelected');
-  if (gameMode === 'standard') {
-    return requestedMapId === 'random'
-      ? `${t('battleLoad.randomAnyBattlefield')}`
-      : `${t('battleLoad.randomStandard')}`;
-  }
-  const mode = normalizeGameMode(gameMode);
-  return `${t(`playMenu.matchMode.${mode}.label`)} · ${battlefield}`;
+/** The load screen's mode chip: the mode alone, or the campaign operation's title (battleLoad.ts battleLoadModeLabel);
+ *  the screen names the battlefield. */
+export function soloBattleLoadingModeLabel(gameMode: string, campaignOperationId?: string | null): string {
+  return battleLoadModeLabel(normalizeGameMode(gameMode), campaignOperationId);
 }
 
 function plannedWorldVehicleIds(mapConfig: BattlefieldMapConfig): string[] {
@@ -237,12 +264,14 @@ function validateLoadingPorts(options: SoloBattleLoadingRuntimeOptions): void {
         getPedestalVisual: options.getPedestalVisual,
         prebakeSharedTextures: options.prebakeSharedTextures,
         rosterRows: options.rosterRows,
+        plannedRosters: options.plannedRosters,
         warmShotCards: options.warmShotCards,
         getCamoSweep: options.getCamoSweep,
         prepareRevealCamera: options.prepareRevealCamera,
         resolveVisiblePreBattleSeconds: options.resolveVisiblePreBattleSeconds,
         openBattle: options.openBattle,
         scheduleDeferredWarm: options.scheduleDeferredWarm,
+        warmFirstBattleCovered: options.warmFirstBattleCovered ?? (async () => null),
         nextFrame: options.nextFrame,
         createLoadingYielder: options.createLoadingYielder,
         now: options.now ?? (() => performance.now()),
@@ -317,6 +346,7 @@ export function createSoloBattleLoadingRuntime(
   preloadBattleWarm,
   preloadBattleStart,
   ensureKillcam,
+  ensureWatch,
   ensureFx,
   startBattle,
   prepareBattleWorldServices,
@@ -324,6 +354,7 @@ export function createSoloBattleLoadingRuntime(
   prebakeSharedTextures,
   anisotropy,
   rosterRows,
+  plannedRosters,
   warmShotCards,
   getCamoSweep,
   prepareRevealCamera,
@@ -332,6 +363,7 @@ export function createSoloBattleLoadingRuntime(
   minimumVisiblePreBattleSeconds,
   openBattle,
   scheduleDeferredWarm,
+  warmFirstBattleCovered = async () => null,
   nextFrame,
   createLoadingYielder,
   now = () => performance.now(),
@@ -341,7 +373,7 @@ export function createSoloBattleLoadingRuntime(
   const host = globalThis as LoadingHost;
 
   return {
-    async begin(specId, mapId = null, { randomRoster = true, gameMode = 'standard' } = {}) {
+    async begin(specId, mapId = null, { randomRoster = true, gameMode = 'standard', campaignOperationId = null, watch = false, couch } = {}) {
       // Debug/API entry can bypass the Garage's ui:battleStart event.
       post.setAdaptiveSuspended(true);
       const shownAt = now();
@@ -364,14 +396,29 @@ export function createSoloBattleLoadingRuntime(
         markedAt = marked;
       };
 
+      // both teams from the card's first frame (the owner, 2026-10-26: "fix team lists in loading state"): the seats
+      // the battle will field, planned before the world loads; a failed plan holds the rows open as before
+      let planned: ReturnType<NonNullable<typeof plannedRosters>> = null;
+      try {
+        planned = plannedRosters?.(specId, { randomRoster, gameMode: normalizedGameMode, campaignOperationId, watch }) ?? null;
+      } catch { planned = null; }
+      // (the seats a side wherever rows go. A plan that names one side only, or none (a watched battle), shows no rows:
+      // 257's keep rule holds the press's cover's seats, and the fill below keeps the unnamed side's open seats, never an
+      // empty side. The plan comes through the port: importing it here split a boot chunk, one more request)
+      const seats = planned && planned.allies.length > 0 && planned.enemies.length > 0
+        ? { allies: planned.allies.length, enemies: planned.enemies.length } : null;
       battleLoad.show({
         mapName: mapName || resolved,
         thumb: getMapThumb(resolved),
         biome: resolved,
-        mode: soloBattleLoadingModeLabel(normalizedGameMode, mapId),
-        allies: [],
-        enemies: [],
+        mode: soloBattleLoadingModeLabel(normalizedGameMode, campaignOperationId),
+        modeId: normalizedGameMode,
+        ...(campaignOperationId ? { campaign: true } : {}),
+        allies: seats && planned ? planned.allies : [],
+        enemies: seats && planned ? planned.enemies : [],
+        ...(seats ? { seats } : {}),
       });
+      if (planned) battleLoad.rosters(planned.allies, planned.enemies, teamNationsFlags(planned.teamNations), seats);
       await audio.startLoadingAfterPaint();
       await ensureBattleVisuals();
       const battleVisuals = getBattleVisuals();
@@ -389,8 +436,12 @@ export function createSoloBattleLoadingRuntime(
       ]);
 
       battleLoad.progress(0.02, 'Loading battlefield');
-      const plannedRoster = planRoster(specId, randomRoster);
-      const plannedAutoCamoIds = planCamoOverrides(specId, resolved, randomRoster);
+      // (ac130-fx-228) the AC-130's pilot builds no tank: drop the plan's first entry (the player), never every bot that
+      // shares the pilot's garage spec (duplicate picks are valid: an escort pool can be the player's own spec)
+      const plannedRoster = planRoster(specId, randomRoster, campaignOperationId, normalizedGameMode)
+        .filter((_id, index) => normalizedGameMode !== 'ac130' || index !== 0);
+      const plannedAutoCamoIds = planCamoOverrides(specId, resolved, randomRoster, campaignOperationId, normalizedGameMode)
+        .filter(id => normalizedGameMode !== 'ac130' || id !== specId);
       const rosterTexture = battleIntent.prepareRoster({
         specId,
         mapId: resolved,
@@ -419,27 +470,53 @@ export function createSoloBattleLoadingRuntime(
         return receipt;
       });
 
+      // (mp-fixes-277; a cold 4x-CPU solo entry held 54 % "Finishing the battlefield" 14-21 s) the world drives the bar to
+      // 55 %, and the entry then waits for every sibling: once the world is in, the loader names what is still running,
+      // and the trace records when each sibling finished (trace.acquire, ms from the entry's start)
+      const acquireStartedAt = now();
+      const acquired = new Set<string>();
+      const acquireTimes: Record<string, number> = {};
+      (trace as { acquire?: Record<string, number> }).acquire = acquireTimes;
+      const waitingLabel = (): void => {
+        if (!acquired.has('world')) return;
+        const label = !acquired.has('roster') ? 'Painting vehicles'
+          : !acquired.has('fx') ? 'Priming combat effects'
+            : !acquired.has('builders') ? 'Preparing player vehicle' : 'Loading combat interface';
+        battleLoad.progress(0.55, label);
+      };
+      const named = <T,>(name: string, task: () => T) => (): T => {
+        const result = task();
+        // the task's own result goes on (a failure is the entry's, as before); its finish is noted beside it
+        void Promise.resolve(result).then(() => {
+          acquired.add(name);
+          acquireTimes[name] = Math.round(now() - acquireStartedAt);
+          waitingLabel();
+        }, () => {});
+        return result;
+      };
       try {
         await acquisition.acquireSolo([
-        () => battleInterface,
-        () => preloadMinimap(resolved),
-        () => ensureWorld(
+        named('interface', () => battleInterface),
+        named('minimap', () => preloadMinimap(resolved)),
+        named('world', () => ensureWorld(
           resolved,
           (fraction, label) => battleLoad.progress(0.02 + fraction * 0.53, label),
           { precompile: false, services: false, atmosphere: 'covered-battle' },
-        ),
-        async () => {
+        )),
+        named('builders', async () => {
           const mapConfig = await mapConfigPromise;
           return ensureTankBuilders([...plannedRoster, ...plannedWorldVehicleIds(mapConfig)]);
-        },
-        () => preloadSoloAuthority(),
-        () => preloadBattleClient(),
-        () => preloadBattleWarm(),
-        () => preloadBattleStart(),
-        () => audio.warmBattleEvents(),
-        () => fxTexture,
-        () => ensureKillcam(),
-        () => rosterTexture,
+        }),
+        named('authority', () => preloadSoloAuthority()),
+        named('client', () => preloadBattleClient()),
+        named('warm', () => preloadBattleWarm()),
+        named('start', () => preloadBattleStart()),
+        named('sounds', () => audio.warmBattleEvents(plannedRoster)),
+        named('fx', () => fxTexture),
+        named('killcam', () => ensureKillcam()),
+        // a watched battle's drone, controller and bar (an ordinary battle's barrier is unchanged)
+        ...(watch && ensureWatch ? [named('watch', () => ensureWatch())] : []),
+        named('roster', () => rosterTexture),
         ]);
       } catch (error) {
         // A sibling may fail while FX construction, image decode or an upload
@@ -455,6 +532,14 @@ export function createSoloBattleLoadingRuntime(
         getWorld().group,
         loadYield,
       );
+      // Round 77c: the far tier's impostor atlas bakes here, behind the veil — two small render passes that the first
+      // presented frame used to pay for (vegetation.ts update() bakes lazily on the first frame that needs the tier)
+      const impostorBakeStartedAt = now();
+      const impostorBaked = getWorld().warmImpostors?.() ?? false;
+      trace.impostorBake = { baked: impostorBaked, ms: Math.round(now() - impostorBakeStartedAt) };
+      // (battle-spikes-253) and the GPU simulations' pass programs (ocean, ripples, ground pressure), submitted with no
+      // draw: their passes run only on a frame that advances time, so they linked in the first live frame
+      try { trace.simulationPrograms = getWorld().warmSimulationPrograms?.() ?? 0; } catch { /* the first live pass links them */ }
       mark('world');
       battleLoad.progress(0.555, 'Battlefield ready');
       await nextFrame();
@@ -467,6 +552,9 @@ export function createSoloBattleLoadingRuntime(
         preBattleHold: true,
         randomRoster,
         ...(normalizedGameMode === 'standard' ? {} : { gameMode: normalizedGameMode }),
+        ...(campaignOperationId ? { campaignOperationId } : {}),
+        ...(watch ? { watch } : {}),
+        ...(couch ? { couch } : {}),
       });
       battleLoad.progress(0.565, 'Drawing tactical map');
       prepareBattleWorldServices(getWorld());
@@ -501,8 +589,9 @@ export function createSoloBattleLoadingRuntime(
       playerVisualTiming.postCompileYieldMs = playerStageReceipt.postCompileYieldMs;
       playerVisualTiming.totalMs = Math.round(now() - playerVisualStartedAt);
       mark('roster');
-      battleLoad.rosters(rosterRows('player'), rosterRows('enemy'));
-      warmShotCards(game.tanks.map((entity) => entity.specId));
+      // TEAM NATIONS: each side's flag and its fills over the team sheets
+      battleLoad.rosters(rosterRows('player'), rosterRows('enemy'), teamNationsFlags((game as { teamNations?: Parameters<typeof teamNationsFlags>[0] }).teamNations));
+      warmShotCards(game.tanks.filter(entity => normalizedGameMode !== 'ac130' || !entity.isPlayer).map((entity) => entity.specId));
       battleLoad.progress(0.58, 'Painting vehicles');
       const openingVisual = (entity: BattleVisualEntity): boolean =>
         !!(entity as LoadingEntity).isPlayer;
@@ -525,6 +614,15 @@ export function createSoloBattleLoadingRuntime(
       }
       assertRevealReady();
       mark('warm');
+      // (battle-spikes-253) a session's first battle: the GPU-heavy warm stages (the hidden enemies' visuals, the opening
+      // and rare effects, the sights) finish here behind the veil instead of in the live battle's first seconds; later
+      // battles skip it and go straight on
+      const firstBattleWarm = await warmFirstBattleCovered(loadYield, (fraction) => {
+        battleLoad.progress(0.9 + fraction * 0.09, 'Preparing effects');
+      });
+      if (firstBattleWarm) trace.firstBattleWarm = firstBattleWarm;
+      assertRevealReady();
+      mark('firstBattleWarm');
       audio.loadingOn(false);
       audio.ambientOn(true);
       battleLoad.progress(1, 'Ready');

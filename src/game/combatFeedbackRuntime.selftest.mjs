@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import {syncJuggernautVisual} from './juggernautVisual.ts';
 import { createCombatFeedbackRuntime } from './combatFeedbackRuntime.ts';
 import { createBus } from './stateCore.ts';
 
@@ -36,7 +38,6 @@ const runtime = createCombatFeedbackRuntime({
     addTrauma: (amount) => calls.push(['trauma', amount]),
     recoilKick: (...args) => calls.push(['recoil', ...args]),
   },
-  audio: { hitConfirm: (...args) => calls.push(['confirm', ...args]) },
   getFx: () => fx,
   hasNetworkMatch: () => networkMatch,
   shotRecoilScale: (_spec, shell) => {
@@ -48,15 +49,28 @@ const runtime = createCombatFeedbackRuntime({
   getDeviceTier: () => 'mobile',
 });
 
+// Actual shared shell event routes world-space contacts to a boss's shader.
+const root=new THREE.Group(),mesh=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());root.add(mesh);
+target.visual.root=root;
+syncJuggernautVisual(root,{widthM:3,hullLengthM:7,heightM:3},1.12,100,100,0);
+const shieldShader={uniforms:{},vertexShader:THREE.ShaderLib.standard.vertexShader,fragmentShader:THREE.ShaderLib.standard.fragmentShader};
+mesh.material.onBeforeCompile(shieldShader,{});
+bus.emit('shell:hit',{targetId:'target',kind:'ricochet',damage:0,pos:[1,2,3]});
+assert.equal(shieldShader.uniforms.juggernautHits.value[0].w,0,'deflected hits trigger a local contact ripple');
+assert.ok(Math.abs(shieldShader.uniforms.juggernautHits.value[0].x-1/1.12)<1e-6,'event contact converts into the scaled boss frame');
+bus.emit('shell:hit',{targetId:'unknown',kind:'pen',pos:[0,0,0]});
+assert.equal(shieldShader.uniforms.juggernautHits.value[1].w,-1,'other targets never pulse this boss');
+syncJuggernautVisual(root,{widthM:3,hullLengthM:7,heightM:3},1,100,100,0);
+mesh.geometry.dispose();mesh.material.dispose();
+
 bus.emit('shell:hit', {
   targetId: 'target', attackerId: 'player', normal: [1, 0, -1],
   kind: 'pen', damage: 400, caliberMm: 120, eraPlate: 'left-cheek',
 });
-assert.deepEqual(calls.slice(0, 3), [
+assert.deepEqual(calls.slice(0, 2), [
   ['era', 'left-cheek'],
   ['flinch', 1, -1, 1.2, 0.4],
-  ['confirm', 'pen', 400],
-], 'hits preserve ERA, flinch, and attacker confirmation reactions');
+], 'hits preserve ERA and flinch reactions (the audio engine confirms hits from the world)');
 
 bus.emit('shell:hit', { targetId: 'player', kind: 'pen', damage: 240, caliberMm: 120 });
 assert.equal(calls.at(-1)[0], 'trauma', 'received damage reaches the camera rig');
@@ -93,6 +107,15 @@ fx = { propCrush: (position, direction, height) => {
   calls.push(['crush', position.toArray(), direction.toArray(), height]);
 } };
 bus.emit('prop:crushed', { pos: [2, 3, 4], dir: [5, 6, 7], h: 8 });
+// a crush without a place (a prop this viewer's world lacks — the mobile tier's lighter world): no effect, and never a throw
+// inside the frame pump (lane mp/ui-sync-check, 2026-09-30: six page errors per lost-host run on the mobile peers)
+{
+  const crushesBefore = calls.filter((entry) => Array.isArray(entry) && entry[0] === 'crush').length;
+  assert.doesNotThrow(() => bus.emit('prop:crushed', { pos: null, dir: [1, 0, 0], h: 2 }));
+  assert.doesNotThrow(() => bus.emit('prop:crushed', { kind: 'fence', dir: null, h: 2 }));
+  const crushesAfter = calls.filter((entry) => Array.isArray(entry) && entry[0] === 'crush').length;
+  assert.equal(crushesAfter, crushesBefore, 'a position-less crush plays no effect');
+}
 assert.deepEqual(calls.at(-1), ['crush', [2, 3, 4], [5, 0, 7], 8],
   'prop crush feedback reuses world-position and planar-direction scratch');
 

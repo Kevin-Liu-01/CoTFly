@@ -1,6 +1,9 @@
-import type { EraProtection } from '../sim/armor.ts';
+import type { EraProtection, ArmorModel } from '../sim/armor.ts';
 import type { ModuleId } from '../sim/moduleCatalog.ts';
-import type { RuntimeValue } from '../runtimeTypes.ts';
+
+// The shell record and builder live in the DOM-free sim (the mode rulesets, which the rooms Worker reaches, use them).
+export { shell } from '../sim/shellSpec.ts';
+export type { ShellSpec } from '../sim/shellSpec.ts';
 
 // Pure constructors shared by fleet spec packs. Keep this module free of
 // registry imports so extension packs can use it without creating cycles.
@@ -9,15 +12,22 @@ export type Vec3Tuple = readonly [number, number, number];
 export type MutableVec3Tuple = [number, number, number];
 
 export interface PlateOptions {
+  droneInterception?: number;
   ceMm?: number;
   era?: EraProtection;
   gunFollow?: boolean;
   keMm?: number;
   kind?: string;
   moduleLink?: ModuleId;
+  /** A hull front split by height, not by facing (see ArmorPlate.frontZone). */
+  frontZone?: 'upper' | 'lower';
+  /** An external track plate laid on its measured track prism (see ArmorPlate.seatOnTrack). */
+  seatOnTrack?: boolean;
 }
 
 export interface ArmorPlate {
+  droneInterception?: number;
+  weaponHousing?: boolean;
   name: string;
   verts: Vec3Tuple[];
   /** Finite-stock opt-in ([] for closed stock); listed seams are half-open. */
@@ -31,11 +41,29 @@ export interface ArmorPlate {
   gunFollow: boolean;
   /** Opt-in convex planar outline; the standard constructors still emit quads. */
   convexPolygon?: boolean;
+  /**
+   * (inherited-reds-276) A hull front zoned by height: where a hull has an 'upper' and a 'lower' plate, a forward collision
+   * face ahead of the upper plate's rear edge reads the upper plate when its centre stands above the lower plate's top
+   * edge, else the lower, whatever way it faces (combatAnatomy.ts frontZonePlate). The S-tanks' wedge: a beak's
+   * underside faces down-forward and read the lower front by its facing once 0e6edc9b66's shared casemate put the 103B's
+   * at centre height.
+   */
+  frontZone?: 'upper' | 'lower';
+  /**
+   * (strv-track-plates) An external plate linked to a track module, laid on that track's prism as the build measured it
+   * (combatAnatomy.ts seatPlatesOnTrack): its outer face over the drawn run, keeping its own height band. The S-tanks'
+   * plates stood at 0.88 of the half-width over the hull's length, off the drawn track.
+   */
+  seatOnTrack?: boolean;
   surfaceGroup?: string;
   /** Exact cut-edge ownership for adjacent outer and backing sheets. */
   openEdges?: readonly number[];
   /** Precomputed conservative envelope; the exact polygon remains authoritative. */
   traceBounds?: { min: Vec3Tuple; max: Vec3Tuple };
+  /** A main plate measured on the drawn build, in its frame: the envelope calibration leaves it where it is (266). */
+  drawn?: boolean;
+  /** The plate a drawn one replaced, which a variant on its own build (a source-X study) takes back. */
+  template?: ArmorPlate;
 }
 
 export interface ModuleBox {
@@ -43,6 +71,9 @@ export interface ModuleBox {
   min: Vec3Tuple;
   max: Vec3Tuple;
   turretLocal: boolean;
+  /** Turret-rest coordinates pitched about armor.gunPivot with the gun cradle. */
+  gunFollow?: boolean;
+  external?: boolean;
 }
 
 export interface CrewBox {
@@ -52,31 +83,20 @@ export interface CrewBox {
   turretLocal: boolean;
 }
 
-export interface ShellSpec extends Record<string, RuntimeValue> {
-  name: string;
-  type: string;
-  caliberMm: number;
-  pen100Mm: number;
-  pen1000Mm: number;
-  dmg: number;
-  velocityMps: number;
-  moduleDmg: number;
-  reloadS?: number;
-  count?: number;
-  tracer: string;
-  guided?: boolean;
-}
-
 export interface ArmorEnvelope {
+  droneScreens?: ArmorModel['droneScreens'];
   boundingRadiusM: number;
   turretless?: boolean;
   turretPivot: MutableVec3Tuple;
   gunPivot: MutableVec3Tuple;
-  gunBarrel: { lengthM: number; radiusM: number };
+  /** collision:false retains pose/template datums without an invented center barrel. */
+  gunBarrel: { lengthM: number; radiusM: number; collision?: boolean };
   hullPlates: ArmorPlate[];
   turretPlates: ArmorPlate[];
   modules: ModuleBox[];
   crew: CrewBox[];
+  /** (269) open mounts' crew stations: tools/crew-seat-fit.mjs seats their riders over the armour in them. */
+  openStations?: ArmorModel['openStations'];
   bodyContactPoints?: { hull: number[]; turret: number[] };
 }
 
@@ -103,6 +123,9 @@ export function plate(
     era: o.era || null,
     moduleLink: o.moduleLink || null,
     gunFollow: !!o.gunFollow,
+    ...(o.droneInterception !== undefined ? { droneInterception: o.droneInterception } : {}),
+    ...(o.frontZone ? { frontZone: o.frontZone } : {}),
+    ...(o.seatOnTrack ? { seatOnTrack: true } : {}),
   };
 }
 
@@ -142,7 +165,7 @@ export const leftCheekPlate = (
 ): ArmorPlate =>
   plate(name, mm, [-xOut, y0, zOut], [-xIn, y0, zIn], [-xOut + xi, y1, zOut - tb], o);
 
-export type ReactivePlateSurface = 'front' | 'left' | 'right' | 'top';
+type ReactivePlateSurface = 'front' | 'left' | 'right' | 'top';
 
 /**
  * Register a semantic reactive-armor zone before its fitted visual geometry is
@@ -181,20 +204,6 @@ export const moduleBox = (
 export const crewBox = (
   crew: string, min: Vec3Tuple, max: Vec3Tuple, turretLocal = false,
 ): CrewBox => ({ crew, min, max, turretLocal });
-
-export const shell = (
-  name: string,
-  type: string,
-  caliberMm: number,
-  pen100Mm: number,
-  pen1000Mm: number,
-  dmg: number,
-  velocityMps: number,
-  extra: Readonly<Record<string, RuntimeValue>> | null = null,
-): ShellSpec => ({
-    name, type, caliberMm, pen100Mm, pen1000Mm, dmg, velocityMps,
-    moduleDmg: caliberMm, tracer: type, ...(extra || {}),
-});
 
 export const apfsdsPenetration = (quoted2km: number): [number, number, number] => {
   const pen1000 = quoted2km / 0.90;
@@ -300,7 +309,7 @@ export function communityArmor(
  */
 type ArmorTriple = readonly [number, number, number];
 
-export interface ModernArmorInput {
+interface ModernArmorInput {
   hl: number;
   hw: number;
   inW: number;
@@ -393,3 +402,13 @@ export function modernArmor(o: ModernArmorInput): ArmorEnvelope {
     ],
   };
 }
+
+/**
+ * The Leopard 1A5's gun depression by turret yaw as release 262 measured it on its own hull (tools/gun-depression-sweep.mjs).
+ * The vehicles copied from the 1A5 spec (the M60A1 and the Patton line and Sabra built on it, the T-62 obr. 1975, the
+ * AMX-30s, the CV90105 TML study) carried it with the copy; 265 re-swept the 1A5 over its new grille boxes, and the copies
+ * keep this curve rather than take a measurement of a deck they do not draw.
+ */
+export const LEOPARD1A5_262_GUN_PITCH_BY_YAW_DEG = Object.freeze([[0, -9], [154, -9], [156, -7.2], [158, -5.9],
+  [160, -4.7], [161, -4.6], [162, -4.6], [163, -3.7], [165, -2.5], [166, -2], [167, -1.8], [172, -1.6], [173, -2],
+  [176, -3.6], [177, -4.4], [180, -4.4]] as const);

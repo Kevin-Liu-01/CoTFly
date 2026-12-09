@@ -1,25 +1,83 @@
-@font-face{font-family:'ABC Monument Grotesk';src:url('/fonts/abc-monument-grotesk/ABCMonumentGrotesk-Regular.woff2') format('woff2');font-weight:100 400;font-display:swap}
-@font-face{font-family:'ABC Monument Grotesk';src:url('/fonts/abc-monument-grotesk/ABCMonumentGrotesk-Bold.woff2') format('woff2');font-weight:700 900;font-display:swap}
-:root{--nf-ink:#f3f5f6;--nf-muted:#c4cdd2;--nf-line:rgba(219,229,234,.3);--nf-amber:#f2a12d;--nf-motion:160ms;--nf-ease:cubic-bezier(.2,.8,.2,1);--cot-warning-tape:repeating-linear-gradient(135deg,#f0a030 0 9px,#07090b 9px 18px)}
+/* The missing page (404.html), in the landing's grammar (bui01/src/pages/01-landing-hero; brand-ui SPEC 12.3.4): the
+   shared bar and footer, an in-engine still under a grade that keeps its left side for the words, the code in the
+   accent over one solid sentence (no outline type), the search over the fleet and the manual, and the site's
+   destinations as a strip of their own pictures along the foot. Tokens only; the kit is imported here. */
+@import url('../ui/components/components.css');
+@import url('../ui/tokens/surface-home.css');
+@layer reset,tokens,base,components,surfaces,utilities,overrides;
+@layer surfaces{
+/* the landing's display sizes (home.css), on the type steps so the reader's text scale reaches them */
+:root{--home-h1:clamp(var(--fs-76),5.9vw,var(--fs-112));--home-h2:clamp(var(--fs-60),5vw,var(--fs-88));--nf-line:clamp(var(--fs-36),3.6vw,var(--fs-52));
+  --nf-plate-shadow:var(--ring-2),var(--e2)}
 *{box-sizing:border-box}
-html{min-width:280px;background:#030507}
-html,body{min-height:100%}
-body.not-found-page{min-height:var(--cot-viewport-height,100dvh);margin:0;overflow:hidden;background:#030507;color:var(--nf-ink);font-family:'ABC Monument Grotesk','Segoe UI',sans-serif;-webkit-font-smoothing:antialiased}
-body.not-found-page::after{position:fixed;z-index:4;right:0;bottom:0;left:0;height:6px;background:var(--cot-warning-tape);content:'';pointer-events:none}
-.not-found{position:relative;isolation:isolate;display:grid;min-height:var(--cot-viewport-height,100dvh);overflow:hidden;padding:max(28px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(28px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left));place-items:center}
-.not-found::before,.not-found::after{position:absolute;inset:0;content:'';pointer-events:none}
-.not-found::before{z-index:-2;background:#0a1014 url('/media/featured/f10_studio_urban_crossfire.webp') 53% 51%/cover no-repeat;filter:saturate(.72) contrast(1.1) brightness(.58);transform:scale(1.012)}
-.not-found::after{z-index:-1;background:radial-gradient(circle at 50% 47%,rgba(3,6,8,.12) 0 18%,rgba(3,6,8,.58) 66%,rgba(3,6,8,.88) 100%),linear-gradient(rgba(3,6,8,.34),rgba(3,6,8,.56))}
-.not-found__content{display:grid;justify-items:center;text-align:center}
-.not-found h1{margin:0;color:transparent;font-size:clamp(9rem,26vw,25rem);font-weight:900;line-height:.72;letter-spacing:-.075em;-webkit-text-stroke:2px rgba(238,244,247,.72);text-shadow:0 12px 70px rgba(0,0,0,.62)}
-.not-found__actions{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:clamp(42px,7vh,72px);flex-wrap:wrap}
-.not-found__actions a{display:inline-flex;min-width:108px;min-height:46px;align-items:center;justify-content:center;gap:9px;padding:0 18px;border:1px solid var(--nf-line);background:rgba(5,10,13,.62);box-shadow:0 12px 34px rgba(0,0,0,.28);color:var(--nf-muted);font-size:10px;font-weight:900;letter-spacing:.16em;text-decoration:none;text-transform:uppercase;backdrop-filter:blur(8px);transition:background-color var(--nf-motion) ease,border-color var(--nf-motion) ease,color var(--nf-motion) ease,transform var(--nf-motion) var(--nf-ease)}
-.not-found__actions .not-found__primary{border-color:var(--nf-amber);background:var(--nf-amber);color:#171006;box-shadow:0 12px 34px rgba(0,0,0,.28),0 0 24px rgba(242,161,45,.12)}
-.not-found__icon{width:17px;height:17px;flex:0 0 17px;background:currentColor;mask:center/contain no-repeat;-webkit-mask:center/contain no-repeat}
-.not-found__icon--garage{mask-image:url('/brand/nav/garage.svg');-webkit-mask-image:url('/brand/nav/garage.svg')}
-.not-found__icon--home{mask-image:url('/brand/nav/home.svg');-webkit-mask-image:url('/brand/nav/home.svg')}
-.not-found__icon--docs{mask-image:url('/brand/nav/docs.svg');-webkit-mask-image:url('/brand/nav/docs.svg')}
-.not-found__actions a:focus-visible{outline:2px solid var(--nf-amber);outline-offset:4px}
-@media (hover:hover) and (pointer:fine){.not-found__actions a:hover{border-color:var(--nf-amber);background:rgba(15,19,21,.84);color:#fff;transform:translateY(-2px)}.not-found__actions .not-found__primary:hover{background:#ffb33d;color:#171006}}
-@media (max-width:480px){.not-found::before{background-position:59% 50%}.not-found h1{font-size:clamp(8rem,45vw,12rem);-webkit-text-stroke-width:1.5px}.not-found__actions{gap:7px;margin-top:42px}.not-found__actions a{min-width:96px;min-height:44px;gap:7px;padding:0 12px;font-size:9px}.not-found__icon{width:15px;height:15px;flex-basis:15px}}
-@media (prefers-reduced-motion:reduce){.not-found__actions a{transition:none}}
+html{min-width:280px;background:var(--surface-scene)}
+/* the page declares only the shell's weight-voiced family (Chakra Petch from 550, IBM Plex Sans below): the kit's display
+   and reading voices read it, so the head stays inside its type budget */
+body.not-found-page{--font-display:var(--font-ui);--font-body:var(--font-ui);display:flex;flex-direction:column;min-height:var(--cot-viewport-height,100dvh);margin:0;background:var(--surface-scene);color:var(--ink-1);font-family:var(--font-ui);-webkit-font-smoothing:antialiased}
+.not-found{position:relative;isolation:isolate;flex:1;display:grid;grid-template-rows:1fr auto;gap:var(--s7);
+  min-height:max(620px,calc(var(--cot-viewport-height,100dvh) - var(--shell-nav-h)));
+  padding:var(--s8) max(var(--shell-gutter),calc((100% - var(--shell-max)) / 2)) var(--s6);overflow:hidden}
+.not-found__still{position:absolute;inset:0;z-index:-2;width:100%;height:100%;max-width:none;object-fit:cover;object-position:70% 50%}
+.not-found__grade{position:absolute;inset:0;z-index:-1;pointer-events:none;background:var(--home-closing-grade)}
+.not-found__content{align-self:center;display:flex;flex-direction:column;align-items:flex-start;gap:var(--s5);width:calc((100% - 4 * var(--s3)) / 5 * 2 + var(--s3))}
+.not-found h1{display:flex;flex-direction:column;gap:var(--s3);margin:0;color:var(--ink-1);text-shadow:var(--home-headline-shadow);text-transform:uppercase}
+.not-found__code{font:700 var(--home-h1)/.8 var(--font-display)}
+.not-found__line{font:700 var(--nf-line)/.94 var(--font-display);text-wrap:balance}
+/* the page's own Play is its one primary: the bar keeps its pages, language and source */
+.not-found-page .public-nav__tools>.public-nav__cta{display:none}
+/* the search: the fleet's field (home.css .fleet-search) at reading size, its hits a plate under it */
+.not-found__search{position:relative;width:100%}
+.nf-field{display:flex;align-items:center;gap:var(--s3);height:52px;padding:0 var(--s4);border-radius:var(--control-radius);background:var(--side-plate);box-shadow:var(--ring-2);color:var(--ink-3)}
+.nf-field:focus-within{box-shadow:var(--ring-3);color:var(--ink-2)}.nf-field:has(input:focus-visible){outline:none;box-shadow:var(--focus-ring)}
+.nf-field input{flex:1;min-width:0;height:100%;padding:0;border:0;background:none;font:400 var(--fs-16)/1 var(--font-body);color:var(--ink-1);outline:none}
+.nf-field input::placeholder{color:var(--ink-3)}
+.nf-field input::-webkit-search-cancel-button{display:none}
+.nf-hits{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:var(--z-lift);margin:0;padding:var(--s2);list-style:none;border-radius:var(--control-radius);background:var(--surface-raised);box-shadow:var(--nf-plate-shadow)}
+.nf-hits[hidden],.nf-empty[hidden]{display:none}
+.nf-hit{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:var(--s3);min-height:44px;padding:var(--s3) var(--s2);border-radius:var(--r1);color:var(--ink-1);text-decoration:none}
+.nf-hit:hover,.nf-hit:focus-visible{background:var(--surface-hover);outline:none}
+.nf-hit:focus-visible{box-shadow:var(--focus-ring)}
+.nf-hit .cot-i{width:18px;height:18px;color:var(--ink-2)}
+.nf-hit b{overflow:hidden;font:600 var(--fs-15)/1.2 var(--font-body);text-overflow:ellipsis;white-space:nowrap}
+.nf-hit small{font:600 max(var(--fs-floor-12),var(--fs-12))/1 var(--font-body);letter-spacing:var(--track-label);text-transform:uppercase;color:var(--ink-3);white-space:nowrap}
+/* the hits and the empty line open over the page under the field (a picker's list), so nothing above them moves; the
+   report link sits above the field, so they never cut it */
+.nf-empty{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:var(--z-lift);margin:0;padding:var(--s3) var(--s4);border-radius:var(--control-radius);background:var(--surface-raised);box-shadow:var(--nf-plate-shadow);font:400 var(--fs-14)/1.4 var(--font-body);color:var(--ink-2)}
+.not-found__report{display:inline-flex;align-items:center;gap:var(--s2);min-height:44px;font:500 var(--fs-14)/1 var(--font-body);color:var(--ink-2);text-decoration:none}
+.not-found__report:hover,.not-found__report:focus-visible{color:var(--ink-1);text-decoration:underline;text-underline-offset:3px}
+.not-found__report .cot-i{width:16px;height:16px}
+/* the destinations: Play in the accent, then each page over its own picture */
+.not-found__go{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:var(--s3)}
+.nf-go{isolation:isolate;display:flex;align-items:flex-end;aspect-ratio:16/9;padding:var(--s4) var(--s4);border-radius:var(--control-radius);color:var(--ink-1);text-decoration:none}
+.nf-go.cot-c-media{box-shadow:var(--ring-1)}
+.nf-go:hover,.nf-go:focus-visible{outline:none;box-shadow:var(--home-pick-ring)}
+.nf-go__nm{display:inline-flex;align-items:center;gap:var(--s3)}
+.nf-go__nm .cot-i{width:18px;height:18px;color:var(--ink-2)}
+.nf-go b{font:700 var(--fs-20)/1.05 var(--font-display);text-transform:uppercase;text-wrap:balance}
+/* Play: the other tiles' shape and name, on the accent plate; it takes the row's height, not its own 16:9 */
+.nf-go--play{gap:var(--s3);aspect-ratio:auto;background:var(--accent);color:var(--ink-on-accent);box-shadow:none}
+.nf-go--play .cot-i{width:18px;height:18px;color:inherit;fill:currentColor}
+.nf-go--play:hover,.nf-go--play:focus-visible{background:var(--accent-hi);box-shadow:var(--e2)}
+:lang(zh-CN) .not-found h1,:lang(zh-CN) .not-found__line{line-height:1.15}
+@media (width < 1100px){
+  .nf-go b{font-size:var(--fs-28)}
+  .not-found__content{width:100%}
+  /* the words take most of a narrow screen: the grade darkens the whole of their side */
+  .not-found__grade{background:linear-gradient(var(--scrim),var(--scrim)),var(--home-closing-grade)}
+  .not-found__go{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .nf-go--play{grid-column:1 / -1;flex-direction:row;align-items:center;justify-content:flex-start;gap:var(--s3);aspect-ratio:auto;min-height:64px}
+}
+@media (width < 768px){
+  .nf-go--play b{font-size:var(--fs-20)}
+  /* the still is a banner over the words: the tank keeps the top of the screen, the code and the search sit under it */
+  .not-found{grid-template-rows:auto auto;align-content:start;gap:var(--s6);padding-block:calc(260px + var(--s5)) var(--s5)}
+  .not-found__still,.not-found__grade{bottom:auto;height:260px}
+  .not-found__still{object-position:70% 50%}
+  .not-found__grade{background:linear-gradient(0deg,var(--surface-scene),transparent 40%)}
+  .not-found__code{font-size:var(--fs-76)}
+  .not-found__line{font-size:var(--fs-28)}
+  .not-found__go{gap:var(--s2)}
+  .nf-go{padding:var(--s3) var(--s3)}
+  .nf-go b{font-size:var(--fs-20)}
+}
+}

@@ -9,9 +9,10 @@ import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
 import { LateFxPass } from './post.ts';
 import { SceneAAPass, SceneAerialPass } from './sceneSourcePass.ts';
 import { AdaptiveQualityPolicy } from './adaptiveQualityPolicy.ts';
-import { baseDynamicScale, dynamicScaleFloor, internalPixelRatio } from './renderScalePolicy.ts';
+import { baseDynamicScale, carriedDynamicScale, dynamicScaleFloor, internalPixelRatio, RCAS_MIN_SCALE } from './renderScalePolicy.ts';
 import { MAX_CALIBRATED_FRAME_BUDGET_MS, presentationFrameBudgetMs } from './frameLoopScheduler.ts';
 import { PRESETS } from './quality.ts';
+import { createNamedHolds } from './namedHolds.ts';
 
 // Source-execute the production owner, preset-scaled pass wrappers, temporal
 // invalidator and reset entrypoints. Three's actual composer and render targets
@@ -33,6 +34,8 @@ const aoHistory = sourceBetween('    let emaLastMs = ', '\n    const prevViewPro
 const aoSize = sourceBetween('    const origSetSize = gtao.setSize.bind(gtao);', '\n    gtao.render = function');
 const bloomSize = sourceBetween('    const origSetSize = bloom.setSize.bind(bloom);', '\n  }\n  composer.addPass(bloom)');
 const presetChange = sourceBetween('  onPresetChange((p) => {', '\n\n  return {');
+// (2026-11-02 audit R3) the governor's suspension is the production named-hold owner
+const adaptiveHoldsDecl = sourceBetween('  const adaptiveHolds = createNamedHolds', '\n  });') + '\n  });';
 const samplesForPreset = sourceBetween('  const samplesForPreset = ', '\n  let msaaSamples');
 const targetMs = source.match(/const DYN_TARGET_MS = ([^;]+);/)?.[0];
 assert.ok(targetMs, 'production cadence target exists');
@@ -40,19 +43,25 @@ assert.ok(targetMs, 'production cadence target exists');
 const createSizing = new Function(stripTypeScriptTypes(`
 function createSizing(ports) {
   const { renderer, composer, gtao, bloom, sceneAA, aerial, upscaler, size, THREE,
-    AdaptiveQualityPolicy, baseDynamicScale, internalPixelRatio, dynamicScaleFloor,
-    MAX_CALIBRATED_FRAME_BUDGET_MS, presentationFrameBudgetMs, initialPreset, scale, emaPrev, emaCur, emaMat } = ports;
+    AdaptiveQualityPolicy, baseDynamicScale, carriedDynamicScale, internalPixelRatio, dynamicScaleFloor, RCAS_MIN_SCALE,
+    MAX_CALIBRATED_FRAME_BUDGET_MS, presentationFrameBudgetMs, initialPreset, scale, emaPrev, emaCur, emaMat,
+    createNamedHolds } = ports;
   let preset = initialPreset;
   const maxSamples = 4;
   ${samplesForPreset}
   let msaaSamples = samplesForPreset(preset);
+  // temporal AA (2026-09-12): the preset handler gates the pass; this sizing receipt keeps it stubbed
+  const taa = { enabled: false, resetHistory() {} }; let taaEnabled = false;
   let resetTemporalAoHistory = (): void => {};
   ${aoHistory}
   { ${aoSize} }
   { ${bloomSize} }
   ${declarations}
   const qualityPolicy = new AdaptiveQualityPolicy(scale);
-  let quality = 'high', adaptiveSuspended = false;
+  // 2026-10-02: the governor's sampled GPU time (gpuFrameTimer.ts) — a reset clears its window; no GPU in this receipt
+  const gpuFrameTimer = { reset() {} };
+  let quality = 'high', adaptiveSuspended = false, carriedRasterRatio = null;
+  ${adaptiveHoldsDecl}
   let dynPin = null, dynClock = 17, dynEma = 19, dynRingN = 4, dynRingI = 3;
   let dynWinFrames = 6, dynWinMisses = 2, dynBudgetMs = 3, dynBestCadenceMs = 4, dynLastDecision = 1;
   ${targetMs}
@@ -69,8 +78,15 @@ function createSizing(ports) {
   const onPresetChange = fn => { onPreset = fn; };
   const applyAoSampling = () => {};
   const publishAAState = () => {};
+  const applyTemporalAA = () => {}; // (2026-11-02 audit R4) the preset gates temporal AA through its owner (stubbed here)
+  const resolveLightFx = () => {}; // round 69: the light-effect levers re-resolve on a preset change (stubbed like the AA state)
   ${presetChange}
-  return { post, policy: qualityPolicy, changePreset: p => onPreset(p),
+  // (local-fps-265) the governor's own tier change: the raster it stood at rides the switch (post.ts applyAdaptiveQualityAction)
+  const changePresetCarried = (p) => {
+    carriedRasterRatio = internalPixelRatio(renderer.getPixelRatio(), preset, qualityPolicy.dynamicScale);
+    try { onPreset(p); } finally { carriedRasterRatio = null; }
+  };
+  return { post, policy: qualityPolicy, changePreset: p => onPreset(p), changePresetCarried,
     seedHistory: () => { emaLastMs = 100; }, history: () => emaLastMs,
     governor: () => ({ dynPin, dynEma, dynRingN, dynRingI, dynWinFrames, dynWinMisses,
       dynBudgetMs, dynBestCadenceMs, dynLastDecision }),
@@ -78,8 +94,12 @@ function createSizing(ports) {
 }
 `) + '\nreturn createSizing;')();
 
+// (2026-10-19, black-screen-228 RC2) the production composer sizing: whole pixels for every target and pass, at least one
+const composerSizing = sourceBetween('  composer.setSize = function', '\n  };\n') + '\n  };';
+const installComposerSizing = new Function('composer', stripTypeScriptTypes(`${composerSizing}`));
+
 const owned = [];
-function fixture(initialPreset = PRESETS.high, scale = 1, ratio = 1) {
+function fixture(initialPreset = PRESETS.high, scale = 1, ratio = 1, { productionComposer = false } = {}) {
   let width = 1440, height = 900;
   const calls = [], allocations = [];
   const renderer = {
@@ -96,6 +116,7 @@ function fixture(initialPreset = PRESETS.high, scale = 1, ratio = 1) {
   });
   const lateTarget = sceneTarget.clone();
   const composer = new EffectComposer(renderer, target);
+  if (productionComposer) installComposerSizing(composer);
   const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera();
   const sceneAA = new SceneAAPass(scene, camera, sceneTarget);
   const aerial = new SceneAerialPass(CopyShader, sceneTarget);
@@ -110,8 +131,9 @@ function fixture(initialPreset = PRESETS.high, scale = 1, ratio = 1) {
   const emaPrev = gtao.pdRenderTarget.clone(), emaCur = gtao.pdRenderTarget.clone();
   const emaMat = { uniforms: { uTexel: { value: new THREE.Vector2() } } };
   const owner = createSizing({ renderer, composer, gtao, bloom, sceneAA, aerial, upscaler,
-    size, THREE, AdaptiveQualityPolicy, baseDynamicScale, internalPixelRatio, dynamicScaleFloor,
-    MAX_CALIBRATED_FRAME_BUDGET_MS, presentationFrameBudgetMs, initialPreset, scale, emaPrev, emaCur, emaMat });
+    size, THREE, AdaptiveQualityPolicy, baseDynamicScale, carriedDynamicScale, internalPixelRatio, dynamicScaleFloor,
+    RCAS_MIN_SCALE, MAX_CALIBRATED_FRAME_BUDGET_MS, presentationFrameBudgetMs, initialPreset, scale, emaPrev, emaCur, emaMat,
+    createNamedHolds });
   const passes = [sceneAA, aerial, gtao, lateFx, bloom];
   for (const [index, pass] of passes.entries()) {
     const original = pass.setSize;
@@ -169,7 +191,10 @@ try {
       'public ratio setter uses old CSS size before final size setter');
   }
   {
-    const f = fixture(PRESETS.high, 0.91, 2);
+    // 2026-10-02: High now declares a native-density floor (nativeDynMin 0.67, the frame-budget lane); the fenced
+    // reconciliation below is the contract of every preset without one, so it runs on High with the field removed
+    const { nativeDynMin: _nativeFloor, ...fencedHigh } = PRESETS.high;
+    const f = fixture(fencedHigh, 0.91, 2);
     f.policy.forceTrim(1, 1); f.resize(); traversals(f, 2, 'native-sized explicit-target construction');
     assert.equal(f.policy.dynamicScale, 0.91);
     assert.equal(f.renderer.domElement.dataset.renderScale, '1.365');
@@ -193,6 +218,30 @@ try {
     assert.notDeepEqual(f.dimensions().color, before.color);
   }
   {
+    // (local-fps-265) the governor's tier cut carries its raster: Auto High at its 0.67 native floor cut to an Auto Medium
+    // (High's native floor) stays at 0.67 instead of restarting at Medium's full raster; a plain preset change (the
+    // settings, a phase reset) still starts the new preset at its base
+    const autoMedium = { ...PRESETS.medium, nativeDynMin: PRESETS.medium.autoNativeDynMin };
+    const f = fixture(PRESETS.high, 0.67, 1); f.resize();
+    assert.equal(f.renderer.domElement.dataset.renderScale, '0.670');
+    f.changePresetCarried(autoMedium);
+    assert.equal(f.policy.dynamicScale, 0.67, 'the cut lands on the raster it left');
+    assert.equal(f.renderer.domElement.dataset.renderScale, '0.670', 'never more pixels than before the cut');
+    f.changePresetCarried(PRESETS.high);
+    assert.equal(f.renderer.domElement.dataset.renderScale, '0.670', 'a failed trial\'s restore keeps the raster');
+    f.changePreset(autoMedium);
+    assert.equal(f.renderer.domElement.dataset.renderScale, '1.000', 'an uncarried change starts at the base');
+  }
+  {
+    // High's native floor: a 1080p laptop at DPR 1 keeps the governor's 0.91 instead of being fenced back to 1, and
+    // the composer rasterizes 91 % of the native canvas per axis (FSR reconstructs the rest)
+    const f = fixture(PRESETS.high, 0.91, 1);
+    f.resize();
+    assert.equal(f.policy.dynamicScale, 0.91, 'below the retina threshold High keeps its governed scale');
+    assert.equal(f.renderer.domElement.dataset.renderScale, '0.910');
+    assert.deepEqual(f.output.toArray(), [1440, 900], 'the final pass still writes the native canvas');
+  }
+  {
     const base = 1.25 / 1.4;
     const f = fixture(PRESETS.mobile, base, 3); f.resize();
     assert.equal(f.policy.dynamicScale, base);
@@ -214,8 +263,9 @@ try {
     traversals(f, 0, 'identical preset shape keeps physical targets');
     assert.equal(f.history(), -1e9, 'preset reset still rejects preceding temporal history');
     f.clear(); f.changePreset({ ...p, aoScale: 0, bloomScale: 0 });
-    traversals(f, 1, 'zero-scale fallback retains existing wrapper semantics');
-    assert.deepEqual(f.dimensions().ao, [1440, 900]);
+    traversals(f, 1, 'disabled AO releases full-resolution targets');
+    assert.deepEqual(f.dimensions().ao, [1, 1]);
+    assert.deepEqual(f.dimensions().history, [1, 1, 1, 1]);
     assert.deepEqual(f.dimensions().bloom, [720, 450]);
     assert.equal(f.gtao.enabled, false);
   }
@@ -258,6 +308,23 @@ try {
     f.composer.setPixelRatio(1); f.composer.setSize(1440, 900);
     traversals(f, 2, 'original duplicate-size negative control');
     assert.equal(f.history(), -1e9); assert.equal(f.prepare(), 2);
+  }
+  {
+    // (black-screen-228 RC2) a 1 x 1 CSS layout (a capture's clipped screenshot, a window restore) at Ultra Low's fractional
+    // render ratio: the public setSize floors the layout at 16 CSS px and the composer sizes whole pixels, so every target
+    // is an integer of at least one pixel (it was 0.8 x 0.8: a zero-size texStorage2D and incomplete framebuffers)
+    for (const [w, h, ratio] of [[1, 1, 1], [1, 1, 2], [0.5, 0.25, 2], [1512, 945, 2], [1013.7, 633.3, 1.25]]) {
+      const f = fixture(PRESETS.ultralow, 0.67, ratio, { productionComposer: true });
+      f.resize(w, h, ratio);
+      for (const [name, size] of Object.entries(f.dimensions())) {
+        // (the stub's native output is the canvas; FsrUpscalePass.setOutputSize floors it at one pixel itself)
+        if (name === 'inverse' || name === 'output') continue;
+        for (const v of size) assert.ok(Number.isInteger(v) && v >= 1, `${w} x ${h} @ ${ratio}: ${name} ${size} is whole pixels`);
+      }
+      assert.equal(f.lateFx.target.width, f.composer.renderTarget1.width, 'the late target matches the composer (the direct colour handoff)');
+      assert.equal(f.sceneAA.sceneTarget.width, f.composer.renderTarget1.width);
+      if (w < 16) assert.ok(f.composer.renderTarget1.width >= 8, 'a sub-16 px layout keeps the 16 px floor');
+    }
   }
   console.log('postViewportScale.selftest: real composer traversal, viewport/DPR/preset/lifetime sizing, temporal reset, native output and failure retry pass');
 } finally { for (const dispose of owned) dispose(); }

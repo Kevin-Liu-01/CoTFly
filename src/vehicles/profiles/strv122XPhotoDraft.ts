@@ -1,3 +1,4 @@
+import {inwardBoreWall} from '../physicalMuzzleBore.ts';
 // Preserved photo-draft fixture, not the actual supplied-file X runtime.
 // Independent Strv 122 construction from FMV envelope data and dated Army
 // photographs. The supplied TRIPO mesh supplies no metric/topology/runtime data.
@@ -5,9 +6,9 @@ import * as THREE from 'three';
 import { KIT } from './kit.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
 import { sourceMachineGun } from './sourceMachineGun.ts';
+import { stationFromDrawnGun } from './auxiliaryStation.ts';
 import { roundedTrackContact } from './roundedTrackContact.ts';
 import { addStrv122XGalix } from './strv122XGalix.ts';
-import { strv122PhotoWheelSolids } from './primaryPhotoWheelSolids.ts';
 import { addStrv122XBustle } from './strv122XBustle.ts';
 import { addStrv122XGlacisShoulders,addStrv122XSurfaceAssembly,addStrv122XBowInterfaces,
   STRV122_CHEEK_SECTIONS } from './strv122XSurfaceAssembly.ts';
@@ -18,7 +19,7 @@ type Point = readonly [number, number, number];
 type Row = readonly [z: number, width: number, bottom: number, shoulder: number, top: number];
 
 export const STRV122_X_DATUMS = Object.freeze({
-  strv122_x: {
+  strv122: {
     // FMV gives overall length/width. Hull length and armor roof are explicitly
     // photo-estimated; its 3.00 m reported equipment height is NOT armor roof.
     dims: { hullLengthM: 7.70, overallLengthM: 9.97, widthM: 3.78, heightM: 2.533 },
@@ -29,7 +30,7 @@ export const STRV122_X_DATUMS = Object.freeze({
     muzzleZ: 6.12,
   },
 });
-const D = STRV122_X_DATUMS.strv122_x;
+const D = STRV122_X_DATUMS.strv122;
 
 function local(geometry: THREE.BufferGeometry, p: Point): THREE.BufferGeometry {
   return geometry.translate(-p[0], -p[1], -p[2]);
@@ -62,26 +63,26 @@ function hull(P: TankBuilderPort): void {
 }
 
 function runningGear(P: TankBuilderPort): void {
-  const wheel = strv122PhotoWheelSolids();
+  // 2026-09-17 ground datum: the flat run stands the shoe soles on hull y = 0 for the fleet-standard band
+  // (KIT.groundSeatBotY) — the loop, its rounded contact and cfg.botY share one datum.
+  const shoeDims = { padHeight: .032, grouserHeight: .014, webHeight: .030, hornHeight: .10 };
+  const botY = KIT.groundSeatBotY(P.spec, { trackTh: .024, trackShoeDimensions: shoeDims });
   P.gear = KIT.buildRunningGear(P, {
     style: 'rubber', wheelR: .345, wheelW: .40, wheelY: .421,
-    wheelTireInnerRadiusM: .311,
-    wheelCoreGeometry: { disc: wheel.core },
-    wheelFaceLayers: [{ geometry: wheel.shoulder, material: P.mats.rubber,
-      name: 'strv122PhotoWheelRubberShoulders', appearanceRole: 'wheelTire' }],
     wheelZs: [-2.46, -1.63, -.80, .03, .86, 1.69, 2.52],
-    xc: 1.42, trackW: .635, trackTh: .024, botY: .054, topY: 1.198,
-    trackShoeDimensions: { padHeight: .032, grouserHeight: .014, webHeight: .030, hornHeight: .10 },
+    xc: 1.42, trackW: .635, trackTh: .024, botY, topY: 1.198,
+    trackShoeDimensions: shoeDims,
     sprocket: { z: -3.14, y: .835, r: .335, trackR: .332 },
     idler: { z: 3.07, y: .814, r: .285, trackR: .293 },
     rollers: [-2.00, -.40, 1.24, 2.04].map(z => ({ z, y: 1.093, r: .075 })),
     returnRollerWidthM: .25, returnRollerInsetM: .15,
     loopPoints: roundedTrackContact(KIT.trackLoopPoints({
       idler: { z: 3.07, y: .814, r: .293 }, sprocket: { z: -3.14, y: .835, r: .332 },
-      botY: .054, topY: 1.198, sag: .022,
+      botY, topY: 1.198, sag: .022,
       contact: KIT.runningGearContactPatch([-2.46, -1.63, -.80, .03, .86, 1.69, 2.52], .345),
+      endWheels: KIT.endRoadWheels([-2.46, -1.63, -.80, .03, .86, 1.69, 2.52], KIT.seatedWheelY(botY, .024, .345), .345),
       supports: [-2.00, -.40, 1.24, 2.04].map(z => ({ z, y: 1.180 })),
-    }), .054, .37),
+    }), botY, .37),
     rigidLinkChords: true,
     arms: true, coveredTop: true, paintedEnds: true,
   });
@@ -248,7 +249,8 @@ function machineGun(P: TankBuilderPort): void {
   mg.add('turretDark', cylZ(.022, .50, 16), x, 2.870, z + .44);
   mg.add('turretDark', box(.094, .073, .14), x, 2.84, z - .13);
   mg.add('turretDetail', box(.13, .13, .15), x - .12, 2.86, z + .035);
-  mg.finish();
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): the exact gun is a working station (auxiliaryStation.ts)
+  stationFromDrawnGun(mg.finish(), { name: 'strv122XDraftMg', caliberMm: 7.62 });
 }
 
 function gun(P: TankBuilderPort): void {
@@ -271,11 +273,11 @@ function gun(P: TankBuilderPort): void {
     P.add('gun', torus(r, .006, 20, 6), 0, 0, z - D.trunnion[2], Math.PI / 2);
   }
   P.add('gun', new THREE.RingGeometry(.060, .081, 40), 0, 0, D.muzzleZ - D.trunnion[2]);
-  P.add('gunDark', new THREE.CylinderGeometry(.060, .060, .29, 40, 1, true)
-    .rotateX(Math.PI / 2), 0, 0, D.muzzleZ - .145 - D.trunnion[2]);
+  P.add('gunDark', inwardBoreWall(.060, .29, 40), 0, 0, D.muzzleZ - .145 - D.trunnion[2]);
   P.add('gunDark', cylZ(.061, .003, 32), 0, 0, D.muzzleZ - .291 - D.trunnion[2]);
   P.add('gun', box(.073, .092, .057), .064, .079, 5.96 - D.trunnion[2]);
   P.muzzleZ = D.muzzleZ - D.trunnion[2];
+  P.physicalMuzzleBore = { outerRadiusM: 0.081, innerRadiusM: .060, depthM: 0.2895 };
 }
 
 export function buildStrv122X(P: TankBuilderPort): void {
@@ -298,4 +300,4 @@ export function buildStrv122X(P: TankBuilderPort): void {
   gun(P);
 }
 
-export const STRV122_X_PROFILES = Object.freeze({ strv122_x: { build: buildStrv122X } });
+export const STRV122_X_PROFILES = Object.freeze({ strv122: { build: buildStrv122X } });

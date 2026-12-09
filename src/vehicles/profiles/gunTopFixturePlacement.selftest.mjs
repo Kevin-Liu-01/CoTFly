@@ -1,36 +1,24 @@
 import assert from 'node:assert/strict';
 import { createTank } from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const near = (actual, expected, tolerance = 1e-5) => Math.abs(actual - expected) <= tolerance;
 const sizeOf = (part) => part.max.map((value, axis) => value - part.min[axis]);
 const centerOf = (part) => part.max.map((value, axis) => (value + part.min[axis]) / 2);
 
 const cases = Object.freeze([
-  Object.freeze({
-    id: 'amx56', owner: 'gunG', bodyBucket: 'gunMount', faceBucket: 'gunMountDark',
-    bodySize: [0.18, 0.15, 0.36], faceSize: [0.11, 0.08, 0.025],
-    bodyZ: 5.02, faceZ: 5.21, supportRadiusM: 0.112,
-  }),
-  Object.freeze({
-    id: 'm60a3', owner: 'recoilG', bodyBucket: 'gunDark', faceBucket: 'gunDark',
-    bodySize: [0.16, 0.12, 0.26], faceSize: [0.10, 0.07, 0.018],
-    bodyZ: 3.56, faceZ: 3.70, supportRadiusM: 0.096,
-  }),
+  // 267 round 4: the AMX 56 (leclerc_s1) carries no muzzle-reference unit (both photo critics: the Saumur barrels are plain)
   Object.freeze({
     id: 'mbt70', owner: 'gunG', bodyBucket: 'gunMount', faceBucket: 'gunMountDark',
     bodySize: [0.18, 0.14, 0.28], faceSize: [0.10, 0.065, 0.025],
     bodyZ: 3.38, faceZ: 3.525, supportRadiusM: 0.128,
   }),
   Object.freeze({
-    id: 'type90', owner: 'gunG', bodyBucket: 'gunMount', faceBucket: null,
-    bodySize: [0.335, 0.05, 0.24], bodyZ: 4.3994, supportRadiusM: 0.08125,
-  }),
-  Object.freeze({
     id: 'type90a', owner: 'gunG', bodyBucket: 'gunMount', faceBucket: null,
-    bodySize: [0.335, 0.05, 0.24], bodyZ: 4.3994, supportRadiusM: 0.08125,
+    bodySize: [0.335, 0.05, 0.24], bodyZ: 4.3994, supportRadiusM: 0.065,  // the bare tube at the MRS station (2026-10-19)
   }),
   Object.freeze({
-    id: 'kf51b', owner: 'recoilG', bodyBucket: 'gun', faceBucket: 'gunDark',
+    id: 'kf51_u', owner: 'recoilG', bodyBucket: 'gun', faceBucket: 'gunDark',
     bodySize: [0.17046, 0.10, 0.31716], faceSize: [0.12065, 0.036, 0.20775],
     bodyZ: 4.60, faceZ: 4.60, supportRadiusM: 0.080, facePlacement: 'top-inset',
   }),
@@ -51,6 +39,7 @@ function findPart(parts, bucket, size, centerZ) {
 // parallel cannon/coax parts remain asymmetric; every user-reviewed square
 // reference housing is instead governed by this centered top-seat contract.
 for (const fixture of cases) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = createTank(fixture.id, null, {
     proceduralOnly: true,
     geometryReceipt: true,
@@ -73,7 +62,7 @@ for (const fixture of cases) {
   assert.equal(receipt.bodyBucket, fixture.bodyBucket);
   assert.equal(receipt.faceBucket, fixture.faceBucket);
   assert.ok(body, `${fixture.id}: audited muzzle-reference body exists as authored`);
-  assert.equal(body.parent, fixture.owner, `${fixture.id}: body remains in the expected articulated bucket`);
+  assert.ok(body.parent === fixture.owner, `${fixture.id}: body remains in the expected articulated bucket`);
 
   const bodyCenter = centerOf(body);
   assert.ok(near(bodyCenter[0], 0),
@@ -84,7 +73,7 @@ for (const fixture of cases) {
   assert.ok(bodyCenter[1] > fixture.supportRadiusM,
     `${fixture.id}: housing mass sits above the gun axis`);
   if (face) {
-    assert.equal(face.parent, fixture.owner, `${fixture.id}: face remains in the expected articulated bucket`);
+    assert.ok(face.parent === fixture.owner, `${fixture.id}: face remains in the expected articulated bucket`);
     const faceCenter = centerOf(face);
     assert.ok(near(faceCenter[0], 0),
       `${fixture.id}: reference face is centered with its housing`);
@@ -108,6 +97,18 @@ for (const fixture of cases) {
   assert.ok(receipt.supportEmbedM >= 0.008 && receipt.supportEmbedM <= 0.012,
     `${fixture.id}: clamp overlap is deliberate and tightly bounded`);
 
+  tank.dispose();
+}
+
+// The M60A3 rebuilt on its measured casting (23cd21c3de, 2026-10-28: its sleeved tube tops out at the sleeve's radius, no
+// top housing) carries no muzzle-reference fixture: no seating receipt, and every part riding the recoil is on the bore.
+{
+  const tank = createTank('m60a3', null, { proceduralOnly: true, geometryReceipt: true, materialMode: 'geometry-only', quality: 'low' });
+  assert.equal(tank.root.getObjectByName('rig_gun')?.userData.muzzleReferenceSeatReceipt, undefined,
+    'm60a3: the rebuilt tube carries no top-mounted muzzle fixture');
+  const recoil = (tank.root.userData.combatGeometryParts || []).filter((part) => part.parent === 'recoilG');
+  assert.ok(recoil.length > 0 && recoil.every((part) => near(centerOf(part)[0], 0) && near(centerOf(part)[1], 0)),
+    'm60a3: every part riding the recoil is centred on the bore (nothing hangs beside or above the tube)');
   tank.dispose();
 }
 

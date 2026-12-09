@@ -4,9 +4,12 @@ import * as THREE from 'three';
 import { GARAGE_VARIANTS } from '../game/garageVariants.ts';
 import { GARAGE_HERO_HEADING_RAD } from '../game/garagePresentationPose.ts';
 import { createGarageArchitectureController } from './garageArchitecture.ts';
+import { GARAGE_PACK_BUDGET } from './garageQualityRubric.ts';
+import { createStarvationMeter, leastCpuMs, threadCpuMs } from '../../tools/starvation-meter.mjs';
 import { GARAGE_ENVIRONMENT_RECIPES } from './garageEnvironmentRecipes.ts';
 import {
   GARAGE_FACILITY_AXIS_YAW_RAD,
+  garageTerraceAtDatum,
   getGarageFacilityTerraces,
 } from './garageFacilityDetails.ts';
 
@@ -41,7 +44,9 @@ for (const [architecture, recipe] of Object.entries(GARAGE_ENVIRONMENT_RECIPES))
 }
 assert.match(kitSource,
   /map: handle\.color,[\s\S]{0,100}normalMap: handle\.normal/,
-  'Garage structure buckets must retain their surface-specific albedo and normal textures');
+  'the Garage-owned surfaces (terrain, hardstand, approach) keep their surface-specific albedo and normal textures');
+assert.match(kitSource, /structureSurfaces\.surfaces\.mats\[key\]/,
+  'Garage structure buckets draw their battlefield material (garageBattleStructures.selftest.mjs)');
 for (const [architecture, recipe] of Object.entries(GARAGE_ENVIRONMENT_RECIPES)) {
   for (const placement of recipe.structures) {
     const axisDelta = placement.yaw - GARAGE_HERO_HEADING_RAD;
@@ -69,14 +74,47 @@ assert.match(stageSource, /podSideMat\.color\.copy\(platformEdge\)/,
 assert.match(stageSource, /tree-alpha-instance[\s\S]{0,420}alphaTest: 0\.38[\s\S]{0,240}alphaToCoverage: true/,
   'Verdant boot must seed the exact detailed-tree alpha shader before outdoor reveal');
 
+// (267, the load1 class) The timing budgets were only reported with the load above the CPU count. A build is synchronous
+// CPU work, so it is judged on the CPU the thread spent in it; a cold transaction (module load, asset preparation, build)
+// is judged net of the time the machine withheld from the thread (tools/starvation-meter.mjs). The negative control
+// plants in two kit builds: PLANT_MS blocked without CPU (not charged) and PLANT_MS spent (charged, then taken back out
+// so that Garage is still judged).
+const PLANT_MS = 150;
+const builds = [];
+const loadMeasuredKit = async () => {
+  const kit = await import('./garageEnvironmentKit.ts');
+  return {
+    ...kit,
+    buildGarageEnvironment(...args) {
+      const plant = builds.length === 1 ? 'blocked' : builds.length === 2 ? 'busy' : null;
+      const cpuFrom = threadCpuMs(), wallFrom = performance.now();
+      if (plant === 'blocked') Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, PLANT_MS);
+      if (plant === 'busy') while (threadCpuMs() - cpuFrom < PLANT_MS) { /* the build's own stall: CPU */ }
+      try { return kit.buildGarageEnvironment(...args); } finally {
+        builds.push({ plant, variantId: args[2]?.id, cpuMs: threadCpuMs() - cpuFrom, wallMs: performance.now() - wallFrom });
+      }
+    },
+  };
+};
+const meter = createStarvationMeter();
+meter.start();
 const scene = new THREE.Group();
-const controller = createGarageArchitectureController({}, scene);
+const controller = createGarageArchitectureController({}, scene, () => {}, loadMeasuredKit);
 const signatures = new Set();
-let maxBuildMs = 0;
-let maxColdTransactionMs = 0;
+const shelterKinds = new Map();
+const transactions = [];
 for (const variant of GARAGE_VARIANTS) {
   if (variant.id !== 'verdant_motor_pool') {
     const terraces = getGarageFacilityTerraces(variant);
+    // 2026-10-05: every fleet exhibit stands on a pad at the datum. The Abrams welding bay moved beside the camera
+    // onto raw terrain (sunk up to 3.2 m at Steinburg, 1.5 m clear at Sirocco) and the K2 cradle stood up to 2.8 m
+    // clear; the Abrams pad is the wider one (the tank, skirts, dolly and carts spread over about 11 m).
+    const pads = terraces.filter((terrace) => terrace.label.startsWith('fleet-service-'));
+    // 2026-10-10: the Leopard mobility bay (lift, wheel rack, kit and crew) joined them after its crew floated 1.44 m
+    assert.equal(pads.length, 5,
+      `${variant.id}: the Burlak, Abrams, T-90M, K2 and Leopard exhibits each stand on a pad`);
+    assert.equal(pads.filter((pad) => pad.radiusSide === 7.6 && pad.radiusDepth === 6.6).length, 1,
+      `${variant.id}: the Abrams welding bay's pad covers its spread`);
     for (let left = 0; left < terraces.length; left += 1) {
       for (let right = left + 1; right < terraces.length; right += 1) {
         const a = terraces[left];
@@ -85,16 +123,17 @@ for (const variant of GARAGE_VARIANTS) {
           (a.side - b.side) / (a.radiusSide + b.radiusSide),
           (a.depth - b.depth) / (a.radiusDepth + b.radiusDepth),
         );
-        assert.ok(clearance >= 1,
-          `${variant.id}: ${a.label} must not overlap ${b.label}`);
+        assert.ok(clearance >= 1 || (garageTerraceAtDatum(a, terraces) && garageTerraceAtDatum(b, terraces)),
+          `${variant.id}: ${a.label} must not overlap ${b.label} unless both stand at the datum`);
       }
     }
   }
   const startedAt = performance.now();
+  const buildsBefore = builds.length;
   controller.setVariant(variant);
   const stats = await controller.whenReady();
-  maxColdTransactionMs = Math.max(maxColdTransactionMs, performance.now() - startedAt);
-  maxBuildMs = Math.max(maxBuildMs, stats.lastBuildMs);
+  const endedAt = performance.now();
+  transactions.push({ id: variant.id, startedAt, endedAt, wallMs: endedAt - startedAt, plant: builds[buildsBefore]?.plant ?? null });
   assert.equal(stats.key, variant.architecture);
   assert.equal(stats.mapId, variant.mapId);
   if (variant.id === 'verdant_motor_pool') {
@@ -126,9 +165,9 @@ for (const variant of GARAGE_VARIANTS) {
   assert.equal(stats.enclosingSurfaces, 0,
     `${variant.id} must remain an open Garage environment`);
   assert.equal(stats.source, 'authentic-garage-scene-pack');
-  assert.ok(stats.objects >= 8 && stats.drawCalls <= 26,
+  assert.ok(stats.objects >= 8 && stats.drawCalls <= GARAGE_PACK_BUDGET.drawCalls,
     `${variant.id} must merge its scene into a bounded draw-call graph`);
-  assert.ok(stats.triangles > 0 && stats.triangles <= 50_000,
+  assert.ok(stats.triangles > 0 && stats.triangles <= GARAGE_PACK_BUDGET.triangles, // the one budget (garageQualityRubric.ts)
     `${variant.id} must stay inside the Garage environment geometry budget`);
   assert.equal(stats.terrainVertices, 41 * 37,
     `${variant.id} must use its compact battlefield-derived terrain excerpt`);
@@ -150,17 +189,30 @@ for (const variant of GARAGE_VARIANTS) {
   assert.equal(stats.backdropLayers, 5,
     `${variant.id} must close the view with five map-derived terrain bands`);
   assert.notEqual(stats.horizonStyle, 'none');
-  assert.ok(stats.horizonMaxHeightM > 0 && stats.horizonMaxHeightM <= 13.2,
-    `${variant.id} skyline must stay inside its authored biome ceiling`);
+  if (stats.skylineLandmarks) {
+    // garage r9 (K10): the horizon from the map: its near relief and its landmarks at their true bearings, the tallest
+    // seen from the opening camera low enough to leave the fair-weather sky its share of the frame
+    assert.ok(stats.skylineLandmarks.length >= 4, `${variant.id} skyline carries its map's landmarks`);
+    assert.ok(stats.skylineLandmarks.every((mark) => Number.isFinite(mark.azDeg) && mark.ringRadiusM >= 58 && mark.ringRadiusM <= 116),
+      `${variant.id} skyline landmarks stand on the horizon ring at their bearings`);
+    assert.ok(stats.horizonMaxElevationDeg > 2 && stats.horizonMaxElevationDeg <= 13,
+      `${variant.id} skyline leaves the sky its share (${stats.horizonMaxElevationDeg} deg)`);
+  } else {
+    assert.ok(stats.horizonMaxHeightM > 0 && stats.horizonMaxHeightM <= 13.2,
+      `${variant.id} skyline must stay inside its authored biome ceiling`);
+  }
   assert.equal(stats.treeDetailTier, 'battlefield-far',
     'headless Garage audits must retain the DOM-free battlefield tree fallback');
-  assert.ok(stats.groundCover >= 48,
-    `${variant.id} must retain bounded static biome ground cover`);
+  // (garage-env-276: one surface owns the cover, the battle sward where it draws, the static tufts elsewhere)
+  assert.ok(stats.battleSward > 0 || stats.battleTufts > 0 ? stats.groundCover === 0 : stats.groundCover >= 48,
+    `${variant.id} must retain bounded biome ground cover from one owner`);
   assert.ok(stats.structures >= 9,
     `${variant.id} must surround the hero with at least nine connected map structures`);
   assert.equal(stats.collisionAuditedStructures, stats.structures,
     `${variant.id} must derive every hitbox from its real structure geometry`);
-  assert.ok(stats.collisionEnvelopeFill > 0 && stats.collisionEnvelopeFill <= 1,
+  // (the envelope fill averages the legacy-built structures: a pack its kit rebuilt whole has none to average)
+  assert.ok(stats.collisionEnvelopeFill >= 0 && stats.collisionEnvelopeFill <= 1
+    && (stats.collisionEnvelopeFill > 0 || stats.battleCertifiedStructures === stats.structures),
     `${variant.id} collision coverage receipt must remain normalized`);
   assert.ok(stats.openCollisionMaxFill >= 0 && stats.openCollisionMaxFill <= 0.82,
     `${variant.id} open-structure compounds must preserve intentional free space`);
@@ -170,10 +222,10 @@ for (const variant of GARAGE_VARIANTS) {
     `${variant.id} structure contact chains must stay inside the strict nine-centimetre gate`);
   assert.ok(stats.structurePerimeterSectors >= 4,
     `${variant.id} structure composition must survive at least four orbit sectors`);
-  assert.ok(stats.connectedExteriorBuildings >= 3,
-    `${variant.id} must apply connected exterior detail to its building district`);
-  assert.ok(stats.connectedExteriorParts >= 120,
-    `${variant.id} must retain high-detail supported facades`);
+  // (garage-env-276) one standard with battle: a kit-rebuilt building's facade is its kit's, every part connected
+  // (the legacy whole-pack marker count measured the legacy builders' fixtures; garageBattleStructures.selftest.mjs)
+  assert.equal(stats.facadeDetailCertified, true,
+    `${variant.id} must connect every facade part of its kit-rebuilt buildings`);
   assert.ok(stats.maxExteriorSupportGapM <= 0.065,
     `${variant.id} exterior fixtures must touch their authored supports`);
   assert.ok(stats.approachConnected && stats.approachSegments >= 8,
@@ -210,6 +262,11 @@ for (const variant of GARAGE_VARIANTS) {
     `${variant.id} must pair shared service hardware with signature machinery`);
   assert.ok(stats.servicePurposeTags.length >= 8,
     `${variant.id} must communicate a real maintenance workflow`);
+  // round 6 (waves 408, 419 and 424: "every yard repeats the same shelter frame ... with only colour swaps"): each Garage
+  // builds its bays its own way
+  const shelterTags = stats.servicePurposeTags.filter((tag) => tag.startsWith('shelter:'));
+  assert.equal(shelterTags.length, 1, `${variant.id} names one shelter kind`);
+  shelterKinds.set(variant.id, shelterTags[0]);
   assert.ok(stats.facilityMaterialClasses >= 4,
     `${variant.id} facility must retain steel, paint, equipment and masonry readings`);
   assert.equal(stats.openingSightlineIntrusions, 0,
@@ -228,8 +285,30 @@ for (const variant of GARAGE_VARIANTS) {
   }
   if (variant.architecture === 'brick_arsenal') {
     assert.equal(stats.horizonStyle, 'urban');
-    assert.ok(stats.horizonMaxHeightM >= 8 && stats.horizonMaxHeightM <= 10,
-      `${variant.id} must retain a readable but bounded city skyline`);
+    // round 5d-2 (waves 408 and 419: "one enormous flat, untextured grey-blue slab", "city fabric beyond the arsenal"):
+    // the town is real blocks, houses and a spire behind low land, not stepped slabs in a silhouette tint
+    assert.ok(stats.horizonMaxHeightM <= 10, `${variant.id} keeps its land low`);
+    assert.ok(stats.builtHorizonMassTopM >= 8 && stats.builtHorizonMassTopM <= 13.2,
+      `${variant.id} must retain a readable but bounded city skyline (${stats.builtHorizonMassTopM} m)`);
+  }
+  // the steelworks and the railway stand as building masses too; only slender accents rise past the biome ceiling
+  if (['brick_arsenal', 'rail_roundhouse', 'factory_line'].includes(variant.architecture)) {
+    assert.ok(stats.builtHorizonMassTopM > 6 && stats.builtHorizonMassTopM <= 13.2,
+      `${variant.id} built horizon masses stay under the biome ceiling (${stats.builtHorizonMassTopM} m)`);
+    assert.ok(stats.builtHorizonAccentTopM > stats.builtHorizonMassTopM && stats.builtHorizonAccentTopM <= 26,
+      `${variant.id} built horizon accents stay slender and bounded (${stats.builtHorizonAccentTopM} m)`);
+  } else if (variant.architecture === 'naval_drydock') {
+    // garage r9 (K10): Saltmere's coast is built too, the whitewashed village, the headland and its lighthouse, the islets
+    assert.ok(stats.builtHorizonMassTopM > 0 && stats.builtHorizonMassTopM <= 13.2,
+      `${variant.id} coastal skyline masses stay low (${stats.builtHorizonMassTopM} m)`);
+    assert.ok(stats.builtHorizonAccentTopM > stats.builtHorizonMassTopM && stats.builtHorizonAccentTopM <= 26,
+      `${variant.id} the lighthouse and the steeple stay slender and bounded (${stats.builtHorizonAccentTopM} m)`);
+  } else {
+    assert.equal(stats.builtHorizonMassTopM, 0, `${variant.id} has no built horizon`);
+  }
+  // garage r9 (K10): a Garage with a built skyline of its own names its map's landmarks
+  if (['naval_drydock', 'rail_roundhouse', 'factory_line'].includes(variant.architecture)) {
+    assert.ok(stats.kitSkylineLandmarks.length >= 4, `${variant.id} names its skyline's landmarks: ${stats.kitSkylineLandmarks.join(', ')}`);
   }
   if (['naval_drydock', 'rail_roundhouse'].includes(variant.architecture)) {
     assert.ok(stats.horizonMaxHeightM <= 6.5,
@@ -250,13 +329,60 @@ for (const variant of GARAGE_VARIANTS) {
 }
 assert.equal(signatures.size, GARAGE_VARIANTS.length,
   'every Garage choice must have a distinct environment signature');
+assert.equal(new Set(shelterKinds.values()).size, shelterKinds.size,
+  `every outdoor Garage builds its own kind of shelter: ${[...shelterKinds].map(([id, kind]) => `${id}=${kind}`).join(', ')}`);
+assert.equal(shelterKinds.size, GARAGE_VARIANTS.length - 1, 'the nine outdoor Garages each name a shelter kind');
 assert.equal(controller.stats().cached, 2);
 assert.ok(controller.stats().residentTextureSets <= 9,
   'PBR residency must remain bounded after visiting every environment');
-assert.ok(maxBuildMs < 100,
-  `headless environment geometry construction exceeded budget (${maxBuildMs.toFixed(1)} ms)`);
-assert.ok(maxColdTransactionMs < 750,
-  `cold asynchronous Garage module transaction exceeded budget (${maxColdTransactionMs.toFixed(1)} ms)`);
+// read once the meter has stopped: the interval holding a transaction's last stall closes at the sample after it
+meter.stop();
+for (const entry of transactions) entry.starvedMs = meter.starvedIn(entry.startedAt, entry.endedAt);
+// a build's cost is its CPU (the busy plant's PLANT_MS taken back out); a transaction's is its wall time net of starvation
+const buildCost = (build) => build.cpuMs - (build.plant === 'busy' ? PLANT_MS : 0);
+const maxBuildMs = Math.max(...builds.map(buildCost));
+const maxColdTransactionMs = Math.max(...transactions.map((entry) => entry.wallMs - entry.starvedMs - (entry.plant === 'busy' ? PLANT_MS : 0)));
+const blocked = builds.find((build) => build.plant === 'blocked'), busy = builds.find((build) => build.plant === 'busy');
+const blockedTransaction = transactions.find((entry) => entry.plant === 'blocked');
+console.log(`garageArchitecture.selftest: build ${maxBuildMs.toFixed(1)} ms of CPU at most (budget 100; wall up to ${Math.max(...builds.map((build) => build.wallMs)).toFixed(1)}), cold transaction ${maxColdTransactionMs.toFixed(1)} ms net of ${Math.max(...transactions.map((entry) => entry.starvedMs)).toFixed(0)} ms starved at most (reported: judged in the browser); plants: blocked ${blocked.cpuMs.toFixed(1)} ms CPU of ${blocked.wallMs.toFixed(0)} wall, busy ${busy.cpuMs.toFixed(1)} ms CPU`);
+// (the block shows in the build's wall time and not its CPU: compared with another Garage's busy build it failed at load 300,
+// where contention doubled every build's CPU)
+assert.ok(blocked.wallMs - blocked.cpuMs >= PLANT_MS - 5 && blockedTransaction.starvedMs >= PLANT_MS - 20,
+  'the negative control: a build blocked without CPU is not charged, and its transaction is net of the block');
+assert.ok(busy.cpuMs >= PLANT_MS, 'the negative control: a build that spends the CPU is charged');
+// (267) The CPU clock takes preemption out, not the slower core or the memory contention a loaded machine also gives: at
+// load 160-166 the first build read 95-101 ms of CPU, and a calibration kernel read before and after a build differed
+// 8-45 % as the thread moved between this M5 Max's core kinds. (garage-env-276, Main 2026-11-24: the same commit read 79
+// and 137 ms 20 minutes apart; a load gate only hides the result.) Contention only ever adds to a build's CPU, so the
+// budget judges each outdoor pack's least CPU over BUILD_REPS fresh builds (tools/starvation-meter.mjs leastCpuMs), the
+// first-visit sweep's build among them: the quiet cost, asserted at any load. (It is the warm build's cost; the browser's
+// timing ticket judges the cold switch.)
+const BUILD_REPS = 3;
+const costKit = await import('./garageEnvironmentKit.ts');
+const costAssets = costKit.createGarageEnvironmentAssetLibrary({});
+const leastBuilds = [];
+for (const variant of GARAGE_VARIANTS.filter((entry) => entry.architecture !== 'field_shed')) {
+  const swept = builds.filter((build) => build.plant === null && build.variantId === variant.id).map((build) => build.cpuMs);
+  const { leastMs, samples } = await leastCpuMs(BUILD_REPS - Math.min(1, swept.length), async (_index, measure) => {
+    await costKit.prepareGarageEnvironmentAssets(costAssets, variant);
+    measure(() => costKit.buildGarageEnvironment({}, costAssets, variant, () => {})).dispose();
+  });
+  leastBuilds.push({ id: variant.id, leastMs: Math.min(leastMs, ...swept), samples: [...swept, ...samples] });
+}
+costAssets.dispose();
+const leastBuild = leastBuilds.reduce((worst, entry) => (entry.leastMs > worst.leastMs ? entry : worst));
+const starvedShare = transactions.filter((entry) => entry.plant === null)
+  .reduce((sum, entry, _index, unplanted) => sum + entry.starvedMs / unplanted.reduce((total, item) => total + item.wallMs, 0), 0);
+console.log(`garageArchitecture.selftest: the build's least CPU over ${BUILD_REPS} builds ${leastBuild.leastMs.toFixed(1)} ms at most `
+  + `(${leastBuild.id}: ${leastBuild.samples.map((ms) => ms.toFixed(0)).join(', ')} ms; budget 100; the thread starved `
+  + `${(starvedShare * 100).toFixed(0)} % of its transactions)`);
+assert.ok(leastBuild.leastMs < 100,
+  `headless environment geometry construction exceeded budget (${leastBuild.id}: ${leastBuild.leastMs.toFixed(1)} ms of CPU at least over ${BUILD_REPS} builds)`);
+// (garage-env-276 D, Main 2026-11-24) The cold transaction is information here, not a budget: a browser hands the ground's
+// photographed layers (prepareSourcedTerrain) and the structure prints (surfacePaintPrefetch.ts) to workers, while Node,
+// with neither Worker nor Image, paints their procedural fallbacks in the prepare's slices, a path no player takes. It is
+// judged in the browser (the timing ticket: first visit and frame gaps); the synchronous build above stays asserted, so
+// heavy work put back on the main thread's long task still fails here.
 controller.dispose();
 assert.equal(scene.children.length, 0);
 
@@ -276,10 +402,14 @@ const fakeAssets = {
   retainedTextures: () => [],
   diagnostics: () => ({ residentSets: 0, referencedSets: 0 }),
   warmAll() {},
+  retryFailed() {},
   dispose() {},
 };
+// every pack build holds its Garage's kit and skyline caches from its prepare to its bake, then releases them
+const cachePins = { held: 0, released: 0 };
 const fakeKit = {
   createGarageEnvironmentAssetLibrary: () => fakeAssets,
+  pinGarageEnvironmentCaches: () => { cachePins.held += 1; return () => { cachePins.released += 1; }; },
   prepareGarageEnvironmentAssets: async () => {},
   buildGarageEnvironment: (_engineCtx, _assets, variant) => {
     const root = new THREE.Group();
@@ -360,6 +490,9 @@ retryController.dispose();
 const originalRaf = globalThis.requestAnimationFrame;
 const originalUploadDocument = globalThis.document;
 const sharedTexture = new THREE.Texture();
+// (2026-11-02 audit R5) a loaded library texture: its image arrived and its version moved, so it has an upload to make
+// (an image-less one has nothing to upload and is never latched as uploaded: garageArchitectureRecords.selftest.mjs)
+sharedTexture.needsUpdate = true;
 let textureUploads = 0;
 let textureLibraryWarms = 0;
 globalThis.document = {};
@@ -373,10 +506,12 @@ try {
     retainedTextures: () => [sharedTexture],
     diagnostics: () => ({ residentSets: 1, referencedSets: 1 }),
     warmAll() { textureLibraryWarms += 1; },
+    retryFailed() {},
     dispose() {},
   };
   const uploadKit = {
     createGarageEnvironmentAssetLibrary: () => uploadAssets,
+    pinGarageEnvironmentCaches: () => () => {},
     prepareGarageEnvironmentAssets: async () => {},
     buildGarageEnvironment: (_engineCtx, _assets, variant) => {
       const root = new THREE.Group();
@@ -423,6 +558,41 @@ try {
   else globalThis.document = originalUploadDocument;
   if (originalRaf === undefined) delete globalThis.requestAnimationFrame;
   else globalThis.requestAnimationFrame = originalRaf;
+}
+
+assert.ok(cachePins.held > 0, 'the pack builds hold their Garage caches');
+assert.equal(cachePins.released, cachePins.held, 'and release every hold');
+
+// (2026-11-02 audit R5) a variant's prepared structures are held by every pin, as its kit pieces and skyline are: the first
+// release no longer disposes what a concurrent prepare built for another holder's bake, and two concurrent prepares share
+// one preparation
+{
+  const kit = await import('./garageEnvironmentKit.ts');
+  const variant = GARAGE_VARIANTS.find((entry) => entry.architecture !== 'field_shed');
+  const first = kit.pinGarageEnvironmentCaches(variant);
+  const second = kit.pinGarageEnvironmentCaches(variant);
+  const noTrees = { prepareTreeGroves: async () => {} };
+  await Promise.all([kit.prepareGarageEnvironmentAssets(noTrees, variant), kit.prepareGarageEnvironmentAssets(noTrees, variant)]);
+  assert.equal(kit.hasPreparedGarageStructures(variant.id), true);
+  first();
+  first();
+  assert.equal(kit.hasPreparedGarageStructures(variant.id), true,
+    'the first release (twice: it is idempotent) leaves the other holder\'s prepared structures');
+  second();
+  assert.equal(kit.hasPreparedGarageStructures(variant.id), false, 'the last release drops a prepare whose bake never ran');
+}
+
+// (2026-10-26, the boot census) the boot builds the stage a section at a time (one task of 120 ms on a cold desktop, 604
+// ms on the 4x phone): a generator whose yields sit between its sections, the one-call build its driver, the boot its user
+{
+  const body = stageSource.slice(stageSource.indexOf('export function* createGarageStageSteps('));
+  assert.ok(body.length < stageSource.length, 'the stage has a stepped build');
+  assert.ok((body.match(/^  yield;$/gm) ?? []).length >= 10, 'yields between its procedural sections');
+  assert.match(stageSource, /export function createGarageStage\([\s\S]*?const steps = createGarageStageSteps\(engineCtx, pos, initialVariantId, requestRender, whenSettled\);/);
+  const main = await readFile(new URL('../main.ts', import.meta.url), 'utf8');
+  const boot = main.slice(main.indexOf("bootStage('garage'"), main.indexOf("bootStage('garage'") + 1200);
+  assert.match(boot, /createGarageStageSteps\(/, 'the boot builds the stage in steps');
+  assert.match(boot, /await stageYield\(\);/, 'with the boot screen\'s cadence between them');
 }
 
 console.log('garageArchitecture.selftest: ok');

@@ -4,41 +4,63 @@ import {createTank} from './tankFactory.ts';
 import {getSpec} from './specs.ts';
 import {SECOND_WAVE_X_IDS} from './sourceXSecondWaveSpecs.ts';
 import {COMBAT_ANATOMY_CALIBRATIONS} from './combatAnatomyCalibrations.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
-// Source equipment scopes, not guesses from a generic dark/glass material.
-// These scalar bounds pin seven metadata-only repairs against the original
-// physical geometry, plus T62's newly measured low periscope. They are not
-// supplied vertex arrays. Count: 54 preserved parts plus 2 new T62 parts.
+// Exact equipment scopes, not guesses from a generic dark/glass material.
+// These scalar bounds pin seven metadata-only repairs against the build's
+// earlier physical geometry. Count: 54 preserved parts, and the rebuilt T-62MV's 16 (279): 70.
+// 2026-10-01: the T-62MV-1 sight (and its newly measured low periscope) left with that build: the
+// owner's rebuild carries the T-62 obr. 1975 chassis and the complete T-72B 1987 upper assembly (4c34b3e8b,
+// cdbfe54dc). 279: t62-275 (16d985ba12) rebuilt the MV on the T-62 family's photo builder (profiles/t62Family.ts) with
+// its own turret, so the transplanted T-72B 1987 sight left too: the MV's own 16 turret optics (its cupola's periscope
+// ring, sights and sensor windows, measured on 278 live b6c100411f, high and low alike) are pinned here like every
+// repaired scope, and its driver's periscopes stay the obr. 1975 chassis's own.
 const EXACT_SCOPES = {
-  t62mv1_x: [
-    ['turretDetail',[.22312516,2.05292368,.41564566],[.41870609,2.15799975,.53319901]],
-    ['turretDark',[.24541563,2.093,.53241901],[.39641563,2.141,.53321901]],
+  t62mv1: [
+    ['turretDetail',[.251021,2.243092,.170583],[.372913,2.303092,.293507]],
+    ['turretDetail',[.379327,2.243092,.263599],[.505969,2.303092,.355388]],
+    ['turretDetail',[.534031,2.243092,.263599],[.660673,2.303092,.355388]],
+    ['turretDetail',[.667087,2.243092,.170583],[.788979,2.303092,.293507]],
+    ['turretDetail',[.42,2.333092,.05],[.62,2.473092,.29]],
+    ['turretDetail',[.265825,2.16787,.492611],[.414175,2.23787,.607389]],
+    ['turretDetail',[-.93714,2.007661,.164789],[-.78286,2.077661,.295211]],
+    ['turretGlass',[.25479,2.264092,.176682],[.369143,2.286092,.291407]],
+    ['turretGlass',[.389676,2.264092,.264795],[.49562,2.286092,.358192]],
+    ['turretGlass',[.54438,2.264092,.264795],[.650324,2.286092,.358192]],
+    ['turretGlass',[.670857,2.264092,.176682],[.78521,2.286092,.291407]],
+    ['turretGlass',[.45,2.388092,.286],[.59,2.438092,.298]],
+    ['turretGlass',[.35,2.363092,.429],[.49,2.503092,.435]],
+    ['turretGlass',[.388629,1.842967,1.430838],[.510274,1.899471,1.503208]],
+    ['turretGlass',[.277996,2.20087,.491354],[.402004,2.22887,.608646]],
+    ['turretGlass',[-.929153,2.040661,.163233],[-.790847,2.068661,.296767]],
   ],
-  t72b_1987_x: [
+  t72b_1987: [
     ['turretDetail',[.3125,1.923176,.324152],[.5755,2.148824,.789848]],
     ['turretDark',[.3405,2.016,.78],[.5475,2.102,.8]],
   ],
-  t80u_x: [
-    ['turretDetail',[.638,2.072,.156],[.828,2.206,.373]],
-    ['turretDetail',[-.919,2.036030,.327407],[-.594,2.175970,.740593]],
-    ['turretDark',[.660,2.117,.372],[.806,2.179,.386]],
-    ['turretDark',[-.8805,2.074,.731],[-.6325,2.148,.749]],
+  // 231 (gun-hull-fleet, 31235a8c85): the T-80U casting rides 65 mm higher, its sights with it (y +.065, x and z kept;
+  // main-reds-259, measured on 257 abccee56a1)
+  t80u: [
+    ['turretDetail',[.638,2.137,.156],[.828,2.271,.373]],
+    ['turretDetail',[-.919,2.101030,.327407],[-.594,2.240970,.740593]],
+    ['turretDark',[.660,2.182,.372],[.806,2.244,.386]],
+    ['turretDark',[-.8805,2.139,.731],[-.6325,2.213,.749]],
   ],
-  t72b3_x: [
+  t72b3: [
     ['turretDetail',[-.751,2.469,-.02155],[-.4773,2.7283,.16535]],
     ['turretDetail',[.6354,2.0951,-.12585],[.9458,2.4014,.20535]],
     ['turretDark',[-.71925,2.49615,.165],[-.50905,2.70115,.17885]],
     ['turretDark',[.6943,2.1118,.150],[.8829,2.3848,.162]],
   ],
-  t72b3m_x: [
+  t72b3m_2016: [
     ['turretDetail',[.5784,2.190,-.098],[.9924,2.522,.258]],
     ['turretDark',[.6714,2.3265,.257],[.8994,2.4515,.265]],
   ],
-  t72bu_x: [
+  t72bu: [
     ['turretDetail',[.4029,1.850,.837],[.6021,2.140,1.257]],
     ['turretDark',[.4145,1.9405,1.2555],[.5905,2.0255,1.2645]],
   ],
-  t90a_burlak_x: [
+  t90a_burlak: [
     ['turretDetail',[-.74465,2.20068,-.95418],[-.25535,2.32968,-.46488]],
     ['turretDetail',[-.71725,2.32328,-.92668],[-.28295,2.60308,-.49238]],
     ['turretDetail',[-.64885,2.60498,-.81353],[-.35105,2.69388,-.53323]],
@@ -77,24 +99,23 @@ function jpzSightScopes() {
   assert.equal(out.length,35,'seven JPz sight assemblies, not one hull-wide box');
   return out;
 }
-EXACT_SCOPES.jpz_e100_x=jpzSightScopes();
-assert.equal(Object.values(EXACT_SCOPES).reduce((sum,parts)=>sum+parts.length,0),56,
-  '54 existing optical primitives plus the two source-backed T62 additions');
+EXACT_SCOPES.jpz_e100=jpzSightScopes();
+assert.equal(Object.values(EXACT_SCOPES).reduce((sum,parts)=>sum+parts.length,0),70,
+  '70 existing optical primitives (the two T62 source additions left with the source build; 279: the rebuilt MV\'s own 16)');
 
 const NON_OPTIC_CENTERS = {
-  t62mv1_x:[-.432,2.283,1.439], // Large IR searchlight, not island8180's sight.
-  t72b_1987_x:[.947,2.200,-.14],
-  t80u_x:[.5355,1.756,1.439],
-  t72b3_x:[-.61355,2.411,-.363], // Commander lid, not its optical head.
-  t72b3m_x:[-.62689,2.30722,-.24424],
-  t72bu_x:[-.58057,2.227,-.03332],
-  t90a_burlak_x:[.9805,2.26858,.31017],
+  t72b_1987:[.947,2.200,-.14],
+  t80u:[.5355,1.821,1.439], // 231: the casting 65 mm higher (31235a8c85), its projector with it
+  t72b3:[-.61355,2.411,-.363], // Commander lid, not its optical head.
+  t72b3m_2016:[-.62689,2.30722,-.24424],
+  t72bu:[-.58057,2.227,-.03332],
+  t90a_burlak:[.9805,2.26858,.31017],
 };
 
-const IDS = ['leo2a6_x','k1a1_x','amx30_x','t62mv1_x','t72b_1987_x','t80u_x',
-  'leclerc_x','leclerc_classic_x','chieftain_mk10_x','t72b3_x','jpz_e100_x',
-  'type10_x','type90_x','amx40_x','ariete_c1_x','strv122_x','t72b3m_x',
-  'challenger1_x','t72bu_x','chieftain5_x','t90_x','t90a_burlak_x','t90ms_x'];
+const IDS = ['leo2a6','k1a1','amx30b','t62mv1','t72b_1987','t80u',
+  'leclerc_xlr','amx56','chieftain_mk10','t72b3','jpz_e100',
+  'type10','type90','amx40','c1_ariete','strv122','t72b3m_2016',
+  'challenger1_mk3','t72bu','chieftain5','t90','t90a_burlak','t90ms_tagil'];
 assert.deepEqual([...SECOND_WAVE_X_IDS].sort(),[...IDS].sort(),'exact independent second-wave 23-ID coverage');
 assert.equal(new Set(SECOND_WAVE_X_IDS).size,23,'no duplicated ID can hide a missing source vehicle');
 const EPS=0.000002;
@@ -144,14 +165,14 @@ function exactScope(id,parts) {
 function canonicalModule(id,modules) {
   const optical=modules.filter(m=>m.module==='optics');
   assert.equal(optical.length,1,`${id}: exactly one canonical optics damage state`);
-  assert.equal(!!optical[0].turretLocal,id!=='jpz_e100_x',`${id}: physical canonical optics owner`);
+  assert.equal(!!optical[0].turretLocal,id!=='jpz_e100',`${id}: physical canonical optics owner`);
   return optical[0];
 }
 
 function calibratedParts(id,module,calibration) {
   const receipts=calibration.moduleShapes.filter(p=>p.module==='optics');
   assert.equal(receipts.length,1,`${id}: exactly one generated canonical optical receipt`);
-  assert.equal(!!receipts[0].turretLocal,id!=='jpz_e100_x',`${id}: generated physical optics owner`);
+  assert.equal(!!receipts[0].turretLocal,id!=='jpz_e100',`${id}: generated physical optics owner`);
   assert.ok(receipts[0].parts.length>0,`${id}: generated receipt cannot omit physical sights`);
   assert.ok(Array.isArray(module.parts)&&module.parts.length>0,`${id}: runtime optics cannot fall back to the old affine donor box`);
   assert.deepEqual(module.parts,receipts[0].parts,`${id}: runtime owns the current segmented sight volumes`);
@@ -160,7 +181,7 @@ function calibratedParts(id,module,calibration) {
 
 function negativeControls(id,root,raw,world) {
   if(!EXACT_SCOPES[id])return;
-  const ordinary=raw.filter(p=>p.module!=='optics'&&p.parent===(id==='jpz_e100_x'?'hullG':'turretG')
+  const ordinary=raw.filter(p=>p.module!=='optics'&&p.parent===(id==='jpz_e100'?'hullG':'turretG')
     &&/^(?:hull|turret)(?:Dark|Detail|Glass)$/.test(p.bucket));
   assert.ok(ordinary.length>0,`${id}: ordinary furniture is not blanket-registered`);
   const furniture=worldPart(root,ordinary[0]);
@@ -180,7 +201,7 @@ function negativeControls(id,root,raw,world) {
     assert.throws(()=>exactScope(id,[{...excluded,module:'optics'},...world.slice(1)]),
       {name:'AssertionError'},`${id}: same-count projector/lid substitution is rejected`);
   }
-  if(id==='jpz_e100_x') {
+  if(id==='jpz_e100') {
     const panes=raw.filter(p=>p.bucket==='hullGlass');
     assert.equal(panes.length,8,'seven actual sight panes plus one headlamp');
     assert.equal(panes.filter(p=>p.module==='optics').length,7,'only sight panes are optical modules');
@@ -192,8 +213,21 @@ function negativeControls(id,root,raw,world) {
   }
 }
 
+function opticalRows(id,quality) {
+  const tank=createTank(id,null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
+  try{return tank.root.userData.combatGeometryParts.filter(p=>p.module==='optics');}finally{tank.dispose();}
+}
+// The MV's driver's periscopes are its obr. 1975 chassis's own (t62_1975), and they are its only optics off the turret.
+function assertT62MvHullPeriscopes(offTurret,quality) {
+  const key=p=>[p.parent,p.bucket,...p.min,...p.max].map(v=>typeof v==='number'?v.toFixed(6):v).join('|');
+  const donor=opticalRows('t62_1975',quality).filter(p=>p.parent==='hullG').map(key).sort();
+  assert.ok(donor.length>0,'t62mv1: the obr. 1975 chassis registers its driver\'s periscopes');
+  assert.deepEqual(offTurret.map(key).sort(),donor,`t62mv1/${quality}: the hull optics are exactly the obr. 1975 chassis's periscopes`);
+}
+
 const failures=[];
 for(const id of IDS)for(const quality of ['high','low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   let tank;
   try {
     tank=createTank(id,null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
@@ -201,13 +235,15 @@ for(const id of IDS)for(const quality of ['high','low']) {
     const modules=getSpec(id).armor.modules,module=canonicalModule(id,modules);
     const raw=tank.root.userData.combatGeometryParts;
     assert.ok(Array.isArray(raw),`${id}: actual unmerged physical receipts required`);
-    const parent=id==='jpz_e100_x'?'hullG':'turretG';
+    const parent=id==='jpz_e100'?'hullG':'turretG';
     const optical=raw.filter(p=>p.module==='optics'&&p.parent===parent);
     assert.ok(optical.length>0,`${id}: source sight is explicitly registered in its canonical owner`);
     for(const part of optical)positiveBounds(part,`${id}: actual optical primitive`);
     const world=optical.map(p=>worldPart(tank.root,p));
     if(EXACT_SCOPES[id]) {
-      assert.equal(raw.filter(p=>p.module==='optics').length,optical.length,`${id}: repaired scopes have no opposite-owner leaks`);
+      const offOwner=raw.filter(p=>p.module==='optics'&&p.parent!==parent);
+      if(id==='t62mv1')assertT62MvHullPeriscopes(offOwner,quality);
+      else assert.equal(offOwner.length,0,`${id}: repaired scopes have no opposite-owner leaks`);
       exactScope(id,world);
       negativeControls(id,tank.root,raw,world);
     }

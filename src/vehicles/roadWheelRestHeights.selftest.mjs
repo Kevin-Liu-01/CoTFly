@@ -5,14 +5,15 @@ import { createTank } from './tankFactory.ts';
 import { KIT } from './tankFactoryCore.ts';
 import { resolveSuspensionDimensions, endpointAxialScale, endpointAxleOutset, sourceToothTip } from './suspensionDimensions.ts';
 import { measuredTireBands,validateMeasuredWheelCore } from './measuredWheelGeometry.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 function hashArray(hash, values) {
   hash.update(Buffer.from(values.buffer, values.byteOffset, values.byteLength));
 }
 function originalGearAttributeNames(geometry) {
   // M1A2 gear can share a masked lamp material, requiring an all-zero vertex
-  // channel even though these parts contain no lamp. Preserve all eight
-  // original shape snapshots; validate that new metadata independently.
+  // channel even though these parts contain no lamp. Validate that metadata
+  // independently; every shape byte stays in the same-run gear comparisons.
   const mask = geometry.getAttribute('nightEmissionMask');
   if (mask) {
     assert.ok(mask.array instanceof Uint8Array, 'night mask is byte-sized');
@@ -60,24 +61,22 @@ function gearFingerprint(root) {
   assert.equal(measure(), original); geometry.dispose(); mesh.material.dispose();
 }
 
-// Captured before introducing either optional road-station API. These cover
-// real wheel, suspension, drum, band and shoe buffers AND instance matrices.
-const ORIGINALS = {
-  t90sm: ['16b07f4300c48d92cac8b85878ea10a67283ea03a79d86b1c481633ecd83dcdd',
-    'd68a12e7b3cfcca7e2dae30f43038c3b8eff88675860722926e30f4cdcdd646f'],
-  t90m: ['b876f7f80fc4a2de7a5d05358e861cc489343a25a80dc531a0dc3a1a0a73de78',
-    '009065b7d3a36660ff4dee6cfa63cfa384ce7fdda16a07ffac06ef8422cd7f6d'],
-  m1a2: ['cbb19f45efdbab97356bd7fc5f87235b6948e0696427ed845cdebdee1e55be99',
-    '3868961745dac2ffef364704dd0f12eb5e78ceb379bece156a61dcc6be602016'],
-  leo2a5: ['b79db24450e465bd0d110ea05938d3b7c83dcdc23ed4a4f427f7af40e98e55b1',
-    '06ee2e4b13dd3efbe94eb3bc7d0a518eda520a6142c8170932ea909a09b01c79'],
-};
-for (const [id, hashes] of Object.entries(ORIGINALS)) {
-  for (const [index, quality] of ['high', 'low'].entries()) {
+// 2026-10-01 (owner: retire frozen pins): the eight pinned donor gear digests (captured before the
+// optional road-station APIs) are gone; the fleet geometry ledger owns whole-tank change detection. These
+// real hulls, including M1A2 gear that shares a masked lamp material, still prove gear never emits light.
+for (const id of ['t90sm_2013', 't90am', 'm1a1_abrams_hc', 'leo2a4_v']) {
+  for (const quality of ['high', 'low']) {
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
     const tank = createTank(id, null, { proceduralOnly: true, quality,
       geometryReceipt: true, batchStatic: false });
-    try { assert.equal(gearFingerprint(tank.root), hashes[index], `${id}/${quality}: no donor change`); }
-    finally { tank.dispose(); }
+    try {
+      let gear = 0;
+      tank.root.traverse(object => {
+        if (!object.name.startsWith('gear') || !object.geometry) return;
+        originalGearAttributeNames(object.geometry); gear++;
+      });
+      assert.ok(gear > 0, `${id}/${quality}: native running gear present`);
+    } finally { tank.dispose(); }
   }
 }
 
@@ -92,7 +91,7 @@ function fixture(options = {}, high = true, batchStatic = false) {
     'detail', 'dark', 'shadow', 'trackLink', 'spareTrack', 'burnt', 'trackL', 'trackR']
     .map(key => [key, material]));
   mats.trackTexL = new THREE.Texture(); mats.trackTexR = new THREE.Texture();
-  const port = { spec: { id: 't90sm' }, disposables: [], mats,
+  const port = { spec: { id: 't90sm_2013' }, disposables: [], mats,
     hullG: new THREE.Group(), geometryReceipt: true, q: high, batchStatic, add() {} };
   const gear = KIT.buildRunningGear(port, { ...BASE, ...options });
   gear.update(0, 0);
@@ -128,7 +127,7 @@ for(const high of[true,false]) {
     for(const wheel of positions(model.root.getObjectByName('gearRoadWheelTires'))) {
       const expected=wheel.x<0?[-1.038,-.038,.962]:right;
       assert.ok(expected.some(z=>Math.abs(z-wheel.z)<1e-6),'side axle stagger survives independent spinning');
-      close(wheel.y,.5,'stagger does not move wheel heights');
+      close(wheel.y,model.receipt.wheelY,'stagger does not move wheel heights (ground-datum seat, 2026-09-17)');
       const joints=positions(model.root.getObjectByName('gearSuspensionJointBosses'));
       assert.ok(joints.some(p=>Math.sign(p.x)===Math.sign(wheel.x)&&Math.abs(p.z-wheel.z)<1e-6&&Math.abs(p.y-wheel.y)<1e-6),
         'source stagger carries its physical suspension axle');
@@ -150,10 +149,11 @@ for(const high of[true,false]) {
   try {
     model.root.updateMatrixWorld(true);
     const tire=model.root.getObjectByName('gearRoadWheelTires');
-    const hit=(x,r)=>new THREE.Raycaster(new THREE.Vector3(x,.5+r,-1.8),new THREE.Vector3(0,0,1),0,1.6).intersectObject(tire,false);
+    const axleY=model.receipt.wheelY; // ground-datum seat (2026-09-17): rays follow the seated axle
+    const hit=(x,r)=>new THREE.Raycaster(new THREE.Vector3(x,axleY+r,-1.8),new THREE.Vector3(0,0,1),0,1.6).intersectObject(tire,false);
     assert.equal(hit(1.3,.35).length,0,'true 100mm inter-tire air, no rubber bridge');
     assert.ok(hit(1.20,.35).length&&hit(1.40,.35).length,'both physical rubber rings exist');
-    const ray=new THREE.Raycaster(new THREE.Vector3(1.20,.5,-1),new THREE.Vector3(0,1,0),0,.29);
+    const ray=new THREE.Raycaster(new THREE.Vector3(1.20,axleY,-1),new THREE.Vector3(0,1,0),0,.29);
     assert.equal(ray.intersectObject(tire,false).length,0,'rubber does not fill steel-dish cavity');
     close(model.root.getObjectByName('gearRoadWheelDiscs').geometry.boundingBox?.max.y??.08,.08,'measured core has no injected full-radius disc');
     const steel=new THREE.MeshBasicMaterial();
@@ -186,18 +186,20 @@ function assertStations(model, heights, outset) {
 for (const high of [true, false]) {
   const legacy = fixture({}, high);
   const uniform = fixture({ wheelYs: [.5, .5, .5], roadWheelOutsetM: 0 }, high);
-  const heights = [.53, .5, .56];
+  const heights = [.53, .5, .56]; // authored per-station inputs
+  // the ground-datum seat (2026-09-17) shifts every station by (seated − authored) axle: .5 → .471
+  const seated = [.501, .471, .531];
   const shifted = fixture({ wheelYs: heights, roadWheelOutsetM: .02 }, high);
   try {
     assert.equal(gearFingerprint(legacy.root), gearFingerprint(uniform.root),
       'explicit uniform heights and zero outset preserve all original surfaces/poses');
     assert.equal(Object.hasOwn(legacy.receipt, 'wheelYs'), false);
-    assert.deepEqual(shifted.receipt.wheelYs, heights);
+    assert.deepEqual(shifted.receipt.wheelYs.map(y => Math.round(y * 1e6) / 1e6), seated);
     assert.equal(shifted.receipt.roadWheelOutsetM, .02);
-    assertStations(shifted, heights, .02);
+    assertStations(shifted, seated, .02);
     for (const [index, z] of BASE.wheelZs.entries()) {
       const support = shifted.receipt.loopPoints.find(point => point[0] === z && point[1] > .8);
-      close(support[1], heights[index] + .4 + .09 / 2 - .02, 'belt support follows station');
+      close(support[1], seated[index] + .4 + .028 / 2 - .02, 'belt support follows station'); // fleet-standard band
     }
     for (const model of [legacy, shifted]) {
       for (const child of model.root.children.filter(object => object.name === 'gearEndWheelBody')) {
@@ -207,7 +209,7 @@ for (const high of [true, false]) {
     }
     heights[0] = 99;
     shifted.gear.update(.27, .19);
-    assertStations(shifted, [.53, .5, .56], .02);
+    assertStations(shifted, seated, .02);
     const state = { pos: new THREE.Vector3(), yaw: 0, visualPitch: 0, visualRoll: 0 };
     const before = positions(shifted.root.getObjectByName('gearRoadWheelTires'));
     for (let step = 0; step < 12; step++) {
@@ -220,7 +222,7 @@ for (const high of [true, false]) {
     for (const wheel of after) assert.ok(movingJoints.some(joint =>
       Math.sign(joint.x) === Math.sign(wheel.x) && Math.abs(joint.z - wheel.z) < 1e-6
       && Math.abs(joint.y - wheel.y) < 1e-6), 'moving arm follows offset axle');
-    shifted.gear.resetPose(); assertStations(shifted, [.53, .5, .56], .02);
+    shifted.gear.resetPose(); assertStations(shifted, seated, .02);
   } finally { legacy.dispose(); uniform.dispose(); shifted.dispose(); }
 }
 
@@ -290,7 +292,7 @@ for(const high of[true,false])for(const batch of[true,false]) {
     model.gear.update(.19,-.37);
     for(const wheel of positions(model.root.getObjectByName('gearRoadWheelTires'))) {
       close(wheel.x,wheel.x<0?-(BASE.xc+.019):BASE.xc-.021,'independent side road datum survives spinning');
-      close(wheel.y,BASE.wheelY,'asymmetric axial adjustment does not alter height');
+      close(wheel.y,model.receipt.wheelY,'asymmetric axial adjustment does not alter height (seated axle)');
     }
     for(const side of[-1,1]) {
       const band=model.root.getObjectByName(side<0?'gearTrackBandL':'gearTrackBandR');
@@ -348,14 +350,18 @@ function assertSourceArm(root){
   for(const index of [2,3,4,5,6,7,8,9]){
     mesh.getMatrixAt(index,matrix);const bounds=new THREE.Box3();
     for(let i=0;i<mesh.geometry.attributes.position.count;i++)bounds.expandByPoint(point.fromBufferAttribute(mesh.geometry.attributes.position,i).applyMatrix4(matrix));
-    assert.ok(Math.abs(bounds.min.y-.364789)<.003,'source low end forging envelope');
-    assert.ok(Math.abs(bounds.max.y-.69952)<.003,'source raised end forging envelope');
+    // forging low end sits 135.2 mm under the axle; the axle itself follows the ground-datum seat (2026-09-17)
+    // 2026-09-17 ground-datum seat: the T-90SM axle sits at 0.4696 and the source forging's low end at 0.3784 (was 0.3648)
+    assert.ok(Math.abs(bounds.min.y-.378354)<.003,'source low end forging envelope');
+    // 2026-09-17 end-wrap law: the arm's raised (hull) end follows the reseated course, 0.7161 (was 0.6995)
+    assert.ok(Math.abs(bounds.max.y-.716068)<.003,'source raised end forging envelope: '+bounds.max.y);
   }
   for(const x of [-1.13,1.13])assert.equal(new THREE.Raycaster(new THREE.Vector3(x,.30,-.30),new THREE.Vector3(0,1,0),0,.45)
     .intersectObject(mesh,false).length,0,'real longitudinal air remains between individual arms');
 }
 
 for(const high of [true,false]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const settings={...SOURCE_SUSPENSION},model=fixture({suspensionDimensions:settings},high);
   try {
     assertMeasuredBosses(model.root);
@@ -378,7 +384,7 @@ for(const high of [true,false]) {
     model.gear.resetPose();
     assert.ok(model.root.getObjectByName('gearSuspensionJointBosses').instanceMatrix.version>resetVersion,'reset boss instance transforms are actually marked for GPU upload');
   } finally {model.dispose();}
-  const tank=createTank('t90sm_x',null,{proceduralOnly:true,quality:high?'high':'low',geometryReceipt:true,batchStatic:false});
+  const tank=createTank('t90sm',null,{proceduralOnly:true,quality:high?'high':'low',geometryReceipt:true,batchStatic:false});
   try {
     assertMeasuredBosses(tank.root);tank.root.updateMatrixWorld(true);
     assertSourceArm(tank.root);
@@ -401,4 +407,24 @@ for(const high of [true,false]) {
     for(let i=0;i<reset.length;i++)close(reset[i].distanceTo(bosses[i]),0,'source arm datum survives reset');
   } finally { model.dispose(); }
 }
-console.log('roadWheelRestHeights.selftest: measured axles/supports and independent moving suspension dimensions, fixed drum lanes, immutable inputs and eight original buffer snapshots pass');
+// Two bogie arms share one fixed bearing, while every wheel retains its axle.
+for (const high of [true, false]) {
+  const model = fixture({ suspensionPattern: 'paired-bogie' }, high);
+  try {
+    const mesh = model.root.getObjectByName('gearSuspensionJointBosses');
+    const before = positions(mesh);
+    assert.equal(new Set(before.map(p => p.toArray().join(','))).size, before.length,
+      'paired suspension must not render the fixed bearing twice');
+    for (const wheel of positions(model.root.getObjectByName('gearRoadWheelTires'))) {
+      assert.ok(before.some(p => Math.sign(p.x) === Math.sign(wheel.x)
+        && Math.abs(p.y - wheel.y) < 1e-6 && Math.abs(p.z - wheel.z) < 1e-6),
+      'deduplicating the fixed bearing must preserve every moving axle');
+    }
+    model.gear.update(.35, -.65); model.gear.resetPose();
+    const after = positions(mesh);
+    assert.equal(after.length, before.length);
+    for (let i = 0; i < after.length; i++) close(after[i].distanceTo(before[i]), 0,
+      'shared bearings retain the authored suspension datum after motion and reset');
+  } finally { model.dispose(); }
+}
+console.log('roadWheelRestHeights.selftest: measured axles/supports and independent moving suspension dimensions, fixed drum lanes, immutable inputs and unlit fleet gear pass');

@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { physicalPropRecords } from '../../tools/fixtures/physical-prop-records.mjs';
 
 const propsUrl = new URL('./props.ts', import.meta.url);
 const source = readFileSync(propsUrl, 'utf8');
@@ -58,21 +59,23 @@ function recordProps(props) {
     materials.add(object.material);
     for (const value of Object.values(object.material)) if (value?.isTexture) textures.add(value);
   });
-  const facadeKeys = ['world-props-plaster2-v6', 'world-props-plaster3-v6'];
-  const facades = facadeKeys.flatMap(key => meshes.filter(mesh => mesh.material.customProgramCacheKey() === key));
-  assert.ok(facades.length && facades.every(mesh => mesh.geometry.index === null));
-  const facadeAttributes = Object.fromEntries(Object.keys(facades[0].geometry.attributes).map(key =>
-    [key, hash(Buffer.concat(facades.map(mesh => bytes(mesh.geometry.attributes[key].array))))]));
+  // (2026-10-15: a props program key names the material's hook family; the kind is userData.propsKind)
+  const facadeKeys = ['plaster2', 'plaster3'];
+  const facades = facadeKeys.flatMap(key => meshes.filter(mesh => mesh.material.userData.propsKind === key));
+  // (The rebuilt Delta's village may place no second- or third-tone facade; the fold is then a no-op.)
+  assert.ok(facades.every(mesh => mesh.geometry.index === null));
+  const facadeAttributes = facades.length ? Object.fromEntries(Object.keys(facades[0].geometry.attributes).map(key =>
+    [key, hash(Buffer.concat(facades.map(mesh => bytes(mesh.geometry.attributes[key].array))))])) : {};
   const physicalKeys = ['obstacles', 'colliders', 'crushables', 'destructibles', 'looseRecords',
     'tankWreckSpots', 'utilityNetwork', 'utilityPolePlacements', 'decorationGroundingReceipts', 'features'];
   return {
     materials: materials.size, textures: textures.size,
-    facadeKeys: facades.map(mesh => mesh.material.customProgramCacheKey()),
+    facadeKeys: facades.map(mesh => mesh.material.userData.propsKind),
     facadeTextures: Object.fromEntries(['map', 'normalMap', 'roughnessMap'].map(slot =>
       [slot, new Set(facades.map(mesh => mesh.material[slot])).size])),
     facadeAttributes, facadeVertexColors: facades.map(mesh => mesh.material.vertexColors),
     otherMeshes: meshes.filter(mesh => !facades.includes(mesh)).map(recordGeometry),
-    physical: Object.fromEntries(physicalKeys.map(key => [key, hash(JSON.stringify(props[key]))])),
+    physical: Object.fromEntries(physicalKeys.map(key => [key, hash(JSON.stringify(physicalPropRecords(props[key], props)))])),
     rng: globalThis.__paletteRng.map(row => ({ seed: row.seed, count: row.count, last: row.last,
       next: [row.next(), row.next(), row.next()] })),
   };
@@ -100,10 +103,10 @@ async function runFixture(control) {
   const { createHeightField } = await import('./terrain.ts');
   const { getMapConfig } = await import('./maps/index.ts');
   const { ensureTankBuilder } = await import('../vehicles/fleetFactory.ts');
-  const { wreckPool } = await import('./wrecks.ts');
+  const { wreckDonorsFor } = await import('./wreckRoster.ts');
   globalThis.fetch = async url => new Response(readFileSync(url));
   await preloadPropModels();
-  await Promise.all(wreckPool('modern').map(id => ensureTankBuilder(id)));
+  await Promise.all(wreckDonorsFor('delta').map(id => ensureTankBuilder(id)));
   installFixtureCanvas();
   const config = getMapConfig('delta');
   const props = createProps(createHeightField(1337, config), {
@@ -129,27 +132,40 @@ if (process.argv[2] === '--fixture') {
       `${mapId}: palette fold does not replace geometry or bucket identities`));
   }
   const build = control => {
+    // (2026-10-16, the triage's flake class) each child builds Delta's props: about 16-18 s of CPU, which a loaded host
+    // stretched past the old 60 s and failed for time, not for a wrong answer. The timeout only guards a hung child.
     const child = spawnSync(process.execPath, [fileURLToPath(import.meta.url), '--fixture', control],
-      { encoding: 'utf8', timeout: 60000, maxBuffer: 8 * 1024 * 1024 });
+      { encoding: 'utf8', timeout: 180_000, maxBuffer: 8 * 1024 * 1024 });
     assert.equal(child.status, 0, child.stderr || String(child.error));
     return JSON.parse(child.stdout);
   };
   const control = build('control'), folded = build('folded');
-  assert.deepEqual(control.facadeKeys, ['world-props-plaster2-v6', 'world-props-plaster3-v6']);
-  assert.deepEqual(folded.facadeKeys, ['world-props-plaster2-v6'], 'Delta uses its two original plaster families');
-  assert.deepEqual(control.facadeVertexColors, [false, false]);
-  assert.deepEqual(folded.facadeVertexColors, [false], 'no new color attribute or shader variant');
-  assert.deepEqual(folded.facadeAttributes, control.facadeAttributes,
-    'every folded position/normal/UV/UV1 byte is preserved in original order');
-  assert.deepEqual(folded.otherMeshes, control.otherMeshes, 'all other geometry and instance records remain exact');
-  assert.deepEqual(folded.physical, control.physical, 'all collision, destruction, grounding and feature records are exact');
-  assert.ok(control.rng.length > 5 && control.rng.some(row => row.count > 1000));
-  assert.deepEqual(folded.rng, control.rng, 'every production RNG stream and subsequent draws are unchanged');
-  assert.equal(control.materials, 21); assert.equal(folded.materials, 20);
-  // The two procedural variants now share identical relief. Folding Delta's
-  // third pigment removes only its albedo; the shared normal/surface stay live.
-  assert.deepEqual(control.facadeTextures, { map: 2, normalMap: 1, roughnessMap: 1 });
-  assert.deepEqual(folded.facadeTextures, { map: 1, normalMap: 1, roughnessMap: 1 });
-  assert.equal(control.textures, 33); assert.equal(folded.textures, 32);
+  // 2026-10-02: Jade River Delta was rebuilt to docs/MAP-LAYOUT-BRIEF.md. Whether its village draws a third-tone facade
+  // depends on the placement, so the fold's contract is conditional: with a third tone it folds that tone into the
+  // second exactly as before; without one it is an exact no-op. Either way Delta never uploads a third plaster atlas.
+  assert.ok(control.facadeKeys.every((key) => key === 'plaster2' || key === 'plaster3'));
+  if (!control.facadeKeys.includes('plaster3')) {
+    assert.deepEqual(folded, control, 'with no third-tone facade the fold changes nothing');
+  } else {
+    assert.deepEqual(control.facadeKeys, ['plaster2', 'plaster3']);
+    assert.deepEqual(folded.facadeKeys, ['plaster2'], 'Delta uses its two original plaster families');
+    assert.deepEqual(control.facadeVertexColors, [false, false]);
+    assert.deepEqual(folded.facadeVertexColors, [false], 'no new color attribute or shader variant');
+    assert.deepEqual(folded.facadeAttributes, control.facadeAttributes,
+      'every folded position/normal/UV/UV1 byte is preserved in original order');
+    // object3d-assert-ok: otherMeshes are plain recordGeometry summaries, not meshes
+    assert.deepEqual(folded.otherMeshes, control.otherMeshes, 'all other geometry and instance records remain exact');
+    assert.deepEqual(folded.physical, control.physical, 'all collision, destruction, grounding and feature records are exact');
+    assert.ok(control.rng.length > 5 && control.rng.some(row => row.count > 1000));
+    assert.deepEqual(folded.rng, control.rng, 'every production RNG stream and subsequent draws are unchanged');
+    // 2026-10-01 (frozen pins retired): the absolute Delta material/texture counts (21/20, 36/35) tracked the whole props
+    // library; the fold's own contract is relative: it removes exactly one material and one albedo texture.
+    assert.equal(folded.materials, control.materials - 1, 'the fold removes exactly one material');
+    // The two procedural variants now share identical relief. Folding Delta's
+    // third pigment removes only its albedo; the shared normal/surface stay live.
+    assert.deepEqual(control.facadeTextures, { map: 2, normalMap: 1, roughnessMap: 1 });
+    assert.deepEqual(folded.facadeTextures, { map: 1, normalMap: 1, roughnessMap: 1 });
+    assert.equal(folded.textures, control.textures - 1, 'the fold removes exactly one albedo texture');
+  }
   console.log('deltaPlasterPalette.selftest: actual production arrays/physics/RNG preserved; Delta reuses two plaster families; other29 maps unchanged');
 }

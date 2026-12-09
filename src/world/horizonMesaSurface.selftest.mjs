@@ -16,31 +16,34 @@ function requireIntegration(source) {
     'Only mesa compiles the recipe; every other style retains the exact generic GLSL');
   assert.equal((source.match(/diffuseColor\.rgb \*= horizonSurfaceGain;/g) ?? []).length, 1,
     'The caller applies the recipe exactly once');
-  // 139585281 added a Verdant-first fragment/key branch; it did not change
-  // Mesa's r2 recipe or any other style key. Exercise the actual key function
-  // instead of requiring Mesa to remain the first textual ternary branch.
+  // The rejected Verdant watershed branch is gone (owner direction
+  // 2026-09-11): Verdant compiles the same generic rolling program as every
+  // other rolling map. Exercise the actual key function rather than requiring
+  // Mesa to remain the first textual ternary branch.
   const cacheAssignment = source.match(/mat\.customProgramCacheKey = (\(\) => [^;]+);/);
   assert.ok(cacheAssignment, 'The material declares its custom shader cache identity');
-  const cacheKey = new Function('mapId', 'style', `return (${cacheAssignment[1]})();`);
+  // Vista pass (2026-09-19): the desktop tier compiles one vista program per style; `tiles` is the vista's tile
+  // set (null on the mobile tier, which keeps the legacy identities below).
+  const cacheKey = new Function('mapId', 'style', 'tiles', `return (${cacheAssignment[1]})();`);
+  // round 22 (2026-09-18): the mesa / rolling / escarpment programs gained the near-field surface block
+  // (grain, rock bare, relight within 650 m of the camera), so those identities moved one revision; the
+  // alpine world-surface program is exempt and keeps its identity
   const styleKeys = {
-    mesa: 'horizon-ring-mesa-surface-r2',
+    mesa: 'horizon-ring-mesa-surface-r3',
     alpine: 'horizon-ring-world-surface-r3-alpine',
-    rolling: 'horizon-ring-relief-r2-rolling',
-    escarpment: 'horizon-ring-relief-r2-escarpment',
+    rolling: 'horizon-ring-relief-r3-rolling',
+    escarpment: 'horizon-ring-relief-r3-escarpment',
   };
-  const verdantKey = cacheKey('verdant', 'rolling');
-  assert.ok(typeof verdantKey === 'string' && verdantKey.length > 0);
-  assert.ok(!Object.values(styleKeys).includes(verdantKey),
-    'Verdant compiles a different fragment and must not alias a generic or Mesa program');
   for (const [style, expected] of Object.entries(styleKeys)) {
-    for (const mapId of ['titan_gorge', 'desert', 'winter', 'coastal']) {
-      assert.equal(cacheKey(mapId, style), expected, 'Non-Verdant style cache identities remain exact');
+    for (const mapId of ['titan_gorge', 'desert', 'winter', 'coastal', 'verdant']) {
+      assert.equal(cacheKey(mapId, style, null), expected, 'Style cache identities remain exact and carry no map-specific branch');
+      assert.equal(cacheKey(mapId, style, {}), 'horizon-ring-vista-r4-' + style, 'The vista program carries one identity per style'); // round 55 (2026-09-24): r4, the below-treeline outcrop term
     }
-    assert.equal(cacheKey('verdant', style), verdantKey,
-      'The map-specific cache branch follows the map-specific fragment priority');
   }
-  assert.match(source, /'#include <map_fragment>', mapId === 'verdant' \? VERDANT_HORIZON_FRAGMENT\s*:\s*style === 'alpine' \? ALPINE_HORIZON_MAP_FRAGMENT/,
-    'Verdant/alpine fragment dispatch explains their distinct shader cache identities');
+  assert.doesNotMatch(source, /VERDANT_HORIZON_FRAGMENT|verdant-classic|horizon-verdant-watershed/,
+    'The rejected Verdant-only watershed fragment, alias and cache identity stay retired');
+  assert.match(source, /'#include <map_fragment>', tiles \? HORIZON_VISTA_FRAGMENT : style === 'alpine' \? ALPINE_HORIZON_MAP_FRAGMENT/,
+    'Fragment dispatch: the vista program on the desktop tier, else by style (alpine world-surface, then the mesa/generic recipe)');
 }
 const integration = readFileSync(new URL('./maps/horizon.ts', import.meta.url), 'utf8');
 requireIntegration(integration);
@@ -133,12 +136,10 @@ assert.throws(() => requireSourceContract(HORIZON_MESA_SURFACE_FRAGMENT.replace(
   { code: 'ERR_ASSERTION' }, 'Contrast bounds cannot be weakened unnoticed');
 assert.throws(() => requireIntegration(integration.replace("${style === 'mesa' ? HORIZON_MESA_SURFACE_FRAGMENT",
   '${true ? HORIZON_MESA_SURFACE_FRAGMENT')), { code: 'ERR_ASSERTION' }, 'Unrelated styles cannot inherit the added ALU');
-assert.throws(() => requireIntegration(integration.replace('horizon-ring-mesa-surface-r2', 'horizon-ring-relief-r2-mesa')),
+assert.throws(() => requireIntegration(integration.replace('horizon-ring-mesa-surface-r3', 'horizon-ring-relief-r3-mesa')),
   { code: 'ERR_ASSERTION' }, 'Stale shader cache identity is rejected');
-assert.throws(() => requireIntegration(integration.replace('horizon-verdant-watershed-r1', 'horizon-ring-relief-r2-rolling')),
-  { code: 'ERR_ASSERTION' }, 'Verdant cannot reuse the different generic rolling shader program');
-assert.throws(() => requireIntegration(integration.replace("mapId === 'verdant' ? VERDANT_HORIZON_FRAGMENT",
-  "mapId === 'coastal' ? VERDANT_HORIZON_FRAGMENT")), { code: 'ERR_ASSERTION' },
-  'A distinct cache key cannot hide incorrect map-specific fragment dispatch');
+assert.throws(() => requireIntegration(integration.replace("'#include <map_fragment>', tiles ? HORIZON_VISTA_FRAGMENT : style === 'alpine' ? ALPINE_HORIZON_MAP_FRAGMENT",
+  "'#include <map_fragment>', mapId === 'verdant' ? ALPINE_HORIZON_MAP_FRAGMENT : tiles ? HORIZON_VISTA_FRAGMENT : style === 'alpine' ? ALPINE_HORIZON_MAP_FRAGMENT")),
+{ code: 'ERR_ASSERTION' }, 'A map-specific fragment branch cannot silently return');
 console.log('horizonMesaSurface: existing-input-only recipe, exact non-mesa/cap/sea paths, bounded broken beds, derivative fade, mesa-only integration/cache and negative controls PASS',
   JSON.stringify({ minimum, maximum, altered, nativeVisualAcceptance: 'not measured by this CPU test' }));

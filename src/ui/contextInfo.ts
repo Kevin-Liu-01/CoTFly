@@ -1,3 +1,4 @@
+import type { InfoGuideId } from './infoGuideTypes.ts';
 import type { RuntimeValue } from '../runtimeTypes.ts';
 // Accessible modal-backed context help shared by Garage and Scene Studio.
 // Info triggers deliberately open on activation (never hover) so the same
@@ -7,6 +8,7 @@ import { createModal } from './modal.ts';
 import type { ModalController, ModalSize } from './modal.ts';
 import { uiIconSVG } from './uiIcons.ts';
 import { t } from './i18n.ts';
+import { ensureStyle } from './styleLayers.ts';
 
 type LiveValue<T> = T | (() => T);
 type InfoImageFit = 'cover' | 'contain';
@@ -18,10 +20,10 @@ interface InfoImageRecord {
   caption?: RuntimeValue;
 }
 
-export type InfoImage = string | InfoImageRecord | null | undefined;
-export type InfoImageSource = LiveValue<InfoImage>;
+type InfoImage = string | InfoImageRecord | null | undefined;
+type InfoImageSource = LiveValue<InfoImage>;
 
-export interface ResolvedInfoImage {
+interface ResolvedInfoImage {
   src: string;
   alt: string;
   fit: InfoImageFit;
@@ -41,6 +43,8 @@ interface InfoSection {
 }
 
 export interface InfoButtonOptions {
+  guide?: InfoGuideId;
+  vehicle?: LiveValue<{ id: string; name: string } | null>;
   label?: string;
   title?: string;
   text?: LiveValue<string>;
@@ -64,45 +68,41 @@ export interface InfoButton extends HTMLButtonElement {
 const CSS = `
 .cot-info-trigger{position:relative;box-sizing:border-box;width:20px;height:20px;min-width:20px;min-height:20px;
   max-width:20px;max-height:20px;margin:0;padding:0;display:inline-grid;overflow:visible;line-height:1;place-items:center;
-  flex:0 0 20px;border:1px solid rgba(154,174,189,.3);border-radius:50%;background:rgba(8,12,16,.76);
-  color:#9aabb8;cursor:pointer;text-transform:none;letter-spacing:0;vertical-align:middle;
-  transition:color .14s,border-color .14s,background .14s,transform .12s}
-.cot-info-trigger::after{content:"";position:absolute;inset:-5px;border-radius:50%}.cot-info-trigger__icon{display:block;pointer-events:none}
-.cot-info-trigger:hover,.cot-info-trigger:focus-visible,.cot-info-trigger[aria-expanded='true']{color:#ffd27a;border-color:#f0a030;
-  background:rgba(240,160,48,.13);outline:none}.cot-info-trigger:active{transform:scale(.94)}
+  flex:0 0 20px;border:0;border-radius:var(--control-radius);background:transparent;box-shadow:var(--ring-2);
+  color:var(--ink-3);cursor:pointer;text-transform:none;letter-spacing:0;vertical-align:middle;
+  transition:color var(--dur-fast),background-color var(--dur-fast)}
+.cot-info-trigger::after{content:"";position:absolute;inset:-5px;border-radius:var(--control-radius)}.cot-info-trigger__icon{display:block;pointer-events:none}
+.cot-info-trigger:hover,.cot-info-trigger[aria-expanded='true']{color:var(--ink-1);background:var(--surface-hover);box-shadow:var(--ring-3);outline:none}
+.cot-info-trigger:focus-visible{color:var(--ink-1);outline:none;box-shadow:var(--focus-ring)}
 .cot-info-modal{display:grid;gap:22px}.cot-info-modal__lead{max-width:760px;margin:0;color:#bcc9d2;font-size:15px;line-height:1.68}
-.cot-info-modal__media{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cot-info-modal__media{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-width:560px}
 .cot-info-modal__media[data-count='1']{grid-template-columns:1fr}.cot-info-modal__media[data-count='3'] figure:first-child{grid-row:span 2}
-.cot-info-modal__media figure{position:relative;min-height:220px;margin:0;overflow:hidden;border:1px solid rgba(154,174,189,.22);
+.cot-info-modal__media figure{position:relative;min-height:120px;margin:0;overflow:hidden;border:1px solid rgba(154,174,189,.22);
   background:radial-gradient(circle at 50% 35%,rgba(75,94,108,.22),transparent 62%),#070b0e}
-.cot-info-modal__media img{display:block;width:100%;height:100%;min-height:220px;max-height:390px;object-fit:cover;object-position:center;
+.cot-info-modal__media img{display:block;width:100%;height:100%;min-height:120px;max-height:200px;object-fit:cover;object-position:center;
   filter:saturate(.92) contrast(1.03)}.cot-info-modal__media figure[data-fit='contain'] img{object-fit:contain;padding:16px;
   background:linear-gradient(145deg,rgba(13,19,24,.97),rgba(4,7,9,.99))}
 .cot-info-modal__media figure::after{content:"";position:absolute;inset:55% 0 0;pointer-events:none;
   background:linear-gradient(180deg,transparent,rgba(3,6,8,.9))}
 .cot-info-modal__media figcaption{position:absolute;z-index:1;left:14px;right:14px;bottom:12px;color:#dce5eb;
-  font-size:10px;font-weight:850;line-height:1.35;letter-spacing:.13em;text-transform:uppercase}
+  font-size:11px;font-weight:700;line-height:1.35;letter-spacing:.06em;text-transform:uppercase}
 .cot-info-modal__sections{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:9px}
 .cot-info-modal__section{display:grid;grid-template-columns:30px minmax(0,1fr);gap:10px;padding:14px;border:1px solid rgba(154,174,189,.18);
   background:rgba(8,12,16,.5)}.cot-info-modal__section-icon{color:#e6a03a}.cot-info-modal__section h3{margin:0 0 5px;color:#e4ebf0;
   font-size:12px;line-height:1.25;letter-spacing:.1em;text-transform:uppercase}.cot-info-modal__section p{margin:0;color:#91a2ae;font-size:12px;line-height:1.55}
 .cot-info-modal__json{max-height:360px;margin:0;overflow:auto;padding:16px;border:1px solid rgba(154,174,189,.18);
-  background:rgba(1,4,6,.64);color:#cbd7df;font:500 12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;tab-size:2;white-space:pre}
+  background:rgba(1,4,6,.64);color:#cbd7df;font:500 12px/1.6 var(--font-mono);tab-size:2;white-space:pre}
 body[data-cot-width='phone'] .cot-info-modal{gap:15px}body[data-cot-width='phone'] .cot-info-modal__lead{font-size:14px}
 body[data-cot-width='phone'] .cot-info-modal__media{grid-template-columns:1fr!important}
-body[data-cot-width='phone'] .cot-info-modal__media figure{min-height:180px}
-body[data-cot-width='phone'] .cot-info-modal__media img{min-height:180px;max-height:280px}
+body[data-cot-width='phone'] .cot-info-modal__media figure{min-height:120px}
+body[data-cot-width='phone'] .cot-info-modal__media img{min-height:120px;max-height:180px}
 body[data-cot-width='phone'] .cot-info-modal__media[data-count='3'] figure:first-child{grid-row:auto}
 @media(hover:hover){.cot-info-trigger:hover{transform:translateY(-1px)}}
 @media(prefers-reduced-motion:reduce){.cot-info-trigger{transition:none}}
 `;
 
 function ensureCss() {
-  if (document.getElementById('cot-context-info-css')) return;
-  const style = document.createElement('style');
-  style.id = 'cot-context-info-css';
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  ensureStyle('cot-context-info-css', CSS, 'surfaces');
 }
 
 function clipboardWrite(value: string): Promise<void> {
@@ -162,8 +162,15 @@ function resolveValue<T>(value: LiveValue<T>, fallback: T): T {
 }
 
 /** Create an icon button that opens a rich shared modal dossier. */
+/** The info dossiers open now (improve-271 plan 026: the Garage closes them when it hides). */
+const openInfoModals = new Set<ModalController>();
+/** Close every open info dossier at once, giving no focus back (its screen is going away). */
+export function closeContextInfo(): void {
+  for (const open of [...openInfoModals]) open.close({ restoreFocus: false, immediate: true });
+}
+
 export function createInfoButton({
-  label, title, text = '', json = null, className = '', eyebrow = '',
+  guide, vehicle = null, label, title, text = '', json = null, className = '', eyebrow = '',
   subtitle = '', size = 'large', image = null, images = null,
   imageAlt = '', imageFit = 'cover', imageCaption = '', sections = null,
 }: InfoButtonOptions = {}): InfoButton {
@@ -182,18 +189,19 @@ export function createInfoButton({
   const ensureModal = (): ModalController => {
     if (modal) return modal;
     modal = createModal({
+      surface: 'context-info',
       title: title || t('contextInfo.moreInfo'),
       eyebrow: resolveValue(eyebrow, t('contextInfo.eyebrowDefault')),
       subtitle: resolveValue(subtitle, ''),
       size,
       className: 'cot-info-dialog',
-      onOpen: () => button.setAttribute('aria-expanded', 'true'),
-      onClose: () => button.setAttribute('aria-expanded', 'false'),
+      onOpen: () => { button.setAttribute('aria-expanded', 'true'); if (modal) openInfoModals.add(modal); },
+      onClose: () => { button.setAttribute('aria-expanded', 'false'); if (modal) openInfoModals.delete(modal); },
     });
     if (json) {
       copyButton = document.createElement('button');
       copyButton.type = 'button';
-      copyButton.className = 'cot-modal__button';
+      copyButton.className = 'cot-c-btn cot-c-btn--36 cot-c-btn--secondary';
       copyButton.innerHTML = `${uiIconSVG('copy', 16)}<span>${t('contextInfo.copyJson')}</span>`;
       copyButton.addEventListener('click', () => {
         clipboardWrite(content()).then(() => {
@@ -206,6 +214,11 @@ export function createInfoButton({
         }).catch(() => {
           const labelElement = copyButton?.querySelector('span');
           if (labelElement) labelElement.textContent = t('contextInfo.copyFailed');
+          // (notices-audit-275) the refusal returns to the button's own word too, as the success does
+          window.setTimeout(() => {
+            const connectedLabel = copyButton?.isConnected ? copyButton.querySelector('span') : null;
+            if (connectedLabel) connectedLabel.textContent = t('contextInfo.copyJson');
+          }, 2000);
         });
       });
       modal.footer.appendChild(copyButton);
@@ -221,6 +234,20 @@ export function createInfoButton({
     dialog.body.textContent = '';
     const root = document.createElement('article');
     root.className = 'cot-info-modal';
+    if (guide) {
+      const slot = document.createElement('div');
+      slot.textContent = t('fieldGuide.loading');
+      slot.setAttribute('aria-busy', 'true');
+      root.append(slot);
+      void import('./infoGuides.ts').then(({ createInfoGuide }) => {
+        if (!slot.isConnected) return;
+        slot.replaceWith(createInfoGuide(guide, resolveValue(vehicle, null)));
+      }).catch(() => {
+        if (!slot.isConnected) return;
+        slot.textContent = t('fieldGuide.unavailable');
+        slot.removeAttribute('aria-busy');
+      });
+    }
     const mediaSource = images || image;
     const mediaValues = mediaSource
       ? resolveInfoImages(mediaSource, { alt: imageAlt, fit: imageFit, caption: imageCaption })
@@ -282,7 +309,12 @@ export function createInfoButton({
       const pre = document.createElement('pre');
       pre.className = 'cot-info-modal__json';
       pre.textContent = content();
-      root.appendChild(pre);
+      const details = document.createElement('details');
+      details.className = 'cot-info-modal__recipe';
+      const summary = document.createElement('summary');
+      summary.textContent = t('fieldGuide.recipeData');
+      details.append(summary, pre);
+      root.appendChild(details);
     }
     dialog.body.appendChild(root);
   };
@@ -293,6 +325,7 @@ export function createInfoButton({
     ensureModal().open({ trigger: button });
   });
   button.disposeInfo = () => {
+    if (modal) openInfoModals.delete(modal);
     modal?.dispose();
     modal = null;
     copyButton = null;

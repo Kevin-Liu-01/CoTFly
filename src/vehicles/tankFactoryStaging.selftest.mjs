@@ -1,14 +1,17 @@
-// Exact geometry/material/order goldens captured from the pre-staging core.
-// This does not certify native pixels or wall-time improvements. Original
-// fingerprints stay immutable. The exact 2963f43c2 shadow-submission call is
-// disabled only for a historical receipt; current sync/staged outputs retain
-// their full shadow batches and are compared without normalization.
+// Staged (createTankSteps) construction must publish exactly the synchronous createTank result, own and
+// release every private resource on cancellation or failure, and keep its timing receipts honest. This
+// does not certify native pixels or wall-time improvements.
+// 2026-10-01 (owner: retire frozen pins): the six pinned material-inclusive original-output goldens, the
+// historical shadow-submission and shoe-material projections that reached them and their oracle-only
+// negative controls are gone; the fleet geometry ledger owns whole-tank change detection. Live staged ==
+// sync equality, lifetime/ownership, shoe-material and shadow-batch contracts remain.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { createRequire, registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as THREE from 'three';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const require = createRequire(new URL('../../package.json', import.meta.url));
 const { createCanvas, ImageData, Path2D } = require('@napi-rs/canvas');
@@ -20,86 +23,6 @@ const facadeUrl = pathToFileURL(root + '/src/vehicles/fleetFactory.ts').href;
 const facadeCoreUrl = coreUrl + '?factory-staging-facade-test';
 const candidateFacadeUrl = facadeUrl + '?factory-staging-test';
 const candidateCore = readFileSync(new URL(coreUrl), 'utf8');
-const shadowBatchCall = '    if (batchStatic) installArticulatedShadowBatch(root, proceduralShadowSources);';
-const sentinelCall = '    if (batchStatic) detachEmptyLodSentinels(root);';
-assert.equal(candidateCore.split(sentinelCall).length, 2, 'one runtime-only empty sentinel finalizer');
-assert.equal(candidateCore.split(shadowBatchCall).length, 2,
-  'historical projection requires exactly the published shadow finalizer call');
-const goldenSourceSha256 = 'a8f314131f821dbbe878c49ffefbf1794de99ae8cdfdfe0ec75dd09fedc2625c';
-const goldenReceipts = [
-  {
-    "id": "m1a1",
-    "options": {
-      "proceduralOnly": true,
-      "geometryReceipt": true,
-      "quality": "ai",
-      "camoSeed": 4242,
-      "decor": true
-    },
-    "sha256": "b90002f07c411c78a428b728be449e469842931d34b4d2afc185f9714f551d7e"
-  },
-  {
-    "id": "strv103",
-    "options": {
-      "proceduralOnly": true,
-      "geometryReceipt": true,
-      "quality": "ai",
-      "camoSeed": 4242,
-      "decor": true
-    },
-    "sha256": "2f67e3869daafaf8b3503123dda75db189be0161b694c66090851925fb03691f"
-  },
-  {
-    "id": "m1a1",
-    "options": {
-      "proceduralOnly": true,
-      "geometryReceipt": true,
-      "quality": "ai",
-      "camoSeed": 4242,
-      "decor": true,
-      "geometryQuality": "low"
-    },
-    "sha256": "2c33c9145ceb001f6ffd6e9df275d44d49577c02867e5a18697d6c85b436b0ba"
-  },
-  {
-    "id": "m1a1",
-    "options": {
-      "proceduralOnly": true,
-      "geometryReceipt": true,
-      "quality": "ai",
-      "camoSeed": 4242,
-      "decor": true,
-      "batchStatic": true,
-      "battleDetailLod": true
-    },
-    "sha256": "1fcdc94307cfeedf8917c0dea040fe391fa5ac325c9c9721f63a58c9683b9b5d"
-  },
-  {
-    "id": "merkava1b",
-    "options": {
-      "proceduralOnly": true,
-      "geometryReceipt": true,
-      "quality": "ai",
-      "camoSeed": 4242,
-      "decor": true,
-      "geometryQuality": "low",
-      "batchStatic": true,
-      "battleDetailLod": true
-    },
-    "sha256": "68087efd6fb052171167e0e594d5ac0172182f704f5160733018749b90c0f45f"
-  },
-  {
-    "id": "m1a1",
-    "options": {
-      "proceduralOnly": true,
-      "geometryReceipt": true,
-      "quality": "ai",
-      "camoSeed": 4242,
-      "decor": false
-    },
-    "sha256": "c9437334caf9b1a4fa81bb245c3d158e8300f1731ee8dd5755eeb63ca602c4c4"
-  }
-];
 let capture, decorStage;
 const hook = registerHooks({
   resolve(specifier, context, next) {
@@ -115,17 +38,16 @@ const hook = registerHooks({
       '      globalThis.__factoryStagingSlice(result.value);\n      const pausedAt = performance.now();');
     source = source.replace('    finalizeVehicleNightLighting(root);',
       "    if (globalThis.__factoryStagingFailFinalize) throw new Error('injected finalizer failure');\n    finalizeVehicleNightLighting(root);");
-    source = source.replace(shadowBatchCall,
-      '    if (batchStatic && !globalThis.__factoryStagingHistoricalShadow) installArticulatedShadowBatch(root, proceduralShadowSources);');
-    source = source.replace(sentinelCall,
-      '    if (batchStatic && !globalThis.__factoryStagingHistoricalShadow) detachEmptyLodSentinels(root);');
     return { ...result, source };
   },
 });
 globalThis.__factoryStagingCapture = value => { capture = value; };
 globalThis.__factoryStagingSlice = value => { decorStage = value.stage; };
 await import('./tankFactory.ts');
-const candidate = await import(coreUrl);
+// Literal specifiers (272): the result cache keys a receipt only when its imports name files; these resolve to coreUrl
+// and candidateFacadeUrl, the URLs the hook above matches.
+const candidate = await import('./tankFactoryCore.ts');
+assert.equal(import.meta.resolve('./tankFactoryCore.ts'), coreUrl);
 const digest = value => createHash('sha256').update(value).digest('hex');
 function attribute(value) {
   const array = value.isInterleavedBufferAttribute ? value.data.array : value.array;
@@ -174,24 +96,76 @@ function receipt(visual) {
     detailGroups: visual.root.userData.battleDetailGroupCount, detailCount: visual.root.userData.battleDetailObjectCount,
   };
 }
-function historicalShadowReceipt(id, options, synchronous) {
-  if (!options.batchStatic) return receipt(synchronous);
-  let historical;
-  globalThis.__factoryStagingHistoricalShadow = true;
-  try {
-    historical = candidate.createTank(id, null, options);
-    assert.equal(historical.root.getObjectByName('articulatedShadowBatch'), undefined,
-      'historical comparison alone retains the original proxy submissions');
-    assert.ok(synchronous.root.getObjectByName('articulatedShadowBatch')?.isBatchedMesh,
-      'current comparison must retain the actual published shadow batch');
-    return receipt(historical);
-  } finally {
-    globalThis.__factoryStagingHistoricalShadow = false;
-    historical?.dispose();
+// Canonical shoes take their colour from the instance palette over an exactly white base, times their own worn-steel
+// vertex colours; a dark multiplier or a stream without the colours would blacken them in every staged/sync build.
+const TRACK_SHOE_NAMES = ['gearTrackPads', 'gearTrackPadsSimplified'];
+function assertShoeMaterial(visual) {
+  const shoes = [];
+  visual.root.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    if (TRACK_SHOE_NAMES.includes(mesh.name)) shoes.push(mesh);
+    for (const material of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      if (material.userData.appearanceColorSource === 'instance-palette') {
+        assert.ok(TRACK_SHOE_NAMES.includes(mesh.name), 'only canonical shoes may use the instance palette');
+      }
+    }
+  });
+  assert.deepEqual(shoes.map(mesh => mesh.name).sort(), [...TRACK_SHOE_NAMES].sort(),
+    'both canonical shoe meshes must appear exactly once');
+  const material = shoes[0].material;
+  assert.ok(!Array.isArray(material), 'canonical shoes use one material');
+  assert.equal(material.name, 'cot:track-pad');
+  assert.equal(material.userData.appearanceRole, 'trackPad');
+  assert.equal(material.userData.appearanceColorSource, 'instance-palette');
+  assert.deepEqual(material.color.toArray(), [1, 1, 1], 'actual shoe base must remain exactly white');
+  // Fleet lane round 1 (2026-10-07): the shoes read their worn-steel vertex colours (tankFactoryCore bakeTrackShoeWear)
+  // under the instance palette, so the material requests vertex colours and BOTH shoe streams must carry them; a
+  // stream without the attribute would multiply the palette by black.
+  assert.equal(material.vertexColors, true, 'actual shoes read their worn-steel vertex colours');
+  for (const mesh of shoes) {
+    assert.ok(mesh.material === material, 'near and far shoes share the actual material');
+    assert.equal(mesh.isInstancedMesh, true);
+    assert.ok(mesh.count > 0 && mesh.instanceColor?.count >= mesh.count);
+    const wear = mesh.geometry.getAttribute('color');
+    assert.ok(wear && wear.count === mesh.geometry.getAttribute('position').count,
+      'every shoe stream must carry its worn-steel vertex colours');
   }
+  visual.root.traverse(mesh => {
+    if (!mesh.isMesh) return;
+    if ((Array.isArray(mesh.material) ? mesh.material : [mesh.material]).includes(material)) {
+      assert.ok(TRACK_SHOE_NAMES.includes(mesh.name), 'only canonical shoes may share the track-pad material');
+    }
+  });
+}
+// Negative controls: the shoe-material gate bites, and rejected controls leave the candidate unchanged.
+function verifyShoeMaterialGuards(visual) {
+  const actualHash = digest(JSON.stringify(receipt(visual)));
+  const shoe = visual.root.getObjectByName('gearTrackPads');
+  const material = shoe.material, color = material.color.clone();
+  try {
+    material.color.setHex(0x30312f);
+    assert.throws(() => assertShoeMaterial(visual), /actual shoe base must remain exactly white/);
+  } finally { material.color.copy(color); }
+  try {
+    material.vertexColors = false;
+    assert.throws(() => assertShoeMaterial(visual), /read their worn-steel vertex colours/);
+  } finally { material.vertexColors = true; }
+  const wear = shoe.geometry.getAttribute('color');
+  try {
+    shoe.geometry.deleteAttribute('color');
+    assert.throws(() => assertShoeMaterial(visual), /must carry its worn-steel vertex colours/);
+  } finally { shoe.geometry.setAttribute('color', wear); }
+  const unrelated = new THREE.Mesh(shoe.geometry, material);
+  unrelated.name = 'unrelated-material-user';
+  visual.root.add(unrelated);
+  try {
+    assert.throws(() => assertShoeMaterial(visual), /only canonical shoes/);
+  } finally { visual.root.remove(unrelated); }
+  assert.equal(digest(JSON.stringify(receipt(visual))), actualHash,
+    'all rejected controls leave the actual candidate unchanged');
 }
 let checks = 0;
-let goldenIndex = 0;
+let fixtures = 0;
 function check(value, message) { assert.ok(value, message); checks++; }
 function equal(a, b, message) { assert.deepEqual(a, b, message); checks++; }
 function drain(steps, visit = () => {}) {
@@ -214,12 +188,13 @@ function shadowRegistry(fail = false) {
 }
 const baseOpts = { proceduralOnly: true, geometryReceipt: true, quality: 'ai', camoSeed: 4242, decor: true };
 for (const [id, options] of [
-  ['m1a1', baseOpts], ['strv103', baseOpts],
+  ['m1a1', baseOpts], ['strv103b', baseOpts],
   ['m1a1', { ...baseOpts, geometryQuality: 'low' }],
   ['m1a1', { ...baseOpts, batchStatic: true, battleDetailLod: true }],
   ['merkava1b', { ...baseOpts, geometryQuality: 'low', batchStatic: true, battleDetailLod: true }],
   ['m1a1', { ...baseOpts, decor: false }],
 ]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const synchronous = candidate.createTank(id, null, options);
   let staged;
   try {
@@ -227,16 +202,20 @@ for (const [id, options] of [
     const steps = candidate.createTankSteps(id, null, options);
     equal(capture, undefined, 'constructing an iterator performs no early core work');
     let first = true;
+    let coreCheckpoints = 0;
     staged = drain(steps, () => {
+      // click-perf-244: the core's own stage checkpoints come first; they publish nothing
+      if (!capture) { coreCheckpoints++; return; }
+      check(coreCheckpoints > 0, 'the core yields at its stage checkpoints before the visual exists');
       check(capture?.visual?.root.children.length > 0, 'first checkpoint owns a completed core visual');
       equal(capture.visual.root.parent, null, 'private visual never published into a scene across checkpoints');
       if (first) equal(capture.visual.root.userData.__decorApplied, undefined, 'first checkpoint precedes decoration');
       first = false;
     });
-    const golden = goldenReceipts[goldenIndex++];
-    equal({ id, options }, { id: golden.id, options: golden.options }, "fixture order matches independent original receipt");
-    equal(digest(JSON.stringify(historicalShadowReceipt(id, options, synchronous))), golden.sha256,
-      `${id}: original geometry/material/order retained across the explicit shadow-submission change`);
+    if (fixtures++ === 0) verifyShoeMaterialGuards(synchronous);
+    assertShoeMaterial(synchronous); checks++;
+    if (options.batchStatic) check(synchronous.root.getObjectByName('articulatedShadowBatch')?.isBatchedMesh,
+      `${id}: batched construction retains the actual published articulated shadow batch`);
     equal(receipt(staged), receipt(synchronous), `${id}: stepped output preserves exact original geometry/material/order/pose`);
     check(Number.isFinite(staged.root.userData.decorBuildMs), 'decoration active time is retained');
     check(staged.root.userData.decorYieldMs >= 0, 'decoration wait is separately retained');
@@ -254,10 +233,12 @@ THREE.Texture.prototype.dispose = observeDispose(originalTextureDispose);
 try {
   for (const target of ['core-ready', 'surface-index', 'manifest-row', 'material-bucket', 'publish']) {
     for (const operation of ['return', 'throw']) {
+      await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
       disposed.clear(); capture = undefined; decorStage = undefined;
       const registry = shadowRegistry();
       const steps = candidate.createTankSteps('m1a1', registry.context, baseOpts);
       let result = steps.next();
+      while (!result.done && !capture) result = steps.next();
       check(!result.done && capture, 'cancellable core checkpoint reached');
       if (target !== 'core-ready') {
         while (!result.done && decorStage !== target) result = steps.next();
@@ -273,6 +254,21 @@ try {
       equal(steps.next().done, true, 'abandoned generator cannot resume');
       registry.assertEmpty();
     }
+  }
+  // click-perf-244: a core abandoned or failed at its first stage checkpoint, before any visual exists, releases its
+  // material set and the factory's own clones from the cascade setup.
+  for (const operation of ['return', 'throw']) {
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+    disposed.clear(); capture = undefined;
+    const registry = shadowRegistry();
+    const steps = candidate.createTankSteps('m1a1', registry.context, baseOpts);
+    const result = steps.next();
+    check(!result.done && !capture, 'a core stage checkpoint precedes the visual');
+    if (operation === 'return') steps.return(undefined);
+    else assert.throws(() => steps.throw(new Error('factory cancellation')), /factory cancellation/);
+    check(disposed.size > 0, `core-stage/${operation}: the partial core's materials are released`);
+    equal(steps.next().done, true, 'abandoned generator cannot resume');
+    registry.assertEmpty();
   }
   disposed.clear(); capture = undefined;
   const finalizerRegistry = shadowRegistry();
@@ -309,19 +305,43 @@ let clock = 0;
 Object.defineProperty(globalThis, 'performance', { configurable: true, value: { now: () => clock } });
 let timed;
 try {
-  let yields = 0;
-  timed = drain(candidate.createTankSteps('m1a1', null, baseOpts), () => { clock += 17; yields++; });
+  let yields = 0, coreYields = 0;
+  capture = undefined;
+  timed = drain(candidate.createTankSteps('m1a1', null, baseOpts), () => { clock += 17; yields++; if (!capture) coreYields++; });
   equal(timed.root.userData.decorBuildMs, 0, 'scheduled pauses are not mislabeled as synchronous decoration cost');
-  equal(timed.root.userData.decorYieldMs, 17 * (yields - 1), 'only nested decoration waits enter its wait receipt');
-  equal(timed.root.userData.decorCheckpointCount, yields - 1, 'first completed-core pause is not decoration work');
+  // (boot-261) the finishers after the decoration pause at their own checkpoints, kept in tailBuildTiming
+  const tail = timed.root.userData.tailBuildTiming;
+  check(tail.checkpoints > 0, 'the finishers after the decoration yield at their own checkpoints');
+  equal(tail.waitMs, 17 * tail.checkpoints, 'the finishers keep their own checkpoint waits');
+  equal(tail.shareFinishedAt - tail.decorFinishedAt, 0, 'finisher checkpoint waits never enter the finisher stages');
+  equal(timed.root.userData.decorYieldMs, 17 * (yields - coreYields - 1 - tail.checkpoints), 'only nested decoration waits enter its wait receipt');
+  equal(timed.root.userData.decorCheckpointCount, yields - coreYields - 1 - tail.checkpoints, 'first completed-core pause is not decoration work');
+  const core = timed.root.userData.coreBuildTiming;
+  check(coreYields > 0, 'the core yields at its stage checkpoints (click-perf-244)');
+  equal(core.finishedAt - core.startedAt, 0, 'core stage checkpoint waits never enter the core receipt');
 } finally { timed?.dispose(); Object.defineProperty(globalThis, 'performance', clockDescriptor); }
 
-const facade = await import(candidateFacadeUrl);
+assert.equal(import.meta.resolve('./fleetFactory.ts?factory-staging-test'), candidateFacadeUrl);
+const facade = await import('./fleetFactory.ts?factory-staging-test');
 assert.throws(() => facade.createTankSteps('m1a1', null, baseOpts), /not loaded/,
   'new demand facade checks readiness synchronously before returning any iterator');
 await facade.ensureTankBuilder('m1a1');
 const facadeVisual = drain(facade.createTankSteps('m1a1', null, baseOpts));
 equal(facadeVisual.specId, 'm1a1', 'ready demand facade delegates to the staged core');
 facadeVisual.dispose();
+// Garage uses rendered paint, decorated HIGH geometry, a static rest pose and
+// articulation-local batches. Slicing must preserve this exact caller policy.
+for (const id of ['m1a1', 'challenger3', 'c2_ariete']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  await facade.ensureTankBuilder(id);
+  const options = { camoSeed: 4200, quality: 'ai', staticPreview: true,
+    batchStatic: true, eraVisualBindingReceipt: false };
+  const synchronous = facade.createTank(id, null, options);
+  const staged = drain(facade.createTankSteps(id, null, options));
+  try {
+    equal(receipt(staged), receipt(synchronous), `${id}: exact Garage geometry, materials, shadows and rig`);
+    equal(staged.root.parent, null, 'completed Garage graph remains private until caller publication');
+  } finally { staged.dispose(); synchronous.dispose(); }
+}
 hook.deregister();
-console.log(JSON.stringify({ checks, goldenSourceSha256, fixtures: goldenIndex, scope: "headless original-output and lifetime proof; not native performance acceptance" }));
+console.log(JSON.stringify({ checks, fixtures, scope: "headless staged == sync equality and lifetime proof; not native performance acceptance" }));

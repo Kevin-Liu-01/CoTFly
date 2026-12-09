@@ -7,6 +7,7 @@
 // The probe keeps navigation and scroll measurements separate so the initial
 // critical path cannot be hidden by below-fold media work.
 
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import puppeteer from 'puppeteer';
 
 const argv = process.argv.slice(2);
@@ -25,7 +26,7 @@ if (!['mobile', 'desktop'].includes(profile)) {
   throw new Error(`Unknown profile '${profile}' (expected mobile or desktop)`);
 }
 
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -167,7 +168,7 @@ try {
         await new Promise((resolve) => setTimeout(resolve, 250));
         await page.evaluate((videoIndex) => {
           const video = document.querySelectorAll('video')[videoIndex];
-          video?.parentElement?.querySelector('.v5-video-control')?.click();
+          video?.parentElement?.querySelector('.cot-media-toggle')?.click();
         }, index);
       }
       await new Promise((resolve) => setTimeout(resolve, mobile ? 2200 : 1600));

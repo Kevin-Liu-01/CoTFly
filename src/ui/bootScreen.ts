@@ -18,44 +18,55 @@
  *
  * HARNESS CONTRACT (docs/SCREENSHOT_CONTRACT.md): every headless probe drives
  * the page through window.__SHOTS / window.__DEBUG and never presses a key, so
- * the gate AUTO-SKIPS under automation (navigator.webdriver) and for an
- * explicit ?nosplash / ?nogate flag. window.__COT_FORCE_SPLASH=true (set by
+ * the gate AUTO-SKIPS on the harness path (src/app/automationPath.ts: the request every tool's browser makes,
+ * __COT_AUTOMATION / ?automation=harness) and for an explicit ?nosplash / ?nogate flag; a player-path receipt
+ * (?automation=player) and any page that asks for nothing see the gate. window.__COT_FORCE_SPLASH=true (set by
  * tools/boot-probe.mjs before navigation) re-arms it so the boot screens can
  * still be captured.
  */
 
+import { isTypingTarget } from './keyboardOwnership.ts';
 import { TRANSITION_SHOTS } from './featuredShots.ts';
 import { mountGitHubStars } from './githubStars.ts';
 import { preloadImage } from './imagePreload.ts';
 import { t } from './i18n.ts';
+import { harnessPath } from '../app/automationPath.ts';
 
 declare global {
   interface Window {
     __COT_NO_BOOT_HERO?: boolean;
     __COT_FORCE_SPLASH?: boolean;
-    __COT_BOOT_RECOVERY?: { progress?(stage: string): void };
+    __COT_BOOT_RECOVERY?: {
+      progress?(stage: string): void;
+      halt?(code: string, message: string): void;
+      /** Post-boot: the inline watchdog's visible reload action for a failed game file (index.html). */
+      showRetry?(reason: string): void;
+    };
+    /** Set by the inline watchdog when the capability gate stopped the boot on purpose. */
+    __COT_BOOT_HALTED?: string;
   }
 }
 
-type BootTip = readonly [heading: string, body: string];
 type BootStage = readonly [key: string, label: string, weight: number];
 
 // Tip keys are resolved through i18n at render time so the rotating list
 // stays in sync with the player's chosen locale. Order is hand-curated.
-const TIP_KEYS: ReadonlyArray<readonly [headingKey: string, bodyKey: string]> = [
-  ['boot.tip.angling.heading', 'boot.tip.angling.body'],
-  ['boot.tip.weakspots.heading', 'boot.tip.weakspots.body'],
-  ['boot.tip.camouflage.heading', 'boot.tip.camouflage.body'],
-  ['boot.tip.gunhandling.heading', 'boot.tip.gunhandling.body'],
-  ['boot.tip.hulldown.heading', 'boot.tip.hulldown.body'],
-  ['boot.tip.tracks.heading', 'boot.tip.tracks.body'],
-  ['boot.tip.sniper.heading', 'boot.tip.sniper.body'],
-  ['boot.tip.gunhold.heading', 'boot.tip.gunhold.body'],
-  ['boot.tip.spotting.heading', 'boot.tip.spotting.body'],
-  ['boot.tip.shelltypes.heading', 'boot.tip.shelltypes.body'],
-  ['boot.tip.terrain.heading', 'boot.tip.terrain.body'],
-  ['boot.tip.ammorack.heading', 'boot.tip.ammorack.body'],
-  ['boot.tip.flanking.heading', 'boot.tip.flanking.body'],
+// The tip's body alone: its heading was a kicker over it (owner: no eyebrows). A tip marked `fine` names a mouse or
+// keyboard control, so a coarse pointer never sees it (SPEC 12.1.1).
+const TIP_KEYS: ReadonlyArray<readonly [bodyKey: string, fine?: true]> = [
+  ['boot.tip.angling.body'],
+  ['boot.tip.weakspots.body'],
+  ['boot.tip.camouflage.body'],
+  ['boot.tip.gunhandling.body'],
+  ['boot.tip.hulldown.body'],
+  ['boot.tip.tracks.body'],
+  ['boot.tip.sniper.body', true],
+  ['boot.tip.gunhold.body', true],
+  ['boot.tip.spotting.body'],
+  ['boot.tip.shelltypes.body'],
+  ['boot.tip.terrain.body'],
+  ['boot.tip.ammorack.body'],
+  ['boot.tip.flanking.body'],
 ];
 
 // Stage labels are also i18n-resolved at render time.
@@ -77,11 +88,11 @@ function resolveStageLabel(key: keyof typeof STAGE_KEYS): string {
   return t(STAGE_KEYS[key]);
 }
 
-export interface BootScreenOptions {
+interface BootScreenOptions {
   readonly mode?: 'garage' | 'studio';
 }
 
-export interface BootScreen {
+interface BootScreen {
   begin(key: string): void;
   end(key: string): void;
   sub(fraction: number): void;
@@ -90,8 +101,6 @@ export interface BootScreen {
   dismiss(): void;
   readonly gated: boolean;
 }
-
-const TIPS: ReadonlyArray<BootTip> = TIP_KEYS.map(([h, b]) => [t(h), t(b)] as const);
 
 // Weighted load stages. Weight = measured share of boot wall-clock, so the bar
 // moves at a roughly constant rate instead of parking at 40% for three seconds.
@@ -134,8 +143,13 @@ const $ = <ElementType extends HTMLElement = HTMLElement>(id: string): ElementTy
 // Garage gallery. The first shot has a small boot derivative; later shots are
 // fetched only if the player leaves the entry gate open long enough to see
 // another frame.
-export const BOOT_HERO_SHOTS = TRANSITION_SHOTS;
+const BOOT_HERO_SHOTS = TRANSITION_SHOTS;
 const HERO_ROTATE_MS = 9000;
+/** The progress fill moves only when the load does: each step runs STEP_MS (the --dur-base motion step) and the finished
+ *  load fills it in DONE_MS (--dur-screen). It never creeps on a timer (Main, 2026-10-26: a bar that moves without real
+ *  progress is lossy motion; the living mark says the page is alive). */
+const STEP_MS = 220;
+const DONE_MS = 360;
 
 function afterPaint(): Promise<void> {
   return new Promise((resolve) => {
@@ -239,7 +253,8 @@ function bootGateSkipped() {
   let q = '';
   try { q = window.location.search || ''; } catch (_) { q = ''; }
   if (/[?&](nosplash|nogate)\b/.test(q)) return true;
-  return !!(navigator && navigator.webdriver);
+  // (2026-11-02 audit S3) the one automation reader, never navigator.webdriver here
+  return harnessPath();
 }
 
 /**
@@ -256,14 +271,24 @@ export function createBootScreen({ mode = 'garage' }: BootScreenOptions = {}): B
   const stages = mode === 'studio' ? STUDIO_STAGES : GARAGE_STAGES;
   const root = $('cot-boot');
   const elStage = $('cot-boot-stage');
-  const elPct = $('cot-boot-pct');
   const elFill = $('cot-boot-fill');
-  const elTicks = $('cot-boot-ticks');
   const elTip = $('cot-boot-tip');
   const elGate = $('cot-boot-gate');
   const elRetry = $('cot-boot-retry');
-  if (elGate) elGate.textContent = t('boot.gate.prompt');
-  if (elRetry) elRetry.textContent = t('boot.gate.retry');
+  // 2026-09-14 (outside QA): phone players read keyboard-only copy on their first screen; a
+  // coarse pointer gets the touch prompt. A keyboard's prompt names its key as a key cap, as every control label does
+  // (INTERACTION-REDESIGN line 6): the boot sheet draws the kit's cap without loading the kit.
+  const coarsePointer = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  if (elGate && coarsePointer) elGate.textContent = t('boot.gate.promptTouch');
+  else if (elGate) {
+    const [before, after = ''] = t('boot.gate.prompt', { key: '\u0001' }).split('\u0001');
+    const cap = document.createElement('kbd');
+    cap.className = 'cot-boot-key';
+    cap.textContent = t('boot.gate.anyKey');
+    elGate.replaceChildren(before, cap, after);
+  }
+  const tips = coarsePointer ? TIP_KEYS.filter(([, fine]) => !fine) : TIP_KEYS;
+  if (elRetry) elRetry.textContent = t('boot.retry');
   mountGitHubStars(document);
 
   const heartbeat = (stage: string): void => {
@@ -272,68 +297,124 @@ export function createBootScreen({ mode = 'garage' }: BootScreenOptions = {}): B
   heartbeat('boot-screen');
 
   const total = stages.reduce((a, s) => a + s[2], 0);
-  // cumulative [start, end] fraction per stage key
+  // cumulative [start, end] fraction per stage key, after the bar's first share, which the page's inline script fills
+  // with the files as they download (index.html: the bar's data-download-share)
+  const head = Number(elFill?.parentElement?.dataset.downloadShare) || 0;
   const span = new Map<string, readonly [start: number, end: number]>();
   {
     let acc = 0;
     for (const [key, , w] of stages) {
-      span.set(key, [acc / total, (acc + w) / total]);
+      span.set(key, [head + (1 - head) * acc / total, head + (1 - head) * (acc + w) / total]);
       acc += w;
     }
   }
 
-  const tickEls: HTMLSpanElement[] = [];
-  if (elTicks) {
-    for (let i = 0; i < stages.length; i++) {
-      const s = document.createElement('span');
-      elTicks.appendChild(s);
-      tickEls.push(s);
-    }
-  }
-
   let target = 0;      // where the real load says we are
-  let shown = 0;       // eased value actually rendered
   let curKey: string | null = null;
   let dismissed = false;
   let finished = false;
   let readyPromise: Promise<void> | null = null;
   let stopEntryGate = (): void => {};
-  let raf = 0;
   let heroStartRaf = 0;
   let entranceTimer: ReturnType<typeof setTimeout> | null = null;
   let finishEntrance: () => void = () => {};
   let stopHero: () => void = () => {};
   let tipTimer: ReturnType<typeof setInterval> | null = null;
-  let tipIdx = Math.floor(Math.random() * TIPS.length);
+  let tipIdx = Math.floor(Math.random() * tips.length);
 
-  function paint() {
-    // Ease toward the real target so a stage that lands 20 points of progress
-    // in one blocking call still reads as motion rather than a jump.
-    shown += (target - shown) * 0.16;
-    if (target - shown < 0.0015) shown = target;
-    if (elFill) elFill.style.width = `${(shown * 100).toFixed(1)}%`;
-    if (elPct) elPct.textContent = `${Math.round(shown * 100)}%`;
-    raf = 0;
-    if (shown !== target) schedule();
+  // The fill moves on the compositor (owner, 2026-10-26: the boot "looks so laggy" while it loads): each change of the load
+  // (a stage begun or ended, a step inside one) starts one short animation of its scaleX from where it stands to where the
+  // load is, so a busy main thread cannot stall a step already started; no frame loop drives it, and it never moves without
+  // the load. Under reduced motion (the player's choice on :root, else the OS: accessibilityPreferences.ts, inlined as
+  // modal.ts does on the boot path) it steps to each value.
+  const motionChoice = document.documentElement?.dataset.motion;
+  const reducedMotion = motionChoice === 'reduce' || (motionChoice !== 'full' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+  let fillMotion: Animation | null = null;
+  /** Where the fill stands now (its animation's current scaleX). */
+  function fillNow(): number {
+    const transform = elFill ? getComputedStyle(elFill).transform : 'none';
+    return transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).a : 0;
   }
-  function schedule() {
-    if (raf || !root) return;
-    raf = requestAnimationFrame(paint);
+  /** Send the fill on from where it stands to where the load is. */
+  function retarget(): void {
+    if (!elFill || typeof elFill.animate !== 'function') return;
+    const to = Math.min(1, target);
+    const from = fillNow();
+    if (to <= from + 0.0005) return;
+    fillMotion?.cancel();
+    const motion = fillMotion = elFill.animate([{ transform: `scaleX(${from})` }, { transform: `scaleX(${to})` }],
+      { duration: reducedMotion ? 0 : finished ? DONE_MS : STEP_MS, easing: 'ease-out', fill: 'forwards' });
+    // the full line rests as a style, its motion and layer dropped (.cot-boot-fill.full): a held compositor fill snaps a
+    // whole pixel short of the track's painted end (boot r24)
+    if (to >= 1) motion.onfinish = () => { elFill.style.transform = 'scaleX(1)'; elFill.classList.add('full'); motion.cancel(); };
+  }
+
+  // The stage row under the fill (owner, 2026-10-26: "a segmented loading along with the main loading line"): one segment
+  // per stage, the download's first (the page's inline painter fills it with the files), then this list's. The page
+  // writes the Garage's stages, so its first paint holds the row; a Studio boot, whose list is longer, writes its own.
+  const elSegs = $('cot-boot-segs');
+  if (elSegs && elSegs.children.length !== stages.length + 1) {
+    const keep = elSegs.firstElementChild;
+    elSegs.replaceChildren(...(keep ? [keep] : []), ...stages.map(([key]) => {
+      const seg = document.createElement('i');
+      seg.dataset.seg = key;
+      seg.append(document.createElement('b'));
+      return seg;
+    }));
+  }
+  const segs = new Map<string, HTMLElement>();
+  for (const seg of elSegs ? [...elSegs.children] as HTMLElement[] : []) if (seg.dataset.seg) segs.set(seg.dataset.seg, seg);
+  const segMotion = new Map<HTMLElement, Animation>();
+  /** One segment's fill to `to` (0..1) from where it stands, a compositor step on a real change only. */
+  function stepSeg(seg: HTMLElement | undefined, to: number, then?: () => void): void {
+    const fill = seg?.firstElementChild as HTMLElement | null;
+    if (!seg || !fill || seg.classList.contains('done')) return;
+    const transform = getComputedStyle(fill).transform;
+    const from = transform && transform !== 'none' ? new DOMMatrixReadOnly(transform).a : 0;
+    fill.style.transform = '';
+    segMotion.get(seg)?.cancel();
+    if (typeof fill.animate !== 'function' || reducedMotion || to <= from + 0.0005) {
+      fill.style.transform = `scaleX(${Math.max(from, to)})`;
+      then?.();
+      return;
+    }
+    const motion = fill.animate([{ transform: `scaleX(${from})` }, { transform: `scaleX(${to})` }],
+      { duration: STEP_MS, easing: 'ease-out', fill: 'forwards' });
+    segMotion.set(seg, motion);
+    if (then) motion.onfinish = then;
+  }
+  /** A stage done: its segment full and solid. */
+  function doneSeg(seg: HTMLElement | undefined): void {
+    if (!seg || seg.classList.contains('done')) return;
+    stepSeg(seg, 1, () => {
+      segMotion.get(seg)?.cancel();
+      segMotion.delete(seg);
+      (seg.firstElementChild as HTMLElement | null)?.style.removeProperty('transform');
+      seg.classList.remove('now');
+      seg.classList.add('done');
+    });
+  }
+  /** The stage under way: every segment before it done, it the current one. */
+  function nowSeg(key: string): void {
+    for (const [segKey, seg] of segs) {
+      if (segKey === key) { seg.classList.add('now'); break; }
+      doneSeg(seg);
+    }
   }
 
   function showTip(i: number): void {
     if (!elTip) return;
-    const [headingKey, bodyKey] = TIP_KEYS[i % TIP_KEYS.length];
-    const head = t(headingKey);
-    const body = t(bodyKey);
-    elTip.innerHTML = `<b>${head}</b>${body}`;
+    // the sentence on its plate, the plate sized to it inside the tip's reserved box
+    const plate = document.createElement('span');
+    plate.textContent = t(tips[i % tips.length][0]);
+    elTip.replaceChildren(plate);
   }
   function rotateTip() {
     if (!elTip || dismissed) return;
     elTip.classList.add('fade');
     setTimeout(() => {
       if (dismissed) return;
-      tipIdx = (tipIdx + 1) % TIPS.length;
+      tipIdx = (tipIdx + 1) % tips.length;
       showTip(tipIdx);
       elTip.classList.remove('fade');
     }, 360);
@@ -376,24 +457,24 @@ export function createBootScreen({ mode = 'garage' }: BootScreenOptions = {}): B
   }
 
   const api: BootScreen = {
-    /** Enter a stage: bar jumps to its start, label + tick update. */
+    /** Enter a stage: the fill carries on from its start, the label updates. */
     begin(key: string) {
       heartbeat(key);
       curKey = key;
       const sp = span.get(key);
       if (sp && sp[0] > target) target = sp[0];
       if (elStage) elStage.textContent = stageLabel(key);
-      schedule();
+      nowSeg(key);
+      retarget();
     },
-    /** Leave a stage: bar advances to its end and its tick lights up. */
+    /** Leave a stage: the fill advances to its end. */
     end(key: string) {
       heartbeat(`${key || curKey}:complete`);
       const effectiveKey = key || curKey;
       const sp = effectiveKey ? span.get(effectiveKey) : undefined;
       if (sp && sp[1] > target) target = sp[1];
-      const i = stages.findIndex((x) => x[0] === effectiveKey);
-      if (i >= 0 && tickEls[i]) tickEls[i].classList.add('on');
-      schedule();
+      if (effectiveKey) doneSeg(segs.get(effectiveKey));
+      retarget();
     },
     /** Sub-progress inside the current stage (0..1) — used by the world build. */
     sub(f: number) {
@@ -402,7 +483,8 @@ export function createBootScreen({ mode = 'garage' }: BootScreenOptions = {}): B
       if (!sp) return;
       const v = sp[0] + (sp[1] - sp[0]) * Math.max(0, Math.min(1, f));
       if (v > target) target = v;
-      schedule();
+      if (curKey) stepSeg(segs.get(curKey), Math.max(0, Math.min(1, f)));
+      retarget();
     },
     /** Override the visible stage label without touching the bar. */
     note(text: string) {
@@ -420,9 +502,8 @@ export function createBootScreen({ mode = 'garage' }: BootScreenOptions = {}): B
       if (dismissed) return Promise.resolve();
       finished = true;
       target = 1;
-      shown = Math.max(shown, 0.985);
-      schedule();
-      for (const t of tickEls) t.classList.add('on');
+      for (const seg of segs.values()) doneSeg(seg);
+      retarget();
       if (elStage) elStage.textContent = mode === 'studio' ? t('boot.stage.studioReady') : t('boot.stage.readyBattle');
       if (!root || bootGateSkipped()) { api.dismiss(); return Promise.resolve(); }
       if (elGate) elGate.classList.add('on');
@@ -434,7 +515,7 @@ export function createBootScreen({ mode = 'garage' }: BootScreenOptions = {}): B
           resolve();
         };
         const go = (ev: Event) => {
-          if (dismissed) return;
+          if (dismissed || isTypingTarget(ev)) return;
           // Credits and GitHub are deliberate splash controls, not entry
           // gestures. Let them remain interactive without dismissing the
           // game gate underneath the modal/link click.
@@ -459,7 +540,6 @@ export function createBootScreen({ mode = 'garage' }: BootScreenOptions = {}): B
       dismissed = true;
       stopEntryGate();
       if (tipTimer) clearInterval(tipTimer);
-      if (raf) cancelAnimationFrame(raf);
       if (heroStartRaf) cancelAnimationFrame(heroStartRaf);
       finishEntrance();
       stopHero();

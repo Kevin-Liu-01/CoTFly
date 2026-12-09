@@ -5,8 +5,11 @@ import {createTank} from './tankFactory.ts';
 import {registerProfiledBuilders} from './tankFactoryCore.ts';
 import {T90_X_PROFILES} from './profiles/t90X.ts';
 import {installCanvasFixture} from './canvasFixture.test-support.mjs';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
-const targets={t90m_x:3,t90a_vladimir_x:1};
+// the T-90M cradle cover is painted with the vehicle scheme since 2026-09-16 (owner: "green mantlet");
+// only the Vladimir keeps a bare canvas boot
+const targets={t90a_vladimir:1};
 const methods=new Set(['add','addEquipment','addExternalArmor','addMudguard','addHatch','addCupola']);
 function digest(g){
   const h=createHash('sha256');
@@ -51,7 +54,7 @@ function assertCloth(tank){
   const rig=tank.root.getObjectByName('rig_gun');
   assert.ok(cloth.parent===rig,'continuous gun skin keeps the original always-visible gun-rig owner');
   assert.equal(cloth.material.name,'cot:canvas');
-  assert.equal(cloth.material.map,null,'fabric must not repeat the armor camouflage atlas');
+  assert.ok(cloth.material.map === null,'fabric must not repeat the armor camouflage atlas');
   assert.equal(cloth.material.metalness,0);
   assert.equal(cloth.material.roughness,.97);
   assert.equal(cloth.material.color.getHex(),0x42452f);
@@ -59,6 +62,7 @@ function assertCloth(tank){
 const restore=installCanvasFixture();let builds=0;
 try{for(const [id,count] of Object.entries(targets))for(const quality of ['high','low'])
   for(const scheme of ['factory','winter']){
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
     console.log(`t90-x-canvas-finish: ${id} ${quality} ${scheme}`);
     const old=make(id,quality,scheme,true),next=make(id,quality,scheme,false);
     try{

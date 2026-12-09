@@ -2,9 +2,9 @@
 // The old dressing placed signs/boards independently, so later chunks could
 // silently occupy the same wall pixels. These bays are auditable without DOM
 // or WebGL and include clearance between neighboring rectangles.
-export type GarageWallSide = 'north' | 'south' | 'east' | 'west';
+type GarageWallSide = 'north' | 'south' | 'east' | 'west';
 
-export interface GarageWallBay {
+interface GarageWallBay {
   readonly id: string;
   readonly side: GarageWallSide;
   readonly along: number;
@@ -33,7 +33,7 @@ export const GARAGE_WALL_BAYS = Object.freeze<readonly GarageWallBay[]>([
 
 const BY_ID = new Map(GARAGE_WALL_BAYS.map((bay) => [bay.id, bay]));
 
-export function getGarageWallBay(id: string): GarageWallBay {
+function getGarageWallBay(id: string): GarageWallBay {
   const bay = BY_ID.get(id);
   if (!bay) throw new Error(`unknown garage wall bay '${id}'`);
   return bay;

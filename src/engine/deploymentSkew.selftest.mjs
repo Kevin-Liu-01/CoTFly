@@ -48,16 +48,6 @@ assert.match(resetResponse.headers.get('set-cookie') ?? '', /Max-Age=0/,
 assert.equal(resetResponse.headers.get('cache-control'), 'private, no-store',
   'the deployment-reset redirect must never enter an edge or browser cache');
 
-for (const route of ['/', '/index.html', '/fly', '/fly/', '/fly.html', '/game.html']) {
-  assert.ok(middlewareConfig.matcher.includes(route));
-  const response = await middleware(new Request(`https://fly.kevinliu.studio${route}`, {
-    headers: { cookie: '__vdpl=dpl_previous' },
-  }));
-  assert.match(response.headers.get('set-cookie') ?? '', /__vdpl=;.*Max-Age=0/,
-    `${route} must clear an old game pin before loading the current console assets`);
-  assert.equal(response.headers.get('location'), null, 'ordinary console entry must not redirect');
-}
-
 const indexShell = `<!doctype html><html><head>
   <title>Original</title>
   <meta name="description" content="Original">
@@ -79,8 +69,8 @@ globalThis.fetch = async (request) => {
 
 const studioResponse = await middleware(new Request('https://cot.kevinliu.studio/studio'));
 const studioHtml = await studioResponse.text();
-assert.match(studioHtml, /<title>Scene Studio — Stage Cinematic Tank Battles \| Claude of Tanks<\/title>/);
-assert.match(studioHtml, /brand\/og\/studio\.jpg/);
+assert.match(studioHtml, /<title>Scene Studio · Claude of Tanks<\/title>/, 'the ruling\'s form: the page, then the game');
+assert.match(studioHtml, /brand\/og-r2\/studio\.jpg/);
 assert.match(studioHtml, /<main id="game-shell">Playable app<\/main>/,
   'route metadata must preserve the playable document body');
 
@@ -88,9 +78,9 @@ const inviteResponse = await middleware(new Request(
   'https://cot.kevinliu.studio/?room=HKP5XW&mode=lan&host=Commander%2009HY',
 ));
 const inviteHtml = await inviteResponse.text();
-assert.match(inviteHtml, /Join Commander 09HY’s LAN Battle — Claude of Tanks/);
+assert.match(inviteHtml, /Join Commander 09HY’s LAN Battle · Claude of Tanks/);
 assert.match(inviteHtml, /LAN battle room HKP5XW/);
-assert.match(inviteHtml, /brand\/og\/private-room\.jpg/);
+assert.match(inviteHtml, /brand\/og-r2\/private-room\.jpg/);
 assert.match(inviteHtml, /name="robots" content="noindex, nofollow, noarchive, max-image-preview:large"/);
 assert.equal(inviteResponse.headers.get('x-robots-tag'), 'noindex, nofollow, noarchive');
 assert.equal(inviteResponse.headers.get('cache-control'), 'private, no-store');

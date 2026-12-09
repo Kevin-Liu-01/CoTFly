@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { addT90SMTowCable } from './t90SMXTowCable.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 function meshes(root) {
   const found=[];root.traverse(o=>{if(o.isMesh)found.push(o);});return found;
@@ -29,19 +31,15 @@ function section(mesh,z) {
   return result;
 }
 
-function near(value,target,tolerance,label) {
-  assert.ok(Number.isFinite(value)&&Math.abs(value-target)<=tolerance,
-    `${label}: ${value} versus independent source ${target} ± ${tolerance}`);
-}
-
 function inside(mesh,point,label) {
   assert.ok(ray(mesh,point,[0,0,1],.12)&&ray(mesh,point,[0,0,-1],.12),label);
 }
 
 for(const quality of ['high','low']) {
-  const tank=createTank('t90sm_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('t90sm',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
   const helper=new THREE.Group(),material=new THREE.MeshBasicMaterial({side:THREE.DoubleSide});
-  addT90SMTowCable({addEquipment(bucket,geometry,x=0,y=0,z=0){
+  addT90SMTowCable({snapGroup:(_label,build)=>build(),addEquipment(bucket,geometry,x=0,y=0,z=0){
     const mesh=new THREE.Mesh(geometry,material);mesh.name=bucket;mesh.position.set(x,y,z);helper.add(mesh);
   }});
   helper.updateMatrixWorld(true);

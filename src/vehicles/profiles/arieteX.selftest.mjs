@@ -1,19 +1,19 @@
+import {assertHollowMuzzle} from '../../../tools/physical-muzzle.test-support.mjs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { registerProfiledBuilders } from '../tankFactoryCore.ts';
 import { buildArieteX } from './arieteXPhotoDraft.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Isolated historical PHOTO primitive regression. The actual supplied-file X
 // is tested separately; this must never count as its visual acceptance.
-registerProfiledBuilders({ ariete_c1_x: buildArieteX });
+registerProfiledBuilders({ c1_ariete: buildArieteX });
 
 // Independent CIO envelope anchors. Interior station/optic-depth assertions
 // below are construction contracts, NOT claimed measurements of the AI GLB.
 const PUBLISHED = { roof: 2.50, hullRoof: 1.82, clearance: .48, width: 3.61, length: 9.87 };
-const near = (got, expected, tolerance, label) => assert.ok(
-  Number.isFinite(got) && Math.abs(got - expected) <= tolerance,
-  `${label}: ${got}, expected ${expected} ± ${tolerance}`);
 const ray = (meshes, from, direction, far = 20) => new THREE.Raycaster(
   new THREE.Vector3(...from), new THREE.Vector3(...direction), 0, far,
 ).intersectObjects(meshes, false)[0];
@@ -60,7 +60,9 @@ function checkLaunchers(meshes, yaw) {
         undefined, 'no carrier, armor or adjacent launcher fills the actual bore');
       const rim = turretRay(meshes, yaw, mouth.clone().addScaledVector(radial, .040).toArray(),
         axis.clone().negate().toArray());
-      assert.equal(rim?.object.name, 'turretDetail', 'closed metal annulus surrounds every mouth');
+      // 2026-10-08 (tank-accessories round 4): discharger tubes authored into turretDetail merge into the matte fitting
+      // paint (tankFactoryCore SMOKE_TUBE_PAINT_BUCKET, after the profile build), so the annulus is that bucket's
+      assert.equal(rim?.object.name, 'turretFittingPaint', 'closed metal annulus surrounds every mouth');
       near(rim?.distance, .050, 2e-6, 'actual forward annular face');
     }
     const lowerStock = turretRay(meshes, yaw, [side * 1.548, 2.12, z - .051], [0, 1, 0]);
@@ -95,7 +97,8 @@ function checkRearStowage(meshes, yaw) {
 }
 
 for (const quality of ['high', 'low']) {
-  const tank = createTank('ariete_c1_x', null, { quality, proceduralOnly: true,
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('c1_ariete', null, { quality, proceduralOnly: true,
     geometryReceipt: true, batchStatic: false });
   try {
     tank.root.updateMatrixWorld(true);
@@ -110,8 +113,8 @@ for (const quality of ['high', 'low']) {
     });
     const hull = get('hull'), turret = get('turret'), yaw = get('rig_turret');
     const gun = get('rig_gun'), recoil = get('rig_recoil'), muzzle = get('rig_muzzle');
-    assert.equal(get('gunMount').parent, gun, 'actual cradle pitches');
-    assert.equal(get('gun').parent, recoil, 'authored stock/sleeve/muzzle recoil together');
+    assert.ok(get('gunMount').parent === gun, 'actual cradle pitches');
+    assert.ok(get('gun').parent === recoil, 'authored stock/sleeve/muzzle recoil together');
     near(worldBounds([turret]).max.y, PUBLISHED.roof, 1e-6, 'published structural turret roof');
     near(worldBounds([hull]).max.y, PUBLISHED.hullRoof, 1e-6, 'published hull height');
     near(ray([hull], [0, 0, 0], [0, 1, 0])?.point.y, PUBLISHED.clearance, 1e-6,
@@ -120,7 +123,10 @@ for (const quality of ['high', 'low']) {
     near(bounds.max.x - bounds.min.x, PUBLISHED.width, .04,
       'manufacturer fender envelope, allowing separately proud pins');
     near(bounds.max.z - bounds.min.z, PUBLISHED.length, .015, 'gun-forward manufacturer length');
-    assert.ok(bounds.min.y >= -1e-6, `actual shoe vertices stay above ground: ${bounds.min.y}`);
+    // 2026-09-14: the loaded run wraps the outer road wheels (tangent wrap); a straight shoe centred
+    // on the wheel's own circle tilts with its chord, so the shoes leaving the ground sit up to a
+    // few millimetres under the flat pad plane — the real limit here is the ground plane itself.
+    assert.ok(bounds.min.y >= -0.006, `actual shoe vertices stay within 6 mm of the ground plane: ${bounds.min.y}`);
     near(muzzle.getWorldPosition(new THREE.Vector3()).z, 5.875, 1e-6,
       'physical muzzle marker is not shortened by generic gun fitting');
     const glass = ray(all, [.64, 2.785, 1.0], [0, 0, -1]);
@@ -137,8 +143,7 @@ for (const quality of ['high', 'low']) {
     });
     assert.equal(ray(turretOnly, [1.42, 1.85, -3], [0, 0, 1], .70), undefined,
       'photo-supported rear bustle undercut remains open');
-    near(ray(all, [0, 2.08, 6], [0, 0, -1])?.point.z, 5.5955, .002,
-      'bored main muzzle reaches recessed inner backing, not a flush solid cap');
+    assertHollowMuzzle(tank.root,5.875);
     const census = all.map(mesh => [mesh, mesh.geometry.attributes.position.count]);
     const detail = get('turretDetail');
     checkLaunchers(all, yaw);

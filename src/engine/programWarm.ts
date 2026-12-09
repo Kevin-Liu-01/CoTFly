@@ -1,5 +1,6 @@
 import { Object3D } from 'three';
 import { nextFrame } from './frameScheduler.ts';
+import { createGpuCatchUpGate, type GpuCatchUpGate } from './gpuCatchUp.ts';
 import type { RuntimeValue } from '../runtimeTypes.ts';
 import type {
   Camera,
@@ -13,13 +14,13 @@ import type {
 type WarmYield = (force?: boolean) => Promise<void>;
 
 type LinkedProgram = Pick<ThreeWebGLProgram, 'getUniforms' | 'program'>
-  & Partial<Pick<ThreeWebGLProgram, 'getAttributes' | 'id'>>;
+  & Partial<Pick<ThreeWebGLProgram, 'getAttributes' | 'id' | 'name' | 'cacheKey'>>;
 
 interface RendererProgramInfo {
   programs?: readonly LinkedProgram[] | null;
 }
 
-export interface RendererWithPrograms {
+interface RendererWithPrograms {
   info?: RendererProgramInfo | null;
 }
 
@@ -40,20 +41,28 @@ function isWebGLProgram(value: ThreeWebGLProgram['program']): value is WebGLProg
   return typeof value === 'object' && value !== null;
 }
 
+/**
+ * The first program from `cursor` whose link is still pending (its index), or `programs.length` when none is. With a
+ * `deadline` (a time on `context.now`'s clock) the walk also stops once the deadline passes and returns the next index
+ * to ask, so one slice never queries the renderer's whole program list (2026-10-26, the room-stalls lane: leaving a room,
+ * one Garage restore poll walked every program the battle left, 1.13 s of getProgramParameter in one task).
+ */
 function firstPendingProgram(
   context: FirstUseWarmContext,
   completionToken: number,
   programs: readonly CapturedProgram[],
   cursor: number,
+  deadline = Number.POSITIVE_INFINITY,
 ): number {
   const { gl, timing, now, existingPrograms } = context;
   for (; cursor < programs.length; cursor += 1) {
+    if (cursor > 0 && diagnosticNow(now) >= deadline) return cursor;
     if (!context.valid()) return programs.length;
     const entry = programs[cursor];
     if (!capturedProgramIsLive(context.renderer, entry) || reuseReflectedProgram(context, entry)) continue;
     const queryAt = timing ? diagnosticNow(now) : NaN;
     let pending = false;
-    try { pending = gl.getProgramParameter(entry.handle, completionToken) === false; }
+    try { pending = gl.getProgramParameter(entry.handle, completionToken) === false; entry.lastLinked = !pending; }
     finally {
       if (timing) {
         const elapsed = diagnosticNow(now) - queryAt;
@@ -83,6 +92,12 @@ export interface ForwardProgramWarmStats {
   programsPrepared?: number;
   programCohortMax?: number;
   programBudgetSlices?: number;
+  /**
+   * (2026-10-27, the room-stalls lane) objects whose compile threw (the real render remains their fallback), and the
+   * first one's name and error: a swallowed failure leaves its program to a presented frame
+   */
+  compileFailures?: number;
+  firstCompileFailure?: string;
 }
 
 /** Opt-in numeric receipts; durations and counts accumulate without naming scene objects. */
@@ -112,6 +127,8 @@ export interface ForwardProgramCompileTiming {
   /** Synchronous linker rounds, including initial context/extension setup. */
   pollCount?: number;
   yields?: number;
+  /** (battle-spikes-253) Polls that asked nothing: the fence their previous poll left had not signalled (gpuCatchUp.ts). */
+  gpuBehind?: number;
   /** Selected-material cache cohort reflection only; excludes readiness queries and caller waits. */
   uniformMs?: number;
   maxUniformMs?: number;
@@ -123,6 +140,8 @@ export interface ForwardProgramCompileTiming {
   uniformYields?: number;
   /** Still-live captured programs not successfully reflected, including failed calls. */
   uniformPending?: number;
+  /** A strict preparation that ended incomplete: its pending programs, named (at most 64; PendingProgramNote). */
+  pendingPrograms?: PendingProgramNote[];
 }
 
 export interface ForwardProgramWarmOwner {
@@ -132,19 +151,44 @@ export interface ForwardProgramWarmOwner {
   initializeSteps(
     root?: Object3D,
     stats?: ForwardProgramWarmStats | null,
-    options?: { requireCompletion?: boolean },
+    /** includeHidden: also the hidden renderables (idle effect pools a live warm compiles in place, 2026-10-20) */
+    options?: { requireCompletion?: boolean; includeHidden?: boolean },
   ): Generator<void, void, void>;
+  /**
+   * First use of the programs an earlier compile already made: every compiled material's whole program cache under
+   * root, hidden objects included, between frames and with no second compile (initializeSteps prepares only the
+   * programs its own submission creates).
+   */
+  prepareCompiledSteps(
+    root?: Object3D,
+    options?: { timing?: ForwardProgramCompileTiming },
+  ): Generator<void, ProgramPreparationResult, void>;
   linkerBreathingSlices(maxSlices: number, timing?: ForwardProgramCompileTiming,
     signal?: AbortSignal, existingPrograms?: ReadonlySet<LinkedProgram>): Generator<void, void, void>;
   invalidate(): void;
 }
+
+/**
+ * One program a strict preparation left pending (2026-10-13, the MP stream): its material name, Three's program cache
+ * key, and the newest link-completion answer the preparation read for it (null when it never queried one: no
+ * KHR_parallel_shader_compile, or the budget ended first). Diagnostics only, in the timing's `pendingPrograms` when a
+ * strict preparation ends incomplete: the MP entry logs them at deferral to name the programs that never link
+ * (production rejoins ended "deferred, pending 36" in every window).
+ */
+export interface PendingProgramNote {
+  name: string;
+  cacheKey: string;
+  linked: boolean | null;
+}
+/** At most this many notes ride one result (the 2026-10 rejoins left 36). */
+const PENDING_PROGRAM_NOTES = 64;
 
 export type ProgramPreparationResult =
   | { status: 'complete'; pending: 0 }
   | { status: 'incomplete'; pending: number | null;
     reason: 'budget' | 'query' | 'reflection' | 'invalidated' | 'not-requested' };
 
-export interface SceneProgramCompileOptions {
+interface SceneProgramCompileOptions {
   signal?: AbortSignal;
   timing?: ForwardProgramCompileTiming;
   /** Submission defaults to 8 ms; opt-in first use defaults to 4 ms and clamps to 1–8 ms. */
@@ -159,6 +203,14 @@ export interface SceneProgramCompileOptions {
   initializeUniforms?: boolean;
   /** Interleave bounded admission and actual first use; implies initializeUniforms. */
   strict?: boolean;
+  /**
+   * Strict only: stop draining once no program of the cohort has finished linking for this long (opt-in; none by
+   * default). The covered network entry's compile windows take STRICT_DRAIN_STALL_MS: their stalled cohort links at the
+   * covered reveal anyway (2026-10-14, the MP stream). Never the Garage: a hero revealed with links pending makes its first
+   * render read every link synchronously, which a shared, busy GPU process turned into 100-160 s main-thread freezes (the
+   * 224 returning tab's Garage boot).
+   */
+  stallMs?: number;
 }
 
 interface CapturedProgram {
@@ -168,6 +220,8 @@ interface CapturedProgram {
   initialized: boolean;
   failed: boolean;
   failureReason?: 'query' | 'reflection';
+  /** The newest link-completion answer this preparation read (diagnostics: PendingProgramNote.linked). */
+  lastLinked?: boolean;
 }
 
 type ProgramBatchCheckpoint = () => Generator<void, boolean, void>;
@@ -177,6 +231,13 @@ interface ProgramWarmLifetime {
   readonly gl: WebGLRenderingContext | WebGL2RenderingContext;
   readonly reflected: WeakMap<LinkedProgram, WebGLProgram>;
   parallelCompile?: ParallelShaderCompileExtension | null;
+  /**
+   * (battle-spikes-253) The context's link-poll gate (gpuCatchUp.ts), shared by every drain on it: a drain after
+   * another finds the last mark already signalled instead of spending its first poll placing one (one per wreck visual
+   * doubled a room's wreck warm, nav-perf's root-s: 2.2 -> 4.3 s). Drains that overlap take turns. A drain that starts
+   * past the mark's age re-marks it first (beginDrain: a Garage return's link drain met a mark from before the battle).
+   */
+  catchUp?: GpuCatchUpGate;
 }
 
 export type ContextProgramRenderer = Pick<ForwardWarmRenderer, 'info' | 'getContext'>;
@@ -206,13 +267,13 @@ function programWarmLifetimeIsCurrent(renderer: ContextProgramRenderer, lifetime
 
 type MaterialProgramCohort = Map<LinkedProgram, CapturedProgram>;
 
-export interface SceneProgramCompilePass {
+interface SceneProgramCompilePass {
   readonly layerMask: number;
   /** The actual scene-pass destination; null retains the current target. */
   readonly target: RenderTarget;
 }
 
-export interface ForwardProgramWarmOptions {
+interface ForwardProgramWarmOptions {
   renderer: ForwardWarmRenderer;
   scene: Scene;
   camera: Camera;
@@ -228,7 +289,7 @@ interface RendererWithTargets extends RendererWithPrograms {
   compile(root: Object3D, camera: Camera, targetScene?: Scene | null): Set<Material>;
 }
 
-export interface ProgramUniformWarmReceipt {
+interface ProgramUniformWarmReceipt {
   programs: number;
   totalMs: number;
   maxMs: number;
@@ -250,7 +311,7 @@ export class ProgramUniformPreparationError extends Error {
   }
 }
 
-export interface TargetCompileOptions {
+interface TargetCompileOptions {
   renderer: RendererWithTargets;
   root: Object3D;
   camera: Camera;
@@ -266,7 +327,7 @@ function diagnosticNow(now: () => number): number {
 
 function recordCompileTiming(
   timing: ForwardProgramCompileTiming | undefined,
-  field: keyof ForwardProgramCompileTiming,
+  field: Exclude<keyof ForwardProgramCompileTiming, 'pendingPrograms'>,
   value: number,
   mode: 'add' | 'max' | 'set' = 'add',
 ): void {
@@ -582,7 +643,7 @@ function queryCapturedProgram(
   extension: ParallelShaderCompileExtension,
 ): boolean {
   const startedAt = diagnosticNow(now);
-  try { return gl.getProgramParameter(entry.handle, extension.COMPLETION_STATUS_KHR) === true; }
+  try { return (entry.lastLinked = gl.getProgramParameter(entry.handle, extension.COMPLETION_STATUS_KHR) === true); }
   finally {
     const elapsed = diagnosticNow(now) - startedAt;
     recordCompileTiming(timing, 'queryMs', elapsed);
@@ -767,23 +828,74 @@ function materialPreparationResult(
   return incompletePreparation(pending.find((entry) => entry.failureReason)?.failureReason ?? 'budget', pending.length);
 }
 
+/** The pending programs, named (PendingProgramNote) from what the preparation already read: no further native query. */
+function pendingProgramNotes(pending: readonly CapturedProgram[]): PendingProgramNote[] {
+  return pending.slice(0, PENDING_PROGRAM_NOTES).map((entry) => ({
+    name: typeof entry.wrapper.name === 'string' && entry.wrapper.name ? entry.wrapper.name : 'program',
+    cacheKey: typeof entry.wrapper.cacheKey === 'string' ? entry.wrapper.cacheKey : '',
+    linked: typeof entry.lastLinked === 'boolean' ? entry.lastLinked : null,
+  }));
+}
+
 /** Budget native queries and reflection together; indivisible native calls can exceed one slice. */
+/**
+ * A strict drain that opts in (SceneProgramCompileOptions.stallMs) stops waiting once no program of its cohort has
+ * finished for this long (2026-10-14, the MP stream: deploy 223's rejoin spent its compile window and the retry window,
+ * 5 s each, with the main thread idle and the same 37 programs never reporting a finished link; they linked only at the
+ * first real draw, under the loader). A cohort that keeps linking keeps its window; a stalled one returns `budget` at
+ * once, and the caller's next window or the covered reveal links the rest exactly as before. Opt-in since the 224
+ * returning-tab freeze: the Garage hero's drain cut short left its links to a synchronous first render.
+ */
+export const STRICT_DRAIN_STALL_MS = 2_000;
+/** The completion queries one linker breathing slice may spend before it yields (firstPendingProgram's deadline). */
+const LINKER_SLICE_QUERY_MS = 8;
+
 function* initializeMaterialProgramSteps(
   context: FirstUseWarmContext,
   cohort: MaterialProgramCohort,
   extension: ParallelShaderCompileExtension | null,
   sliceMs = 4,
   operationBudget?: ProgramPreparationBudget,
+  stallMs?: number,
 ): Generator<void, ProgramPreparationResult, void> {
   const entries = [...cohort.values()];
   const newestFirst = !!extension && orderRecentProgramLinks(entries);
-  const budget = operationBudget ?? createProgramPreparationBudget(context.now, 120);
+  const operation = operationBudget ?? createProgramPreparationBudget(context.now, 120);
+  // the stall cutoff (strict drains only): progress is a program of this cohort reflected since the last check
+  let reflected = 0;
+  for (const entry of entries) if (entry.initialized) reflected++;
+  let lastProgressAt = diagnosticNow(context.now);
+  const stalled = (): boolean => {
+    if (!stallMs) return false;
+    let count = 0;
+    for (const entry of entries) if (entry.initialized) count++;
+    const at = diagnosticNow(context.now);
+    if (count > reflected) { reflected = count; lastProgressAt = at; }
+    return at - lastProgressAt >= stallMs;
+  };
+  const budget: ProgramPreparationBudget = stallMs
+    ? { expired: () => operation.expired() || stalled(), takeRound: () => operation.takeRound() }
+    : operation;
   const slice = createFirstUseSliceBudget(context.now, sliceMs);
   for (const field of ['uniformMs', 'maxUniformMs', 'uniformCount', 'uniformFailures', 'uniformYields', 'uniformReused'] as const) {
     recordCompileTiming(context.timing, field, 0);
   }
+  // (battle-spikes-253) each round's completion queries wait for the GPU to catch up to the previous round (gpuCatchUp.ts):
+  // a query behind a deep queue blocked a Garage return 1.3 s. A held poll takes no round, and a GPU still behind is
+  // not a stalled cohort; the wall-clock budget still ends the drain.
+  const gate = extension ? (context.lifetime.catchUp ??= createGpuCatchUpGate(context.gl)) : null;
+  // a mark a drain long past left vouches for nothing since (gpuCatchUp.ts beginDrain)
+  gate?.beginDrain();
   try {
-    while (budget.takeRound()) {
+    for (;;) {
+      if (gate && entries.some((entry) => !entry.initialized && !entry.failed) && !gate.caughtUp()) {
+        recordCompileTiming(context.timing, 'gpuBehind', 1);
+        if (stallMs) lastProgressAt = diagnosticNow(context.now);
+        yield;
+        if (!context.valid() || budget.expired()) break;
+        continue;
+      }
+      if (!budget.takeRound()) break;
       const pending = yield* initializeMaterialProgramRound(context, entries, extension, budget.expired, slice, newestFirst);
       if (!pending) break;
     }
@@ -799,10 +911,14 @@ function acquirePreparationExtension(context: FirstUseWarmContext): void {
 }
 
 function recordUnfinishedPreparation(context: FirstUseWarmContext, cohort: MaterialProgramCohort): void {
-  const pending = context.valid() ? [...cohort.values()]
-    .filter((entry) => !entry.initialized && capturedProgramIsLive(context.renderer, entry)).length : 0;
-  if (pending) recordCompileTiming(context.timing, 'uniformPending', pending, 'set');
-  else {
+  const entries = context.valid() ? [...cohort.values()]
+    .filter((entry) => !entry.initialized && capturedProgramIsLive(context.renderer, entry)) : [];
+  const pending = entries.length;
+  if (pending) {
+    recordCompileTiming(context.timing, 'uniformPending', pending, 'set');
+    try { if (context.timing) context.timing.pendingPrograms = pendingProgramNotes(entries); }
+    catch { /* Frozen optional diagnostics never control strict completion. */ }
+  } else {
     // Unsubmitted or invalidated work has no complete-scene pending count.
     // Do not leave a prior drained batch's zero as a misleading final receipt.
     try { if (context.timing) delete context.timing.uniformPending; }
@@ -815,6 +931,7 @@ function* drainStrictPrograms(
   cohort: MaterialProgramCohort,
   budget: ProgramPreparationBudget,
   sliceMs?: number,
+  stallMs?: number,
 ): Generator<void, ProgramPreparationResult, void> {
   if (!context.valid()) return incompletePreparation('invalidated');
   const current = materialPreparationResult(context, [...cohort.values()]);
@@ -841,7 +958,7 @@ function* drainStrictPrograms(
   const pending = new Map([...cohort].filter(([, entry]) => !entry.initialized));
   try {
     const result = yield* initializeMaterialProgramSteps(
-      context, pending, context.lifetime.parallelCompile ?? null, sliceMs, budget);
+      context, pending, context.lifetime.parallelCompile ?? null, sliceMs, budget, stallMs);
     if (context.valid()) recordFirstUsePending(context, [...cohort.values()]);
     return result.status === 'complete' ? materialPreparationResult(context, [...cohort.values()]) : result;
   } finally { pending.clear(); }
@@ -864,7 +981,7 @@ function* prepareStrictScenePrograms(
     // preserve all of them and drain before submitting another batch.
     const pending = [...cohort.values()].filter((entry) => !entry.initialized);
     if (pending.length < 32) return true;
-    state.result = yield* drainStrictPrograms(context, cohort, budget, compileOptions.sliceMs);
+    state.result = yield* drainStrictPrograms(context, cohort, budget, compileOptions.sliceMs, compileOptions.stallMs);
     return state.result.status === 'complete';
   };
   try {
@@ -882,7 +999,7 @@ function* prepareStrictScenePrograms(
       recordUnfinishedPreparation(context, cohort);
       return incompletePreparation('budget');
     }
-    const result = yield* drainStrictPrograms(context, cohort, budget, compileOptions.sliceMs);
+    const result = yield* drainStrictPrograms(context, cohort, budget, compileOptions.sliceMs, compileOptions.stallMs);
     if (result.status === 'incomplete') recordUnfinishedPreparation(context, cohort);
     return result;
   } finally { cohort.clear(); }
@@ -1181,7 +1298,7 @@ export function createForwardProgramWarmOwner({
   const initializeSteps = function* (
     root: Object3D = scene,
     stats: ForwardProgramWarmStats | null = null,
-    { requireCompletion = false }: { requireCompletion?: boolean } = {},
+    { requireCompletion = false, includeHidden = false }: { requireCompletion?: boolean; includeHidden?: boolean } = {},
   ): Generator<void, void, void> {
     const ownedEpoch = epoch;
     const lifetime = initializationLifetime(renderer, requireCompletion);
@@ -1199,7 +1316,7 @@ export function createForwardProgramWarmOwner({
     let sliceAt = now();
     const objects: Object3D[] = [];
     const programs: MaterialProgramCohort = new Map();
-    root.traverseVisible((object) => {
+    (includeHidden ? root.traverse : root.traverseVisible).call(root, (object) => {
       const renderable = object as ForwardWarmObject;
       if (renderable.isMesh || renderable.isPoints || renderable.isLine || renderable.isSprite) {
         objects.push(object);
@@ -1210,7 +1327,13 @@ export function createForwardProgramWarmOwner({
         if (!valid()) return;
         const before = snapshotRendererPrograms(renderer);
         const compileAt = now();
-        try { compile(object); } catch { /* the real render remains the fallback */ }
+        try { compile(object); } catch (error) {
+          // the real render remains the fallback
+          if (stats) {
+            stats.compileFailures = (stats.compileFailures ?? 0) + 1;
+            stats.firstCompileFailure ??= `${object.name || object.type}: ${String((error as Error)?.message ?? error).slice(0, 80)}`;
+          }
+        }
         if (!valid()) return;
         if (stats) recordForwardCompileStats(stats, object, now() - compileAt);
         // Preserve every native compile/object variant, but admit a bounded
@@ -1228,6 +1351,35 @@ export function createForwardProgramWarmOwner({
       yield* initializeSubmittedProgramSteps(context, programs, stats);
       if (!valid()) return;
     } finally { objects.length = 0; programs.clear(); }
+  };
+
+  // (2026-10-26, the boot ABBA) after the boot's full compile initializeSteps found no new program to prepare, and the
+  // hero's ~24 first uses each waited ~60 ms behind a GPU flush inside the warm's upload draws (1.45 s on the 4x phone)
+  const prepareCompiledSteps = function* (
+    root: Object3D = scene,
+    { timing }: { timing?: ForwardProgramCompileTiming } = {},
+  ): Generator<void, ProgramPreparationResult, void> {
+    const ownedEpoch = epoch;
+    const lifetime = captureProgramWarmLifetime(renderer);
+    const valid = (): boolean => epoch === ownedEpoch && programWarmLifetimeIsCurrent(renderer, lifetime);
+    if (!valid()) return incompletePreparation('invalidated');
+    const materials = new Set<Material>();
+    const cohort: MaterialProgramCohort = new Map();
+    root.traverse((object) => {
+      if (!isForwardRenderable(object)) return;
+      const material = (object as Object3D & { material?: Material | Material[] | null }).material;
+      for (const entry of Array.isArray(material) ? material : [material]) {
+        if (!entry || materials.has(entry)) continue;
+        const properties = renderer.properties?.get(entry);
+        if (typeof properties === 'object' && properties !== null && 'programs' in properties
+          && properties.programs instanceof Map && properties.programs.size) materials.add(entry);
+      }
+    });
+    try {
+      captureMaterialPrograms(renderer, materials, cohort, valid);
+      if (!valid()) return incompletePreparation('invalidated');
+      return yield* prepareNewUniformCohort({ renderer, gl: lifetime.gl, valid, now, timing, lifetime }, cohort);
+    } finally { materials.clear(); cohort.clear(); }
   };
 
   const linkerBreathingSlices = function* (
@@ -1268,10 +1420,17 @@ export function createForwardProgramWarmOwner({
       // Retain identities for this bounded warm job, not mutable array indices.
       const programs = [...captureNewProgramCohort(renderer, new Set()).values()];
       const context = { renderer, gl, valid, now, timing, existingPrograms, lifetime };
+      // (battle-spikes-253) a slice asks only once the GPU has caught up to the previous slice (gpuCatchUp.ts)
+      const gate = lifetime.catchUp ??= createGpuCatchUpGate(gl);
+      gate.beginDrain();
       for (let slice = 0; slice < maxSlices; slice += 1) {
         if (!valid()) return;
-        cursor = firstPendingProgram(context, lifetime.parallelCompile.COMPLETION_STATUS_KHR, programs, cursor);
-        if (cursor === programs.length) return;
+        if (gate.caughtUp()) {
+          // (a slice asks for at most LINKER_SLICE_QUERY_MS, then gives the frame back and goes on from there)
+          cursor = firstPendingProgram(context, lifetime.parallelCompile.COMPLETION_STATUS_KHR, programs, cursor,
+            diagnosticNow(now) + LINKER_SLICE_QUERY_MS);
+          if (cursor === programs.length) return;
+        } else recordCompileTiming(timing, 'gpuBehind', 1);
         finishPoll();
         recordCompileTiming(timing, 'yields', 1);
         yield;
@@ -1292,6 +1451,7 @@ export function createForwardProgramWarmOwner({
     compileSceneSteps,
     prepareSceneSteps,
     initializeSteps,
+    prepareCompiledSteps,
     linkerBreathingSlices,
     invalidate() { epoch += 1; programWarmLifetimes.delete(renderer); },
   };

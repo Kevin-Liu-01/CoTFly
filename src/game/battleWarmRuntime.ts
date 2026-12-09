@@ -3,6 +3,7 @@ import {
   Vector3,
   type BufferGeometry,
   type Camera,
+  type DirectionalLight,
   type Material,
   type Object3D,
   type PerspectiveCamera,
@@ -15,6 +16,8 @@ import type {
   IsolatedForwardWarmOptions,
 } from '../engine/deploymentWarm.ts';
 import type { DeploymentShadowWarmOwner } from '../engine/deploymentShadowWarm.ts';
+import { warmDepthProgramSteps } from '../engine/depthProgramWarm.ts';
+import { LATE_FX_LAYER } from '../fx/layers.ts';
 import {
   captureNewProgramUniformSteps,
   ProgramUniformPreparationError,
@@ -85,9 +88,13 @@ interface TerrainWarmPoint {
 }
 
 interface BattleWarmWorld {
+  /** (perf-240) The world's destruction tables (map.ts warmDestruction), made behind the veil. */
+  warmDestruction?(): void;
   getGrassWorkState?(): {
     disposed: boolean;
     carpet?: { cold: boolean; pending: boolean };
+    /** The tall grass's near cells still to build (map.ts). */
+    swardNearPending?: number;
   };
   heightField?: {
     warmFastTilesAround(points: TerrainWarmPoint[]): Iterable<number>;
@@ -209,7 +216,9 @@ export async function primeOpeningTerrainPresentation({
     requireCurrent();
     const grass = world.getGrassWorkState?.();
     if (grass?.disposed) throw new Error('Opening ground cover world was disposed');
-    if (!grass?.carpet || (!grass.carpet.cold && !grass.carpet.pending)) return;
+    // (battle-spikes-253) and the tall grass's near ring: its cold fill is capped per update (tallGrass.ts
+    // coldUpdateMs), so the sward beside the camera completes here, a bounded update at a time, not after the reveal
+    if (!grass?.carpet || (!grass.carpet.cold && !grass.carpet.pending && !(grass.swardNearPending! > 0))) return;
     if (!yieldForBudget) await nextPaintFrame();
   }
   throw new Error('Opening ground cover did not complete within 900 bounded batches');
@@ -223,6 +232,7 @@ export async function warmBattleTerrainTiles({
   primePresentation = true,
   presentationCamera,
 }: TerrainWarmOptions): Promise<void> {
+  world?.warmDestruction?.();
   const heightField = world?.heightField;
   const warmer = heightField?.warmFastTilesAround;
   if (typeof warmer !== 'function') return;
@@ -243,7 +253,7 @@ type BurnStepFactory = (
   selection: string,
 ) => Iterable<void>;
 
-export interface WreckWarmOptions {
+interface WreckWarmOptions {
   signal?: AbortSignal;
   entities: Iterable<BattleWarmEntity>;
   prebakeBurntSteps: BurnStepFactory;
@@ -581,10 +591,34 @@ interface StudioFxPort extends BattleFxPort {
     heightM: number,
   ): void;
   propCrush(position: Vector3, direction: Vector3, heightM: number): void;
+  /** A building's first damage's programs (fx/structureStages.ts warm): laid at `position`, cleared by resetAll. */
+  warmStructures?(position: Vector3): number;
+  /** (battle-spikes-253) the world's structure materials patched for the collapse mask before the world compiles */
+  prepareWorldMaterials?(): void;
+  /** (EF.04) a missile's body, smoke trail and wire in the covered render (call after update()); cleared by resetAll */
+  warmProjectilePresentation?(position: Vector3, direction: Vector3): void;
 }
 
 interface BattlePostPort {
   prepareSoftParticles(): void;
+  /** The late pass's own draw of the late layer (post.ts LateFxPass.warmDraw): its single-sample, depth-texture target. */
+  warmLateFxDraw?(): void;
+}
+
+/**
+ * (battle-spikes-253; the GPU-pipelines-per-target lesson) the volley's late-layer effects drawn again through the late
+ * pass's own target, two at a time, after the forward warm drew them into its multisampled one: a GPU pipeline is made
+ * per program and attachment set, so the late pass's single-sample, depth-texture draws otherwise made theirs at the
+ * battle's first late frame that drew each effect (the cold battles' "gpu busy" hitches). As the deployment's
+ * (soloBattleDeploymentRuntime.ts); no draws without the post's late warm.
+ */
+function* lateFxWarmBatches(context: CombatWarmRuntimeContext): Generator<DeploymentForwardWarmBatch, void, void> {
+  const post = context.post;
+  if (!post.warmLateFxDraw) return;
+  yield* context.createIsolatedForwardWarmBatches({
+    scene: context.scene, root: context.fx.group, warmRender: () => post.warmLateFxDraw!(), cohortSize: 2,
+    select: (object) => object.layers.isEnabled(LATE_FX_LAYER),
+  });
 }
 
 export interface OpeningEffectsWarmOptions {
@@ -593,6 +627,8 @@ export interface OpeningEffectsWarmOptions {
   timing?: ForwardProgramCompileTiming;
   fx: BattleFxPort & {
     warmProjectilePresentation(position: Vector3, direction: Vector3): void;
+    /** A building's first damage's programs (StudioFxPort warmStructures), laid for the covered render. */
+    warmStructures?(position: Vector3): number;
     composeFiringMoment(options: {
       muzzlePos: Vector3;
       dir: Vector3;
@@ -614,13 +650,13 @@ let studioEffectsWarmed = false;
 let studioEffectsWarmPromise: Promise<void> | null = null;
 let warmGeneration = 0;
 
-export interface StudioWarmTrace {
+interface StudioWarmTrace {
   stages: Record<string, number>;
   totalMs: number;
   error?: string;
 }
 
-export interface StudioEffectsWarmOptions {
+interface StudioEffectsWarmOptions {
   fx: StudioFxPort;
   post: BattlePostPort;
   renderer: Pick<WebGLRenderer, 'initTexture'>;
@@ -764,6 +800,39 @@ export interface CombatFxSubmission {
   restore(): void;
 }
 
+interface LateFxCopyPort {
+  lateFx?: {
+    copyMaterial?: { uniforms: { tDiffuse: { value: unknown } } };
+    copyQuad?: { render(renderer: WebGLRenderer): void };
+    target?: { texture: unknown };
+    sceneTarget?: { texture: unknown };
+  };
+  composer?: { renderer?: WebGLRenderer };
+}
+
+/**
+ * (ac130-fx-228 r2) The late pass's copy program, linked under the cover with the FX (prepareSoftParticles has made its
+ * targets): it compiled at a battle's first late-pass frame, which in an AC-130 battle is its first cannon burst mid-fight
+ * (139-157 ms in the critics' cold runs). One full-screen copy of the scene target into the late target, which every late
+ * frame clears or overwrites first.
+ */
+function warmLateFxCopy(post: BattlePostPort): void {
+  const port = post as BattlePostPort & LateFxCopyPort;
+  const pass = port.lateFx, renderer = port.composer?.renderer;
+  if (!renderer || !pass?.copyMaterial || !pass.copyQuad || !pass.target || !pass.sceneTarget) return;
+  const prior = renderer.getRenderTarget();
+  const source = pass.copyMaterial.uniforms.tDiffuse.value;
+  try {
+    pass.copyMaterial.uniforms.tDiffuse.value = pass.sceneTarget.texture;
+    renderer.setRenderTarget(pass.target as Parameters<WebGLRenderer['setRenderTarget']>[0]);
+    pass.copyQuad.render(renderer);
+  } catch (_) { /* warm only */ }
+  finally {
+    pass.copyMaterial.uniforms.tDiffuse.value = source;
+    renderer.setRenderTarget(prior);
+  }
+}
+
 /** Stage every first-combat FX pool behind the covered deployment compile. */
 export function stageCombatFxProgramSubmission({
   game,
@@ -797,6 +866,9 @@ export function stageCombatFxProgramSubmission({
       fx.propBreak(kind, position, direction, 1.5);
     }
     fx.propCrush(position, direction, 7);
+    // (dcore 2026-10-09, the collapse spike: a battle's first building damage compiled the room behind a hole, the
+    // pieces' material and the runs' programs) a building's stage programs, staged with the rest for the covered render
+    try { fx.warmStructures?.(position); } catch (_) { /* warm only */ }
     const warmShells: WarmShell[] = [];
     if (shellSpec) {
       const shell = createShell(
@@ -807,7 +879,11 @@ export function stageCombatFxProgramSubmission({
       warmShells.push(shell);
     }
     try { fx.update(0.016, warmShells, camera); } catch (_) { /* warm only */ }
+    // (EF.04, filmed: a solo battle's first missile launch hitched 100-125 ms, against 18-34 ms for the second) the
+    // missile body, its smoke trail and wire join the covered render here too, as the network staging does (after update())
+    try { fx.warmProjectilePresentation?.(position, direction); } catch (_) { /* warm only */ }
     post.prepareSoftParticles();
+    warmLateFxCopy(post);
     camera.layers.enable(fx.group.userData.softParticles?.layer ?? 30);
     fx.group.visible = true;
     staged = true;
@@ -949,6 +1025,10 @@ function stageAndRenderNetworkEffects({ fx, post, camera, warmRender }: OpeningE
   fx.exhaust(position, 1, true);
   fx.destruction(position, null, 'shot');
   fx.destruction(position, null, 'ammorack');
+  // (fx-first-use-261; the Frontier lane's room census: a guest's first broken building linked the pieces' program in a
+  // 977 ms task and its fracture face and room in a 680 ms one) a building's stage and fracture programs, staged here as
+  // the solo deployment stages them (stageCombatFxProgramSubmission); resetAll after the render takes them away
+  try { fx.warmStructures?.(position); } catch (_) { /* warm only */ }
   // No yield/update time may expire these exact pooled instances before the
   // actual compositor draw, including its separate late-FX/depth-copy pass.
   fx.composeFiringMoment({
@@ -972,11 +1052,18 @@ function renderNetworkOpeningEffects(
   const mask = camera.layers.mask;
   const visible = fx.group.visible;
   const rootVisible = scar?.visual.root.visible;
+  // Live decal meshes cull with their own quads (impactDecals.ts); the covered
+  // draw must still submit the staged scar wherever the warm camera looks.
+  const culling = scar ? scar.objects.map(({ object }) => [object, object.frustumCulled] as const) : [];
   try {
-    if (scar) { restoreNetworkScarObjects(scar); scar.visual.root.visible = true; }
+    if (scar) {
+      restoreNetworkScarObjects(scar); scar.visual.root.visible = true;
+      for (const [object] of culling) object.frustumCulled = false;
+    }
     stageAndRenderNetworkEffects(options);
     valid();
   } finally {
+    for (const [object, frustumCulled] of culling) object.frustumCulled = frustumCulled;
     camera.layers.mask = mask;
     fx.group.visible = visible;
     if (scar && !scar.detached) scar.visual.root.visible = rootVisible!;
@@ -1045,6 +1132,7 @@ interface CombatWarmFxPort extends StudioFxPort {
     normal: Vector3,
     caliberMm: number,
   ): void;
+  clearVehicleDecals(visual: { root: Object3D }): void;
 }
 
 interface CombatWarmWorld extends BattleWarmWorld {
@@ -1053,6 +1141,8 @@ interface CombatWarmWorld extends BattleWarmWorld {
 
 interface CombatWarmLightingPort {
   updateFrustums?(): void;
+  /** The cascades the rare warm's depth-program pass renders through (depthProgramWarm.ts). */
+  csm?: { lights?: readonly DirectionalLight[] } | null;
 }
 
 interface CombatWarmTrace {
@@ -1096,6 +1186,8 @@ export interface CombatWarmRuntimeContext {
   scratch3: Vector3;
   anisotropy: number;
   ensureStagedVisuals(count: number): boolean;
+  /** Mode equipment and energy skins; returns the roots given new skin materials (their programs to compile). */
+  prepareModeVisuals?(): readonly Object3D[] | void;
   prebakeBurntSteps(specId: string, anisotropy: number): Iterable<void>;
   warmWreckTextures(renderer: WebGLRenderer): void;
   createIsolatedForwardWarmBatches(
@@ -1118,7 +1210,7 @@ function* prebakeDestroyedVariantSteps(
   } catch (_) { /* warm only */ }
 }
 
-/** Preserve the synchronous solo/capture drain; only network wreck warming is cooperative. */
+/** The synchronous solo/capture drain's reflection (the deferred warm polls readiness first). */
 function initializeNewProgramUniforms(renderer: WebGLRenderer, before: number): void {
   const programs = renderer.info.programs || [];
   for (let index = before; index < programs.length; index += 1) {
@@ -1126,15 +1218,29 @@ function initializeNewProgramUniforms(renderer: WebGLRenderer, before: number): 
   }
 }
 
+/**
+ * A destroyed visual's programs, compiled in its wreck state (reset before anything waits). The deferred (cooperative)
+ * warm returns its readiness poller: each program's uniforms are reflected once KHR_parallel_shader_compile reports
+ * its link complete, so no frame waits on a link (2026-10-19, the 229 perf pass: the burnt fallback's synchronous
+ * LINK_STATUS wait held the main thread 0.5-0.6 s three to six seconds into every battle, 10-17 entry census). The
+ * synchronous drain reflects them at once, as before.
+ */
 function warmDestroyedVisual(
   context: CombatWarmRuntimeContext,
   visual: BattleWarmVisual & Required<Pick<BattleWarmVisual, 'root' | 'setDestroyed' | 'resetDestroyed'>>,
-): void {
+  isCurrent: (() => boolean) | null,
+): { uniforms: Generator<void, void, void>; submitted: NonNullable<WebGLRenderer['info']['programs']> } | null {
   const { renderer, forwardProgramWarm } = context;
   const rootWasVisible = visual.root.visible;
   try {
     visual.setDestroyed({ pop: true, ageS: 0 });
     visual.root.visible = true;
+    if (isCurrent) {
+      const before = snapshotRendererPrograms(renderer);
+      forwardProgramWarm.compile(visual.root);
+      const submitted = (renderer.info.programs || []).filter((program) => !before.has(program));
+      return { uniforms: captureNewProgramUniformSteps(renderer, before, { isCurrent }), submitted };
+    }
     const before = (renderer.info.programs || []).length;
     forwardProgramWarm.compile(visual.root);
     initializeNewProgramUniforms(renderer, before);
@@ -1143,6 +1249,7 @@ function warmDestroyedVisual(
     try { visual.resetDestroyed(); } catch (_) { /* warm only */ }
     visual.root.visible = rootWasVisible;
   }
+  return null;
 }
 
 function warmDestroyedTrackState(visual: BattleWarmVisual): void {
@@ -1155,20 +1262,46 @@ function warmDestroyedTrackState(visual: BattleWarmVisual): void {
 
 function* warmDestroyedRosterVariantsSteps(
   context: CombatWarmRuntimeContext,
+  execution: CombatWarmExecution = { cooperative: false },
 ): WarmGenerator {
-  const { game } = context;
+  const { game, renderer } = context;
+  let isCurrent: (() => boolean) | null = null;
+  if (execution.cooperative) {
+    const generation = warmGeneration, info = renderer.info, gl = renderer.getContext();
+    isCurrent = () => generation === warmGeneration && renderer.info === info
+      && renderer.getContext() === gl && !gl.isContextLost?.();
+  }
   for (const entity of game.tanks.slice()) {
     const visual = entity.visual;
     if (!entity.specId || !visual?.root || !visual.setDestroyed || !visual.resetDestroyed) continue;
     for (const _ of prebakeDestroyedVariantSteps(context, entity.specId)) yield;
-    warmDestroyedVisual(context, visual as BattleWarmVisual & Required<Pick<
+    const pending = warmDestroyedVisual(context, visual as BattleWarmVisual & Required<Pick<
       BattleWarmVisual, 'root' | 'setDestroyed' | 'resetDestroyed'
-    >>);
+    >>, execution.cooperative ? isCurrent : null);
+    if (pending) {
+      try {
+        for (const _step of pending.uniforms) {
+          yield COMBAT_WARM_PROGRAM_CHECKPOINT;
+          if (execution.cooperative) continue;
+          // drained: the rest reflect now, as the synchronous warm does (never spin the KHR poller synchronously)
+          pending.uniforms.return();
+          for (const program of pending.submitted) {
+            if (isCurrent?.() === false || !renderer.info.programs?.includes(program)) continue;
+            try { program.getUniforms(); } catch (_) { /* warm only */ }
+          }
+          break;
+        }
+      } catch (_) { /* warm only */ }
+      finally { pending.uniforms.return(); }
+    }
     warmDestroyedTrackState(visual);
     yield;
   }
   return undefined;
 }
+
+/** (battle-spikes-253) The slices a cooperative combat warm waits for pending links before its real-scene render. */
+const COOPERATIVE_LINK_SLICES = 150;
 
 function* compileHiddenVariantsSteps(
   context: CombatWarmRuntimeContext,
@@ -1276,6 +1409,9 @@ function* compileHiddenVariantsSteps(
     return undefined;
   };
 
+  // (battle-spikes-253) the world's structure materials take the collapse mask's patch before they compile: patched later
+  // (the opening warm's first fx call), they re-key, and the next real render links every masked variant synchronously
+  try { context.fx.prepareWorldMaterials?.(); } catch (_) { /* the opening warm patches them as before */ }
   for (const entity of game.tanks) {
     assertCurrent();
     if (!entity.visual?.root) continue;
@@ -1287,8 +1423,12 @@ function* compileHiddenVariantsSteps(
   if (world?.group) {
     try { yield* compileAll(world.group); } catch (_) { assertCurrent(); /* warm only */ }
     yield;
-    for (const _ of forwardProgramWarm.linkerBreathingSlices(40)) {
-      yield;
+    // (battle-spikes-253) a cooperative warm gives the links the strict preparation left (its compile retried and deferred
+    // under load) frames to finish in before the real-scene render below would link them synchronously (nav-perf's
+    // profiled room at load 31-34: 991 ms of getProgramParameter in that render); it returns once every program is linked.
+    // Each of its slices a real yield (the checkpoint: a budget yielder would run a poll's worth of slices in one task)
+    for (const _ of forwardProgramWarm.linkerBreathingSlices(execution.cooperative ? COOPERATIVE_LINK_SLICES : 40)) {
+      if (execution.cooperative) yield COMBAT_WARM_PROGRAM_CHECKPOINT; else yield;
       assertCurrent();
     }
   }
@@ -1336,6 +1476,8 @@ function* compileHiddenVariantsSteps(
     finally {
       camera.fov = priorFov;
       camera.updateProjectionMatrix();
+      // (2026-10-19, black-screen-228 RC3) the live frames between steps fit their cascades to the live fov, not 20 or 8
+      lighting?.updateFrustums?.();
       unflip();
     }
     yield;
@@ -1345,11 +1487,28 @@ function* compileHiddenVariantsSteps(
   return undefined;
 }
 
+/**
+ * (2026-10-19, black-screen-228 RC3) a cooperative warm in a revealed battle runs between frames the player sees: it may
+ * hide nothing across a yield and may not reset the live effects. Its effect volleys (spawned at a far corner or beside
+ * the player, then wiped with fx.resetAll, under a hidden effect root) are covered-load and Garage work only; live, the
+ * effect root's programs are compiled in place instead (forwardProgramWarm.initializeSteps: no spawn, no visibility).
+ */
+function warmsBetweenLiveFrames(context: CombatWarmRuntimeContext, execution?: CombatWarmExecution): boolean {
+  // (battle-spikes-253) a cooperative job behind the entry veil (a session's first battle) warms as a covered load
+  return execution?.cooperative === true && execution.covered !== true && (context.game as { phase?: string }).phase === 'battle';
+}
+
+function noteRareWarmStep(step: string | null): void {
+  (globalThis as { __COMBAT_RARE_WARM_STEP?: string | null }).__COMBAT_RARE_WARM_STEP = step;
+}
+
 export function* createCombatOpeningWarmSteps(
   context: CombatWarmRuntimeContext,
+  execution?: CombatWarmExecution,
 ): WarmGenerator {
   if (context.isOpeningReady()) return;
   const { game, fx, post, renderer, camera, scene } = context;
+  const live = warmsBetweenLiveFrames(context, execution);
   const warmTrace: CombatWarmTrace = { stages: {} };
   const warmStartedAt = performance.now();
   let warmMarkedAt = warmStartedAt;
@@ -1363,7 +1522,14 @@ export function* createCombatOpeningWarmSteps(
   while (!context.ensureStagedVisuals(1)) yield;
   yield;
   markWarmStage('visuals');
+  // Attach mode equipment and aura materials before opening-frame shader warm.
+  const energized = context.prepareModeVisuals?.() ?? [];
   for (const entity of game.tanks) entity.visual?.prewarmBurn?.();
+  // (mode-sheen-perf-243) a tank whose energy skin went on here (the player's lent visual, a tank staged before the mode's
+  // skins) compiles it now, its burn hook on, rather than on the first frame it draws: a parked enemy root included
+  for (const root of energized) {
+    try { context.forwardProgramWarm.compile(root); } catch { /* the first draw remains the fallback */ }
+  }
   markWarmStage('rosterHooks');
 
   const effectDetail: Record<string, RuntimeValue> = {};
@@ -1374,7 +1540,13 @@ export function* createCombatOpeningWarmSteps(
     effectDetailAt = now;
   };
   markEffectDetail('start');
-  {
+  if (live) {
+    effectDetail.live = true;
+    // (round 2, eng D4) the idle pools too: a shock ring, a muzzle ring or a smoke volume sits hidden until it fires
+    try { yield* context.forwardProgramWarm.initializeSteps(fx.group, null, { includeHidden: true }); }
+    catch (error) { console.warn('[warm] live fx programs failed (continuing):', error); }
+    markEffectDetail('livePrograms');
+  } else {
     const position = new Vector3(-460, 0, -460);
     const normal = new Vector3(0, 1, 0);
     const direction = new Vector3(0, 0, 1);
@@ -1392,6 +1564,11 @@ export function* createCombatOpeningWarmSteps(
       }
       fx.dust(position, direction, 1);
       fx.exhaust(position, 1, true);
+      yield;
+      // (dcore 2026-10-09, the collapse spike: the rare warm had not run when a battle's first building came down, and
+      // its first damage compiled the room, the pieces and the runs' programs mid-battle) a building's stage programs
+      // in the opening warm, before reveal
+      try { fx.warmStructures?.(position); } catch (_) { /* warm only */ }
       yield;
       markEffectDetail('openingEffects');
       try { fx.update(0.016, game.shells ?? [], camera); } catch (_) { /* warm only */ }
@@ -1417,6 +1594,10 @@ export function* createCombatOpeningWarmSteps(
         };
         effectDetail.warmRenderBatches = batches;
         effectDetail.warmRender = batches.reduce((sum, batch) => sum + batch.ms, 0);
+        let lateMs = 0, late = 0;
+        for (const batch of lateFxWarmBatches(context)) { late++; lateMs += batch.ms; yield; }
+        effectDetail.lateFxBatches = late;
+        effectDetail.lateFxMs = Math.round(lateMs);
       } finally {
         camera.layers.mask = warmLayerMask;
       }
@@ -1450,10 +1631,19 @@ export function* createCombatOpeningWarmSteps(
 
 function* warmCombatDestructionEffectSteps(
   context: CombatWarmRuntimeContext,
+  execution?: CombatWarmExecution,
 ): WarmGenerator {
   if (context.isDestructionWarmed()) return { cached: true, totalMs: 0, batches: 0 };
   const { game, fx, post, camera, scene } = context;
   const startedAt = performance.now();
+  if (warmsBetweenLiveFrames(context, execution)) {
+    let failure: RuntimeValue = null;
+    try { yield* context.forwardProgramWarm.initializeSteps(fx.group, null, { includeHidden: true }); }
+    catch (cause) { failure = cause; console.warn('[warm] live destruction programs failed (continuing):', cause); }
+    if (!failure) context.setDestructionWarmed(true);
+    return { cached: false, live: true, batches: 0, totalMs: Math.round(performance.now() - startedAt),
+      error: failure ? String(failure) : null };
+  }
   const playerPosition = game.player?.state?.pos;
   const position = playerPosition
     ? new Vector3(playerPosition.x, playerPosition.y + 1.4, playerPosition.z + 4)
@@ -1475,6 +1665,9 @@ function* warmCombatDestructionEffectSteps(
     }
     fx.propCrush(position, context.scratch3, 7);
     yield;
+    // (dcore 2026-10-09: the first collapse compiled its programs mid-battle) a building's runs, room and pieces
+    try { fx.warmStructures?.(position); } catch (_) { /* warm only */ }
+    yield;
     try { fx.update(0.016, game.shells ?? [], camera); } catch (_) { /* warm only */ }
     post.prepareSoftParticles();
     const mask = camera.layers.mask;
@@ -1483,6 +1676,11 @@ function* warmCombatDestructionEffectSteps(
       for (const batch of context.createIsolatedForwardWarmBatches({
         scene, root: fx.group, warmRender: context.warmRender, cohortSize: 1,
       })) {
+        batches += 1;
+        maxBatchMs = Math.max(maxBatchMs, batch.ms);
+        yield batch;
+      }
+      for (const batch of lateFxWarmBatches(context)) {
         batches += 1;
         maxBatchMs = Math.max(maxBatchMs, batch.ms);
         yield batch;
@@ -1512,7 +1710,7 @@ export function* createCombatRareWarmSteps(
   execution?: CombatWarmExecution,
 ): WarmGenerator {
   if (context.isRareReady()) return;
-  if (!context.isOpeningReady()) yield* createCombatOpeningWarmSteps(context);
+  if (!context.isOpeningReady()) yield* createCombatOpeningWarmSteps(context, execution);
   const { game, fx, renderer } = context;
   const rareTrace: CombatWarmTrace = { stages: {} };
   const startedAt = performance.now();
@@ -1523,39 +1721,61 @@ export function* createCombatRareWarmSteps(
     markedAt = now;
   };
 
-  yield* warmDestroyedRosterVariantsSteps(context);
+  noteRareWarmStep('wreckVariants');
+  yield* warmDestroyedRosterVariantsSteps(context, execution);
   mark('wreckVariants');
-  for (const entity of game.tanks) {
-    if (!entity.visual?.root || !entity.state) continue;
-    context.scratch1.copy(entity.state.pos);
-    context.scratch1.y += (entity.spec?.dims?.heightM || 2.4) * 0.5;
-    context.scratch2.set(0, 0, 1);
-    try { fx.armorScar({ root: entity.visual.root }, context.scratch1, context.scratch2, 100); }
-    catch (_) { /* warm only */ }
-    yield;
-  }
-  mark('armorScars');
-  yield* warmCombatDestructionEffectSteps(context);
-  mark('destructionEffects');
-
-  context.warmWreckTextures(renderer);
-  fx.group.traverse((object) => {
-    const renderable = object as Object3D & { material?: Material | Material[] };
-    const materials = Array.isArray(renderable.material)
-      ? renderable.material : (renderable.material ? [renderable.material] : []);
-    for (const material of materials) {
-      initializeMaterialTextures(renderer, material);
+  // One warm-only armour scar per fielded hull lets the hidden-variant compile below prepare the impact-decal
+  // program inside every hull before a real hit needs it. The scars are this warm's own state and leave with it
+  // (done, failed or closed). They used to leave only through the destruction warm's resetAll, which a cached
+  // destruction warm skips: the covered deployment warms destruction first, so on every solo battle they
+  // survived into the battle on hulls that were never hit.
+  const warmScars: Array<{ root: Object3D }> = [];
+  try {
+    noteRareWarmStep('armorScars');
+    for (const entity of game.tanks) {
+      if (!entity.visual?.root || !entity.state) continue;
+      // on the vehicle's top, facing up (hitbox-fit-274): a mark lies on drawn skin or nowhere (fx/impactDecals.ts), and
+      // the roof is under this point at any yaw; the hull's centre, where it stood, has no skin to clamp to
+      context.scratch1.copy(entity.state.pos);
+      context.scratch1.y += entity.spec?.dims?.heightM || 2.4;
+      context.scratch2.set(0, 1, 0);
+      const scar = { root: entity.visual.root };
+      warmScars.push(scar);
+      try { fx.armorScar(scar, context.scratch1, context.scratch2, 100); }
+      catch (_) { /* warm only */ }
+      yield;
     }
-  });
-  yield;
-  mark('textures');
+    mark('armorScars');
+    noteRareWarmStep('destructionEffects');
+    yield* warmCombatDestructionEffectSteps(context, execution);
+    mark('destructionEffects');
+    noteRareWarmStep('textures');
 
-  for (const _ of context.deploymentShadowWarm.warmDepthProgramSteps()) yield;
-  mark('shadows');
-  rareTrace.hiddenDetail = { startedAt: performance.now() };
-  try { yield* compileHiddenVariantsSteps(context, rareTrace.hiddenDetail, execution); }
-  finally { rareTrace.hiddenDetail.finishedAt = performance.now(); }
-  mark('hiddenVariants');
+    context.warmWreckTextures(renderer);
+    fx.group.traverse((object) => {
+      const renderable = object as Object3D & { material?: Material | Material[] };
+      const materials = Array.isArray(renderable.material)
+        ? renderable.material : (renderable.material ? [renderable.material] : []);
+      for (const material of materials) {
+        initializeMaterialTextures(renderer, material);
+      }
+    });
+    yield;
+    mark('textures');
+
+    noteRareWarmStep('shadows');
+    for (const _ of warmDepthProgramSteps({ lights: context.lighting?.csm?.lights ?? [], scene: context.scene,
+      warmRender: context.warmRender, worldGroup: context.world()?.group ?? null })) yield;
+    mark('shadows');
+    noteRareWarmStep('hiddenVariants');
+    rareTrace.hiddenDetail = { startedAt: performance.now() };
+    try { yield* compileHiddenVariantsSteps(context, rareTrace.hiddenDetail, execution); }
+    finally { rareTrace.hiddenDetail.finishedAt = performance.now(); }
+    mark('hiddenVariants');
+  } finally {
+    noteRareWarmStep(null);
+    for (const scar of warmScars) fx.clearVehicleDecals(scar);
+  }
   context.markRareReady();
   rareTrace.totalMs = Math.round(performance.now() - startedAt);
   if (typeof window !== 'undefined') {

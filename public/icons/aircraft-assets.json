@@ -1,0 +1,318 @@
+{
+  "schemaVersion": 1,
+  "generator": "tools/genAircraftAssets.mjs",
+  "views": [
+    "angle",
+    "top",
+    "side",
+    "topSilhouette",
+    "sideSilhouette"
+  ],
+  "aircraft": {
+    "a10": {
+      "kind": "aircraft",
+      "airframe": "strikeJet",
+      "nation": "USA",
+      "geometryHash": "8f243e9b",
+      "dims": {
+        "lengthM": 16.72,
+        "spanM": 17.54,
+        "heightM": 3.45
+      },
+      "assets": {
+        "angle": {
+          "file": "a10_angle.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 26530,
+          "sha256": "5f7305988ee526fa8898f44e7ff84bfee0cde48d569f00f046d505da4ac03aee",
+          "thumbnail": {
+            "file": "thumbs/a10_angle.webp",
+            "width": 256,
+            "height": 256,
+            "mime": "image/webp",
+            "bytes": 12606,
+            "sha256": "c59b89699e66d28d5ad44dd86d45291b1b13b661ff78211ec3fe7736744da34e"
+          }
+        },
+        "top": {
+          "file": "a10_top.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 10146,
+          "sha256": "2ec7da39dd3a2c8b9cbbd2aad58232e94e5a075b3bf4d112d480cc1c92098143"
+        },
+        "side": {
+          "file": "a10_side.webp",
+          "width": 512,
+          "height": 256,
+          "mime": "image/webp",
+          "bytes": 5150,
+          "sha256": "cdec46b98d92fa493b26fdc3421d1c4c155f97208e2e0ab4d3f324cccbb4c7b3"
+        },
+        "topSilhouette": {
+          "file": "a10_top_silhouette.png",
+          "width": 128,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 2246,
+          "sha256": "ad6d9998f3040c796b56e957a90890e546234e9ac25c638ad0eff2adffd13f69"
+        },
+        "sideSilhouette": {
+          "file": "a10_side_silhouette.png",
+          "width": 256,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 3022,
+          "sha256": "b9059d344a212757717a8ac8743db39dcc28f93a314eb934496dec3ff4c886b4"
+        }
+      }
+    },
+    "ac130": {
+      "kind": "aircraft",
+      "airframe": "gunship",
+      "nation": "USA",
+      "geometryHash": "465d4df2",
+      "dims": {
+        "lengthM": 30.43,
+        "spanM": 40.6,
+        "heightM": 11.78
+      },
+      "assets": {
+        "angle": {
+          "file": "ac130_angle.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 26586,
+          "sha256": "1b251fb1cfa8bdab58c6e59bc798dabf81b8dd2065242acecbdaa11b73ed2c7f",
+          "thumbnail": {
+            "file": "thumbs/ac130_angle.webp",
+            "width": 256,
+            "height": 256,
+            "mime": "image/webp",
+            "bytes": 12364,
+            "sha256": "81f22e795b8bc1975db4e6a78b70d9bc10edda8a1d0c456e5298c825b7911b01"
+          }
+        },
+        "top": {
+          "file": "ac130_top.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 9442,
+          "sha256": "fd3e8c726d8da65712e96df9be73211b2699f9e6e38363d6d4ab3d9814e92a7f"
+        },
+        "side": {
+          "file": "ac130_side.webp",
+          "width": 512,
+          "height": 256,
+          "mime": "image/webp",
+          "bytes": 6506,
+          "sha256": "e85319077b946b728277b9da19639344c3e2a4bcc73cdda1d6c9aaf346f286cb"
+        },
+        "topSilhouette": {
+          "file": "ac130_top_silhouette.png",
+          "width": 128,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 2119,
+          "sha256": "5c6da80f5f1f601ffd318edae093bc3559181569db36353c80d6204228cca1e9"
+        },
+        "sideSilhouette": {
+          "file": "ac130_side_silhouette.png",
+          "width": 256,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 3385,
+          "sha256": "70f04716c6a77997ae4b6658f6e3b9906e8b2ec64fd9cb473038c681bc39f3c7"
+        }
+      }
+    },
+    "artillery": {
+      "kind": "aircraft",
+      "airframe": "artillery",
+      "nation": "USA",
+      "geometryHash": "a6201124",
+      "dims": {
+        "lengthM": 1.3,
+        "spanM": 1.12,
+        "heightM": 0.52
+      },
+      "assets": {
+        "angle": {
+          "file": "artillery_angle.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 17788,
+          "sha256": "4398625ed6d4b7d6f0d3735aa2d1a7383cd400c3537a3381696a57a4bc08737d",
+          "thumbnail": {
+            "file": "thumbs/artillery_angle.webp",
+            "width": 256,
+            "height": 256,
+            "mime": "image/webp",
+            "bytes": 9338,
+            "sha256": "cac33fbd89b6f21109b928f1a103ace751272cc97ae07d0619f7a49be0c63e23"
+          }
+        },
+        "top": {
+          "file": "artillery_top.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 9654,
+          "sha256": "4003e2a9b1c7be40f0089bfcc7f2908be78451f474d5a5d249ea86122884bd86"
+        },
+        "side": {
+          "file": "artillery_side.webp",
+          "width": 512,
+          "height": 256,
+          "mime": "image/webp",
+          "bytes": 8270,
+          "sha256": "9fb6fb62d9ba980e123dbe6a272f591c4f6f0c310bcc35ebf66ae2555fa17e88"
+        },
+        "topSilhouette": {
+          "file": "artillery_top_silhouette.png",
+          "width": 128,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 1817,
+          "sha256": "6c21c3444bbed18018f6be109f10b601e15bb3152f275513ed056ff91cbdfb43"
+        },
+        "sideSilhouette": {
+          "file": "artillery_side_silhouette.png",
+          "width": 256,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 3809,
+          "sha256": "782f85376d0ef7fca0d836293b49729f4f24a0226a7bcbc8dac36f864a84a68b"
+        }
+      }
+    },
+    "drone": {
+      "kind": "aircraft",
+      "airframe": "drone",
+      "nation": "USA",
+      "geometryHash": "6497c2c7",
+      "dims": {
+        "lengthM": 0.73,
+        "spanM": 0.76,
+        "heightM": 0.25
+      },
+      "assets": {
+        "angle": {
+          "file": "drone_angle.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 19442,
+          "sha256": "c579ef41926ad0042284b5ab851d157b7dc644c536c421f28a3eecf4fe4ab956",
+          "thumbnail": {
+            "file": "thumbs/drone_angle.webp",
+            "width": 256,
+            "height": 256,
+            "mime": "image/webp",
+            "bytes": 9226,
+            "sha256": "163c532d2dc2d586eefab5ccc4cae69e009dc5b157db9ed97941fff0e22868a5"
+          }
+        },
+        "top": {
+          "file": "drone_top.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 19268,
+          "sha256": "c4259aeccc3ab98df6b70b404f96bc33bcf275432b36de19025273a8b81c8d0e"
+        },
+        "side": {
+          "file": "drone_side.webp",
+          "width": 512,
+          "height": 256,
+          "mime": "image/webp",
+          "bytes": 8696,
+          "sha256": "0b7cc7906f8657e3d3bdd34baaa0d452f96a78ef72dd14d918cca0429dd9bf51"
+        },
+        "topSilhouette": {
+          "file": "drone_top_silhouette.png",
+          "width": 128,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 3761,
+          "sha256": "e45f4a91789207aec1301451392d9bb13322eaccf8d3ac1b36a15c46caa59cce"
+        },
+        "sideSilhouette": {
+          "file": "drone_side_silhouette.png",
+          "width": 256,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 4437,
+          "sha256": "62d92b266e9803fa47f8ae11ed6275472d2373f7cc9e5bc18cfe17469f218267"
+        }
+      }
+    },
+    "f16": {
+      "kind": "aircraft",
+      "airframe": "fighterJet",
+      "nation": "USA",
+      "geometryHash": "a1a10acd",
+      "dims": {
+        "lengthM": 15.78,
+        "spanM": 9.49,
+        "heightM": 4.4
+      },
+      "assets": {
+        "angle": {
+          "file": "f16_angle.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 23650,
+          "sha256": "9a276775b1d3c169980948e470ca6352e9d08fd22dde43e382d5c2005c6c31b4",
+          "thumbnail": {
+            "file": "thumbs/f16_angle.webp",
+            "width": 256,
+            "height": 256,
+            "mime": "image/webp",
+            "bytes": 10892,
+            "sha256": "437c014358207d321c6cb8ad5ecf921b1c4bed3f01d062e4a6d958f8a9c3db06"
+          }
+        },
+        "top": {
+          "file": "f16_top.webp",
+          "width": 512,
+          "height": 512,
+          "mime": "image/webp",
+          "bytes": 10048,
+          "sha256": "cb0668f7bc788b17c530da4f4a256887c32cd130f06316057434edee54f35c2b"
+        },
+        "side": {
+          "file": "f16_side.webp",
+          "width": 512,
+          "height": 256,
+          "mime": "image/webp",
+          "bytes": 6468,
+          "sha256": "42428cf5b770a0f6a9c4e702629a24c69fd749b382377cbc2049ddd73f93bc8a"
+        },
+        "topSilhouette": {
+          "file": "f16_top_silhouette.png",
+          "width": 128,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 1961,
+          "sha256": "e8e852b76a327b96ff3109c4b5d0c11b52cc86d437bda63d075e3a0fd2386493"
+        },
+        "sideSilhouette": {
+          "file": "f16_side_silhouette.png",
+          "width": 256,
+          "height": 128,
+          "mime": "image/png",
+          "bytes": 3411,
+          "sha256": "102a6704d4f8074090f3484ad57978f4cf34d6b1419d3c016f5d6984c39d3a78"
+        }
+      }
+    }
+  }
+}

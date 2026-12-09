@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank, KIT } from '../tankFactory.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near = (a, b, tolerance, label) => assert.ok(Number.isFinite(a) && Math.abs(a - b) <= tolerance,
-  `${label}: ${a}; source ${b} ± ${tolerance}`);
 const ray = (meshes, origin, direction, far = 12) => new THREE.Raycaster(
   new THREE.Vector3(...origin), new THREE.Vector3(...direction), 0, far,
 ).intersectObjects(meshes, false)[0];
@@ -55,19 +55,22 @@ function checkSourceWheelFaces(all) {
   near(envelope.max.x, 1.5147352, .00001, 'complete source right wheel envelope, including steel');
   // Source Object_6/Object_23 independent outward plate steps. Rays use the
   // open lower wheel half so skirt sheets cannot masquerade as wheel faces.
+  // the steps are measured from the live axle (ground-datum seat, 2026-09-17), read off the tire instances
+  const tires = wheels.find(m => m.isInstancedMesh && m.name === 'gearRoadWheelTires');
+  const axleY = tires ? tires.instanceMatrix.array[13] : .4040425;
   for (const [side, center] of [[-1, -1.3349235], [1, 1.2513905]]) {
     for (const [r, rightX] of [[.06, 1.47367597], [.12, 1.38927376],
       [.20, 1.36334872], [.265, 1.39867330], [.30, 1.51473522]]) {
-      const hit = ray(wheels, [side * 2, .4040425 - r, -1.90045], [-side, 0, 0]);
+      const hit = ray(wheels, [side * 2, axleY - r, -1.90045], [-side, 0, 0]);
       near(hit?.point.x, center + side * (rightX - 1.2513905), .00001,
         'source stepped steel/tire outer face, with outward winding');
       assert.ok(hit?.face.normal.x * side > .99, 'visible plate has outward one-sided winding');
     }
     for (const r of [.285, .30, .315]) assert.equal(
-      ray(wheels, [center, .4040425 + r, -2.02], [0, 0, 1], .24), undefined,
+      ray(wheels, [center, axleY + r, -2.02], [0, 0, 1], .24), undefined,
       'measured central tire groove retains real air above its depressed crown');
     near(ray(wheels, [center, 1, -1.90045], [0, -1, 0])?.point.y,
-      .6837025, .00001, 'groove is backed by the source R279.660 rubber course');
+      axleY + .27966, .00001, 'groove is backed by the source R279.660 rubber course');
   }
 }
 
@@ -79,7 +82,8 @@ function checkMovingGear(root, all, gear) {
     tires.getMatrixAt(i, matrix);
     const center = new THREE.Vector3().setFromMatrixPosition(matrix);
     near(center.x, i % 2 ? 1.2513905 : -1.3349235, 1e-6, 'source asymmetric road-wheel X');
-    near(center.y, .4040425, 1e-6, 'unchanged source road axle Y');
+    const liveAxleY = root.getObjectByName('rig_hull')?.userData.runningGearReceipts?.at(-1)?.wheelY;
+    near(center.y, liveAxleY, 1e-6, 'source road axle Y follows the ground-datum seat (2026-09-17)');
     near(center.z, zs[Math.floor(i / 2)], 1e-6, 'unchanged source road axle Z');
     neutral.push(matrix.clone());
   }
@@ -135,11 +139,12 @@ function checkMovingGear(root, all, gear) {
 // imported into this regression.
 const faceTriangles = new Map();
 for (const quality of ['high', 'low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const original = KIT.buildRunningGear;
   let tank, gear;
   KIT.buildRunningGear = (...args) => { gear = original(...args); return gear; };
   try {
-    tank = createTank('leclerc_x', null, { proceduralOnly: true, geometryReceipt: true,
+    tank = createTank('leclerc_xlr', null, { proceduralOnly: true, geometryReceipt: true,
       quality, batchStatic: false });
   } finally { KIT.buildRunningGear = original; }
   try {
@@ -165,8 +170,8 @@ for (const quality of ['high', 'low']) {
     near(trunnion.y, 1.8791055, 1e-6, 'independently cut physical bore Y');
     near(trunnion.z, 1.998880, 1e-6, 'source rear gun housing station');
     near(muzzle.getWorldPosition(new THREE.Vector3()).z, 6.239235, 1e-6, 'actual source muzzle station');
-    assert.equal(get('gunMount').parent, gun, 'physical housing pitches');
-    assert.equal(get('gun').parent, recoil, 'barrel and muzzle reference recoil together');
+    assert.ok(get('gunMount').parent === gun, 'physical housing pitches');
+    assert.ok(get('gun').parent === recoil, 'barrel and muzzle reference recoil together');
     const rotatingArmor = get('turret');
     near(ray([rotatingArmor], [3, 1.35, .72122934], [-1, 0, 0])?.point.x,
       .86942112, .001, 'actual source rotating collar right side');

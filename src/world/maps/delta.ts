@@ -1,44 +1,130 @@
-// delta.js — humid river delta with a fordable braided channel, dense palms,
-// market compounds, fishing sheds and soft-ground flanking lanes.
+// src/world/maps/delta.ts — Jade River Delta, redesigned 2026-10-02 (maps-and-layouts lane; docs/MAP-LAYOUT-BRIEF.md).
+// The river, the market village, the levees, the palms and paddies, the roads, palette, sky, vegetation, name and id
+// are the map's identity and stay; the river's course through the middle and the ground round it are new. The old
+// river was one straight channel, not a braided one. Alpha's pad stood in the south-west corner, 872 m from bravo's arc,
+// the zone-control discs stood up to 1.4 times farther from one team, and two plan compounds stood in the road.
+//
+// Reference: the braided Jamuna (Brahmaputra) in Bangladesh: channels that split and rejoin round sand islands (chars),
+// a market village on the char, homesteads on mounds above the flood line, paddies boxed by low bunds, and palm and
+// bamboo thickets round the yards.
+//
+// The story on the ground: the river comes in at the south-west and leaves at the north-east, and in the middle it
+// splits round the char where the market village stands. The cross road fords both branches and the valley road runs
+// up the char. Alpha deploys on the south-east bank and bravo on the north-west bank, each behind a homestead mound. The
+// river, the deployments and the objectives turn through 180 degrees about the char's centre (-4, 14): the market square
+// on the char and a rice-drying yard on each bank carry the zone-control discs.
 
+import { WORN_YARD_PAINT } from '../hardstandSurface.ts';
 import { createMarshChannel } from './marshChannel.ts';
+import * as detMath from '../../sim/detMath.ts';
+import { CHAR_VILLAGE } from './deltaVillage.ts'; // the maps lane, 2026-10-14: the char's market village
 
-const river = createMarshChannel([
-  [-332, -320, 31], [-274, -256, 30], [-224, -188, 33], [-168, -118, 34],
-  [-106, -52, 35], [-36, 12, 38], [34, 76, 37], [102, 142, 35],
-  [174, 214, 33], [250, 282, 32], [324, 348, 30],
-].map(([x, z, r]) => ({ x, z, r, dip: 1.15 })));
+// The braided river: a stem from each map edge splits round the char the market village stands on, and the pattern
+// turns through 180 degrees about the char's centre (-4, 14).
+const station = ([x, z, r]: number[]) => ({ x, z, r, dip: 1.15 });
+import { WRECK_CASTS } from './wreckCasts.ts';
+import { BUILDING_STYLES } from './buildingStyleTable.ts';
+// Two trails: the main course (the south-west stem, the west branch and the north-east stem) and the east branch, which
+// leaves it at the split (-137.4, -121.3) and rejoins it at (129.4, 149.3).
+const river = [
+  [[-332, -320, 31], [-258, -254, 32], [-182, -186, 33], [-137.4, -121.3, 30], [-117.4, -42.6, 27], [-93.1, 17.6, 27],
+    [-57.4, 66.7, 27], [-8.8, 103, 27], [51, 128.2, 27], [129.4, 149.3, 30], [174, 214, 33], [250, 282, 32],
+    [324, 348, 31]],
+  [[-137.4, -121.3, 28], [-59, -100.2, 27], [0.8, -75, 27], [49.4, -38.6, 27], [85.1, 10.4, 27], [109.4, 70.6, 27],
+    [129.4, 149.3, 28]],
+].flatMap((reach) => createMarshChannel(reach.map(station)));
+
+// The flooded paddies (2026-10-12, item 4; the owner: "we need real water"): level basins of water held by their bunds
+// (terrain.paddies, paddies.ts), in terraced rows on the open floodplain, turned with the bunds (yaw -11) and off the roads,
+// the river, the village, both deployments and the homestead mounds. On alpha's bank a pair a hundred metres in front of
+// the deployment and one more on the way to the char, and their rotations about the char on bravo's. (Found by a site probe over
+// the finished ground: each paddy's floor varies under 3.6 m before it is levelled, its twin as well.)
+const PADDY_W = 30, PADDY_L = 44, PADDY_YAW = -11, PADDY_STEP = PADDY_W + 3.2;
+const paddyRow = (x: number, z: number, count: number) => {
+  const yaw = PADDY_YAW * Math.PI / 180;
+  return Array.from({ length: count }, (_, k) => {
+    const off = (k - (count - 1) / 2) * PADDY_STEP;
+    return { x: x + detMath.cos(yaw) * off, z: z - detMath.sin(yaw) * off };
+  });
+};
+// (2026-10-16, the 226 gate: scenery's "the straw stacks at the north homestead stand (water)") the second row's centre and
+// east paddies stood on homestead mounds — the levee homestead's on alpha's bank, the north homestead's after the turn
+// about the char — and levelled their basins into the mounds' flanks, flooding the stacks at their feet. The homesteads
+// stand on their mounds above the flood line (the brief), so that row keeps only its west paddy (clear of every mound on
+// both banks); no site within 200 m holds the other two clear of the mounds on both banks.
+const paddies = [...paddyRow(-45, -310, 2), ...paddyRow(-10, -215, 3).slice(0, 1)]
+  .flatMap(({ x, z }) => [[x, z], [-8 - x, 28 - z]])
+  .map(([x, z]) => ({ x, z, widthM: PADDY_W, lengthM: PADDY_L, yawDeg: PADDY_YAW }));
 
 export default {
   id: 'delta',
   name: 'Jade River Delta',
   blurb: 'Braided watercourses divide flooded fields, village compounds and palm thickets',
   terrain: {
-    hillScale: 0.64, microScale: 0.82, rimH: 22, clearMarshVeg: true,
+    // A floodplain: low hills; the relief is the terraces at the edges, the levees, the mounds and the bunds.
+    hillScale: 0.4, microScale: 0.82, rimH: 22, clearMarshVeg: true,
     roads: { paths: [
       [[-438, -404], [-360, -236], [-270, -72], [-184, 98], [-96, 274], [-20, 466]],
       [[-244, -466], [-164, -300], [-68, -128], [58, 42], [188, 212], [348, 406]],
       [[-456, -342], [-422, -142], [-396, 72], [-340, 278], [-270, 452]],
       [[338, -444], [306, -236], [330, -32], [382, 178], [432, 370]],
-      [[-286, 52], [-144, 34], [8, 54], [162, 38], [302, 8]],
+      [[-396, 72], [-286, 52], [-144, 34], [8, 54], [162, 38], [302, 8]],
     ] },
     marshes: river,
-    village: { x0: -126, x1: 158, z0: -92, z1: 180, cx: 18, cz: 42, feather: 52, flatten: 0.88, relief: 0.08 },
+    paddies,
+    // The market square on the char and a rice-drying yard on each bank: level aprons the zone-control discs seat on.
+    hardstands: [
+      { x: -4, z: 14, width: 50, length: 50, yawDeg: 45, grade: 0, paint: WORN_YARD_PAINT },
+      // apron bank law (docs/MAP-LAYOUT-BRIEF.md): on the cross road's own grade, a 16 m bank
+      { x: -151, z: 43, width: 56, length: 56, yawDeg: 90, grade: 'road', bankM: 16, paint: WORN_YARD_PAINT },
+      // apron bank law (docs/MAP-LAYOUT-BRIEF.md): at its ground's median height
+      { x: 143, z: -15, width: 56, length: 56, yawDeg: 0, level: 3.0, grade: 0, paint: WORN_YARD_PAINT },
+    ],
+    village: { x0: -126, x1: 40, z0: -92, z1: 180, cx: -4, cz: 14, feather: 52, flatten: 0.88, relief: 0.08 },
     landforms: [
       { kind: 'ridge', x: -214, z: -108, length: 310, width: 48, height: 3.8, yawDeg: -43, wetScale: 0.82 },
       { kind: 'ridge', x: 116, z: 158, length: 330, width: 50, height: 4.0, yawDeg: -44, wetScale: 0.82 },
       { kind: 'ridge', x: -246, z: 176, length: 190, width: 62, height: 4.6, yawDeg: 28 },
-      { kind: 'ridge', x: -46, z: 42, length: 214, width: 42, height: 5.2, yawDeg: 37, wetScale: 0.88, settlementScale: 0.68 },
       { kind: 'ridge', x: 214, z: -26, length: 186, width: 46, height: 4.8, yawDeg: -24, wetScale: 0.86 },
       { kind: 'knoll', x: 250, z: -194, rx: 88, rz: 64, height: 4.8, yawDeg: -18 },
       { kind: 'basin', x: -12, z: -224, rx: 112, rz: 72, height: -2.1, yawDeg: 12, wetScale: 0.9 },
+      // flood embankments along the outer banks of the braided reach and the stems, each the other's rotation about
+      // the char; the roads cut through them
+      ...[[-96.6, 105.3, 220], [88.6, -77.3, 220], [-164.8, -248.7, 160], [156.8, 276.7, 160], [-264.4, -150.5, 160],
+        [256.4, 178.5, 160]].map(([x, z, length]) => ({ kind: 'ridge', x, z, length, width: 26, height: 3.4, yawDeg: 45,
+        wetScale: 0.4 })),
+      // the paddy grid's cross bunds in the middle of the field, each pair turned about the char: hull-down cover
+      // facing both banks
+      ...[[-240, -110], [-250, 100], [-170, 140], [-60, -150], [-20, 50], [-330, -60]].flatMap(([x, z]) => [[x, z],
+        [-8 - x, 28 - z]]).map(([x, z]) => ({ kind: 'ridge', x, z, length: 70, width: 12, height: 2.0, yawDeg: -11,
+        wetScale: 0.2 })),
+      // the old terraces that flank the floodplain, a few metres above it (the Barind and Madhupur tracts on the Jamuna)
+      { kind: 'knoll', x: -420, z: 300, rx: 260, rz: 320, height: 8, wetScale: 0.2 },
+      { kind: 'knoll', x: 412, z: -272, rx: 260, rz: 320, height: 8, wetScale: 0.2 },
+      // paddy bunds on the flats on both sides of the river, and homestead mounds above the flood line
+      ...[[-300, -250, 140, 0], [-330, -150, 120, 90], [-345, 30, 80, 0], [-250, 260, 160, 30], [-90, 330, 150, 0],
+        [80, -300, 160, 0], [250, -260, 140, 90], [300, -60, 160, 0], [380, 120, 140, 90], [-180, 360, 120, 0],
+      ].map(([x, z, length, yawDeg]) => ({ kind: 'ridge', x, z, length, width: 12, height: 1.6, yawDeg,
+        wetScale: 0.9 })),
+      ...[[-250, 60], [-150, 230], [-20, 240], [120, -300], [280, 120], [40, -230]]
+        .map(([x, z]) => ({ kind: 'knoll', x, z, rx: 26, rz: 22, height: 3.2 })),
+      // the homestead mound in front of each deployment, which screens it from the other bank
+      { kind: 'knoll', x: -62, z: -272, rx: 32, rz: 28, height: 6, corridorScale: 1 },
+      { kind: 'knoll', x: 54, z: 300, rx: 32, rz: 28, height: 6, corridorScale: 1 },
+      // bunds by the crossings, on both banks
+      ...[[-190, -80, 90, 45], [182, 108, 90, 45], [-120, 150, 110, -45], [112, -122, 110, -45], [60, -90, 90, -11],
+        [-68, 118, 90, -11], [110, -40, 90, -11], [-118, 68, 90, -11]]
+        .map(([x, z, length, yawDeg]) => ({ kind: 'ridge', x, z, length, width: 12, height: 1.8, yawDeg,
+          wetScale: 0.9 })),
     ],
   },
   spawns: {
-    player: { x: -332, z: -382 },
+    // Alpha deploys on the south-east bank, bravo's seven pads on the north-west bank; their centroid is near the
+    // rotation of alpha's pad about the char. 836 m between the anchors.
+    player: { x: -86, z: -400 },
     enemies: [
-      { x: -156, z: 392 }, { x: -82, z: 420 }, { x: -10, z: 374 },
-      { x: 70, z: 414 }, { x: 148, z: 374 }, { x: 222, z: 405 }, { x: 294, z: 364 },
+      { x: -156, z: 422 }, { x: -82, z: 450 }, { x: -10, z: 404 },
+      { x: 70, z: 444 }, { x: 148, z: 404 }, { x: 222, z: 435 }, { x: 294, z: 394 },
     ],
   },
   splat: {
@@ -51,19 +137,38 @@ export default {
   vegetation: {
     species: ['palm', 'willow', 'eucalyptus', 'oak'], clusterMix: [['willow', 0.35], ['palm', 0.28], ['eucalyptus', 0.22], ['oak', 0.15]],
     loneMix: [['palm', 0.30], ['willow', 0.30], ['eucalyptus', 0.25], ['oak', 0.15]], rimMix: [['willow', 0.38], ['eucalyptus', 0.28], ['palm', 0.20], ['oak', 0.14]],
+    // GND (2026-10-15): the ring's trees at each species' own rim stature (vegetation.ts `ringStature`): eucalyptus x1.30 of the one mean
+    ringStature: 'species',
     clusterCount: 96, loneCount: 214, rimCount: 112, grassDensity: 1.22,
     clusterScrub: 2.2, bushCount: 1.45, bushSpecies: 'oak',
   },
   props: {
-    plan: ['marketRow', 'farmhouse', 'fishery', 'market', 'chapel', 'granary',
-      'compound', 'cornershop', 'ruin', 'boatshed', 'farmhouse', 'depot', 'marketRow', 'woodshed',
-      'boatshed', 'market', 'compound', 'farmhouse', 'granary', 'marketRow', 'depot', 'ruin',
-      'boatshed', 'cornershop', 'farmhouse', 'woodshed'],
+    // (2026-10-17, the maps lane; the fleet dressing rules 227, the coordinator's ruling) a fence run's module or gate that
+    // meets a building's plot is left out (props.ts dressingRules.fencesClearBuildings; no stub rule)
+    dressingRules: { fencesClearBuildings: true },
+    // regional-buildings lane: the Jamuna char tin-homestead kit (maps/regional/bengal.ts)
+    architecture: BUILDING_STYLES.delta.kit,
+    // The landmarks lane (2026-10-05; src/world/landmarks/temples.ts): the market village's terracotta aat-chala temple
+    // in the yard west of the square, north of the village's yard wall: the square brick cella on its plinth under
+    // the curved four-sided roof, the smaller cella and its roof above (eight slopes), the kalasa finial, the triple
+    // arched front faced with terracotta plaques turned toward the square.
+    // Round 3 (2026-10-07; gauntlet wave 203: "the temple should read aat-chala curved hips"): the hips of both tiers bow
+    // out in curves from the drooping eave corners, each with its terracotta rib; no grass up through the brick court.
+    landmarks: [
+      // round 2 (2026-10-06; gauntlet wave 158: the temple "sits on bare lawn with no courtyard, path or village"): its
+      // brick court, the temple standing on it (the court authored first: a dressing piece, it refuses nothing)
+      { kind: 'path', x: -44, z: -6, yawDeg: 45, name: "the temple's brick court", params: { length: 18, width: 18, surface: 'stone' } },
+      { kind: 'bengalTemple', x: -44, z: -6, yawDeg: 45, name: 'the aat-chala temple by the market', params: { side: 9 } },
+    ],
+    // (the maps lane, 2026-10-14: the plan is the char's own, CHAR_VILLAGE above; was the roadside plan's 26 entries
+    // ['marketRow', 'farmhouse', 'fishery', ...], most of which found no dry lot on the char)
+    plan: [],
+    plannedSites: CHAR_VILLAGE,
     destructibleBuildings: ['stilthouse', 'longhouse', 'fishershack', 'fieldhospital'],
     tacticalBeats: [
       { id: 'western-levee-fort', role: 'brawl', x: -286, z: -72, yawDeg: -34,
         structure: 'longhouse', redoubt: true, outcrop: { count: 5, radius: 9 }, wreck: true, wreckOffsetZ: -14 },
-      { id: 'river-observation-island', role: 'scout', x: 46, z: 192, yawDeg: 34,
+      { id: 'homestead-mound-watch', role: 'scout', x: -150, z: 230, yawDeg: 160,
         structure: 'stilthouse', outcrop: { count: 4, radius: 8, scaleMax: 2.5 } },
       { id: 'eastern-relief-station', role: 'support', x: 262, z: -164, yawDeg: -20,
         structure: 'fieldhospital', redoubt: true, outcrop: { count: 5, radius: 9 }, wreck: true, wreckOffsetX: 14 },
@@ -73,6 +178,14 @@ export default {
       [-286, 112, -202, 146, 2], [-248, -196, -166, -154, 3],
       [-82, -204, -6, -170, 2], [134, -164, 218, -126, 3],
       [178, 202, 270, 236, 2], [-168, 222, -78, 258, 3],
+      // homestead compound walls in the middle of the field, each pair turned about the char
+      ...[[-200, -60, -150, -70, 2], [-260, 80, -210, 70, 3], [-190, 160, -140, 150, 2], [-40, -140, 10, -150, 3],
+        [-320, -40, -270, -50, 2], [-120, 200, -70, 190, 3], [-380, 60, -330, 50, 2], [-400, -60, -350, -70, 3],
+        [-340, 140, -290, 130, 2],
+        // the market village's yard walls on the char and its landings on both banks
+        [18.5, 60.5, 57.7, 52.9, 2], [90, -60, 140, -70, 3], [60, -130, 110, -140, 2], [-70, -40, -40, -70, 3],
+      ].flatMap(([x0, z0, x1, z1, v]): [number, number, number, number, number][] => [[x0, z0, x1, z1, v],
+        [-8 - x0, 28 - z0, -8 - x1, 28 - z1, v]]),
     ],
     // Remote levee tracks do not carry a full utility line: marching poles
     // through the palm canopy produced bright diagonal clutter from above.
@@ -80,8 +193,8 @@ export default {
     haystacks: 18, rocks: 148, outcrops: 10, craters: 62, rubblePiles: 10,
     cropFields: 11, sandbagLines: 17, hedgehogs: 8,
     cropForm: 'wet-upright', // existing dry wetland-edge plots, not flooded paddies
-    tankWrecks: { era: 'modern', count: 6, debris: true,
-      ids: ['challenger2', 'leclerc', 'bmp3', 'm2a2_bradley', 'type99a', 'm551_sheridan'] },
+    // the map-vehicles lane (2026-10-06, the period ruling): the Jamuna: the Bangladesh Army's Type 59s
+    tankWrecks: WRECK_CASTS.delta,
     inhabit: {
       stalls: 5, benches: 4, coreClutter: 24, bales: 8, stooks: 10,
       pots: 8, troughs: 2, laundry: 4, handcarts: 4, carts: 4,
@@ -89,16 +202,39 @@ export default {
       roadFence: 'fencewattle', yardFence: 'fencewattle',
     },
   },
+  // The scenery lane (2026-10-03, world/scenery.ts; docs/MAP-LAYOUT-BRIEF.md "Scenery"): the Jamuna homesteads' rice
+  // straw, packed round a bamboo pole into tall stacks at the foot of each homestead mound.
+  scenery: {
+    landmarks: [
+      { kind: 'strawstack', x: -232, z: 74, name: 'the straw stacks at the west homestead' },
+      { kind: 'strawstack', x: -226, z: 66 },
+      { kind: 'strawstack', x: -134, z: 214, name: 'the straw stacks below the homestead mound' },
+      { kind: 'strawstack', x: -142, z: 206 },
+      { kind: 'strawstack', x: -4, z: 224, name: 'the straw stacks at the north homestead' },
+      { kind: 'strawstack', x: 104, z: -284, name: 'the straw stacks at the south homestead' },
+      { kind: 'strawstack', x: 112, z: -292 },
+      { kind: 'strawstack', x: 264, z: 104, name: 'the straw stacks at the east homestead' },
+      { kind: 'strawstack', x: 24, z: -214, name: 'the straw stacks at the levee homestead' },
+    ],
+  },
   horizon: {
-    baseHex: 0x436645, amp: 0.9, style: 'rolling', treeline: 0.96, treelineLayers: 3,
+    // the mountains lane (2026-10-03, gauntlet wave 15: "mountain ranges behind places that have none"): the Jamuna chars are a dead-flat
+    // floodplain: the ring's swells low, the far country plain (homestead tree lines over the water-braided flats)
+    baseHex: 0x436645, amp: 0.3, style: 'rolling', treeline: 0.96, treelineLayers: 3, panorama: { regional: 'plain' },
     forestHex: 0x244b2b, rockHex: 0x69705d, haze: 0.96, grain: 0.72,
   },
+  // round 71 (2026-09-25): the volumetric layer's cloudscape (engine/cloudscapes.ts; opt-in, ?clouds=volumetric)
+  clouds: { regime: 'towering-cumulus', windDirDeg: 110 },
   sky: {
     sunElevationDeg: 38, sunAzimuthDeg: 104, turbidity: 6.2, rayleigh: 1.75,
     mieCoefficient: 0.0085, mieDirectionalG: 0.84, fogDensity: 0.00076,
     fogTintHex: 0x849ea0, fogMix: 0.56, envIntensity: 0.22,
     cloudOpacity: 1.16, cloudOpacity2: 0.96, cloudTintHex: 0xdce4df,
-    sunIntensity: 3.55, sunColorHex: 0xffe7c5, hemiIntensity: 0.42, postExposure: 0.95,
+    sunIntensity: 4.1, sunColorHex: 0xfbeed6, hemiIntensity: 0.34, postExposure: 0.95, // lighting 2026-09-13: key/fill back toward the 1049e4e ratio (was 3.55 / 0xffe7c5 / 0.42); the dimmer, warmer key with a high hemisphere fill read flat next to the reference at identical poses
+    // 2026-10-01: the grounded light model's map levers (lightModel.ts LightingConfig)
+    lighting: { groundAlbedoHex: 0x61694b },
+    // 2026-10-14 (the SKY lane, SKY-02: a sky grade per place; atmosphere.ts sky grade, faded at a low sun and at night): a humid river delta — a milky jade-white haze band, a washed pale blue overhead
+    atmosphere: { horizonTintHex: 0xdfe4d8, horizonTintAmount: 0.5, horizonBandDeg: 12, zenithTintHex: 0x84a4c6, zenithTintAmount: 0.3 },
   },
   minimap: {
     base: [63, 100, 55], hard: [105, 98, 74], soft: [48, 77, 62],
@@ -107,4 +243,7 @@ export default {
     roadCasing: 'rgba(49,44,31,.92)', roadFill: 'rgba(174,157,116,.95)', buildingFill: '#d0c8b5',
   },
   shot: { pos: [248, 43, -274], look: [-34, -2, 72] },
+  // round 66 (2026-09-24, the FFT ocean): the river carries only the faintest ripple under a 2.4 m/s air; the
+  // owner's approved look is kept (amplitude 0.55)
+  ocean: { windSpeed: 2.4, windDirDeg: 110, fetchKm: 2, amplitude: 0.55, foam: 0, breakers: 0.05, caustics: 0.3 },
 } satisfies import('./contracts.ts').MapCompositionConfig;

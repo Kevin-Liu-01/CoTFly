@@ -1,11 +1,19 @@
 /** Reservoir-only construction: exchange accepted rubble for working waterworks. */
-import { BufferGeometry, Float32BufferAttribute } from 'three';
+import { BufferGeometry, ExtrudeGeometry, Float32BufferAttribute, Matrix4, Shape, Vector2, Vector3 } from 'three';
+import { mergeGeometries, mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { setObbShape, type CollisionRecord } from './collision.ts';
 import { slabBox } from './propGeometry.ts';
+import { PartSink, hashSeed, newRegionalParts, streamFrom, type RegionalBucket, type Rgb, type Vec3 } from './maps/regional/geometry.ts';
+import { DEFAULT_WEATHER, pickWeatherTints, weatherRegionalParts, type WeatherPalette } from './maps/regional/weather.ts';
+import { climateOf } from './maps/buildingStyleTable.ts';
+
+/** The kit's tint palettes with the place's weathering strengths (the map's row of the building-style table). */
+type WorksPalette = WeatherPalette & { readonly damp: number; readonly moss: number };
+import { emitRoof, roofGeometry, type RoofSpec } from './maps/regional/house.ts';
 
 type Point2 = readonly [number, number];
 type Point3 = readonly [number, number, number];
-type BucketName = 'stone' | 'wood' | 'dark';
+type BucketName = 'stone' | 'wood' | 'dark' | 'regionalStone' | 'curtain' | 'glass' | 'regionalRoof' | 'structureWood' | 'baked';
 export interface ReservoirWaterworksConfig {
   lakeIndex: number;
   kiosk: Point2;
@@ -22,28 +30,40 @@ interface WaterworksTerrain {
   getHeightAt(x: number, z: number): number;
   getWaterMaskAt(x: number, z: number): number;
   _roadDist(x: number, z: number): number;
+  /** (2026-10-21, waterBank.ts) the water's top over a body's floor (its level plus the map's depth); absent, the level. */
+  getWaterBodySurfaceAt?(x: number, z: number): number;
   _layout: {
     lakes: readonly { level?: number }[];
     spawns: { player: { x: number; z: number }; enemies: readonly { x: number; z: number }[] };
   };
 }
-interface Buckets { stone: BufferGeometry[]; wood: BufferGeometry[]; dark: BufferGeometry[] }
+interface Buckets {
+  stone: BufferGeometry[]; wood: BufferGeometry[]; dark: BufferGeometry[];
+  /** the regional kit's weathered stone and curtained panes (props.ts): the pump house draws in them when they exist */
+  regionalStone?: BufferGeometry[]; curtain?: BufferGeometry[];
+  /** (round 3c) the families of its roof, glazing, door and iron: each already standing on Reservoir, or no pump house */
+  glass?: BufferGeometry[]; regionalRoof?: BufferGeometry[]; structureWood?: BufferGeometry[]; baked?: BufferGeometry[];
+}
 interface Budget { triangles: number; sourceBytes: number; mergedBytes: number; geometries: number }
 interface Body {
   name: 'kiosk' | 'bank' | 'intake'; x: number; z: number; width: number; depth: number;
   bottom: number; top: number; collisionTop: number; supportMin: number; supportMax: number;
 }
-interface Piece { bucket: BucketName; geometry: BufferGeometry }
+/** A built piece; `kit`: the pump house's own kit parts (and its penstock's iron), budgeted under KIT_TRIANGLE_CEILING. */
+interface Piece { bucket: BucketName; geometry: BufferGeometry; kit?: boolean }
 interface Plan { bodies: Body[]; pipe: Point3[]; waterLevel: number }
 interface SiteRect { x0: number; z0: number; x1: number; z1: number }
 interface Support { min: number; max: number }
 interface PipeRoute { ax: number; az: number; dx: number; dz: number; nx: number; nz: number }
 interface DonorSelection { removed: Set<BufferGeometry>; ignored: Set<CollisionRecord> }
-export interface ReservoirWaterworksReceipt {
+interface ReservoirWaterworksReceipt {
   status: 'built' | 'unavailable' | 'unsafe' | 'budget';
   donors: number;
   before: Budget;
+  /** the works outside the kit (the bank, the intake, their screens, caps and braces): at or under the donors */
   after: Budget;
+  /** the kit's own parts (round 3c): under KIT_TRIANGLE_CEILING */
+  kit: Budget;
   bodies: Body[];
   pipe: Point3[];
 }
@@ -63,6 +83,9 @@ function addBudget(out: Budget, geometry: BufferGeometry): void {
     out.mergedBytes += indices * attribute.itemSize * attribute.array.BYTES_PER_ELEMENT;
   }
 }
+
+/** (2026-10-21) the bank's coping over its highest ground (the base's 1.1 m over the floor less its 0.18 m shore). */
+const BANK_COPING_OVER_GROUND_M = 0.92;
 
 function safePoint(field: WaterworksTerrain, x: number, z: number): boolean {
   if (!Number.isFinite(x) || !Number.isFinite(z) || Math.max(Math.abs(x), Math.abs(z)) > 455
@@ -97,7 +120,7 @@ function sampleBodySupport(name: Body['name'], field: WaterworksTerrain, rect: S
 }
 
 function planBody(name: Body['name'], center: Point2, width: number, depth: number,
-  field: WaterworksTerrain, level: number, blockers: readonly CollisionRecord[],
+  field: WaterworksTerrain, level: number, surface: number, blockers: readonly CollisionRecord[],
   ignored: ReadonlySet<CollisionRecord>): Body | null {
   const [x, z] = center, x0 = x - width / 2, x1 = x + width / 2;
   const z0 = z - depth / 2, z1 = z + depth / 2;
@@ -106,11 +129,15 @@ function planBody(name: Body['name'], center: Point2, width: number, depth: numb
   const support = sampleBodySupport(name, field, { x0, z0, x1, z1 });
   if (!support) return null;
   const { min, max } = support;
-  if (name === 'kiosk' ? max - min > 0.65 : min < level - 0.02 || max > level + 0.4) return null;
-  // Water height is the visible liquid surface, not a claim about the lakebed.
+  // (2026-10-21, waterBank.ts) a hydraulic body's dry side stands at most 0.4 m over the water's top: the shore now meets
+  // the water there (it had lain on the floor, under the water's edge)
+  if (name === 'kiosk' ? max - min > 0.65 : min < level - 0.02 || max > surface + 0.4) return null;
+  // The level is the floor the water stands on (the planar core's bed); the bodies' heights keep to it.
   // Both hydraulic foundations continue below it; the dry body buries its toe.
   const bottom = name === 'kiosk' ? min - 0.12 : level - 1.2;
-  const top = name === 'kiosk' ? max + 3.2 : level + (name === 'intake' ? 7.4 : 1.1);
+  // (2026-10-21, waterBank.ts) the bank's coping stands at least BANK_COPING_OVER_GROUND_M over its highest ground: the
+  // shore that now meets the water's top (on the base's shore, 0.18 m over the floor, the level's 1.1 m held it)
+  const top = name === 'kiosk' ? max + 3.2 : name === 'intake' ? level + 7.4 : Math.max(level + 1.1, max + BANK_COPING_OVER_GROUND_M);
   return { name, x, z, width, depth, bottom, top, collisionTop: top + 0.06,
     supportMin: min, supportMax: max };
 }
@@ -180,9 +207,11 @@ function planWorks(config: ReservoirWaterworksConfig, field: WaterworksTerrain,
   const waterLevel = field._layout.lakes[config.lakeIndex]?.level;
   if (!Number.isFinite(waterLevel)) return null;
   const level = waterLevel!;
-  const kiosk = planBody('kiosk', config.kiosk, 6, 6, field, level, blockers, ignored);
-  const bank = planBody('bank', config.bank, 7, 12, field, level, blockers, ignored);
-  const intake = planBody('intake', config.intake, 7, 6, field, level, blockers, ignored);
+  const top = field.getWaterBodySurfaceAt?.(config.intake[0], config.intake[1]) ?? Number.NaN;
+  const surface = top === top ? top : level;
+  const kiosk = planBody('kiosk', config.kiosk, 6, 6, field, level, surface, blockers, ignored);
+  const bank = planBody('bank', config.bank, 7, 12, field, level, surface, blockers, ignored);
+  const intake = planBody('intake', config.intake, 7, 6, field, level, surface, blockers, ignored);
   if (!kiosk || !bank || !intake) return null;
   // Bank and intake share one closed, supported interface, not a water gap.
   if (Math.abs(bank.x + bank.width / 2 - (intake.x - intake.width / 2)) > 0.001
@@ -192,11 +221,55 @@ function planWorks(config: ReservoirWaterworksConfig, field: WaterworksTerrain,
 }
 
 function piece(out: Piece[], bucket: BucketName, name: string,
-  width: number, height: number, depth: number, x: number, y: number, z: number): BufferGeometry {
+  width: number, height: number, depth: number, x: number, y: number, z: number, quoin = 0): BufferGeometry {
   const geometry = slabBox(width, height, depth, 0.65);
   geometry.name = `reservoir-${name}`;
   geometry.translate(x, y, z);
   out.push({ bucket, geometry });
+  if (quoin > 0) {
+    // (the r2 sweep, 2026-10-16: the bank and the intake were plain boxes) the dressed quoins up each corner of the
+    // masonry, `quoin` along each face and 3 cm proud of the hard plan (shallow trim, no collision slot: the body's OBB
+    // stays the record), their heads at the body's top under the cap's edge; each strip meets the body at its corner's
+    // head, so the body and its quoins are one piece of masonry. Its own geometry: the body keeps the exact plan.
+    const t = 0.03, w = width / 2, d = depth / 2, y0 = y - height / 2, y1 = y + height / 2;
+    const pos: number[] = [], uv: number[] = [];
+    const tri = (a: Vec3, b: Vec3, c: Vec3) => {
+      for (const p of [a, b, c]) pos.push(p[0], p[1], p[2]);
+      // the slabs' metric density on the face the triangle lies in
+      const ux = Math.abs(b[2] - a[2]) + Math.abs(c[2] - a[2]) > Math.abs(b[0] - a[0]) + Math.abs(c[0] - a[0]);
+      for (const p of [a, b, c]) uv.push((ux ? p[2] : p[0]) * 0.65, (a[1] === b[1] && b[1] === c[1] ? (ux ? p[0] : p[2]) : p[1]) * 0.65);
+    };
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      // the strip's section round the corner (outer corner, legs back to the faces), counter-clockwise seen from above
+      // when sx * sz > 0
+      const P: Array<[number, number]> = [[sx * w, sz * (d - quoin)], [sx * (w + t), sz * (d - quoin)], [sx * (w + t), sz * (d + t)],
+        [sx * (w - quoin), sz * (d + t)], [sx * (w - quoin), sz * d], [sx * w, sz * d]];
+      const at = (k: number, yy: number): Vec3 => [x + P[k][0], yy, z + P[k][1]];
+      const wind = (a: Vec3, b: Vec3, c: Vec3, out: Vec3) => {
+        const n = [(b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]), (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+          (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])];
+        if (n[0] * out[0] + n[1] * out[1] + n[2] * out[2] >= 0) tri(a, b, c); else tri(a, c, b);
+      };
+      // the four faces that show (the leg ends and the two outer faces); the two on the body's faces are inside it
+      for (const [k, out] of [[0, [0, 0, -sz]], [1, [sx, 0, 0]], [2, [0, 0, sz]], [3, [-sx, 0, 0]]] as Array<[number, Vec3]>) {
+        wind(at(k, y0), at(k + 1, y0), at(k + 1, y1), out);
+        wind(at(k, y0), at(k + 1, y1), at(k, y1), out);
+      }
+      // its head: the L in two quads, the inner corner on the body's own corner
+      for (const q of [[0, 1, 2, 5], [5, 2, 3, 4]]) {
+        wind(at(q[0], y1), at(q[1], y1), at(q[2], y1), [0, 1, 0]);
+        wind(at(q[0], y1), at(q[2], y1), at(q[3], y1), [0, 1, 0]);
+      }
+    }
+    const strips = new BufferGeometry();
+    strips.setAttribute('position', new Float32BufferAttribute(pos, 3));
+    strips.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+    strips.computeVertexNormals();
+    const quoins = mergeVertices(strips);
+    strips.dispose();
+    quoins.name = `reservoir-${name}-quoins`;
+    out.push({ bucket, geometry: quoins });
+  }
   return geometry;
 }
 
@@ -225,10 +298,449 @@ function shapeIntakeHood(geometry: BufferGeometry, body: Body): void {
   body.collisionTop = highest;
 }
 
-function buildBodies(plan: Plan, out: Piece[]): void {
+/** The pump house's openings, in its own face frames (u along the face as seen from outside, metres from its centre). */
+const KIOSK_DOOR = { u: 1.3, width: 1.15, height: 2.15, depth: 0.3 } as const;
+const KIOSK_WINDOWS = { us: [-1.35, 1.35], width: 1.0, sillBelowTop: 2.05, headBelowTop: 0.7, depth: 0.22 } as const;
+/** The rising-damp band's cut (m over the lowest ground) and weather.ts DAMP_TABLE's darkening at the foot and the cut. */
+const KIOSK_DAMP_CUT_M = 1.0, KIOSK_DAMP_FOOT = 0.648, KIOSK_DAMP_AT_CUT = 0.93;
+/** Dressed stone at the openings (lintels, reveals, sills): a lighter, warmer course of the same greywacke. */
+const KIOSK_DRESSED: Rgb = [1.14, 1.11, 1.05];
+/** The plinth under the damp cut: a darker, cooler course (the masonry's foot, laid in harder stone). */
+const KIOSK_PLINTH: Rgb = [0.86, 0.86, 0.89];
+
+interface KioskFace { n: Vec3; r: Vec3; c: Vec3; half: number }
+
+/**
+ * Round 3c (gauntlet wave 250's follow-ups; the coordinator's ruling, 2026-10-07: the kit's own parts under a ceiling of
+ * their own, KIT_TRIANGLE_CEILING): the pump house under a hipped roof of the Eifel slate on its cornice, its corners
+ * quoined, a plinth course at the damp line with the damp rising over it, its windows glazed dark (an unmanned house,
+ * unlit at night) and a lantern by the door lit at night (the curtain family) with a faint warmth on the wall and the
+ * step under it, a painted plank door on its frame with strap hinges, the vent a louvred opening in a reveal under a
+ * stone hood, the gutters and the downpipe in painted iron, and the penstock cast iron with its flanges and its collar
+ * at the wall (the baked family's vertex colour, rust in its paint).
+ */
+const KIOSK_ROOF: RoofSpec = { kind: 'hip', pitchDeg: 34, eave: 0.42, verge: 0.42, thickness: 0.08, bucket: 'roof', ridge: 'saddle' };
+/** The cornice under the eaves: its height and its projection at the top. */
+const KIOSK_CORNICE = { height: 0.26, out: 0.14 } as const;
+/** The lantern beside the door: its offset along the face from the door's side, its height over the threshold. */
+const KIOSK_LANTERN = { side: 0.42, over: 2.02, out: 0.26 } as const;
+/** The louvred vent on the east wall: its opening (face u and heights under the top) and its reveal. */
+const KIOSK_VENT = { u: 1.3, half: 0.62, belowTop0: 1.15, belowTop1: 0.5, depth: 0.18 } as const;
+/** The kit's own parts (the kiosk's and its penstock's iron) may draw at most this many triangles (the coordinator). */
+const KIT_TRIANGLE_CEILING = 1500;
+/** The painted iron: the gutters' and the downpipe's grey, the penstock's cast iron, its rust. */
+const IRON_GREY: Rgb = [0.34, 0.35, 0.35], CAST_IRON: Rgb = [0.25, 0.24, 0.23], RUST: Rgb = [0.42, 0.25, 0.15];
+/** The door's paint (an Eifel works green), worn to the grey timber at its foot and bleached toward its head. */
+const DOOR_PAINT: Rgb = [0.21, 0.31, 0.25], BARE_TIMBER: Rgb = [0.42, 0.4, 0.36];
+
+/**
+ * The pump house in the Reservoir's regional kit (the Eifel kit, maps/regional/eifel.ts): its walls are the weathered
+ * greywacke Reservoir's houses already draw (regionalStone: the building's tint, the rising damp at the foot), on
+ * exactly the old body's hard plan, with dressed lintels and reveals; round 3c as above. No new material family (each
+ * family it draws in already stands on Reservoir: the guard in composeReservoirWaterworks), no collision part, no draw
+ * from any props stream (the tints and the look come from the kiosk's own hashed streams). Built in world coordinates so
+ * the walls stand on the hard plan to the float.
+ */
+function buildKitKiosk(kiosk: Body, field: WaterworksTerrain, palette: WorksPalette, out: Piece[]): void {
+  const sink = new PartSink([2.37, 1.13]);
+  const tints = pickWeatherTints(palette, streamFrom(hashSeed('reservoir:waterworks:kiosk', kiosk.x, kiosk.z)));
+  const tint = tints.stone;
+  // the look's own stream (the stains' places, the coping's lengths): the tints' stream is never moved by it
+  const look = streamFrom(hashSeed('reservoir:waterworks:kiosk:look', kiosk.x, kiosk.z));
+  const damp = Math.min(1, Math.max(0, palette.damp));
+  const ground = kiosk.supportMin, yb = kiosk.bottom, yt = kiosk.top, yc = ground + KIOSK_DAMP_CUT_M;
+  const kFoot = 1 - (1 - KIOSK_DAMP_FOOT) * damp, kCut = 1 - (1 - KIOSK_DAMP_AT_CUT) * damp;
+  // Piecewise linear over the only heights every wall edge carries (foot, cut, top): neighbouring wall pieces agree
+  // along every shared edge, whatever their openings.
+  const damped = (y: number): number => y <= yc
+    ? kFoot + (kCut - kFoot) * Math.max(0, (y - yb) / (yc - yb))
+    : kCut + (1 - kCut) * Math.min(1, (y - yc) / (yt - yc));
+  const colour = (k: Rgb, shade = 1) => (p: Vec3): Rgb => {
+    const f = damped(p[1]) * shade;
+    return [Math.min(1.2, tint[0] * k[0] * f), Math.min(1.2, tint[1] * k[1] * f), Math.min(1.2, tint[2] * k[2] * f)];
+  };
+  const PLAIN: Rgb = [1, 1, 1];
+  const hw = kiosk.width / 2, hd = kiosk.depth / 2;
+  const face = (n: Vec3, r: Vec3, half: number): KioskFace => ({ n, r, half,
+    c: [kiosk.x + n[0] * hw, 0, kiosk.z + n[2] * hd] });
+  const south = face([0, 0, -1], [-1, 0, 0], hw), north = face([0, 0, 1], [1, 0, 0], hw);
+  const west = face([-1, 0, 0], [0, 0, 1], hd), east = face([1, 0, 0], [0, 0, -1], hd);
+  const at = (f: KioskFace, u: number, y: number, inset = 0): Vec3 =>
+    [f.c[0] + f.r[0] * u - f.n[0] * inset, y, f.c[2] + f.r[2] * u - f.n[2] * inset];
+  /** One quad wound counter-clockwise as seen from the side `facing` points to. */
+  const quad = (bucket: RegionalBucket, pts: Vec3[], facing: Vec3, opts: Parameters<PartSink['quad']>[5] = {}): void => {
+    const [a, b, c] = pts;
+    const nx = (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]);
+    const ny = (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]);
+    const nz = (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    const ordered = nx * facing[0] + ny * facing[1] + nz * facing[2] >= 0 ? pts : [...pts].reverse();
+    sink.quad(bucket, ordered[0], ordered[1], ordered[2], ordered[3], opts);
+  };
+  const UP: Vec3 = [0, 1, 0], DOWN: Vec3 = [0, -1, 0];
+  const minus = (v: Vec3): Vec3 => [-v[0], -v[1], -v[2]];
+  /** A wall piece on a face, cut at the damp band when it spans it: the plinth course under the cut, the wall over it. */
+  const wall = (f: KioskFace, u0: number, u1: number, y0: number, y1: number, k: Rgb = PLAIN): void => {
+    const cuts = y0 < yc && yc < y1 ? [y0, yc, y1] : [y0, y1];
+    for (let i = 0; i + 1 < cuts.length; i++) {
+      const plinth = cuts[i + 1] <= yc && k === PLAIN;
+      quad('regionalStone', [at(f, u0, cuts[i]), at(f, u1, cuts[i]), at(f, u1, cuts[i + 1]), at(f, u0, cuts[i + 1])], f.n,
+        { colourAt: colour(plinth ? KIOSK_PLINTH : k) });
+    }
+  };
+  /** An opening's reveal (its two jambs, soffit and floor in dressed stone) back to `depth`. */
+  const reveal = (f: KioskFace, u0: number, u1: number, y0: number, y1: number, depth: number): void => {
+    const neg: Vec3 = [-f.r[0], 0, -f.r[2]];
+    quad('regionalStone', [at(f, u0, y0), at(f, u0, y0, depth), at(f, u0, y1, depth), at(f, u0, y1)], f.r,
+      { colourAt: colour(KIOSK_DRESSED, 0.8) });
+    quad('regionalStone', [at(f, u1, y0), at(f, u1, y1), at(f, u1, y1, depth), at(f, u1, y0, depth)], neg,
+      { colourAt: colour(KIOSK_DRESSED, 0.8) });
+    quad('regionalStone', [at(f, u0, y1), at(f, u1, y1), at(f, u1, y1, depth), at(f, u0, y1, depth)], DOWN,
+      { colourAt: colour(KIOSK_DRESSED, 0.66) });
+    quad('regionalStone', [at(f, u0, y0), at(f, u0, y0, depth), at(f, u1, y0, depth), at(f, u1, y0)], UP,
+      { colourAt: colour(KIOSK_DRESSED) });
+  };
+  /** A face pierced by openings [u0, u1, y0, y1] (sorted along u): full piers, the wall under each and the dressed
+   * lintel course over it. */
+  const pierced = (f: KioskFace, openings: Array<[number, number, number, number]>): void => {
+    let u = -f.half;
+    for (const [u0, u1, y0, y1] of openings) {
+      wall(f, u, u0, yb, yt);
+      if (y0 > yb) wall(f, u0, u1, yb, y0);
+      const lintel = Math.min(yt, y1 + 0.24);
+      wall(f, u0, u1, y1, lintel, KIOSK_DRESSED);
+      if (lintel < yt) wall(f, u0, u1, lintel, yt);
+      u = u1;
+    }
+    wall(f, u, f.half, yb, yt);
+  };
+  // the door: its threshold a step over the highest ground along it (sampled on the face line), never over the cut
+  let doorGround = -Infinity;
+  for (let t = 0; t <= 4; t++) {
+    const p = at(south, KIOSK_DOOR.u - KIOSK_DOOR.width / 2 + KIOSK_DOOR.width * t / 4, 0);
+    doorGround = Math.max(doorGround, field.getHeightAt(p[0], p[2]));
+  }
+  const dU0 = KIOSK_DOOR.u - KIOSK_DOOR.width / 2, dU1 = KIOSK_DOOR.u + KIOSK_DOOR.width / 2;
+  const thr = Math.min(Math.max(doorGround, ground) + 0.15, yc - 0.05), head = thr + KIOSK_DOOR.height;
+  // (the windows: high sills, iron frames)
+  const sill = yt - KIOSK_WINDOWS.sillBelowTop, wHead = yt - KIOSK_WINDOWS.headBelowTop;
+  const windows = KIOSK_WINDOWS.us.map((u): [number, number, number, number] =>
+    [u - KIOSK_WINDOWS.width / 2, u + KIOSK_WINDOWS.width / 2, sill, wHead]);
+  const vent: [number, number, number, number] = [KIOSK_VENT.u - KIOSK_VENT.half, KIOSK_VENT.u + KIOSK_VENT.half, yt - KIOSK_VENT.belowTop0,
+    yt - KIOSK_VENT.belowTop1];
+  pierced(south, [[dU0, dU1, thr, head]]);
+  pierced(west, windows);
+  wall(north, -north.half, north.half, yb, yt);
+  pierced(east, [vent]);
+  reveal(south, dU0, dU1, thr, head, KIOSK_DOOR.depth);
+  for (const [u0, u1, y0, y1] of windows) reveal(west, u0, u1, y0, y1, KIOSK_WINDOWS.depth);
+  reveal(east, vent[0], vent[1], vent[2], vent[3], KIOSK_VENT.depth);
+  // the stone sills under the windows: 5 cm proud of the hard plan, dressing only (no collision part)
+  for (const [u0, u1, y0] of windows) {
+    const s0 = u0 - 0.08, s1 = u1 + 0.08, o = -0.05, sy = y0 - 0.08, decor = { colourAt: colour(KIOSK_DRESSED), decor: true };
+    quad('regionalStone', [at(west, s0, y0, o), at(west, s0, y0), at(west, s1, y0), at(west, s1, y0, o)], UP, decor);
+    quad('regionalStone', [at(west, s0, sy, o), at(west, s1, sy, o), at(west, s1, y0, o), at(west, s0, y0, o)], west.n, decor);
+    quad('regionalStone', [at(west, s0, sy, o), at(west, s0, sy), at(west, s1, sy), at(west, s1, sy, o)], DOWN, decor);
+  }
+  // ---- the walls' dressing (decor): the plinth course, the quoins, the cornice, the damp, the spill, the step, the hood
+  const dressing = (k: Rgb, shade = 1) => ({ colourAt: colour(k, shade), decor: true });
+  /** A box proud of a face: u0..u1 along it, y0..y1, from the wall plane out to `o` (its back face in the wall left out;
+   * `edges` false: its face alone, a quoin's 2.5 cm sides being under a pixel at any range a hull sees it from). */
+  const proud = (f: KioskFace, u0: number, u1: number, y0: number, y1: number, o: number, k: Rgb, edges = true): void => {
+    const neg: Vec3 = [-f.r[0], 0, -f.r[2]], opts = dressing(k);
+    quad('regionalStone', [at(f, u0, y0, -o), at(f, u1, y0, -o), at(f, u1, y1, -o), at(f, u0, y1, -o)], f.n, opts);
+    if (!edges) return;
+    quad('regionalStone', [at(f, u0, y1), at(f, u0, y1, -o), at(f, u1, y1, -o), at(f, u1, y1)], UP, opts);
+    {
+      quad('regionalStone', [at(f, u0, y0), at(f, u0, y1), at(f, u0, y1, -o), at(f, u0, y0, -o)], neg, opts);
+      quad('regionalStone', [at(f, u1, y0), at(f, u1, y0, -o), at(f, u1, y1, -o), at(f, u1, y1)], f.r, opts);
+    }
+  };
+  // the plinth course at the damp line: a weathered ledge 5 cm proud, its top falling outward, broken at the door, the
+  // penstock's collar and the downpipe's shoe
+  const PC0 = yc - 0.06, PC1 = yc + 0.06, PCO = 0.05;
+  const pipeU = -1.5, downU = 2.3;
+  const course = (f: KioskFace, gaps: Array<[number, number]>): void => {
+    let u = -f.half - PCO;
+    for (const [g0, g1] of [...gaps, [f.half + PCO, f.half + PCO] as [number, number]]) {
+      if (g0 - u > 0.05) {
+        const neg: Vec3 = [-f.r[0], 0, -f.r[2]], opts = dressing(KIOSK_DRESSED, 0.92);
+        quad('regionalStone', [at(f, u, PC0, -PCO), at(f, g0, PC0, -PCO), at(f, g0, PC1 - 0.02, -PCO), at(f, u, PC1 - 0.02, -PCO)], f.n, opts);
+        quad('regionalStone', [at(f, u, PC1, 0), at(f, u, PC1 - 0.02, -PCO), at(f, g0, PC1 - 0.02, -PCO), at(f, g0, PC1, 0)], [f.n[0], 1, f.n[2]], opts);
+        quad('regionalStone', [at(f, u, PC0), at(f, g0, PC0), at(f, g0, PC0, -PCO), at(f, u, PC0, -PCO)], DOWN, opts);
+        if (u > -f.half) quad('regionalStone', [at(f, u, PC0), at(f, u, PC0, -PCO), at(f, u, PC1 - 0.02, -PCO), at(f, u, PC1)], neg, opts);
+        if (g0 < f.half) quad('regionalStone', [at(f, g0, PC0), at(f, g0, PC1), at(f, g0, PC1 - 0.02, -PCO), at(f, g0, PC0, -PCO)], f.r, opts);
+      }
+      u = g1;
+    }
+  };
+  course(south, [[dU0, dU1]]);
+  course(north, []);
+  course(west, []);
+  course(east, [[pipeU - 0.55, pipeU + 0.55], [downU - 0.12, downU + 0.12]]);
+  // the quoins: dressed blocks up each corner from the course to the cornice, long and short by turns on each face
+  const CQ0 = PC1 + 0.02, CQ1 = yt - KIOSK_CORNICE.height - 0.02, QO = 0.025;
+  // (seven courses whatever the ground's fall under the plan: the kit's parts keep one count on every seed's terrain)
+  const blocks = 7, bh = (CQ1 - CQ0) / blocks;
+  const corners: Array<[KioskFace, KioskFace]> = [[south, east], [east, north], [north, west], [west, south]];
+  for (const [fa, fb] of corners) for (let k = 0; k < blocks; k++) {
+    const y0 = CQ0 + k * bh + 0.01, y1 = CQ0 + (k + 1) * bh - 0.01, long = k % 2 === 0;
+    // (fa's end at +half, fb's start at -half: the corner they share)
+    proud(fa, fa.half - (long ? 0.44 : 0.27), fa.half + QO, y0, y1, QO, KIOSK_DRESSED, false);
+    proud(fb, -fb.half - QO, -fb.half + (long ? 0.27 : 0.44), y0, y1, QO, KIOSK_DRESSED, false);
+  }
+  // the cornice under the eaves: a cove from the wall out to its crown, mitred at the corners
+  for (const f of [south, east, north, west]) {
+    const c0 = yt - KIOSK_CORNICE.height, o = KIOSK_CORNICE.out, opts = dressing(KIOSK_DRESSED, 0.96);
+    const ext = (y: number, d: number): [Vec3, Vec3] => [at(f, -f.half - d, y, -d), at(f, f.half + d, y, -d)];
+    const rows: Array<[number, number]> = [[c0, 0], [c0 + 0.08, 0.035], [yt - 0.06, o], [yt, o]];
+    for (let i = 0; i + 1 < rows.length; i++) {
+      const [ya, da] = rows[i], [yb2, db] = rows[i + 1];
+      const [a0, a1] = ext(ya, da), [b0, b1] = ext(yb2, db);
+      quad('regionalStone', [a0, a1, b1, b0], [f.n[0], i === 0 ? 0.3 : 0, f.n[2]], opts);
+    }
+    const [t0, t1] = ext(yt, o), [w0, w1] = ext(yt, 0);
+    quad('regionalStone', [w0, w1, t1, t0], UP, opts);
+  }
+  // the damp rising over the course: ragged stains a hand to two over it, darker at their foot, their tops the wall's
+  // own colour (each stain's tint fades to 1 at its top edge); kept off the openings, the quoins and the iron
+  const stain = (f: KioskFace, u: number, w: number, h: number, deep: number): void => {
+    const y0 = PC1 + 0.004, y1 = y0 + h;
+    const k = (p: Vec3): Rgb => { const t = Math.max(0, Math.min(1, (p[1] - y0) / h)), d = 1 - deep * (1 - t) ** 1.5; return [d, d * 1.01, d * 1.02]; };
+    const fade = (p: Vec3): Rgb => { const c = colour(PLAIN)(p), m = k(p); return [c[0] * m[0], c[1] * m[1], c[2] * m[2]]; };
+    // (two quads: the stain's top ragged in a shallow arch)
+    const ym = y1 + h * (look() - 0.5) * 0.4;
+    quad('regionalStone', [at(f, u - w / 2, y0, -0.004), at(f, u, y0, -0.004), at(f, u, ym, -0.004), at(f, u - w / 2, y1 * 0.6 + y0 * 0.4, -0.004)], f.n,
+      { decor: true, colourAt: fade });
+    quad('regionalStone', [at(f, u, y0, -0.004), at(f, u + w / 2, y0, -0.004), at(f, u + w / 2, y1 * 0.7 + y0 * 0.3, -0.004), at(f, u, ym, -0.004)], f.n,
+      { decor: true, colourAt: fade });
+  };
+  const stainSpans: Array<[KioskFace, Array<[number, number]>]> = [
+    [north, [[-2.4, 2.4]]], [west, [[-2.4, 2.4]]], [east, [[-0.9, 1.9]]], [south, [[-2.4, -0.6]]],
+  ];
+  for (const [f, spans] of stainSpans) for (const [u0, u1] of spans) {
+    for (let u = u0; u < u1 - 0.3;) {
+      const w = 0.45 + look() * 0.55;
+      if (u + w > u1) break;
+      if (look() < 0.75) stain(f, u + w / 2, w, 0.18 + look() * 0.42, 0.18 + look() * 0.16);
+      u += w + 0.15 + look() * 0.5;
+    }
+  }
+  // the door's step: a dressed block before the threshold, warm under the lantern
+  const lanternU = dU0 - KIOSK_LANTERN.side, lanternY = thr + KIOSK_LANTERN.over;
+  const warmAt = (cu: number, cy: number, r: number, base: (p: Vec3) => Rgb) => (p: Vec3): Rgb => {
+    // the lantern's light, faint and warm, falling off to nothing at r from the point under it (the south face's u runs
+    // along -x: u = kiosk.x - x), the step's depth out from the wall counted a little longer
+    const d = Math.hypot((kiosk.x - p[0]) - cu, (p[1] - cy) * 0.8, Math.max(0, kiosk.z - hd - p[2]) * 1.2), w = Math.max(0, 1 - d / r) ** 2;
+    const c = base(p);
+    return [Math.min(1.2, c[0] * (1 + 0.16 * w)), Math.min(1.2, c[1] * (1 + 0.09 * w)), Math.min(1.2, c[2] * (1 - 0.02 * w))];
+  };
+  {
+    const s0 = dU0 - 0.25, s1 = dU1 + 0.25, o = 0.42, stepTop = thr - 0.005;
+    const opts = { decor: true, colourAt: warmAt(lanternU, thr, 1.6, colour(KIOSK_DRESSED, 0.95)) };
+    quad('regionalStone', [at(south, s0, stepTop, -o), at(south, s0, stepTop), at(south, s1, stepTop), at(south, s1, stepTop, -o)], UP, opts);
+    quad('regionalStone', [at(south, s0, ground - 0.1, -o), at(south, s1, ground - 0.1, -o), at(south, s1, stepTop, -o), at(south, s0, stepTop, -o)], south.n, opts);
+    quad('regionalStone', [at(south, s0, ground - 0.1), at(south, s0, ground - 0.1, -o), at(south, s0, stepTop, -o), at(south, s0, stepTop)],
+      [-south.r[0], 0, -south.r[2]], opts);
+    quad('regionalStone', [at(south, s1, ground - 0.1), at(south, s1, stepTop), at(south, s1, stepTop, -o), at(south, s1, ground - 0.1, -o)], south.r, opts);
+  }
+  // the spill on the wall under the lantern: a patch 6 mm proud in a grid, its edges the wall's own colour
+  {
+    const u0 = Math.max(-south.half + 0.5, lanternU - 0.75), u1 = dU0 - 0.03, y0 = PC1 + 0.01, y1 = Math.min(yt - KIOSK_CORNICE.height - 0.05, lanternY + 0.5);
+    const NU = 3, NY = 4;
+    const tone = warmAt(lanternU, lanternY - 0.2, 1.25, colour(PLAIN));
+    for (let i = 0; i < NU; i++) for (let j = 0; j < NY; j++) {
+      const ua = u0 + (u1 - u0) * i / NU, ub = u0 + (u1 - u0) * (i + 1) / NU, ya = y0 + (y1 - y0) * j / NY, yb3 = y0 + (y1 - y0) * (j + 1) / NY;
+      quad('regionalStone', [at(south, ua, ya, -0.006), at(south, ub, ya, -0.006), at(south, ub, yb3, -0.006), at(south, ua, yb3, -0.006)], south.n,
+        { decor: true, colourAt: tone });
+    }
+  }
+  // the vent's hood: a dressed stone drip over its head, its top falling outward
+  {
+    const h0 = vent[3] + 0.1, h1 = h0 + 0.12, o = 0.13, u0 = vent[0] - 0.14, u1 = vent[1] + 0.14, opts = dressing(KIOSK_DRESSED);
+    const neg: Vec3 = [-east.r[0], 0, -east.r[2]];
+    quad('regionalStone', [at(east, u0, h0, -o), at(east, u1, h0, -o), at(east, u1, h1 - 0.05, -o), at(east, u0, h1 - 0.05, -o)], east.n, opts);
+    quad('regionalStone', [at(east, u0, h1), at(east, u0, h1 - 0.05, -o), at(east, u1, h1 - 0.05, -o), at(east, u1, h1)], [east.n[0], 1, east.n[2]], opts);
+    quad('regionalStone', [at(east, u0, h0), at(east, u1, h0), at(east, u1, h0, -o), at(east, u0, h0, -o)], DOWN, opts);
+    quad('regionalStone', [at(east, u0, h0), at(east, u0, h0, -o), at(east, u0, h1 - 0.05, -o), at(east, u0, h1)], neg, opts);
+    quad('regionalStone', [at(east, u1, h0), at(east, u1, h1), at(east, u1, h1 - 0.05, -o), at(east, u1, h0, -o)], east.r, opts);
+  }
+  // ---- the door: painted planks at the back of the reveal, the frame round them, two strap hinges and the latch
+  {
+    const d = KIOSK_DOOR.depth, planks = 6, pw = (dU1 - dU0 - 0.12) / planks, gap = 0.008;
+    // the frame: jambs and head in the door's timber, 6 cm wide, on the reveal's back
+    const paint = (shade: number) => (p: Vec3): Rgb => {
+      const t = Math.max(0, Math.min(1, (p[1] - thr) / KIOSK_DOOR.height)), bare = Math.max(0, 1 - (p[1] - thr) / 0.22);
+      const bleach = 1 + 0.18 * t;
+      const c: Rgb = [DOOR_PAINT[0] * bleach, DOOR_PAINT[1] * bleach, DOOR_PAINT[2] * bleach];
+      return [shade * (c[0] + (BARE_TIMBER[0] - c[0]) * bare), shade * (c[1] + (BARE_TIMBER[1] - c[1]) * bare), shade * (c[2] + (BARE_TIMBER[2] - c[2]) * bare)];
+    };
+    const board = (u0: number, u1: number, y0: number, y1: number, inset: number, thick: number, shade: number) => {
+      const front = inset - thick, opts = { colourAt: paint(shade) };
+      quad('structureWood', [at(south, u0, y0, front), at(south, u1, y0, front), at(south, u1, y1, front), at(south, u0, y1, front)], south.n, opts);
+      quad('structureWood', [at(south, u0, y0, inset), at(south, u0, y0, front), at(south, u0, y1, front), at(south, u0, y1, inset)],
+        [-south.r[0], 0, -south.r[2]], opts);
+      quad('structureWood', [at(south, u1, y0, inset), at(south, u1, y1, inset), at(south, u1, y1, front), at(south, u1, y0, front)], south.r, opts);
+      quad('structureWood', [at(south, u0, y1, inset), at(south, u0, y1, front), at(south, u1, y1, front), at(south, u1, y1, inset)], UP, opts);
+    };
+    board(dU0, dU0 + 0.06, thr, head, d, 0.07, 0.86);
+    board(dU1 - 0.06, dU1, thr, head, d, 0.07, 0.86);
+    board(dU0 + 0.06, dU1 - 0.06, head - 0.06, head, d, 0.07, 0.86);
+    for (let k = 0; k < planks; k++) {
+      const u0 = dU0 + 0.06 + k * pw + gap / 2, u1 = u0 + pw - gap;
+      board(u0, u1, thr + 0.01, head - 0.06, d - 0.012, 0.035, 0.92 + 0.12 * ((k * 5 + 3) % 4) / 3);
+    }
+    // the dark of the doorway behind the planks' joints
+    quad('dark', [at(south, dU0 + 0.06, thr, d + 0.01), at(south, dU1 - 0.06, thr, d + 0.01), at(south, dU1 - 0.06, head - 0.06, d + 0.01),
+      at(south, dU0 + 0.06, head - 0.06, d + 0.01)], south.n, { decor: true });
+    // two strap hinges from the hinge side (the door's +u jamb), their pintles in the frame, and the latch
+    // (the r2 sweep, 2026-10-16: each strap was a 7 cm dark plate laid on the planks) a forged strap 5 cm wide at its
+    // knuckle tapering to 3.5 cm at its tip, 6 mm proud of the planks with its edges, on a pintle plate 5 cm wide
+    for (const y of [thr + 0.32, head - 0.4]) {
+      const u1 = dU1 - 0.07, u0 = u1 - 0.78, f = d - 0.012 - 0.035, t = 0.006, iron = { decor: true };
+      const s0 = at(south, u0, y - 0.0175, f - t), s1 = at(south, u1, y - 0.025, f - t), s2 = at(south, u1, y + 0.025, f - t), s3 = at(south, u0, y + 0.0175, f - t);
+      quad('dark', [s0, s1, s2, s3], south.n, iron);
+      quad('dark', [at(south, u0, y - 0.0175, f), at(south, u1, y - 0.025, f), s1, s0], DOWN, iron);
+      quad('dark', [at(south, u0, y + 0.0175, f), s3, s2, at(south, u1, y + 0.025, f)], UP, iron);
+      quad('dark', [at(south, u0, y - 0.0175, f), s0, s3, at(south, u0, y + 0.0175, f)], [-south.r[0], 0, -south.r[2]], iron);
+      quad('dark', [at(south, u1 - 0.01, y - 0.06, f - 0.017), at(south, u1 + 0.04, y - 0.06, f - 0.017), at(south, u1 + 0.04, y + 0.06, f - 0.017),
+        at(south, u1 - 0.01, y + 0.06, f - 0.017)], south.n, iron);
+    }
+    const lu = dU0 + 0.16, ly = thr + 1.0, lf = d - 0.012 - 0.035 - 0.015;
+    quad('dark', [at(south, lu, ly - 0.07, lf), at(south, lu + 0.05, ly - 0.07, lf), at(south, lu + 0.05, ly + 0.09, lf), at(south, lu, ly + 0.09, lf)], south.n, { decor: true });
+  }
+  // ---- the windows: glazed dark (the glass family: the sky in it by day, unlit at night) behind iron frames and bars
+  for (const [u0, u1, y0, y1] of windows) {
+    const d = KIOSK_WINDOWS.depth;
+    quad('glass', [at(west, u0, y0, d), at(west, u1, y0, d), at(west, u1, y1, d), at(west, u0, y1, d)], west.n, { decor: true });
+    const fw = 0.06, bw = 0.045, dd = d - 0.02, um = (u0 + u1) / 2;
+    const bar = (a0: number, a1: number, b0: number, b1: number, inset: number) => quad('dark',
+      [at(west, a0, b0, inset), at(west, a1, b0, inset), at(west, a1, b1, inset), at(west, a0, b1, inset)], west.n,
+      { decor: true });
+    bar(u0, u0 + fw, y0, y1, dd); bar(u1 - fw, u1, y0, y1, dd);
+    bar(u0 + fw, u1 - fw, y0, y0 + fw, dd); bar(u0 + fw, u1 - fw, y1 - fw, y1, dd);
+    bar(um - bw / 2, um + bw / 2, y0 + fw, y1 - fw, dd);
+    for (const t of [1 / 3, 2 / 3]) {
+      const yy = y0 + (y1 - y0) * t;
+      bar(u0 + fw, u1 - fw, yy - bw / 2, yy + bw / 2, dd - 0.002);
+    }
+  }
+  // ---- the vent: five timber louvres in the reveal over its dark, and its frame on the wall
+  {
+    const [u0, u1, y0, y1] = vent, d = KIOSK_VENT.depth;
+    quad('dark', [at(east, u0, y0, d - 0.01), at(east, u1, y0, d - 0.01), at(east, u1, y1, d - 0.01), at(east, u0, y1, d - 0.01)], east.n, { decor: true });
+    for (let i = 0; i < 5; i++) {
+      const y = y0 + (y1 - y0) * (i + 0.5) / 5;
+      quad('wood', [at(east, u0, y - 0.055, d * 0.35), at(east, u1, y - 0.055, d * 0.35), at(east, u1, y + 0.055, d * 0.85),
+        at(east, u0, y + 0.055, d * 0.85)], [east.n[0], 0.7, east.n[2]], { decor: true });
+    }
+    const fr = 0.07, fo = 0.03;
+    for (const [a0, a1, b0, b1] of [[u0 - fr, u0, y0 - fr, y1 + fr], [u1, u1 + fr, y0 - fr, y1 + fr], [u0, u1, y1, y1 + fr], [u0, u1, y0 - fr, y0]] as const) {
+      quad('wood', [at(east, a0, b0, -fo), at(east, a1, b0, -fo), at(east, a1, b1, -fo), at(east, a0, b1, -fo)], east.n, { decor: true });
+    }
+  }
+  // ---- the lantern by the door: a cage on its bracket, its glass in the curtain family (lit at night), a cap and a base
+  {
+    const o = KIOSK_LANTERN.out, r = 0.1, y0 = lanternY - 0.14, y1 = lanternY + 0.14;
+    const cx = at(south, lanternU, 0, -o), c: Vec3 = [cx[0], 0, cx[2]];
+    const corner = (sx: number, sz: number, y: number): Vec3 => [c[0] + sx * r, y, c[2] + sz * r];
+    for (const [sx0, sz0, sx1, sz1, n] of [[-1, -1, 1, -1, [0, 0, -1]], [1, -1, 1, 1, [1, 0, 0]], [1, 1, -1, 1, [0, 0, 1]], [-1, 1, -1, -1, [-1, 0, 0]]] as const) {
+      const nn: Vec3 = [n[0], n[1], n[2]];
+      quad('curtain', [corner(sx0, sz0, y0), corner(sx1, sz1, y0), corner(sx1, sz1, y1), corner(sx0, sz0, y1)], nn, { decor: true, window: nn });
+    }
+    sink.span('dark', c[0] - r - 0.02, y1, c[2] - r - 0.02, c[0] + r + 0.02, y1 + 0.05, c[2] + r + 0.02, { decor: true });
+    sink.polygon('dark', [[c[0] - r - 0.02, y1 + 0.05, c[2] - r - 0.02], [c[0], y1 + 0.17, c[2]], [c[0] + r + 0.02, y1 + 0.05, c[2] - r - 0.02]], { decor: true });
+    sink.polygon('dark', [[c[0] + r + 0.02, y1 + 0.05, c[2] + r + 0.02], [c[0], y1 + 0.17, c[2]], [c[0] - r - 0.02, y1 + 0.05, c[2] + r + 0.02]], { decor: true });
+    sink.polygon('dark', [[c[0] + r + 0.02, y1 + 0.05, c[2] - r - 0.02], [c[0], y1 + 0.17, c[2]], [c[0] + r + 0.02, y1 + 0.05, c[2] + r + 0.02]], { decor: true });
+    sink.polygon('dark', [[c[0] - r - 0.02, y1 + 0.05, c[2] + r + 0.02], [c[0], y1 + 0.17, c[2]], [c[0] - r - 0.02, y1 + 0.05, c[2] - r - 0.02]], { decor: true });
+    sink.span('dark', c[0] - r - 0.01, y0 - 0.05, c[2] - r - 0.01, c[0] + r + 0.01, y0, c[2] + r + 0.01, { decor: true });
+    // the bracket back to the wall
+    const w = at(south, lanternU, 0, 0);
+    sink.span('dark', Math.min(c[0], w[0]) - 0.02, y1 + 0.17, Math.min(c[2], w[2]), Math.max(c[0], w[0]) + 0.02, y1 + 0.21, Math.max(c[2], w[2]), { decor: true });
+  }
+  // ---- the roof: the Eifel slate hipped over the cornice on the cap, weathered (moss at its low courses) in its family
+  const eaveY = yt + 0.06;
+  const rg = roofGeometry(kiosk.width, kiosk.depth, eaveY, KIOSK_ROOF);
+  sink.placed(0, kiosk.x, 0, kiosk.z, () => emitRoof(sink, rg, KIOSK_ROOF));
+  // ---- the gutters along the four eaves (a half-round of three facets under each eave's lip) and the downpipe
+  {
+    const t = Math.tan(KIOSK_ROOF.pitchDeg * Math.PI / 180), lip = KIOSK_ROOF.eave + 0.02, gy = eaveY - KIOSK_ROOF.eave * t - 0.03, gr = 0.065;
+    const opts = { decor: true, colour: IRON_GREY };
+    // each run along an eave, its section a U below the lip (the outer side, the bottom, the inner side), ends closed
+    const runs: Array<[Vec3, Vec3, Vec3]> = [
+      [[kiosk.x - hw - lip, 0, kiosk.z - hd - lip], [kiosk.x + hw + lip, 0, kiosk.z - hd - lip], [0, 0, -1]],
+      [[kiosk.x + hw + lip, 0, kiosk.z - hd - lip], [kiosk.x + hw + lip, 0, kiosk.z + hd + lip], [1, 0, 0]],
+      [[kiosk.x + hw + lip, 0, kiosk.z + hd + lip], [kiosk.x - hw - lip, 0, kiosk.z + hd + lip], [0, 0, 1]],
+      [[kiosk.x - hw - lip, 0, kiosk.z + hd + lip], [kiosk.x - hw - lip, 0, kiosk.z - hd - lip], [-1, 0, 0]],
+    ];
+    const inside = { decor: true, colour: [IRON_GREY[0] * 0.55, IRON_GREY[1] * 0.55, IRON_GREY[2] * 0.55] as Rgb };
+    for (const [a, b, n] of runs) {
+      const p = (q: Vec3, out: number, y: number): Vec3 => [q[0] + n[0] * out, y, q[2] + n[2] * out];
+      const facets: Array<[Vec3, Vec3, Vec3, Vec3, Vec3]> = [
+        [p(a, gr, gy), p(b, gr, gy), p(b, gr * 0.7, gy - gr * 0.7), p(a, gr * 0.7, gy - gr * 0.7), [n[0], -0.3, n[2]]],
+        [p(a, gr * 0.7, gy - gr * 0.7), p(b, gr * 0.7, gy - gr * 0.7), p(b, -gr * 0.6, gy - gr * 0.85), p(a, -gr * 0.6, gy - gr * 0.85), DOWN],
+        [p(a, -gr * 0.6, gy - gr * 0.85), p(b, -gr * 0.6, gy - gr * 0.85), p(b, -gr, gy), p(a, -gr, gy), [-n[0], -0.3, -n[2]]],
+      ];
+      // each facet outside, and inside (the open gutter's trough, seen from above), its own shade
+      for (const [q0, q1, q2, q3, f] of facets) {
+        quad('structureMetal', [q0, q1, q2, q3], f, opts);
+        quad('structureMetal', [q0, q1, q2, q3], minus(f), inside);
+      }
+    }
+    // the downpipe: from the east gutter back under the eave to the wall, down it to its shoe over the course's gap
+    const top: Vec3 = at(east, downU, gy - 0.1, -(lip - 0.02)), wallTop: Vec3 = at(east, downU, gy - 0.45, -0.09), shoe: Vec3 = at(east, downU, PC1 + 0.18, -0.09);
+    const foot: Vec3 = at(east, downU, ground + 0.12, -0.24);
+    const pipe = (a: Vec3, b: Vec3) => {
+      const N = 6, dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2], l = Math.hypot(dx, dy, dz);
+      const ax: Vec3 = [dx / l, dy / l, dz / l];
+      const ref: Vec3 = Math.abs(ax[1]) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+      const u: Vec3 = [ax[1] * ref[2] - ax[2] * ref[1], ax[2] * ref[0] - ax[0] * ref[2], ax[0] * ref[1] - ax[1] * ref[0]];
+      const ul = Math.hypot(...u), uu: Vec3 = [u[0] / ul, u[1] / ul, u[2] / ul];
+      const vv: Vec3 = [ax[1] * uu[2] - ax[2] * uu[1], ax[2] * uu[0] - ax[0] * uu[2], ax[0] * uu[1] - ax[1] * uu[0]];
+      const ring = (q: Vec3, k: number): Vec3 => {
+        const an = k / N * Math.PI * 2, cs = Math.cos(an) * 0.05, sn = Math.sin(an) * 0.05;
+        return [q[0] + uu[0] * cs + vv[0] * sn, q[1] + uu[1] * cs + vv[1] * sn, q[2] + uu[2] * cs + vv[2] * sn];
+      };
+      for (let k = 0; k < N; k++) {
+        const an = (k + 0.5) / N * Math.PI * 2, out: Vec3 = [uu[0] * Math.cos(an) + vv[0] * Math.sin(an), uu[1] * Math.cos(an) + vv[1] * Math.sin(an),
+          uu[2] * Math.cos(an) + vv[2] * Math.sin(an)];
+        quad('structureMetal', [ring(a, k), ring(a, k + 1), ring(b, k + 1), ring(b, k)], out, opts);
+      }
+    };
+    pipe(top, wallTop); pipe(wallTop, shoe); pipe(shoe, foot);
+  }
+  const parts = sink.finish();
+  // the roof weathered in the kit's family (the kiosk's own tints: the same pick as its walls'), moss at its low courses
+  const roofParts = newRegionalParts();
+  roofParts.roof = parts.roof;
+  const weatheredRoof = weatherRegionalParts(roofParts, tints, { damp: palette.damp, moss: palette.moss, mossTint: palette.mossTint }).regionalRoof;
+  const named: Array<[BucketName, BufferGeometry, string]> = [];
+  for (const g of parts.regionalStone) named.push(['regionalStone', g, g.userData.noCollision ? 'kiosk-dressing' : 'kiosk-body']);
+  for (const g of weatheredRoof) named.push(['regionalRoof', g, 'kiosk-roof']);
+  for (const g of parts.glass) named.push(['glass', g, 'kiosk-glazing']);
+  for (const g of parts.curtain) named.push(['curtain', g, 'kiosk-lantern']);
+  for (const g of parts.structureWood) named.push(['structureWood', g, 'kiosk-door']);
+  for (const g of parts.structureMetal) named.push(['baked', g, 'kiosk-gutters']);
+  for (const g of parts.dark) named.push(['dark', g, 'kiosk-ironwork']);
+  for (const g of parts.wood) named.push(['wood', g, 'kiosk-timber']);
+  for (const [bucket, geometry, name] of named) {
+    geometry.name = `reservoir-${name}`;
+    out.push({ bucket, geometry, kit: true });
+  }
+}
+
+/*
+ * (props lane A #2, 2026-10-15) The painted iron — the gutters, the downpipe and the penstock — draws in the baked family:
+ * its paint and rust are the kit metal's own vertex colour, on the vertex-colour material every map draws (the clutter
+ * pools, the yards' drums and tanks since #2, the r2 forms). It drew in the steel family's plain sheet while the yards'
+ * drums and tanks were steel; with them on the baked material the steel family no longer stands on Reservoir, and the
+ * pump house must not be the one to activate it.
+ */
+
+function buildBodies(plan: Plan, field: WaterworksTerrain, palette: WorksPalette, out: Piece[]): void {
   for (const body of plan.bodies) {
-    piece(out, 'stone', `${body.name}-body`, body.width, body.top - body.bottom,
-      body.depth, body.x, (body.top + body.bottom) / 2, body.z);
+    // (the pump house's walls are the kit's masonry, buildKitKiosk; the bank and the intake keep their stone bodies)
+    if (body.name !== 'kiosk') piece(out, 'stone', `${body.name}-body`, body.width, body.top - body.bottom,
+      body.depth, body.x, (body.top + body.bottom) / 2, body.z, 0.3);
     // The ordinary cap overlaps by6cm. The intake reuses that same geometry
     // for a taller full-footprint closed hood, still inside one exact hard OBB.
     const cap = piece(out, 'dark', `${body.name}-cap`, body.width, 0.12,
@@ -236,13 +748,7 @@ function buildBodies(plan: Plan, out: Piece[]): void {
     if (body.name === 'intake') shapeIntakeHood(cap, body);
   }
   const [kiosk, bank, intake] = plan.bodies;
-  const y = kiosk.top - 1.65;
-  piece(out, 'dark', 'kiosk-door', 1.2, 2.3, 0.06, kiosk.x - 1.3, y, kiosk.z - 3.015);
-  for (const z of [-1.4, 1.1]) {
-    piece(out, 'dark', 'kiosk-window', 0.06, 0.8, 1.25, kiosk.x - 3.015, kiosk.top - 1.1, kiosk.z + z);
-  }
-  piece(out, 'stone', 'kiosk-lintel', 2.0, 0.16, 0.14, kiosk.x - 1.3, y + 1.23, kiosk.z - 3.04);
-  piece(out, 'dark', 'kiosk-vent', 0.06, 0.65, 1.35, kiosk.x + 3.015, kiosk.top - 0.8, kiosk.z - 1.3);
+  buildKitKiosk(kiosk, field, palette, out);
   // Split the two closed screens between the exposed +Z approach wall and
   // lakeward +X face. Crossbars attach to solid masonry, not fake open holes.
   const faceX = intake.x + intake.width / 2;
@@ -267,53 +773,151 @@ function buildBodies(plan: Plan, out: Piece[]): void {
     bank.x, bank.top + 0.06, bank.z + z);
   for (const z of [-4.7, 4.7]) piece(out, 'stone', 'bank-stop', 2.8, 0.22, 0.25,
     bank.x, bank.top + 0.06, bank.z + z);
+  // (props lane A, #21, 2026-10-14, lifted from Lane B's round 5 for wave 389, the bank "a roofless box") its parapets
+  // along both long edges and its landward end, their copings weathered to a fall, and the coping course a hand proud
+  // round its head: one geometry, every member chamfered
+  const parts: BufferGeometry[] = [];
+  for (const sz of [-1, 1]) parts.push(prism(parapetSection(0.32, 0.62), [bank.x - bank.width / 2, bank.top, bank.z + sz * (bank.depth / 2 - 0.16)], [1, 0, 0], bank.width));
+  parts.push(prism(parapetSection(0.32, 0.62), [bank.x - bank.width / 2 + 0.16, bank.top, bank.z - bank.depth / 2 + 0.32], [0, 0, 1], bank.depth - 0.64));
+  parts.push(prism(chamferedSection(bank.depth / 2 + 0.06, 0.14, 0.04), [bank.x - bank.width / 2 - 0.06, bank.top - 0.29, bank.z], [1, 0, 0], bank.width + 0.12));
+  // (indexed, as every piece of the works is: the shared corners welded)
+  const bankHead = mergeVertices(mergeGeometries(parts, false)!);
+  for (const g of parts) g.dispose();
+  bankHead.name = 'reservoir-bank-parapets';
+  out.push({ bucket: 'stone', geometry: bankHead });
 }
 
-function buildPipe(points: readonly Point3[], out: Piece[]): void {
-  const positions: number[] = [], uv: number[] = [], indices: number[] = [];
+/** A parapet's section across it: its wall `t` thick and `h` high, its coping weathered to a fall toward its outer face
+ *  and drip-proud of both faces. Centred on its line; its foot on y = 0. */
+function parapetSection(t: number, h: number): Array<[number, number]> {
+  return [[-t / 2, 0], [t / 2, 0], [t / 2, h - 0.12], [t / 2 + 0.03, h - 0.1], [t / 2 + 0.03, h - 0.04], [-t / 2 - 0.03, h], [-t / 2 - 0.03, h - 0.1], [-t / 2, h - 0.12]];
+}
+/** A slab's section `half` either side, `h` high, its upper edges cut by `c`. */
+function chamferedSection(half: number, h: number, c: number): Array<[number, number]> {
+  return [[-half, 0], [half, 0], [half, h - c], [half - c, h], [-half + c, h], [-half, h - c]];
+}
+/** A member of section `sec` (across, up) run from `start` along the horizontal `dir` (unit, x or z) for `length`,
+ *  its section's up along +y; its uv at the stone slabs' density. */
+function prism(sec: ReadonlyArray<readonly [number, number]>, start: readonly [number, number, number], dir: readonly [number, number, number], length: number): BufferGeometry {
+  const shape = new Shape(sec.map(([a, b]) => new Vector2(a, b)));
+  const g = new ExtrudeGeometry(shape, { depth: length, bevelEnabled: false, steps: 1, curveSegments: 1 });
+  // the shape's x across the run, its y up, the extrusion along the run: across = up x along keeps it right-handed
+  const along = new Vector3(dir[0], dir[1], dir[2]), up = new Vector3(0, 1, 0), across = new Vector3().crossVectors(up, along);
+  g.applyMatrix4(new Matrix4().makeBasis(across, up, along).setPosition(start[0], start[1], start[2]));
+  const uv = g.attributes.uv;
+  for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 0.65, uv.getY(i) * 0.65);
+  const indexed = mergeVertices(g);
+  g.dispose();
+  return indexed;
+}
+
+/**
+ * The penstock in cast iron (round 3c, gauntlet wave 250: "glossy black plastic"): the tube through its eight rings from
+ * inside the pump house's east wall to inside the bank (each ring's section upright across the route, as before), a
+ * flanged joint at each inner ring, and its collar where it passes the pump house's wall — on the baked family in the
+ * cast iron's colour, rust gathered under it and at its joints (a kit part: under the kit's ceiling).
+ */
+function buildIronPenstock(plan: Plan, out: Piece[]): void {
+  const points = plan.pipe, sink = new PartSink([0.7, 0.3]);
   const first = points[0], last = points[points.length - 1];
   const length = Math.hypot(last[0] - first[0], last[2] - first[2]);
-  const nx = -(last[2] - first[2]) / length, nz = (last[0] - first[0]) / length;
-  let along = 0;
-  for (let ring = 0; ring < points.length; ring++) {
-    const p = points[ring];
-    if (ring) along += Math.hypot(p[0] - points[ring - 1][0], p[1] - points[ring - 1][1], p[2] - points[ring - 1][2]);
-    for (let side = 0; side <= 6; side++) {
-      const angle = side * Math.PI / 3, across = Math.cos(angle) * 0.34;
-      positions.push(p[0] + nx * across, p[1] + Math.sin(angle) * 0.34, p[2] + nz * across);
-      uv.push(side / 6 * 2.14, along);
-      if (ring && side < 6) {
-        const a = (ring - 1) * 7 + side, b = ring * 7 + side;
-        indices.push(a, b, a + 1, b, b + 1, a + 1);
+  const nx = -(last[2] - first[2]) / length, nz = (last[0] - first[0]) / length, dx = -nz, dz = nx;
+  const R = 0.34, N = 10;
+  const at = (p: Point3, a: number, r: number, along = 0): Vec3 =>
+    [p[0] + nx * Math.cos(a) * r + dx * along, p[1] + Math.sin(a) * r, p[2] + nz * Math.cos(a) * r + dz * along];
+  const rustAt = (p: Vec3): Rgb => {
+    // rust under the tube (its lower half wet longest) and in patches along it, from the iron's own hash
+    const h = Math.sin(p[0] * 3.1 + p[2] * 1.7) * 0.5 + Math.sin(p[0] * 0.9 - p[2] * 2.3) * 0.5;
+    const ring = points.reduce((m, q) => Math.min(m, Math.hypot(q[0] - p[0], q[2] - p[2])), Infinity);
+    const k = Math.max(0, Math.min(1, 0.35 * (h + 0.4) + 0.5 * Math.max(0, 1 - ring / 0.6)));
+    return [CAST_IRON[0] + (RUST[0] - CAST_IRON[0]) * k, CAST_IRON[1] + (RUST[1] - CAST_IRON[1]) * k, CAST_IRON[2] + (RUST[2] - CAST_IRON[2]) * k];
+  };
+  const underRust = (centre: Point3) => (p: Vec3): Rgb => {
+    const c = rustAt(p), w = Math.max(0, Math.min(1, (centre[1] - p[1]) / R)) * 0.6;
+    return [c[0] + (RUST[0] - c[0]) * w, c[1] + (RUST[1] - c[1]) * w, c[2] + (RUST[2] - c[2]) * w];
+  };
+  // the tube: a quad per facet per segment, wound outward
+  for (let k = 0; k + 1 < points.length; k++) {
+    const a = points[k], b = points[k + 1], mid: Point3 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+    for (let i = 0; i < N; i++) {
+      const a0 = i / N * Math.PI * 2, a1 = (i + 1) / N * Math.PI * 2;
+      const pts: Vec3[] = [at(a, a0, R), at(b, a0, R), at(b, a1, R), at(a, a1, R)];
+      const am = (a0 + a1) / 2, outN: Vec3 = [nx * Math.cos(am), Math.sin(am), nz * Math.cos(am)];
+      const [p0, p1, p2] = pts;
+      const cx = (p1[1] - p0[1]) * (p2[2] - p0[2]) - (p1[2] - p0[2]) * (p2[1] - p0[1]);
+      const cy = (p1[2] - p0[2]) * (p2[0] - p0[0]) - (p1[0] - p0[0]) * (p2[2] - p0[2]);
+      const cz = (p1[0] - p0[0]) * (p2[1] - p0[1]) - (p1[1] - p0[1]) * (p2[0] - p0[0]);
+      const o = cx * outN[0] + cy * outN[1] + cz * outN[2] >= 0 ? pts : [...pts].reverse();
+      sink.quad('structureMetal', o[0], o[1], o[2], o[3], { colourAt: underRust(mid) });
+    }
+  }
+  // its ends closed (inside the pump house's wall and the bank)
+  for (const [p, sign] of [[first, -1], [last, 1]] as const) {
+    const ring = Array.from({ length: N }, (_, i) => at(p, i / N * Math.PI * 2, R));
+    const cx = (ring[1][1] - ring[0][1]) * (ring[2][2] - ring[0][2]) - (ring[1][2] - ring[0][2]) * (ring[2][1] - ring[0][1]);
+    const cz = (ring[1][0] - ring[0][0]) * (ring[2][1] - ring[0][1]) - (ring[1][1] - ring[0][1]) * (ring[2][0] - ring[0][0]);
+    sink.polygon('structureMetal', (cx * dx + cz * dz) * sign >= 0 ? ring : [...ring].reverse(), { colour: CAST_IRON });
+  }
+  /** A flange: an annulus front and back, `t` thick along the route, from r0 to r1, and its rim. */
+  const flange = (p: Point3, r0: number, r1: number, t: number, M: number) => {
+    const opts = { colourAt: underRust(p) };
+    for (let i = 0; i < M; i++) {
+      const a0 = i / M * Math.PI * 2, a1 = (i + 1) / M * Math.PI * 2;
+      for (const side of [-1, 1]) {
+        const s0 = side * t / 2, f: Vec3 = [dx * side, 0, dz * side];
+        const pts: Vec3[] = [at(p, a0, r0, s0), at(p, a1, r0, s0), at(p, a1, r1, s0), at(p, a0, r1, s0)];
+        const [q0, q1, q2] = pts;
+        const cx = (q1[1] - q0[1]) * (q2[2] - q0[2]) - (q1[2] - q0[2]) * (q2[1] - q0[1]);
+        const cz = (q1[0] - q0[0]) * (q2[1] - q0[1]) - (q1[1] - q0[1]) * (q2[0] - q0[0]);
+        const o = cx * f[0] + cz * f[2] >= 0 ? pts : [...pts].reverse();
+        sink.quad('structureMetal', o[0], o[1], o[2], o[3], opts);
       }
+      const am = (a0 + a1) / 2, outN: Vec3 = [nx * Math.cos(am), Math.sin(am), nz * Math.cos(am)];
+      const pts: Vec3[] = [at(p, a0, r1, -t / 2), at(p, a0, r1, t / 2), at(p, a1, r1, t / 2), at(p, a1, r1, -t / 2)];
+      const [q0, q1, q2] = pts;
+      const cx = (q1[1] - q0[1]) * (q2[2] - q0[2]) - (q1[2] - q0[2]) * (q2[1] - q0[1]);
+      const cy = (q1[2] - q0[2]) * (q2[0] - q0[0]) - (q1[0] - q0[0]) * (q2[2] - q0[2]);
+      const cz = (q1[0] - q0[0]) * (q2[1] - q0[1]) - (q1[1] - q0[1]) * (q2[0] - q0[0]);
+      const o = cx * outN[0] + cy * outN[1] + cz * outN[2] >= 0 ? pts : [...pts].reverse();
+      sink.quad('structureMetal', o[0], o[1], o[2], o[3], opts);
     }
+  };
+  for (let k = 1; k + 1 < points.length; k++) flange(points[k], R - 0.04, R + 0.11, 0.07, 8);
+  // the collar where the tube passes the pump house's east wall (its plane, x = the wall): a deeper flange there
+  const [kiosk] = plan.bodies, wallX = kiosk.x + kiosk.width / 2;
+  const t = (wallX - first[0]) / (last[0] - first[0]);
+  if (t > 0 && t < 1 / 7) {
+    const k0 = points[0], k1 = points[1];
+    const tt = t * 7, c: Point3 = [k0[0] + (k1[0] - k0[0]) * tt, k0[1] + (k1[1] - k0[1]) * tt, k0[2] + (k1[2] - k0[2]) * tt];
+    flange(c, R - 0.04, R + 0.17, 0.12, 8);
   }
-  for (const ring of [0, points.length - 1]) {
-    const c = positions.length / 3, p = points[ring];
-    positions.push(...p); uv.push(0.5, 0.5);
-    for (let side = 0; side < 6; side++) {
-      const a = ring * 7 + side;
-      if (ring === 0) indices.push(c, a, a + 1); else indices.push(c, a + 1, a);
-    }
-  }
-  const geometry = new BufferGeometry();
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
-  geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
-  geometry.setIndex(indices); geometry.computeVertexNormals();
+  const geometry = sink.finish().structureMetal[0];
   geometry.name = 'reservoir-connected-penstock';
-  out.push({ bucket: 'dark', geometry });
+  out.push({ bucket: 'baked', geometry, kit: true });
 }
 
 function buildBraces(plan: Plan, field: WaterworksTerrain, out: Piece[]): void {
-  for (const index of [1, 3, 5, 6]) {
+  // (props lane A, #21, 2026-10-14, lifted from Lane B's round 5 for wave 389: "unsupported pipes") a pier under every
+  // inner ring, chamfered, a cap under the pipe; over each the iron saddle strap (the straps one geometry)
+  const straps: BufferGeometry[] = [];
+  for (const index of [1, 2, 3, 4, 5, 6]) {
     const [x, y, z] = plan.pipe[index];
     let ground = Infinity;
     for (const dx of [-0.42, 0.42]) for (const dz of [-0.42, 0.42]) {
       ground = Math.min(ground, field.getHeightAt(x + dx, z + dz));
     }
     const top = y - 0.26, bottom = ground - 0.10;
-    piece(out, 'stone', 'penstock-support', 0.84, top - bottom, 0.84, x, (top + bottom) / 2, z);
+    const pier = prism(chamferedSection(0.42, top - bottom, 0.05), [x, bottom, z - 0.42], [0, 0, 1], 0.84);
+    pier.name = 'reservoir-penstock-support';
+    out.push({ bucket: 'stone', geometry: pier });
+    const strap = slabBox(0.12, 0.62, 0.9, 0.65);
+    strap.translate(x, y, z);
+    straps.push(strap);
   }
+  const strapGeometry = mergeGeometries(straps, false)!;
+  for (const g of straps) g.dispose();
+  strapGeometry.name = 'reservoir-penstock-straps';
+  out.push({ bucket: 'dark', geometry: strapGeometry });
 }
 
 function replaceCollision(record: CollisionRecord, body: Body): void {
@@ -352,12 +956,14 @@ function collectDonors(donors: readonly WaterworksRubblePacket[], buckets: Bucke
   return selection;
 }
 
-function buildBudgetedWorks(plan: Plan, field: WaterworksTerrain, before: Budget, after: Budget): Piece[] | null {
+function buildBudgetedWorks(plan: Plan, field: WaterworksTerrain, palette: WorksPalette, before: Budget,
+  after: Budget, kit: Budget): Piece[] | null {
   const pieces: Piece[] = [];
-  buildBodies(plan, pieces); buildPipe(plan.pipe, pieces); buildBraces(plan, field, pieces);
-  for (const p of pieces) addBudget(after, p.geometry);
+  buildBodies(plan, field, palette, pieces); buildIronPenstock(plan, pieces); buildBraces(plan, field, pieces);
+  // (the coordinator, 2026-10-07: the kit's own parts under a ceiling of their own; the rest at or under its donors)
+  for (const p of pieces) addBudget(p.kit ? kit : after, p.geometry);
   if (after.triangles > before.triangles || after.sourceBytes > before.sourceBytes
-      || after.mergedBytes > before.mergedBytes || after.geometries > before.geometries) {
+      || after.mergedBytes > before.mergedBytes || after.geometries > before.geometries || kit.triangles > KIT_TRIANGLE_CEILING) {
     pieces.forEach(p => p.geometry.dispose()); return null;
   }
   return pieces;
@@ -366,21 +972,26 @@ function buildBudgetedWorks(plan: Plan, field: WaterworksTerrain, before: Budget
 function commitWaterworks(plan: Plan, donors: readonly WaterworksRubblePacket[], buckets: Buckets,
   removed: ReadonlySet<BufferGeometry>, pieces: readonly Piece[]): void {
   removeDonorGeometry(buckets.stone, removed); removeDonorGeometry(buckets.wood, removed);
-  for (const p of pieces) buckets[p.bucket].push(p.geometry);
+  for (const p of pieces) buckets[p.bucket]!.push(p.geometry);
   for (let index = 0; index < 3; index++) {
     replaceCollision(donors[index].obstacle, plan.bodies[index]);
     replaceCollision(donors[index].collider, plan.bodies[index]);
   }
 }
 
-/** Atomic, construction-only replacement. No RNG, new material or new collider slot. */
+/**
+ * Atomic, construction-only replacement. No RNG, new material or new collider slot. `kit` is the map's regional
+ * architecture (props.ts), whose tints the pump house takes (weather.ts DEFAULT_WEATHER when the kit names none) under the
+ * map's weathering (its building-style row);
+ * (its `steel`, whether the map paints the steel atlas, no longer gates it: the iron draws in the baked family.)
+ */
 export function composeReservoirWaterworks(mapId: string, config: ReservoirWaterworksConfig | undefined,
   field: WaterworksTerrain, donors: readonly WaterworksRubblePacket[], buckets: Buckets,
-  blockers: readonly CollisionRecord[]): ReservoirWaterworksReceipt | null {
+  blockers: readonly CollisionRecord[], kit: { weather?: WeatherPalette; steel?: boolean } | null = null): ReservoirWaterworksReceipt | null {
   if (mapId !== 'reservoir' || !config) return null;
-  const before = emptyBudget(), after = emptyBudget();
+  const before = emptyBudget(), after = emptyBudget(), kitBudget = emptyBudget();
   const receipt: ReservoirWaterworksReceipt = {
-    status: 'unavailable', donors: donors.length, before, after, bodies: [], pipe: [],
+    status: 'unavailable', donors: donors.length, before, after, kit: kitBudget, bodies: [], pipe: [],
   };
   if (donors.length !== 3) return receipt;
   const selection = collectDonors(donors, buckets, blockers, before);
@@ -388,9 +999,16 @@ export function composeReservoirWaterworks(mapId: string, config: ReservoirWater
   // Both material families must already be used. Do not accidentally activate
   // a formerly empty dark bucket/extra shader on a changed authored layout.
   if (!buckets.dark.length || !buckets.stone.length) return receipt;
+  // The pump house draws in the kit's weathered stone and curtained panes: only where the map's houses already draw both
+  // (no family is activated by the waterworks).
+  const palette: WorksPalette | null = kit ? { ...(kit.weather ?? DEFAULT_WEATHER), ...climateOf(mapId) } : null;
+  // (the iron's baked family: every map draws it, its yards' drums and tanks laid after the waterworks; a caller without
+  // the bucket gets no pump house)
+  if (!palette || !buckets.regionalStone?.length || !buckets.curtain?.length || !buckets.glass?.length || !buckets.regionalRoof?.length
+    || !buckets.structureWood?.length || !buckets.baked) return receipt;
   const plan = planWorks(config, field, blockers, selection.ignored);
   if (!plan) { receipt.status = 'unsafe'; return receipt; }
-  const pieces = buildBudgetedWorks(plan, field, before, after);
+  const pieces = buildBudgetedWorks(plan, field, palette, before, after, kitBudget);
   if (!pieces) { receipt.status = 'budget'; return receipt; }
   // No donor or physical record is changed until the complete assembly passes.
   commitWaterworks(plan, donors, buckets, selection.removed, pieces);

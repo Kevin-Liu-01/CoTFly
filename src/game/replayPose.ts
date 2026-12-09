@@ -1,3 +1,4 @@
+import { minimumMechanicalGunPitch } from '../sim/gunPitchLimits.ts';
 import { Vector3 } from 'three';
 
 interface VectorLike {
@@ -24,10 +25,11 @@ export interface ReplayPose {
   gunPitch: number;
 }
 
-export interface ReplayGunLimits {
+interface ReplayGunLimits {
   gunArcDeg?: number;
   gunDepressionDeg?: number;
   gunElevationDeg?: number;
+  gunPitchByYawDeg?: readonly (readonly [number, number])[];
 }
 
 export interface ReplayFlightTimeline {
@@ -37,7 +39,7 @@ export interface ReplayFlightTimeline {
   times: Float32Array;
 }
 
-export interface ReplayFlightOptions {
+interface ReplayFlightOptions {
   slowRate?: number;
   slowStartM?: number;
   slowFullM?: number;
@@ -49,15 +51,27 @@ function wrapPi(a: number): number {
   return a;
 }
 
-export function captureReplayPose(state: ReplayPoseState): ReplayPose {
-  return {
-    pos: [state.pos.x, state.pos.y, state.pos.z],
-    yaw: state.yaw || 0,
-    pitch: state.visualPitch || 0,
-    roll: state.visualRoll || 0,
-    turretYaw: state.turretYaw || 0,
-    gunPitch: state.gunPitch || 0,
-  };
+/** @param into a held pose refreshed in place (the killcam's step capture allocates nothing); absent, a new pose */
+export function captureReplayPose(state: ReplayPoseState, into?: ReplayPose): ReplayPose {
+  if (!into) {
+    return {
+      pos: [state.pos.x, state.pos.y, state.pos.z],
+      yaw: state.yaw || 0,
+      pitch: state.visualPitch || 0,
+      roll: state.visualRoll || 0,
+      turretYaw: state.turretYaw || 0,
+      gunPitch: state.gunPitch || 0,
+    };
+  }
+  into.pos[0] = state.pos.x;
+  into.pos[1] = state.pos.y;
+  into.pos[2] = state.pos.z;
+  into.yaw = state.yaw || 0;
+  into.pitch = state.visualPitch || 0;
+  into.roll = state.visualRoll || 0;
+  into.turretYaw = state.turretYaw || 0;
+  into.gunPitch = state.gunPitch || 0;
+  return into;
 }
 
 /** Guarantee the replayed barrel follows the shell's captured launch vector. */
@@ -85,7 +99,9 @@ export function alignReplayPoseToShot(
   pose.turretYaw = relYaw;
   const worldPitch = Math.atan2(dy, horiz);
   const hullAtGun = pose.pitch * Math.cos(relYaw) + pose.roll * Math.sin(relYaw);
-  const lo = -Math.abs((spec && spec.gunDepressionDeg) || 90) * Math.PI / 180;
+  const lo = spec?.gunPitchByYawDeg
+    ? minimumMechanicalGunPitch(spec, relYaw)
+    : -Math.abs((spec && spec.gunDepressionDeg) || 90) * Math.PI / 180;
   const hi = Math.abs((spec && spec.gunElevationDeg) || 90) * Math.PI / 180;
   pose.gunPitch = Math.max(lo, Math.min(hi, worldPitch - hullAtGun));
   return pose;

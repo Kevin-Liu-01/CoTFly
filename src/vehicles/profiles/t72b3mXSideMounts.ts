@@ -1,5 +1,9 @@
 // First-party closed stock from scalar source sections. The source's open
-// channel between deck and side armor is intentional; there is no broad shelf.
+// channel between deck and side armor was kept open until 2026-09-14; the
+// owner then ruled the fender-to-skirt gaps closed, so a shoulder cover now
+// bridges deck edge and skirt lane (shoulderCover) along the whole deck fender
+// and the two open rail fields between the ERA cassettes carry a backing sheet
+// (railFieldBacking).
 import * as THREE from 'three';
 import {KIT} from './kit.ts';
 import {sectionSolid,type SectionPoint} from './sectionSolid.ts';
@@ -59,8 +63,11 @@ function receivingEdges(P:TankBuilderPort,side:number):void {
 const UPPER_Z=[-3.13632,-2.58136,-2.52904,-2.2460,-1.37103,-.81168,-.76675,-.20740,-.16112,
   .39824,.44104,1.00039,1.04750,1.60686,1.65377,2.21312,2.26040,2.74039] as const;
 
-function upperLinks(P:TankBuilderPort,side:number):void {
+function upperLinks(P:TankBuilderPort,side:number,skirtEra=true):void {
   for(const z of UPPER_Z){
+    // (release 227, round 6; the critic's UAPL-R5C-1: with the skirt Relikt off, the rearmost link held nothing: its only
+    // contact was the rear skirt box, and it stood 2.7-2.9 cm off any stock)
+    if(!skirtEra&&z<-3.1)continue;
     const front=z>2.24,y=front?1.405785:1.45793;
     const inner=side>0?1.813628+.00061*z:1.818966-.00061*z,outer=inner+.157423;
     const station=z+(side<0?.002216:0);
@@ -70,7 +77,8 @@ function upperLinks(P:TankBuilderPort,side:number):void {
   // Only the source's open rail fields between the major cassettes: five
   // narrow horizontal strips, never a solid plate behind their genuine air.
   for(const [a,b]of [[-2.559,-2.217],[-1.730,-1.389]]){
-    for(const y of [1.32556,1.36966,1.41375,1.45785])
+    // (round 6, UAPL-R5C-1: under a national hull's own skirt banks the four lower strips lie wholly inside the banks)
+    if(skirtEra)for(const y of [1.32556,1.36966,1.41375,1.45785])
       P.addEquipment('hullDetail',KIT.box(.0118,.01327,b-a+.010),side>0?1.9629:-1.9669,y,(a+b)/2);
     P.addEquipment('hullDetail',KIT.box(.0213,.0310,b-a+.010),side>0?1.9556:-1.9637,1.51643,(a+b)/2);
   }
@@ -136,6 +144,51 @@ function lowerLinks(P:TankBuilderPort,side:number):void {
   }
 }
 
-export function addT72B3MSideMounts(P:TankBuilderPort):void {
-  for(const side of [-1,1]){receivingEdges(P,side);upperLinks(P,side);lowerLinks(P,side);}
+/** Skirt-lane inner face (the ERA backing sheet's inboard side) per side. */
+const SKIRT_INNER_X=1.9395;
+/** Cover top per station: the deck edge top, capped by the skirt top at that station. */
+export function shoulderCoverTop(z:number):number {
+  const rows=LEFT_RETURN;
+  if(z<=rows[0][0])return Math.min(rows[0][4],skirtTopAt(z));
+  for(let i=1;i<rows.length;i++){
+    if(z<=rows[i][0]){const [z0,,,,t0]=rows[i-1],[z1,,,,t1]=rows[i];const f=(z-z0)/(z1-z0);return Math.min(t0+(t1-t0)*f,skirtTopAt(z));}
+  }
+  return Math.min(rows[rows.length-1][4],skirtTopAt(z));
+}
+/** Skirt top per station (t72b3mX.ts skirt ERA spans). */
+function skirtTopAt(z:number):number { return z>2.242?1.47615:z>1.637?1.52077:1.53164; }
+/** Front station of the deck fender (t72b3mX.ts fenders), where the rounded front fender takes over. */
+export const T72B3M_DECK_FRONT_Z=3.08;
+// 2026-10-03: the cover runs on to the deck fender's front station. It used to stop at the last rail-field station
+// (z 2.702), so the channel stayed open between the last upper link (z 2.74) and the front lower link (z 2.99): a
+// pocket enclosed in plan, 8-9 hole cells in the standard check's top-down scan of every hull with these mounts. Every
+// link there sits below the cover (link tops <= 1.419 m, cover underside 1.437 m).
+const SHOULDER_COVER_Z:readonly[number,number]=[-3.153,T72B3M_DECK_FRONT_Z];
+const SHOULDER_COVER_THICKNESS=.024;
+
+function shoulderCover(P:TankBuilderPort,side:number):void {
+  // Deck-edge stations plus the skirt-top steps, so the cover follows both edges.
+  const stations=[...new Set([SHOULDER_COVER_Z[0],...LEFT_RETURN.map(r=>r[0]),1.637,2.242,SHOULDER_COVER_Z[1]])]
+    .filter(z=>z>=SHOULDER_COVER_Z[0]&&z<=SHOULDER_COVER_Z[1]).sort((a,b)=>a-b);
+  const inner=1.786; // over the folded deck return, inboard of every channel ray
+  const g=sectionSolid(stations.map(z=>{const top=shoulderCoverTop(z);
+    return {z,ring:mirroredRing(side,[[inner,top-SHOULDER_COVER_THICKNESS],[SKIRT_INNER_X,top-SHOULDER_COVER_THICKNESS],[SKIRT_INNER_X,top],[inner,top]])};}));
+  P.addEquipment('hullDetail',g);g.name='t72b3mShoulderCover';
+}
+
+function railFieldBacking(P:TankBuilderPort,side:number):void {
+  // The two open rail fields between the ERA cassettes: a backing sheet at the
+  // skirt lane closes the side view (the five source strips stay in front of it).
+  for(const [a,b]of [[-2.559,-2.217],[-1.730,-1.389]]){
+    const low=.79919,top=1.53164;
+    const g=KIT.box(.009,top-low,b-a+.010);g.name='t72b3mRailFieldBacking';
+    P.addEquipment('hullDetail',g,side*(SKIRT_INNER_X+.0045),(low+top)/2,(a+b)/2);
+  }
+}
+
+/** `skirtEra: false` (a national hull without the T-72B3M's side-skirt Relikt, t72b3mX nativeEra) leaves out the mounts
+ * only those boxes carried: the rearmost upper link a side and the rail fields' four lower strips. */
+export function addT72B3MSideMounts(P:TankBuilderPort,options:{skirtEra?:boolean}={}):void {
+  const skirtEra=options.skirtEra!==false;
+  for(const side of [-1,1]){receivingEdges(P,side);upperLinks(P,side,skirtEra);lowerLinks(P,side);shoulderCover(P,side);railFieldBacking(P,side);}
 }

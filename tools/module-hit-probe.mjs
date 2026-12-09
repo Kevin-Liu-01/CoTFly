@@ -8,7 +8,8 @@
 //   2. SCRIPTED SHOTS — fires a rigged mega-pen shell through each module
 //      precise authored shape centers from all six canonical bearings via the
 //      REAL traceTank + resolveShellHit pipeline and asserts:
-//        trace   — the box is crossed by the segment at all (geometry sane);
+//        trace   — the segment crosses the module volume or its explicitly
+//                  damageable exterior weapon housing (geometry sane);
 //        resolve — the module actually ROLLS damage on a penetrating hit
 //                  (externality, plate ordering and the post-pen fragment
 //                  corridor all honored — i.e. the module is reachable in
@@ -23,6 +24,7 @@
 // a resolve-miss is a geometry/pipeline failure, never a failed save.
 
 import { Vector3 } from 'three';
+import { uniqueIds } from './id-list.mjs';
 import { writeFileSync } from 'node:fs';
 
 // Register the FULL roster (specs + modern1-3 + userdrops + variants) the
@@ -34,7 +36,7 @@ const { createCombatState, resolveShellHit } = await import('../src/sim/damage.t
 
 const args = process.argv.slice(2);
 const eq = args.find((a) => a.startsWith('--ids='));
-const requested = eq ? eq.slice(6).split(',').map((s) => s.trim()).filter(Boolean) : null;
+const requested = eq ? uniqueIds(eq.slice(6).split(',').map((s) => s.trim()).filter(Boolean), 'module-hit-probe --ids') : null;
 const verbose = args.includes('-v');
 const jsonIdx = args.indexOf('--json');
 const jsonOut = jsonIdx >= 0 ? args[jsonIdx + 1] : '';
@@ -198,7 +200,10 @@ for (const id of ids) {
   }
   for (const box of armor.crew || []) {
     const env = box.turretLocal ? turretEnv : hullEnv;
-    if (!centerInside(boxCenter(box), env, 0.05)) {
+    // A turret crew member sits in the basket (235 crew seats): its centre may lie below the turret, inside the hull.
+    const pivot = armor.turretPivot || [0, 0, 0];
+    const basket = box.turretLocal && centerInside(boxCenter(box).map((value, axis) => value + pivot[axis]), hullEnv, 0.05);
+    if (!basket && !centerInside(boxCenter(box), env, 0.05)) {
       row.outside.push(`crew:${box.crew}${box.turretLocal ? '(T)' : ''}`);
     }
   }
@@ -225,7 +230,12 @@ for (const id of ids) {
       for (const dir of SHOT_DIRECTIONS) {
         const { from, to } = shotSegment(centerW, dir);
         const hits = traceTank(from, to, POSE, armor, new Set());
-        if (hits.some((hit) => hit.kind === 'module' && hit.module === name)) traced = true;
+        // Ready ammunition and the gun cradle can be outside the body. Their
+        // native housing plates link to the same module as the interior stock;
+        // a real plate hit is valid even when this ray misses the reserve box.
+        if (hits.some((hit) =>
+          (hit.kind === 'module' && hit.module === name) ||
+          (hit.kind === 'plate' && hit.plate.weaponHousing && hit.plate.moduleLink === name))) traced = true;
         // Resolve on a fresh target each bearing (fires, hull damage reset).
         const target = freshTarget(spec);
         const shell = freshShell(from, to, probeShell);

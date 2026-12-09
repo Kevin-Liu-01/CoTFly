@@ -1,0 +1,296 @@
+// Release 276 (cn-turrets-276b): the cn-turrets-276 redesign reaches only its three turrets. That lane rewrote the
+// VT-4A1's turret plates inside vtFamilyTurretPlates, which the Type 96B frame's armour also called, so the Type 96B and
+// the six tanks that copy its armour (type96_72_long, type96_80_feng, type96_72m_lei, t80u_yun, t72b3_qilin,
+// t72b3m_kunlun) took the VT-4A1's plates: the integrator measured the k2-tier9-peer duel move from 0.75 to 0.083. Kevin's
+// standing rule is that stats hold unless he says otherwise.
+//
+// This receipt builds every playable id and fingerprints its armour envelope (the spec the simulation traces), its build
+// (tools/fleet-geometry-digest.mjs, HIGH) and its committed combat anatomy row. Every id outside ZTZ-99A2, ZTZ-99A and
+// VT-4A1 must match fleetScope276.baseline.json, which was measured on integ/276 with cn-turrets-276's three builder
+// files (china.ts, chineseFrontline.ts, type99Armor.ts) put back as they stood before it. Planted control: one plate of
+// type96_80_feng's armour changed in memory must be caught and named, and a change to a target id must pass.
+//
+//   node src/vehicles/profiles/fleetScope276.selftest.mjs            # the check (manual fleet suite: the whole fleet built)
+//   node src/vehicles/profiles/fleetScope276.selftest.mjs --write    # re-pin the baseline from this tree (a lane that
+//                                                                    # moves another id on purpose re-pins and says so)
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import '../../../tools/tank-surface-collect.mjs';
+import { digestTankRoot, fleetRoster, ledgerBuildOptions } from '../../../tools/fleet-geometry-digest.mjs';
+import { COMBAT_ANATOMY_GROUP_LOADERS } from '../combatAnatomyLoaders.generated.ts';
+import { getSpec } from '../specs.ts';
+import { createTank } from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
+
+const BASELINE = fileURLToPath(new URL('./fleetScope276.baseline.json', import.meta.url));
+const TARGETS = Object.freeze(['ztz99a2', 'ztz99a', 'vt4a1']);
+// Other 276 lanes that move an id on purpose, each with its owner ruling; every id not named here stays pinned.
+const MOVED_ON_PURPOSE = Object.freeze({
+  olifant_mk2: "Kevin OK'd Olifant Mk 2 on the Loggim turret for 276 (11-24 18:40); ttd and olifant_mk1b held byte-identical",
+  pza_loara: 'tank-reds-276 (Main 11-24): the dark disc 2 mm proud of each brake face removed; the bore mouth is the brake face, barrel 3.302 -> 3.3',
+  // hull-plates-fit-277 (Main, fire-center-277): the legacy track pair that ran past the drawn hull is seated on the measured
+  // track prisms (combatAnatomy.ts seatPlatesOnTrack; tools/plate-overhang-census.mjs). Armour only: build and anatomy held.
+  ...Object.fromEntries(['t95', 'm46_patton', 'm47_patton', 'ajax', 'amx56', 'merkava3d', 'leclerc_xlr', 'c1_ariete', 'c2_ariete',
+    'chieftain3', 'sabra_mk2', 'pl01', 'pl01_105', 'warrior_tes_h', 'griffin50mm', 'griffin_viper', 'namer_ifv', 'merkava3c',
+    'merkava3_baz', 'k21'].map((id) => [id, 'hull-plates-fit-277: its track pair seated on the drawn track (armour only)'])),
+  // fleet-debt-278 batch 3 (Main's rulings, 278): fidelity, the gameplay armour matches what is drawn and authored, not
+  // stat tuning; Kevin chose to wait for this batch. Kinds moved per id in brackets. The batch's raised-end-wheel band for
+  // the three T-90s was reverted in integ (b231cf1468, to 279), so they hold again; the T-90AM's gun stop (80e05efd9e)
+  // moves none of armour, build or anatomy.
+  bmpt_t90: 'fleet-debt-278 1d7476826a: the drawn turret ERA bricks bind their plates and protect [armor, anatomy]',
+  magach3: 'fleet-debt-278 b6d5840df3: the turret ERA clusters carry their own side\'s name and protect that side [armor, anatomy]',
+  magach6b: 'fleet-debt-278 b6d5840df3: the turret ERA clusters carry their own side\'s name and protect that side [armor, anatomy]',
+  marder1a3: 'fleet-debt-278 c1b8637aea: the MILAN launcher is damageable weapon stock [armor, anatomy]',
+  cv90_mk4_concept: 'fleet-debt-278 2c4e36606e + c96b7db78b: anatomy measures the authored launcher exits (twin pod) [anatomy]',
+  raiju_ifv: Object.freeze({
+    kinds: Object.freeze(['anatomy', 'build']),
+    why: 'fleet-debt-278 cdcd7700c9: the launch exits on its Jyu-MAT pods [anatomy] (278 DEPLOYS: anatomy only); slab-mirror-279: the settled slab split, 1 gunMount quad re-split [build]',
+  }),
+  // turret-foot-seat-279 (Main 2026-11-26): the turret seat's foot fit (turretSeatRace.ts TURRET_FOOT_FIT) closes the
+  // slots under the lip; the turret's drawn foot, its armour plates and its anatomy follow. m46_patton, pl01 and pl01_105
+  // (split) are named above already.
+  ...Object.fromEntries(['t90a_burlak_proto', 'm6_linebacker', 'object148_proto', 'amx40_proto', 'mbt70', 'chieftain_mk10',
+    'm48_super'].map((id) => [id, 'turret-foot-seat-279: the seat\'s foot fit closes the slots under the lip [armor, build, anatomy]'])),
+  // t90-lamps-279 (Main ruling 2026-11-27, t90-lamps regen approved 2026-11-26 17:08): the glacis lamps are drawn on the
+  // hull, so the build moves and armour and anatomy hold. A { kinds } row exempts only the kinds it names: any other kind
+  // that moves is still caught. t90a_burlak_proto is named above (turret-foot-seat-279); bmpt_t90 holds its build.
+  ...Object.fromEntries(['t90a', 't90a_2004', 't90a_2006', 't90a_vladimir', 't90m', 't90m_proryv'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['build']),
+    why: 't90-lamps-279 (Main ruling 2026-11-27, t90-lamps regen approved 2026-11-26 17:08): the glacis lamps on the hull [build]',
+  })])),
+  // fleet-debt-279 8a03d75d8e (Main 2026-11-27, ruling (a) on the t90-endwrap fix-back): the T-90SM X build's raised outer
+  // road wheels (front +59.5 mm, rear +16.9 mm) keep their track wrapped at the seated radius with a tangent lay-in, and
+  // the hull rides the support span past them; kinds measured by integ-279 fleetScope276 on 1be6e141e9
+  ...Object.fromEntries(['t90am', 't90sm', 't90sm_2013'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'fleet-debt-279 8a03d75d8e: the raised outer road wheels wrap their track at the seated radius and carry the hull (support span) [armor, build, anatomy]',
+  })])),
+  // slab-mirror-279 df1371c63e (Main ruling 2026-11-27, slab-mirror-279 ledger approved): mirror-disagreeing twisted slab
+  // quads settle to the convex split at the end of the build (slabDiagonalSettle.ts), so the build moves and the anatomy
+  // that measures it follows; where a moved slab is a collision plate, the collision follows the drawn skin (armour).
+  // Kinds measured by integ-279 fleetScope276 on the merge (15f046965b + df1371c63e), 59 ids. pl01, pl01_105 and mbt70
+  // move too and are named above (prose rows).
+  ...Object.fromEntries(['abramsx', 'challenger2', 'challenger3_proto', 'fv4034', 'leclerc_s1', 'leo1a2a1', 'leo2_revolution',
+    'leo2_revolution_proto', 'strv152', 'ua_challenger2'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'slab-mirror-279 (Main ruling 2026-11-27, slab-mirror-279 ledger approved): the settled slab split; collision follows the drawn skin [armor, build, anatomy]',
+  })])),
+  challenger2e: Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'slab-mirror-279 (Main ruling 2026-11-27, slab-mirror-279 ledger approved): the settled slab split; collision follows the drawn skin; CR2E cheeks settled at L10/R10 by era-seat-279 608fa61b2b (each cheek cassette seated on its drawn surface; eraGameplayRegistration keeps ten) [armor, build, anatomy]',
+  }),
+  ...Object.fromEntries(['amx30', 'amx30b2', 'bmp2', 'bmp3', 'bmp3_rok', 'cv9040c', 'fv510', 'fv510_milan',
+    'gepard_1a2', 'k1e1', 'k2b', 'kf51_panther', 'leclerc_s2', 'leclerc_sxxi', 'leo1a3dk', 'leo1a5', 'leo1a5dk', 'leo1a5dk1',
+    'leopard_as1', 'm1a1', 'm1a1_abrams_aim', 'm1a1_abrams_fep', 'm1a1_abrams_hc', 'm1a1_abrams_sa', 'm1a1_aim_sa_aus', 'm1a1ha',
+    'olifant_mk1', 'olifant_mk1a', 'semel', 'shot_kal', 'strv103a', 'strv103b', 'strv103b_net', 'strv103e', 't14_152',
+    't14_armata', 'ua_m1a1', 'udes03', 'upior'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['build', 'anatomy']),
+    why: 'slab-mirror-279 (Main ruling 2026-11-27, slab-mirror-279 ledger approved): the settled slab split [build, anatomy]',
+  })])),
+  // fleet-reds-281 (Main's ruling 2026-12-02 on the Leclercs' roof guns): the S2's roof 7.62 stands on the riser its own
+  // swing allows (stationSweptFloor.ts), so leclerc_s2's build moves; the slab-mirror-279 row above already names that
+  // kind, so it needs no row of its own (armour and anatomy measured unmoved by it). The S1's RWS body keeps a pocket
+  // where its gun swings (stationSweptPocket), so leclerc_s1's build moves, a kind its slab-mirror-279 row names already.
+  // leo2-wedge-fit-280 7f4572b3b3 (Main ruling 2026-11-28; Kevin approved the armour): the Leopard 2 frontal wedges start
+  // on their drawn cheeks, and the 2A5 and 2A5 DK wedges carry armour. Merged at 95821113c5; kinds measured by integ-279
+  // fleetScope276 on b5da57a594. leo2a7-cheeks-fenders-280 (Kevin 2026-11-30, Main's moved-ids report): the cheek backs
+  // stand on the body's front station, the sight floor's back is squared and the window wall filled; the turret's
+  // collision hulls and the plate fits on the new cheeks follow; the 2A7V and 2A7 DK carry front fenders (no armour)
+  ...Object.fromEntries(['leo2a5', 'leo2a5dk', 'leo2a5m', 'leo2a6m', 'leo2a7v', 'leo2a7dk'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'leo2-wedge-fit-280 7f4572b3b3 (Main ruling 2026-11-28; Kevin approved the armour): Leopard 2 frontal wedges start on their drawn cheeks; the 2A5/2A5 DK wedges carry armour [armor, build, anatomy]; leo2a7-cheeks-fenders-280: the cheek backs stand on the body, the turret collision and cheek plate fits follow; 2A7 front fenders [armor, build, anatomy]',
+  })])),
+  // era-seat-279 608fa61b2b (Main ruling 2026-11-28, era-seat ledger approved): floating ERA cassettes seat on the drawn
+  // surface behind them, so the armour that is their collision follows. challenger3 also moves by slab-mirror's settle
+  // (build, anatomy). Kinds measured by integ-279 fleetScope276 on the merge (dd6a50719d + 608fa61b2b)
+  challenger3: Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'slab-mirror-279: the settled slab split [build, anatomy]; era-seat-279 608fa61b2b: the turret-side ERA sits on the turret side [armor]',
+  }),
+  leo2a4_v: Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'era-seat-279 608fa61b2b (Main ruling 2026-11-28): ERA bricks seat on their drawn armour [armor, build, anatomy]',
+  }),
+  ...Object.fromEntries(['bwp1', 'object695', 'tamoyo1', 'ua_cv9040c', 'vt4a1_baihu', 'ztz99a2_qinglong'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['build']),
+    why: 'slab-mirror-279 (Main ruling 2026-11-27, slab-mirror-279 ledger approved): the settled slab split [build]',
+  })])),
+  // leo2a7-cheeks-fenders-280 (Main's ruling (a), 2026-11-30): a camouflage suit is never a layer's part
+  // (hitbox-fit-census-lib.mjs plateFitReceipts leaves suitDressing.ts isSuitDressing out of the drawn build), so the
+  // suited ids' skirt and screen fits are measured off their own parts, not the net over them (anatomy plateFits only;
+  // tools/plate-fit-dressing.selftest.mjs); a fit that re-seats or crops a plate moves the armour the simulation traces.
+  // leo2_revolution, leo2a5, leo2a7v and t90am carry armour and anatomy above.
+  cv90: Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: "slab-mirror-279: the settled slab split [build]; leo2a7-cheeks-fenders-280: its skirt fits measured without its suit's net [armor, anatomy]",
+  }),
+  type90a: Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: "slab-mirror-279: the settled slab split [build, anatomy]; leo2a7-cheeks-fenders-280: its skirt fits measured without its suit's net [armor, anatomy]",
+  }),
+  type96b: Object.freeze({
+    kinds: Object.freeze(['armor', 'anatomy']),
+    why: "leo2a7-cheeks-fenders-280: its turret stowage screens cropped to their part, measured without its suit's net [armor, anatomy]",
+  }),
+  // slab-mirror-279 (Main ruling 2026-11-28): vt4a1 and raiju_ifv were in the lane's settled-ids census; the settle
+  // re-splits quads and moves no corner. Neither was recorded by its row (vt4a1 is a TARGET, raiju_ifv had a prose row),
+  // so roof-pocket-census caught them at integ-279 checkpoint B; these rows record the move
+  // marksman-t55-skirts-280 (Kevin 2026-11-30, "update the marksma t55 sideskirts too!" then "like how we did the t80
+  // skirts"; Main accepted the moved list): the hull hangs the T-80's rubber skirts. Equipment, no plates: the build moves,
+  // armour and anatomy hold
+  marksman_t55: Object.freeze({
+    kinds: Object.freeze(['build']),
+    why: "marksman-t55-skirts-280 (Kevin 2026-11-30; Main accepted the moved list): the T-80's segmented rubber skirts on the T-55 fender line [build]",
+  }),
+  // object292-gun-center-280 (Kevin 2026-11-30; row ruled by Main 2026-11-30, missed at merge 4e58075141): the gun
+  // assembly coaxial with its bore. Build digest measured 0c2620d20db3f35a at 4e58075141 (baseline fcfbeca47f33b92b);
+  // armour and anatomy hold until the regen re-measures the gun group
+  object292: Object.freeze({
+    kinds: Object.freeze(['build']),
+    why: 'object292-gun-center-280 (Kevin 2026-11-30; Main ruling 2026-11-30): the gun assembly on its bore [build]',
+  }),
+  vt4a1: Object.freeze({
+    kinds: Object.freeze(['build', 'anatomy']),
+    why: 'slab-mirror-279 (Main ruling 2026-11-27; kinds measured 2026-11-28 by slab-mirror-279-fb): the settled slab split, 10 quads re-split on hullExternalArmor and the turret (anatomy: turret sourceHash only; its turret fill 3 voxels fewer) [build, anatomy]; a TARGET, so the row records the move',
+  }),
+  // national-realism-280 (Kevin 2026-11-30: "redesign the bars m, bulat m, bastion m, and zoria to look more realistic";
+  // Main cleared the geometry and Kevin ruled "Leave it" on the duel move): each rides its base vehicle's turret and hull
+  // without the invented ERA, so armour, build and anatomy all move. Kinds measured by this receipt on 45173f69ad
+  ...Object.fromEntries(['t80u_bars_m', 't72b3m_bulat_m', 't72b3_bastion_m', 't80u_zoria'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'national-realism-280 (Kevin 2026-11-30; Main cleared the geometry, Kevin ruled "Leave it" on the duels): on its base vehicle, invented ERA removed [armor, build, anatomy]',
+  })])),
+  // k2-mantlet-light-280 (owner 2026-11-30, "connect these to the turret and fill them in properly, they are supposed to
+  // be part of the light"; "Make it a lamp"; r2 "the k2 boxes should be one connected box"): the K2 / K2B light box over
+  // the mantlet is one closed body on the gun riding the turret's concentric seat (profiles/gunSeat.ts), its window a
+  // searchlight; the K2B's roof over the mantlet is cut to the seat, which moves two turret collision hulls (Kevin
+  // approved, 2026-11-30): spec.armor's collisionShells.turret 7 and 8 and the turret contacts drawn from them [armor].
+  // r3 (Kevin 2026-11-30, "close the K2 gun-port cavity"; "trim it if the battles hold"): a gun-slaved fill closes the
+  // mantlet's upper-rear pocket on both ids (the K2's armour byte-identical); the K2B's loft nose over the mantlet's width
+  // is held inside the same seat (gunSeat.ts holdOutOfGunSweep), which recuts collisionShells.turret 7 and 8 again and
+  // its turret contacts (102 -> 106); k2b duels against 6b0bef8e20 moved 0/12 series (cut cells hit 2473 times; planted
+  // cell-7 delete moved 5/12, max |d| 0.062). Plates held. k2b keeps its slab-mirror-279 kinds.
+  k2_black_panther: Object.freeze({
+    kinds: Object.freeze(['build']),
+    why: 'k2-mantlet-light-280 (owner 2026-11-30, Main relayed): the light over the mantlet one closed box on the gun, the window a searchlight [build]; r3: the gun-port pocket closed by a gun-slaved fill and turret plates (armour byte-identical) [build]',
+  }),
+  k2b: Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'slab-mirror-279 (Main ruling 2026-11-27): the settled slab split [build, anatomy]; k2-mantlet-light-280 (owner 2026-11-30): the light over the mantlet one closed box [build]; the roof cut to the gun seat, turretCollision hulls 7 and 8 (Kevin approved 2026-11-30): collisionShells.turret 7 and 8 and the turret bodyContactPoints (101 -> 102) [armor], plates unchanged; the anatomy turret sourceHash [anatomy]; r3 (Kevin 2026-11-30, "trim it if the battles hold"): the gun-port pocket fill, and the loft nose held inside the gun seat over the mantlet\'s width, which recuts collisionShells.turret 7 and 8 and the turret bodyContactPoints (102 -> 106) [armor, build], the anatomy turret and turretCollision [anatomy]; duels against 6b0bef8e20 0/12 moved',
+  }),
+  // leo2rev-skirt-281 (Main ruling 2026-12-01): a skirt layer whose part is two sheets standing apart (a step) is fitted as
+  // the two sheets, each half on its own (hitbox-fit-census-lib.mjs fitLayer stepCut, whole layers only), so the hit
+  // volume lies on the visible skirts: the Leopard 2 Revolution's rear lattice and solid skirt, the Leclerc S2's rear
+  // sheet and front module, the T-90AM / T-90SM rubber skirt and its rear segment (no coverage over bare road wheels).
+  // anatomy plateFits only; the fits re-seat and crop plates, so the armour the simulation traces follows. Each id keeps
+  // the kinds of its earlier row; leclerc_s2 adds armour.
+  ...Object.fromEntries(Object.entries({
+    leo2_revolution: 'slab-mirror-279: the settled slab split; collision follows the drawn skin [armor, build, anatomy]',
+    leclerc_s2: 'slab-mirror-279: the settled slab split [build, anatomy]',
+    t90am: 'fleet-debt-279 8a03d75d8e: the raised outer road wheels wrap their track at the seated radius and carry the hull (support span) [armor, build, anatomy]',
+    t90sm: 'fleet-debt-279 8a03d75d8e: the raised outer road wheels wrap their track at the seated radius and carry the hull (support span) [armor, build, anatomy]',
+    t90sm_2013: 'fleet-debt-279 8a03d75d8e: the raised outer road wheels wrap their track at the seated radius and carry the hull (support span) [armor, build, anatomy]',
+  }).map(([id, earlier]) => [id, Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: `${earlier}; leo2rev-skirt-281 (Main ruling 2026-12-01): a stepped skirt part fitted as its two sheets, the hit volume on the visible skirts [armor, anatomy]`,
+  })])),
+  // challenger1-front-280/281 (Kevin 2026-11-28: "the geometry of the challenger turrets is wrong and tilted and making the
+  // turret non symetric, and they need proper gun assemblies and mantlets"; Kevin approved the armour on "wins and losses
+  // unchanged"; Main pushed r1 ecc1e69b3f and ruled r2, the drawn mantlet_slot on the L11A5 block's face, 2026-11-28):
+  // the sealed symmetric turret front, the mantlet block on the gun and the drawn slot plate. Kinds measured by this
+  // receipt on c66f4f8e9f
+  ...Object.fromEntries(['challenger1_mk1', 'challenger1_mk2', 'challenger1_mk3'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'challenger1-front-280 (Kevin 2026-11-28; Main pushed r1, ruled r2): sealed symmetric turret front, L11A5 mantlet block, mantlet_slot drawn on its face [armor, build, anatomy]',
+  })])),
+  // gun-collar-fleet-280 (Main's rulings 2026-11-29..12-02; the stack ships in 281): gun-assembly round parts go on the
+  // bore, and parts no census camera sees are deleted, one family per commit, rows held (sweep-diff rowsSame, no gun
+  // clearance closer). Kinds measured by this receipt on 1f6b75b5eb. Ids the lane moves that hold a row above stay
+  // under it (the Leclercs, challenger2/3, type90a, amx30, amx30b2, leo2a4_v, t90a_vladimir, t90a_burlak_proto, k21).
+  ...Object.fromEntries(['bm_oplot_m', 'bm_oplot_t', 'bmp3m_dragun125', 'c1_ariete_proto_serie1', 'c2_ariete_proto', 'centurion13',
+    'centurion5_2', 'centurion5_2dk', 'chieftain5', 'christian2', 'cv90105_tml', 'dardo', 'leo2_improved', 'leo2a2',
+    'leo2a3', 'leo2a3_b4', 'leo2a4', 'leo2a4_otco', 'leo2a4m', 'leo2a4m_can', 'leo2a6', 'leo2a6_ua', 'm113a3', 'm113as4',
+    'm2a2_bradley', 'merkava4', 'merkava4_trophy', 'object195', 'olifant_mk1b', 'pt84_orzel',
+    'pt84_sokol', 'pt84_zbik', 'strv105', 'strv121', 't62mv1', 't84bm_oplot_m'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['build']),
+    why: 'gun-collar-fleet-280 (Main 2026-11-29..12-02): gun collars, rings and bands on the bore; unseen ones deleted [build]',
+  })])),
+  // gun-collar-281-fix (Main 2026-12-03, the 281 technicalDrawing red): the track hitbox takes rig_hull's scale
+  // (tankFactoryCore trackHitboxInHullFrame; merkava4_barak's prisms 33-48 mm inboard onto its drawn track), and the
+  // KF51-U's leading skirt block is hit on its own outward triangles. Both also hold gun-collar-fleet-280's build move.
+  // The other movers hold rows that cover them: m551_sheridan and m551a1_tts (below), namer_ifv and mbt70 (prose, above).
+  ...Object.fromEntries(['kf51_u', 'merkava4_barak'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'gun-collar-281-fix (Main 2026-12-03): track prisms at the hull rig\'s scale / skirt block hit on its drawn faces; gun-collar-fleet-280 build [armor, build, anatomy]',
+  })])),
+  // 019b7150f5 (M551 turret, t49 reuses it) and 36f1d37927 (ARES APC): the mouth and fire anchor on the measured bore,
+  // so anatomy's rig.mouth follows (+7.2 mm and +9 mm in y); this receipt measured the armour fingerprint moving with it
+  ...Object.fromEntries(['ares_apc', 'm551_sheridan', 'm551a1_tts', 't49'].map((id) => [id, Object.freeze({
+    kinds: Object.freeze(['armor', 'build', 'anatomy']),
+    why: 'gun-collar-fleet-280 (Main 2026-11-29): the mouth and fire anchor on the measured bore; gun collars on it [armor, build, anatomy]',
+  })])),
+});
+const KINDS = Object.freeze(['armor', 'build', 'anatomy']);
+const fingerprint = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex').slice(0, 16);
+
+const anatomy = {};
+for (const load of Object.values(COMBAT_ANATOMY_GROUP_LOADERS)) Object.assign(anatomy, (await load()).COMBAT_ANATOMY_CALIBRATIONS);
+
+const rows = {};
+for (const id of fleetRoster()) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank(id, null, ledgerBuildOptions('high'));
+  try {
+    rows[id] = { armor: fingerprint(getSpec(id).armor), build: digestTankRoot(tank.root).digest, anatomy: fingerprint(anatomy[id] ?? null) };
+  } finally { tank.dispose(); }
+}
+
+/** The ids outside the targets whose fingerprints differ from the baseline (or that it lacks), with the kinds moved. */
+function outOfScope(baseline, measured) {
+  const moved = [];
+  for (const id of Object.keys(measured).sort()) {
+    if (TARGETS.includes(id)) continue;
+    const exempt = MOVED_ON_PURPOSE[id];
+    if (typeof exempt === 'string') continue; // a prose row: every kind of that id may move
+    const before = baseline[id];
+    const kinds = (before ? KINDS.filter((kind) => before[kind] !== measured[id][kind]) : ['missing from the baseline'])
+      .filter((kind) => !exempt?.kinds.includes(kind));
+    if (kinds.length) moved.push(`${id} (${kinds.join(', ')})`);
+  }
+  return moved;
+}
+
+if (process.argv.includes('--write')) {
+  writeFileSync(BASELINE, `${JSON.stringify({ release: 276, targets: TARGETS, rows }, null, 1)}\n`);
+  console.log(`fleetScope276: wrote ${Object.keys(rows).length} rows to ${BASELINE}`);
+} else {
+  const baseline = JSON.parse(readFileSync(BASELINE, 'utf8')).rows;
+  const moved = outOfScope(baseline, rows);
+  assert.deepEqual(moved, [], `ids outside ${TARGETS.join(', ')} moved from the pre-cn-turrets-276 fleet: ${moved.join('; ')}`);
+
+  // planted control: one plate of a non-target id changed must be caught and named; a target id may move
+  const feng = structuredClone(getSpec('type96_80_feng').armor);
+  feng.turretPlates[0].physicalMm += 1;
+  const planted = { ...rows, type96_80_feng: { ...rows.type96_80_feng, armor: fingerprint(feng) } };
+  assert.deepEqual(outOfScope(baseline, planted), ['type96_80_feng (armor)'], 'control: a 1 mm change to one Feng plate is caught');
+  const target = { ...rows, ztz99a2: { armor: 'moved', build: 'moved', anatomy: 'moved' } };
+  assert.deepEqual(outOfScope(baseline, target), [], 'control: the target ids may move');
+  // the Olifant Mk 2 may move; its TTD sibling, which shared its old turret builder, may not
+  const ttd = { ...rows, ttd: { ...rows.ttd, build: 'moved' } };
+  assert.deepEqual(outOfScope(baseline, ttd), ['ttd (build)'], 'control: the TTD moving is caught');
+  // a { kinds: ['build'] } row: the T-90A's build may move, its armour may not
+  const t90aBuild = { ...rows, t90a: { ...rows.t90a, build: 'moved' } };
+  assert.deepEqual(outOfScope(baseline, t90aBuild), [], 'control: the T-90A build-only row lets its build move');
+  const t90aArmor = { ...rows, t90a: { ...rows.t90a, build: 'moved', armor: 'moved' } };
+  assert.deepEqual(outOfScope(baseline, t90aArmor), ['t90a (armor)'], 'control: the T-90A build-only row still catches its armour');
+  // a slab-mirror { kinds: ['build'] } row: the BWP-1's anatomy moving is still caught
+  const bwp1Anatomy = { ...rows, bwp1: { ...rows.bwp1, anatomy: 'moved' } };
+  assert.deepEqual(outOfScope(baseline, bwp1Anatomy), ['bwp1 (anatomy)'], 'control: the BWP-1 build-only slab row still catches its anatomy');
+  // the Raiju's { kinds: ['anatomy', 'build'] } row (it was a prose row that let every kind move): its armour moving is caught
+  const raijuArmor = { ...rows, raiju_ifv: { ...rows.raiju_ifv, armor: 'moved' } };
+  assert.deepEqual(outOfScope(baseline, raijuArmor), ['raiju_ifv (armor)'], 'control: the Raiju anatomy-and-build row still catches its armour');
+
+  console.log(`fleetScope276.selftest: ${Object.keys(rows).length - TARGETS.length - Object.keys(MOVED_ON_PURPOSE).length} ids outside ${TARGETS.join(", ")} and ${Object.keys(MOVED_ON_PURPOSE).join(", ")} keep their armour, build and anatomy fingerprints; planted Feng plate change caught PASS`);
+}

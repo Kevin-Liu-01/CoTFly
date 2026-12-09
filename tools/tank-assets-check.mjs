@@ -2,6 +2,7 @@
 // hashes/dimensions, live geometry and metadata freshness, plus a visible
 // muzzle-bore marker for every selected vehicle.
 
+import { eachBrowserChunk } from './browser-id-chunks.mjs';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -11,11 +12,38 @@ import '../src/vehicles/tankFactory.ts';
 import {
   TANK_ASSET_SCHEMA_VERSION, TANK_ASSET_VIEWS, expectedMuzzleBoreCount,
 } from '../src/vehicles/tankAssets.ts';
-import { DEVELOPMENT_TANK_IDS, getSpec } from '../src/vehicles/specs.ts';
+import { ALL_TANK_IDS, DEVELOPMENT_TANK_IDS, getSpec } from '../src/vehicles/specs.ts';
 import { TANK_PRESENTATION_ANCHORS, TANK_PRESENTATION_PROJECTIONS } from '../src/vehicles/presentationAnchors.generated.ts';
 import { presentationReceiptErrors } from './presentation-receipt.mjs';
+import { uniqueIds } from './id-list.mjs';
+import { readTankAssets, tankAssetIndexPath, tankAssetsLayoutProblems } from './tank-assets-store.mjs';
+import { boundOrigin, loadReadyPage, toolServerOptions } from './tool-page-load.mjs';
 
 const args = process.argv.slice(2);
+
+/** 253: the armour, module and crew diagrams carry no text; their labels are the <id>_technical.json sidecar's
+ * (src/ui/technicalDiagramLabels.ts). It must exist with its recorded hash and size and be a schema-1 record for the
+ * tank: three callout lists, every anchor inside the raster. */
+const TECHNICAL_VIEWS = new Set(['armorSide', 'modulesSide', 'crewSide']);
+function technicalLabelsFailures(id, record) {
+  if (!record?.file) return [`${id}: missing technicalLabels asset record`];
+  const filePath = resolve(outDir, record.file);
+  if (!existsSync(filePath)) return [`${id}: missing ${record.file}`];
+  const buffer = readFileSync(filePath), out = [];
+  if (sha256(buffer) !== record.sha256) out.push(`${id}: ${record.file} hash drift`);
+  if (buffer.length !== record.bytes) out.push(`${id}: ${record.file} byte-size drift`);
+  let data = null;
+  try { data = JSON.parse(buffer.toString('utf8')); } catch { return [...out, `${id}: ${record.file} is not JSON`]; }
+  if (data?.schema !== 1 || data.id !== id) out.push(`${id}: ${record.file} is not a schema-1 record for ${id}`);
+  for (const kind of ['armor', 'modules', 'crew']) {
+    const list = data?.[kind];
+    if (!Array.isArray(list)) { out.push(`${id}: ${record.file} has no ${kind} callouts`); continue; }
+    const outside = list.filter((c) => !Array.isArray(c?.anchor) || c.anchor.some((v) => !(v >= 0 && v <= 1)) || typeof c.key !== 'string');
+    if (outside.length) out.push(`${id}: ${record.file} ${kind}: ${outside.length} callout(s) without a key or with an anchor off the raster`);
+  }
+  return out;
+}
+
 function opt(name, fallback = '') {
   const prefix = `--${name}=`;
   const inline = args.find((arg) => arg.startsWith(prefix));
@@ -25,9 +53,8 @@ function opt(name, fallback = '') {
 }
 
 const selected = opt('tanks') || opt('ids');
-const onlyTanks = selected ? selected.split(',').map((id) => id.trim()).filter(Boolean) : [];
+const onlyTanks = selected ? uniqueIds(selected.split(',').map((id) => id.trim()).filter(Boolean), 'tank-assets-check --ids') : [];
 const outDir = resolve(opt('out', 'public/icons'));
-const manifestPath = resolve(outDir, 'tank-assets.json');
 const skipBore = args.includes('--skip-bore');
 const skipGeometry = args.includes('--skip-geometry');
 const liveOnly = args.includes('--live-only');
@@ -77,12 +104,15 @@ function imageDimensions(buffer, ext) {
   return null;
 }
 
-if (!liveOnly && !existsSync(manifestPath)) {
-  console.error(`[tank-assets-check] missing ${manifestPath}; run npm run tank:assets`);
+if (!liveOnly && !existsSync(tankAssetIndexPath(outDir))) {
+  console.error(`[tank-assets-check] missing ${tankAssetIndexPath(outDir)}; run npm run tank:assets`);
   process.exit(2);
 }
 
-const manifest = liveOnly ? null : JSON.parse(readFileSync(manifestPath, 'utf8'));
+// The per-tank rows reassembled (266, tools/tank-assets-store.mjs).
+const manifest = liveOnly ? null : readTankAssets(outDir);
+// The split layout itself: each file under the size cap, in its canonical text, named for its row (266).
+if (manifest) failures.push(...tankAssetsLayoutProblems(outDir));
 if (manifest && manifest.schemaVersion !== TANK_ASSET_SCHEMA_VERSION) {
   failures.push(`manifest schema ${manifest.schemaVersion} != ${TANK_ASSET_SCHEMA_VERSION}`);
 }
@@ -109,43 +139,79 @@ const viteCacheDir = resolve('/tmp', `cot-assets-check-vite-${process.pid}`);
 const server = await createServer({
   root: process.cwd(), configFile: false, cacheDir: viteCacheDir, logLevel: 'error',
   optimizeDeps: { noDiscovery: true },
-  server: { host: '127.0.0.1', port: 7600 + (process.pid % 200), strictPort: true, hmr: false, watch: null },
+  server: toolServerOptions(7600),
 });
 await server.listen();
-const browser = await puppeteer.launch({
-  headless: 'new',
-  protocolTimeout: 15 * 60 * 1000,
-  args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
-});
-const page = await browser.newPage();
+// Page load under machine load (CPU budget 2026-10-08, rule 5; R4c 2026-10-16): 180 s for the icons page's first
+// navigation and one retry of a load that timed out by default; COT_NAV_TIMEOUT_MS, COT_READY_TIMEOUT_MS and
+// COT_NAV_RETRIES override them (tools/tool-page-load.mjs).
+const loadIconsPage = (page, url) => loadReadyPage(page, url, { label: 'tank-assets-check', ready: 'window.__ICONS_READY === true' });
 const pageErrors = [];
-page.on('pageerror', (error) => pageErrors.push(String(error)));
-page.on('console', (message) => {
-  if (message.type() === 'error' && !message.text().includes('favicon') && !message.text().includes('404')) {
-    pageErrors.push(message.text());
-  }
-});
+// One browser per chunk of ids (tools/browser-id-chunks.mjs): the whole fleet in one browser passed the 6 GB renderer
+// guard (265). Each chunk warms and audits its own ids and its saved portraits; the fleet checks below read every chunk.
+const auditIds = onlyTanks.length ? onlyTanks : [...ALL_TANK_IDS];
+const portraitAuditIds = !liveOnly && selectedViews.includes('angle')
+  ? (onlyTanks.length ? onlyTanks : Object.keys(manifest?.tanks || {})) : [];
+const auditSet = new Set(auditIds), portraitSet = new Set(portraitAuditIds);
+const thumbnailPath = (id) => {
+  const file = manifest?.tanks?.[id]?.assets?.angle?.thumbnail?.file;
+  return file ? resolve(outDir, file) : null;
+};
 
 try {
-  const address = server.httpServer.address();
-  const port = typeof address === 'object' && address ? address.port : server.config.server.port;
-  const url = `http://127.0.0.1:${port}/tools/icons-page.html`;
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await page.waitForFunction('window.__ICONS_READY === true', { timeout: 60000 });
-  await page.evaluate((ids) => window.__WARM(ids), onlyTanks);
-  await page.waitForFunction(
-    () => {
-      window.__ASSET_POLLS = (window.__ASSET_POLLS || 0) + 1;
-      const stats = window.__GLB_STATS;
-      if (!stats) return window.__ASSET_POLLS >= 10;
-      const settled = stats.started === stats.settled;
-      window.__ASSET_SETTLE_STREAK = settled ? (window.__ASSET_SETTLE_STREAK || 0) + 1 : 0;
-      return window.__ASSET_SETTLE_STREAK >= 2;
-    },
-    { timeout: 120000, polling: 400 },
-  );
-  const audit = await page.evaluate((ids) => window.__AUDIT(ids), onlyTanks);
-  const liveIds = [...audit.ids].sort();
+  const url = `${boundOrigin(server)}/tools/icons-page.html`;
+  const audit = { tanks: {} }, portraitAudit = {};
+  await eachBrowserChunk('tools/tank-assets-check.mjs', [...new Set([...auditIds, ...portraitAuditIds])], async (chunk, { launch }) => {
+    const browser = await launch(puppeteer, {
+      headless: 'new',
+      protocolTimeout: 15 * 60 * 1000,
+      args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
+    });
+    try {
+      const page = await browser.newPage();
+      page.on('pageerror', (error) => pageErrors.push(String(error)));
+      page.on('console', (message) => {
+        if (message.type() === 'error' && !message.text().includes('favicon') && !message.text().includes('404')) {
+          pageErrors.push(message.text());
+        }
+      });
+      await loadIconsPage(page, url);
+      const audited = chunk.filter((id) => auditSet.has(id));
+      if (audited.length) {
+        await page.evaluate((ids) => window.__WARM(ids), audited);
+        await page.waitForFunction(
+          () => {
+            window.__ASSET_POLLS = (window.__ASSET_POLLS || 0) + 1;
+            const stats = window.__GLB_STATS;
+            if (!stats) return window.__ASSET_POLLS >= 10;
+            const settled = stats.started === stats.settled;
+            window.__ASSET_SETTLE_STREAK = settled ? (window.__ASSET_SETTLE_STREAK || 0) + 1 : 0;
+            return window.__ASSET_SETTLE_STREAK >= 2;
+          },
+          { timeout: 120000, polling: 400 },
+        );
+        Object.assign(audit.tanks, (await page.evaluate((ids) => window.__AUDIT(ids), audited)).tanks);
+      }
+      const sources = {};
+      for (const id of chunk) {
+        const file = portraitSet.has(id) ? thumbnailPath(id) : null;
+        if (file && existsSync(file)) sources[id] = `data:image/webp;base64,${readFileSync(file).toString('base64')}`;
+      }
+      // 270: a whip-equipped card is held to its whip-free frame, recorded beside its thumbnail (icons-page.html)
+      const frames = Object.fromEntries(Object.keys(sources).map((id) => [id, manifest?.tanks?.[id]?.assets?.angle?.thumbnail?.frame ?? null]));
+      if (Object.keys(sources).length) {
+        Object.assign(portraitAudit, await page.evaluate(
+          (ids, idSources, idFrames) => window.__AUDIT_PORTRAITS(ids, idSources, idFrames),
+          Object.keys(sources),
+          sources,
+          frames,
+        ));
+      }
+    } finally {
+      await browser.close();
+    }
+  });
+  const liveIds = [...ALL_TANK_IDS].sort();
   const manifestIds = manifest ? Object.keys(manifest.tanks || {}).sort() : [];
   if (manifest && !onlyTanks.length && JSON.stringify(liveIds) !== JSON.stringify(manifestIds)) {
     const missing = liveIds.filter((id) => !manifestIds.includes(id));
@@ -216,12 +282,16 @@ try {
     }
     const bore = live.muzzleBore || {};
     const expectedBores = expectedMuzzleBoreCount(getSpec(id));
+    // A verified physical recess is its own rim (2026-09-22, owner: holes are added, not carved,
+    // to save triangles): the census reports it as physicalRims instead of a fallback Rim mesh.
+    const visibleRims = (bore.rims || 0) + (bore.physicalRims || 0);
     if (!skipBore && (bore.tagged !== expectedBores
-        || bore.rims !== expectedBores || bore.discs !== expectedBores)) {
-      failures.push(`${id}: cannon bore must have ${expectedBores} visible tagged rim/disc pair(s) (${JSON.stringify(bore)})`);
+        || visibleRims !== expectedBores || ((bore.discs || 0) + (bore.physicalFloors || 0)) !== expectedBores)) {
+      failures.push(`${id}: cannon bore must have ${expectedBores} visible tagged rim/recess pair(s) (${JSON.stringify(bore)})`);
     }
 
     if (liveOnly) continue;
+    if (selectedViews.some((view) => TECHNICAL_VIEWS.has(view))) failures.push(...technicalLabelsFailures(id, saved.assets?.technicalLabels));
     for (const view of selectedViews) {
       const def = TANK_ASSET_VIEWS[view];
       const asset = saved.assets && saved.assets[view];
@@ -269,28 +339,15 @@ try {
       }
     }
   }
-  if (!liveOnly && selectedViews.includes('angle')) {
-    const portraitSources = {};
-    const portraitIdsToAudit = onlyTanks.length ? ids : Object.keys(manifest?.tanks || {});
-    for (const id of portraitIdsToAudit) {
-      const saved = manifest?.tanks?.[id];
-      const thumbnailFile = saved?.assets?.angle?.thumbnail?.file;
-      if (!thumbnailFile) {
+  if (portraitAuditIds.length) {
+    const portraitIds = [];
+    for (const id of portraitAuditIds) {
+      if (!manifest?.tanks?.[id]?.assets?.angle?.thumbnail?.file) {
         failures.push(`${id}: missing thumbnail manifest record`);
         continue;
       }
-      const thumbPath = resolve(outDir, thumbnailFile);
-      if (!existsSync(thumbPath)) continue;
-      portraitSources[id] = `data:image/webp;base64,${readFileSync(thumbPath).toString('base64')}`;
+      if (existsSync(thumbnailPath(id))) portraitIds.push(id);
     }
-    const portraitIds = Object.keys(portraitSources);
-    const portraitAudit = portraitIds.length
-      ? await page.evaluate(
-        (auditIds, sources) => window.__AUDIT_PORTRAITS(auditIds, sources),
-        portraitIds,
-        portraitSources,
-      )
-      : {};
     const widths = [];
     for (const id of portraitIds) {
       const result = portraitAudit[id];
@@ -314,7 +371,6 @@ try {
 } catch (error) {
   failures.push(`browser audit failed: ${error.message}`);
 } finally {
-  await browser.close();
   await server.close();
   rmSync(viteCacheDir, { recursive: true, force: true });
 }

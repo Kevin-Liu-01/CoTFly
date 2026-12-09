@@ -4,120 +4,208 @@
 import type { VehicleMarkingSeatRecord } from './vehicleMarkingSeatRegistry.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_ABRAMS } from './vehicleMarkingSeatGroups/abrams.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_ABRAMSSOURCEX } from './vehicleMarkingSeatGroups/abramsSourceX.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_AFT10X } from './vehicleMarkingSeatGroups/aft10X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_AFV } from './vehicleMarkingSeatGroups/afv.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_AJAXX } from './vehicleMarkingSeatGroups/ajaxX.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_AMX10P } from './vehicleMarkingSeatGroups/amx10p.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_AMX30X } from './vehicleMarkingSeatGroups/amx30X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_AMX40X } from './vehicleMarkingSeatGroups/amx40X.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_ARESAPCX } from './vehicleMarkingSeatGroups/aresApcX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_ARIETEX } from './vehicleMarkingSeatGroups/arieteX.generated.ts';
-import { VEHICLE_MARKING_SEATS as SEATS_CASEMATE } from './vehicleMarkingSeatGroups/casemate.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_AUSTRALIA } from './vehicleMarkingSeatGroups/australia.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_BMP3MDRAGUN125X } from './vehicleMarkingSeatGroups/bmp3mDragun125X.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_BORSUK } from './vehicleMarkingSeatGroups/borsuk.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_BRAZIL } from './vehicleMarkingSeatGroups/brazil.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_CHALLENGER } from './vehicleMarkingSeatGroups/challenger.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_CHALLENGER1X } from './vehicleMarkingSeatGroups/challenger1X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_CHIEFTAIN10X } from './vehicleMarkingSeatGroups/chieftain10X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_CHIEFTAIN5X } from './vehicleMarkingSeatGroups/chieftain5X.generated.ts';
-import { VEHICLE_MARKING_SEATS as SEATS_CORE } from './vehicleMarkingSeatGroups/core.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_CHINESEAIRDEFENSE } from './vehicleMarkingSeatGroups/chineseAirDefense.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_CHRISTIAN2 } from './vehicleMarkingSeatGroups/christian2.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_CV90105TMLSOURCEX } from './vehicleMarkingSeatGroups/cv90105TmlSourceX.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_CV9040CSOURCEX } from './vehicleMarkingSeatGroups/cv9040CSourceX.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_CV90MKIVSOURCEX } from './vehicleMarkingSeatGroups/cv90MkivSourceX.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_DARDO } from './vehicleMarkingSeatGroups/dardo.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_DENMARK } from './vehicleMarkingSeatGroups/denmark.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_FRANCECORE } from './vehicleMarkingSeatGroups/franceCore.generated.ts';
-import { VEHICLE_MARKING_SEATS as SEATS_GERMANY } from './vehicleMarkingSeatGroups/germany.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_FV510MILANX } from './vehicleMarkingSeatGroups/fv510MilanX.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_GEPARD } from './vehicleMarkingSeatGroups/gepard.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_GM352AIRDEFENSE } from './vehicleMarkingSeatGroups/gm352AirDefense.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_GRIFFIN50X } from './vehicleMarkingSeatGroups/griffin50X.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_GRIFFINVIPER } from './vehicleMarkingSeatGroups/griffinViper.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_ITALY } from './vehicleMarkingSeatGroups/italy.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_JAGDPANZERE100X } from './vehicleMarkingSeatGroups/jagdpanzerE100X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_JAPAN } from './vehicleMarkingSeatGroups/japan.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_K1A1X } from './vehicleMarkingSeatGroups/k1a1X.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_K21X } from './vehicleMarkingSeatGroups/k21X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_K2X } from './vehicleMarkingSeatGroups/k2X.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_K30BIHO } from './vehicleMarkingSeatGroups/k30Biho.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_KF41LYNXSOURCEX } from './vehicleMarkingSeatGroups/kf41LynxSourceX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_KF51X } from './vehicleMarkingSeatGroups/kf51X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_KOREA } from './vehicleMarkingSeatGroups/korea.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_KURGANETSX } from './vehicleMarkingSeatGroups/kurganetsX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_LECLERCCLASSICX } from './vehicleMarkingSeatGroups/leclercClassicX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_LECLERCX } from './vehicleMarkingSeatGroups/leclercX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_LEOPARD } from './vehicleMarkingSeatGroups/leopard.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_LEOPARD2A3B4 } from './vehicleMarkingSeatGroups/leopard2a3B4.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_LEOPARD2A4FAMILY } from './vehicleMarkingSeatGroups/leopard2a4Family.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_LEOPARDA6X } from './vehicleMarkingSeatGroups/leopardA6X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_LEOPARDX } from './vehicleMarkingSeatGroups/leopardX.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_LOARA } from './vehicleMarkingSeatGroups/loara.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_LRMVLYNX } from './vehicleMarkingSeatGroups/lrmvLynx.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_LVKV9040 } from './vehicleMarkingSeatGroups/lvkv9040.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_M163 } from './vehicleMarkingSeatGroups/m163.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_M3A2BRADLEY } from './vehicleMarkingSeatGroups/m3a2Bradley.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_M41 } from './vehicleMarkingSeatGroups/m41.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_M6LINEBACKER } from './vehicleMarkingSeatGroups/m6Linebacker.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_MARDER2 } from './vehicleMarkingSeatGroups/marder2.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_MARKSMAN } from './vehicleMarkingSeatGroups/marksman.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_MERKAVA } from './vehicleMarkingSeatGroups/merkava.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_MERKAVAX } from './vehicleMarkingSeatGroups/merkavaX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_MISC } from './vehicleMarkingSeatGroups/misc.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_MODERN2 } from './vehicleMarkingSeatGroups/modern2.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_MODERN3CORE } from './vehicleMarkingSeatGroups/modern3Core.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_NATIONALMODERNIZATION } from './vehicleMarkingSeatGroups/nationalModernization.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_PATTON } from './vehicleMarkingSeatGroups/patton.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_POLAND } from './vehicleMarkingSeatGroups/poland.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_PUMAS1SOURCEX } from './vehicleMarkingSeatGroups/pumaS1SourceX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_RUSSIA } from './vehicleMarkingSeatGroups/russia.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_RUSSIA152 } from './vehicleMarkingSeatGroups/russia152.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_SABRAMK2SOURCEX } from './vehicleMarkingSeatGroups/sabraMk2SourceX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_SHERIDAN } from './vehicleMarkingSeatGroups/sheridan.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_SINOSOVIETCONCEPTS } from './vehicleMarkingSeatGroups/sinoSovietConcepts.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_SOUTHAFRICA } from './vehicleMarkingSeatGroups/southAfrica.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_SOVIETHEAVY } from './vehicleMarkingSeatGroups/sovietHeavy.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_STRV122X } from './vehicleMarkingSeatGroups/strv122X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_SWEDEN } from './vehicleMarkingSeatGroups/sweden.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T14X } from './vehicleMarkingSeatGroups/t14X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T62MV1X } from './vehicleMarkingSeatGroups/t62mv1X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T72 } from './vehicleMarkingSeatGroups/t72.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_T72RYS } from './vehicleMarkingSeatGroups/t72Rys.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T72B1987X } from './vehicleMarkingSeatGroups/t72b1987X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T72B3X } from './vehicleMarkingSeatGroups/t72b3X.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T72B3MX } from './vehicleMarkingSeatGroups/t72b3mX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T72BUX } from './vehicleMarkingSeatGroups/t72buX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T80 } from './vehicleMarkingSeatGroups/t80.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T80UX } from './vehicleMarkingSeatGroups/t80uX.generated.ts';
-import { VEHICLE_MARKING_SEATS as SEATS_T90 } from './vehicleMarkingSeatGroups/t90.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T90AWX } from './vehicleMarkingSeatGroups/t90AwX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T90BURLAKX } from './vehicleMarkingSeatGroups/t90BurlakX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T90X } from './vehicleMarkingSeatGroups/t90X.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_T90_1992 } from './vehicleMarkingSeatGroups/t90_1992.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_T90MSX } from './vehicleMarkingSeatGroups/t90msX.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_T95 } from './vehicleMarkingSeatGroups/t95.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_TOS1ATAGIL } from './vehicleMarkingSeatGroups/tos1aTagil.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_TYPE10X } from './vehicleMarkingSeatGroups/type10X.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_TYPE87 } from './vehicleMarkingSeatGroups/type87.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_TYPE89SOURCEX } from './vehicleMarkingSeatGroups/type89SourceX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_TYPE90X } from './vehicleMarkingSeatGroups/type90X.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_TYPE96BX } from './vehicleMarkingSeatGroups/type96bX.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_UK } from './vehicleMarkingSeatGroups/uk.generated.ts';
 import { VEHICLE_MARKING_SEATS as SEATS_UKRAINE } from './vehicleMarkingSeatGroups/ukraine.generated.ts';
-import { VEHICLE_MARKING_SEATS as SEATS_WW2 } from './vehicleMarkingSeatGroups/ww2.generated.ts';
+import { VEHICLE_MARKING_SEATS as SEATS_XK2 } from './vehicleMarkingSeatGroups/xk2.generated.ts';
 
 export const VEHICLE_MARKING_SEAT_SCHEMA_VERSION = 1;
 
 export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRecord>> = Object.freeze(Object.assign({},
   SEATS_ABRAMS,
   SEATS_ABRAMSSOURCEX,
+  SEATS_AFT10X,
   SEATS_AFV,
+  SEATS_AJAXX,
+  SEATS_AMX10P,
   SEATS_AMX30X,
   SEATS_AMX40X,
+  SEATS_ARESAPCX,
   SEATS_ARIETEX,
-  SEATS_CASEMATE,
+  SEATS_AUSTRALIA,
+  SEATS_BMP3MDRAGUN125X,
+  SEATS_BORSUK,
+  SEATS_BRAZIL,
   SEATS_CHALLENGER,
   SEATS_CHALLENGER1X,
   SEATS_CHIEFTAIN10X,
   SEATS_CHIEFTAIN5X,
-  SEATS_CORE,
+  SEATS_CHINESEAIRDEFENSE,
+  SEATS_CHRISTIAN2,
+  SEATS_CV90105TMLSOURCEX,
+  SEATS_CV9040CSOURCEX,
+  SEATS_CV90MKIVSOURCEX,
+  SEATS_DARDO,
+  SEATS_DENMARK,
   SEATS_FRANCECORE,
-  SEATS_GERMANY,
+  SEATS_FV510MILANX,
+  SEATS_GEPARD,
+  SEATS_GM352AIRDEFENSE,
+  SEATS_GRIFFIN50X,
+  SEATS_GRIFFINVIPER,
   SEATS_ITALY,
   SEATS_JAGDPANZERE100X,
   SEATS_JAPAN,
   SEATS_K1A1X,
+  SEATS_K21X,
   SEATS_K2X,
+  SEATS_K30BIHO,
+  SEATS_KF41LYNXSOURCEX,
   SEATS_KF51X,
   SEATS_KOREA,
+  SEATS_KURGANETSX,
   SEATS_LECLERCCLASSICX,
   SEATS_LECLERCX,
   SEATS_LEOPARD,
+  SEATS_LEOPARD2A3B4,
+  SEATS_LEOPARD2A4FAMILY,
   SEATS_LEOPARDA6X,
   SEATS_LEOPARDX,
+  SEATS_LOARA,
+  SEATS_LRMVLYNX,
+  SEATS_LVKV9040,
+  SEATS_M163,
+  SEATS_M3A2BRADLEY,
+  SEATS_M41,
+  SEATS_M6LINEBACKER,
+  SEATS_MARDER2,
+  SEATS_MARKSMAN,
   SEATS_MERKAVA,
   SEATS_MERKAVAX,
   SEATS_MISC,
   SEATS_MODERN2,
   SEATS_MODERN3CORE,
+  SEATS_NATIONALMODERNIZATION,
   SEATS_PATTON,
   SEATS_POLAND,
+  SEATS_PUMAS1SOURCEX,
   SEATS_RUSSIA,
+  SEATS_RUSSIA152,
+  SEATS_SABRAMK2SOURCEX,
   SEATS_SHERIDAN,
+  SEATS_SINOSOVIETCONCEPTS,
+  SEATS_SOUTHAFRICA,
   SEATS_SOVIETHEAVY,
   SEATS_STRV122X,
   SEATS_SWEDEN,
   SEATS_T14X,
   SEATS_T62MV1X,
   SEATS_T72,
+  SEATS_T72RYS,
   SEATS_T72B1987X,
   SEATS_T72B3X,
   SEATS_T72B3MX,
   SEATS_T72BUX,
   SEATS_T80,
   SEATS_T80UX,
-  SEATS_T90,
   SEATS_T90AWX,
   SEATS_T90BURLAKX,
   SEATS_T90X,
+  SEATS_T90_1992,
   SEATS_T90MSX,
+  SEATS_T95,
+  SEATS_TOS1ATAGIL,
   SEATS_TYPE10X,
+  SEATS_TYPE87,
+  SEATS_TYPE89SOURCEX,
   SEATS_TYPE90X,
+  SEATS_TYPE96BX,
   SEATS_UK,
   SEATS_UKRAINE,
-  SEATS_WW2,
+  SEATS_XK2,
 ));

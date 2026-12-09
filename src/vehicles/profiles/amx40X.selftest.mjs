@@ -1,17 +1,21 @@
+import {assertHollowMuzzle} from '../../../tools/physical-muzzle.test-support.mjs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const close=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,
   `${label}: ${a}, expected ${b}`);
 for(const quality of ['high','low']) {
-  const tank=createTank('amx40_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('amx40',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
   try {
     tank.root.updateMatrixWorld(true);
     const ray=(p,d,far=12)=>new THREE.Raycaster(new THREE.Vector3(...p),new THREE.Vector3(...d),0,far).intersectObject(tank.root,true)[0];
     const turret=tank.root.getObjectByName('rig_turret'),gun=tank.root.getObjectByName('rig_gun');
     const recoil=tank.root.getObjectByName('rig_recoil'),muzzle=tank.root.getObjectByName('rig_muzzle');
     const tire=tank.root.getObjectByName('gearRoadWheelTires');
+    const axleY=tank.root.getObjectByName('rig_hull')?.userData.runningGearReceipts?.at(-1)?.wheelY; // ground-datum seat (2026-09-17)
     const disc=tank.root.getObjectByName('gearRoadWheelDiscs');
     const pressed=tank.root.getObjectByName('amx40WheelPressedFaces');
     const matrix=new THREE.Matrix4(),metalMatrix=new THREE.Matrix4();
@@ -27,7 +31,7 @@ for(const quality of ['high','low']) {
       r.set(new THREE.Vector3(s*2,center.y+.32,center.z),direction);
       assert.ok(r.intersectObject(tire,false).length>0,'rubber crown stays physically present');
       close(Math.abs(center.x),1.29715,1e-6,'source rubber center, not its inboard axle extent');
-      close(center.y,.41530,1e-6,'source wheel center height');
+      close(center.y,axleY,1e-6,'wheel center height follows the ground-datum seat');
     }
     close(turret.position.y,1.56289,1e-6,'measured source bearing height');
     close(turret.position.z,.16819,1e-6,'measured source bearing station');
@@ -37,11 +41,7 @@ for(const quality of ['high','low']) {
     }
     assert.ok(!ray([0,2.21,1.49],[1,0,0],.20),
       'real space under the thin apron and above the pitching mantlet');
-    for(const[dx,dy]of[[0,0],[.035,0],[-.035,0],[0,.035],[0,-.035]]) {
-      const p=[-.00005+dx,1.94827+dy,6.70];
-      close(ray(p,[0,0,-1])?.point.z,5.3677,.00002,'source bore floor with the native 1.2mm seated dark lining');
-      assert.ok(!ray(p,[0,0,-1],1.30),'source 1.2363m bore recess has continuous physical air');
-    }
+    assertHollowMuzzle(tank.root,6.6028);
     for(const[z,x]of[[3.20,.12370],[4.20,.11370],[5.20,.10650],[5.60,.10150],
       [6.20,.10370],[6.53,.07475],[6.60,.07445]]) {
       close(ray([.4,1.94827,z],[-1,0,0])?.point.x,x,.0015,'held-out source tube section, including the narrow muzzle');
@@ -73,4 +73,4 @@ for(const quality of ['high','low']) {
     }
   } finally {tank.dispose();}
 }
-console.log('amx40X: actual high/low source-depth bore, stepped tube and mast, recessed optics, cupola air and pitched recoil pass; visual qualification separate');
+console.log('amx40X: actual high/low physical opening and recessed floor, stepped tube and mast, recessed optics, cupola air and pitched recoil pass; visual qualification separate');

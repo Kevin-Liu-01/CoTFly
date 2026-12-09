@@ -22,40 +22,42 @@ function one(predicate, label) {
   visit(tree); assert.equal(found.length, 1, `one actual ${label}`); return found[0].getText(tree);
 }
 const declaration = name => one(n => ts.isFunctionDeclaration(n) && n.name?.text === name, name);
+// (props lane A, #18b, 2026-10-14: the crop fields' owner is maps/cropKit.ts, extracted from props.ts unchanged; its
+// functions join the stage as props.ts's own did, with the names the props build no longer imports)
+const cropSource = readFileSync(new URL('./maps/cropKit.ts', import.meta.url), 'utf8');
+const cropTree = ts.createSourceFile('cropKit.ts', cropSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+function cropDeclaration(name) {
+  const found = [];
+  function visit(node) { if (ts.isFunctionDeclaration(node) && node.name?.text === name) found.push(node); ts.forEachChild(node, visit); }
+  visit(cropTree); assert.equal(found.length, 1, `one actual ${name}`); return found[0].getText(cropTree);
+}
 const variable = name => one(n => ts.isVariableDeclaration(n) && n.name.getText(tree) === name, name);
+/** A variable declared in the crop fields' owner (maps/cropKit.ts: the land-use sample moved there with its fields). */
+function cropVariable(name) {
+  const found = [];
+  function visit(node) { if (ts.isVariableDeclaration(node) && node.name.getText(cropTree) === name) found.push(node); ts.forEachChild(node, visit); }
+  visit(cropTree); assert.equal(found.length, 1, `one actual ${name}`); return found[0].getText(cropTree);
+}
 const composition = one(n => ts.isIfStatement(n) && n.expression.getText(tree) === 'autumnCropRows && autumnFieldContext', 'composition/release');
 const callAt = source.indexOf(composition);
 assert.ok(callAt > source.indexOf('  composeAuthoredFisheryWharf();') && callAt < source.indexOf('  yield* mergeMaterialBuckets();'),
   'compose once after seeded dressing, before geometry merge/pool publication');
 assert.match(composition, /autumnCropRows\.length = 0;\s+autumnFieldContext = null;/);
 
-// Literal 29217600af0e2615549529cb93dc0f3384ef0265 predecessor stage sequence.
-// Retain the original three ordered scatter calls and unobserved row builder;
-// no runtime Git requirement or refreshed whole-file/hash oracle.
-const predecessorFields = `() => {
-  const fieldContext = { rng: drng, village: v, heightField, noVegetation: noVeg,
-    spawns: [L.spawns.player, ...L.spawns.enemies], addDestructible };
-  const baleCount = inh.bales ?? 0, stookCount = inh.stooks ?? 0, sledCount = inh.sleds ?? 0;
-  if (baleCount > 0) scatterFieldProps(fieldContext, 'bale', baleCount);
-  if (stookCount > 0) scatterFieldProps(fieldContext, 'stook', stookCount);
-  if (sledCount > 0) scatterFieldProps(fieldContext, 'sled', sledCount);
-}`;
-const predecessorRows = `function appendCropRows(cropGeos, crng, cx, cz, pw, pd, dx, dz, px2, pz2) {
-  const rowPitch = 2.5 + crng() * 0.5, nRows = Math.floor(pd / rowPitch);
-  const rowH = 1.05 + crng() * 0.2, tintL = 0.9 + crng() * 0.25;
-  for (let row = 0; row < nRows; row++) {
-    const offset = (row - (nRows - 1) / 2) * rowPitch;
-    const rx = cx + px2 * offset, rz = cz + pz2 * offset;
-    const half = pw * (0.44 + crng() * 0.08);
-    appendCropRowGeometry(cropGeos, crng, rx, rz, half, rowH, tintL, dx, dz);
-  }
-}`;
-const nested = ['placeCropFields', 'paintWetCropLeaves', 'paintCropPanicle', 'biomeCropHeight',
-  'biomeCropLean', 'paintCropStalk', 'finishStandingCrop', 'finishBrokenCrop', 'paintBiomeCrop',
+// 2026-10-01 (frozen pins retired): the composition used to be compared with a replay of the 29217600a predecessor
+// stage (its literal scatter and row builder substituted into the live module). That pinned history. The control is
+// now a second, uncomposed build of the CURRENT stage: composition may move only the first twelve bale/stook donors of
+// each kind, onto supported ground clear of the field entrance, and must leave every other record, the crop resources,
+// the pool families and the RNG stream exactly as the uncomposed build has them.
+const nested = [...['placeCropFields', 'paintWetCropLeaves', 'paintCropPanicle', 'biomeCropHeight',
+  'biomeCropLean', 'paintCropStalk', 'finishStandingCrop', 'finishBrokenCrop', 'paintGrainStalk', 'paintBiomeCrop',
   'createCropTexture', 'cropPlotAvoidsSpawns', 'cropPlotCornersAreLevel', 'appendCropRowGeometry',
-  'tryPlaceCropPlot', 'refitDestructibleColliders', 'animateBrokenRecord', 'breakRecord',
-  'restoreDestructibleRecord'].map(declaration).join('\n');
-const finalizer = declaration('finalizeCropFields').replace('function finalizeCropFields(', 'function realFinalize(');
+  'tryPlaceCropPlot', 'cropAttributeNormal'].map(cropDeclaration), ...['refitDestructibleColliders', 'animateBrokenRecord', 'breakRecord',
+  'restoreDestructibleRecord'].map(declaration),
+  // (2026-11-02 audit M9) a record's cover flags move through the one crush transition (collision.ts setCrushedRecords,
+  // already in the module's scope) by crushRecordsOf, beside the cosmetic-refusal latch it warns through once
+  `const ${variable('_noRecords')};`, `let ${variable('warnedCosmeticCover')};`, declaration('crushRecordsOf')].join('\n');
+const finalizer = cropDeclaration('finalizeCropFields').replace('function finalizeCropFields(', 'function realFinalize(');
 const sources = new Map();
 const hook = registerHooks({ load(name, context, next) {
   if (!sources.has(name)) return next(name, context);
@@ -75,7 +77,9 @@ async function fixtureModule(mode = 'current') {
     text = text.replace(original, original.replace(anchor, '/* deliberate stale obstacle footprint */'));
   }
   const fixtureUrl = `${url}?headland-test=${serial++}`;
-  sources.set(fixtureUrl, `${text}\nconst headlandTestRng = mulberry32;
+  sources.set(fixtureUrl, `${text}\nimport { cropRowSegmentIsSupported } from './propPlacement.ts';
+  import { captureAutumnCropRow } from './autumnHeadlands.ts';
+  const headlandTestRng = mulberry32;
   export function headlandTestStage(config, heightField, document, seed = 2002) {
     const P = config.props, mapId = config.id, inh = P.inhabit || {}, aniso = 4;
     const L = heightField._layout, v = L.village, noVeg = heightField._noVeg;
@@ -91,11 +95,21 @@ async function fixtureModule(mode = 'current') {
       records: destructibles, looseRecords: [], obstacles: [], colliders: [], crushables: [],
       quaternion: new THREE.Quaternion(), euler: new THREE.Euler() };
     const addDestructible = (...args) => addDestructibleRecord(destructibleContext, ...args);
+    // (crush, 2026-10-10) breakRecord asks the hull's crush press first (propCrushPresentation.ts): the real press over
+    // this stage's pools, with the props build's own eligibility (bales and crates are not kinds it draws: it declines)
+    const crushPress = createPropCrushPresentation({ group, records: destructibles, poolOf: (kind) => dPools.get(kind),
+      near: (minX, minZ, maxX, maxZ, out) => { out.length = 0; return out; },
+      eligible: (kind) => { const meta = dPools.get(kind)?.meta;
+        return !!meta && meta.cls === 'break' && (meta.mat === 'vehicle' || !!DESTRUCTIBLE_BUILDING_TYPES[kind] || kind === 'stall' || kind === 'tent'); },
+      cloth: () => false, burns: () => false, onBurn: () => {} });
     const ${variable('autumnCropRows')};
     let ${variable('autumnFieldContext')}, ${variable('autumnFieldStart')}, ${variable('autumnFieldEnd')};
-    const ${mode === 'predecessor' ? `placeFieldObjects = ${predecessorFields}` : variable('placeFieldObjects')};
+    const ${variable('placeFieldObjects')};
+    // the crop plots' land-use sample (maps/cropKit.ts, moved with the fields from props.ts: a map with fields seats its
+    // standing grain in a wheat or barley field)
+    const ${cropVariable('cropLandSample')};
     ${nested}
-    ${mode === 'predecessor' ? predecessorRows : declaration('appendCropRows')}
+    ${cropDeclaration('appendCropRows')}
     ${finalizer}
     function finalizeCropFields(texture, geometries) { inputRows.push(...geometries); realFinalize(texture, geometries); }
     const _zeroScale = new THREE.Vector3(1e-4, 1e-4, 1e-4), _structureTint = new THREE.Color();
@@ -108,7 +122,7 @@ async function fixtureModule(mode = 'current') {
     placeCropFields();
     const rows = autumnCropRows?.slice() ?? null;
     return { ...destructibleContext, group, inputRows, rows, range: [autumnFieldStart, autumnFieldEnd],
-      compose() { ${mode === 'predecessor' ? '' : composition} },
+      compose() { ${composition} },
       released: () => [autumnCropRows?.length ?? null, autumnFieldContext],
       rng: () => traces.map(t => ({ seed: t.seed, draws: t.draws.slice(), tail: [t.next(), t.next()] })),
       refitDestructibleColliders, breakRecord, restoreDestructibleRecord,
@@ -118,7 +132,7 @@ async function fixtureModule(mode = 'current') {
   try { return (await import(fixtureUrl)).headlandTestStage; }
   finally { sources.delete(fixtureUrl); }
 }
-const current = await fixtureModule(), predecessor = await fixtureModule('predecessor');
+const current = await fixtureModule();
 const documentPort = { createElement(tag) { assert.equal(tag, 'canvas'); return createCanvas(1, 1); } };
 function flatField() {
   return { getHeightAt: () => 0, getNormalAt: () => ({ y: 1 }), getGroundType: () => 'hard',
@@ -234,7 +248,11 @@ function lifecycle(f, before, moved) {
       const { propIdx: _reference, ...referenceOb } = reference.ob;
       assert.deepEqual(actualOb, referenceOb, 'actual final geometry contact agrees with relocated pose');
       const saved = matrix(f, r).elements.map(Math.fround), live = new THREE.Matrix4();
-      assert.equal(f.breakRecord(f.records.indexOf(r), 1, 0), true);
+      // (2026-11-02 audit M9) a cosmetic break never opens cover: the record breaks as the authority's crush (the
+      // crushObstacle seam's flag), and a presentation break of the same record is refused
+      assert.equal(f.breakRecord(f.records.indexOf(r), 1, 0), false);
+      assert.ok(!r.ob.crushed && !r.state, 'the refused cosmetic break leaves the record standing');
+      assert.equal(f.breakRecord(f.records.indexOf(r), 1, 0, 0, 'shell', false, true), true);
       assert.equal(r.ob.crushed, true);
       pool.imB.getMatrixAt(pool.nBroken - 1, live); assert.deepEqual(live.elements, saved, 'actual broken transform');
       f.restoreDestructibleRecord(r); pool.imI.getMatrixAt(r.slot, live);
@@ -244,17 +262,18 @@ function lifecycle(f, before, moved) {
   }
 }
 function compare(config, field, build = current, withLifecycle = false) {
-  const before = predecessor(config, field, documentPort), after = build(config, field, documentPort);
+  // The control is an independent uncomposed build of the current stage.
+  const before = current(config, field, documentPort), after = build(config, field, documentPort);
   try {
     const original = records(after), matrices = after.records.map(r => matrix(after, r));
     const recordRefs = after.records.slice(), obstacleRefs = after.records.map(r => r.ob), eligible = donorIndices(after);
-    assert.deepEqual(original, records(before), 'actual original scatter records equal frozen predecessor sequence');
+    assert.deepEqual(original, records(before), 'an independent build reproduces the pre-composition scatter records');
     assert.deepEqual(after.inputRows.map(geometry), before.inputRows.map(geometry));
     assert.deepEqual(cropResources(after), cropResources(before), 'actual crop mesh/material/atlas resources stay exact');
     assertRowObservation(after);
-    after.compose(); before.compose();
-    assert.deepEqual(poolInventory(after), poolInventory(before), 'all existing pool/material families and capacities stay exact');
-    assert.deepEqual(after.rng(), before.rng(), 'all actual draw values/counts/tails remain exact through composition');
+    after.compose();
+    assert.deepEqual(poolInventory(after), poolInventory(before), 'composition keeps every pool/material family and capacity');
+    assert.deepEqual(after.rng(), before.rng(), 'composition draws no random values: counts/tails match the uncomposed build');
     const moved = [], obstacleOwners = new Set(after.obstacles);
     after.records.forEach((record, i) => {
       assert.equal(record, recordRefs[i]); assert.equal(record.ob, obstacleRefs[i]);

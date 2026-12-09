@@ -5,7 +5,7 @@ import {KIT} from './kit.ts';
 import {sectionSolid, type SolidSection} from './sectionSolid.ts';
 
 export type Point3 = readonly [number,number,number];
-export type BoxStation = readonly [z:number,half:number,top:number,bottom:number];
+type BoxStation = readonly [z:number,half:number,top:number,bottom:number];
 export type CastStation = readonly [z:number,left:number,right:number,top:number,bottom:number,shoulder:number];
 
 export function boxSections(rows:readonly BoxStation[]):THREE.BufferGeometry {
@@ -33,11 +33,22 @@ export function roofSheet(rows:readonly(readonly[z:number,left:number,right:numb
 }
 
 /** Original beam aligned between two measured physical endpoints. */
-export function beamBetween(a:Point3,b:Point3,radius:number,segments=10):THREE.BufferGeometry {
+export function beamBetween(a:Point3,b:Point3,radius:number,segments=10,openEnded=false):THREE.BufferGeometry {
   const from=new THREE.Vector3(...a),to=new THREE.Vector3(...b),delta=to.clone().sub(from);
-  const geometry=KIT.cylY(radius,radius,delta.length(),segments);
+  const geometry=KIT.cylY(radius,radius,delta.length(),segments,openEnded);
   geometry.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,1,0),delta.normalize()));
   return geometry.translate(...from.add(to).multiplyScalar(.5).toArray());
+}
+
+/** Closed solid stock along +Z with flat end caps and no bore: 6N triangles against blindTube's 10N.
+ * Owner 2026-09-22 ("the point of adding holes instead of carving them into the barrel is that we
+ * save on triangles"): main-gun tubes whose recess sat entirely behind the factory's dark mouth disc
+ * use this; the measured source bore depths stay recorded in their receipts and source notes. */
+export function cappedTube(radius:number,length:number,segments=28):THREE.BufferGeometry {
+  if(!(radius>0&&length>0))throw new Error('cappedTube dimensions are invalid');
+  const profile=[new THREE.Vector2(0,-length/2),new THREE.Vector2(radius,-length/2),
+    new THREE.Vector2(radius,length/2),new THREE.Vector2(0,length/2)];
+  return new THREE.LatheGeometry(profile,segments).rotateX(Math.PI/2);
 }
 
 /** Closed annular stock along +Z, including a recessed blind bore floor. */

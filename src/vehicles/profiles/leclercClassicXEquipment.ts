@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import { KIT } from './kit.ts';
 import { sectionSolid } from './sectionSolid.ts';
 import { sourceMachineGun } from './sourceMachineGun.ts';
+import { libraryStationGun } from './libraryRoofMg.ts';
+import { stationFromDrawnGun } from './auxiliaryStation.ts';
 import { classicTurret, classicGun, LECLERC_CLASSIC_X_DATUMS as D } from './leclercClassicXFrame.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 const { box, cylZ } = KIT;
@@ -86,11 +88,12 @@ function mountedGun(P: TankBuilderPort): void {
   // match or an invented source object. All its solids share one real owner.
   const mg = sourceMachineGun(P, D.turretPivot);
   mg.add('turretDetail', box(.088, .055, .115), .88, 2.497, .18);
-  mg.add('turretDark', box(.07, .065, .24), .88, 2.549, .27);
-  mg.add('turretDark', cylZ(.016, .39, 20), .88, 2.553, .58);
-  const tube = new THREE.CylinderGeometry(.012, .012, .035, 20, 1, true).rotateX(Math.PI / 2);
-  mg.add('turretDark', tube, .88, 2.553, .7925);
-  mg.finish();
+  // Owner 2026-10-28 ("... show actual machine guns that need to be actual machine guns of current dimensions"): the
+  // roof gun is the fleet's 7.62 mm construction at true length (libraryRoofMg.ts libraryStationGun, remote: fired from
+  // under armour) on the drawn bore, in place of the drawn receiver block, rod and open tube
+  libraryStationGun(mg, { cls: 'mag', x: .88, boreY: 2.553, pivotZ: .35 });
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): the exact gun is a working station (auxiliaryStation.ts)
+  stationFromDrawnGun(mg.finish(), { name: 'leclercClassicXRoofGpmg', caliberMm: 7.62 });
 }
 
 function mount(P: TankBuilderPort): void {
@@ -109,14 +112,20 @@ function mount(P: TankBuilderPort): void {
 
 function tube(P: TankBuilderPort): void {
   // Unlike the later Char file's asymmetric jacket, this source has a round
-  // tube. A closed radial profile retains the genuinely deep open bore.
+  // tube. Owner 2026-09-22 ("the point of adding holes instead of carving them
+  // into the barrel is that we save on triangles"): the radial profile is now
+  // closed at the source tip. Until then it retained the genuinely deep open
+  // bore at the real 120 mm calibre (radius .060 back to the source backing at
+  // z 4.60643577576, with a 1.2 mm dark liner disc at 4.60443577576) — recorded
+  // here and in leclercClassicX.selftest.mjs as the measurement; the factory's
+  // dark mouth disc at the tube edge hid that recess entirely (owner 2026-09-11:
+  // mouths read on the surface).
   const outer: readonly [number, number][] = [[2.45012127254, .1681642],
     [2.579, .1681642], [2.58, .1400485], [5.71, .1400485],
     [6.15, .139421], [6.20, .1231615], [D.muzzleZ, .1231615]];
-  const cross = [...outer.map(([z, r]) => new THREE.Vector2(r, z)),
-    new THREE.Vector2(.0843395, D.muzzleZ), new THREE.Vector2(.0843395, 4.60643577576),
-    new THREE.Vector2(0, 4.60643577576), new THREE.Vector2(0, 2.45012127254),
-    new THREE.Vector2(.1681642, 2.45012127254)];
+  const cross = [new THREE.Vector2(0, 2.45012127254),
+    ...outer.map(([z, r]) => new THREE.Vector2(r, z)),
+    new THREE.Vector2(0, D.muzzleZ)];
   const g = new THREE.LatheGeometry(cross, P.q ? 48 : 32).rotateX(Math.PI / 2);
   classicGun(P, 'gun', g, D.trunnion[0], D.trunnion[1], 0);
   // Independent reflective collar at the source forward station.
@@ -124,8 +133,6 @@ function tube(P: TankBuilderPort): void {
     [.1342315, 6.246341], [.124, 6.246341], [.124, 5.31787]]
     .map(([r, z]) => new THREE.Vector2(r, z)), P.q ? 48 : 32).rotateX(Math.PI / 2);
   classicGun(P, 'gun', ring, .0056525, 1.9602115, 0);
-  classicGun(P, 'gunDark', cylZ(.0843395, .004, 32),
-    D.trunnion[0], D.trunnion[1], 4.60443577576);
   P.muzzleZ = D.muzzleZ - D.trunnion[2];
 }
 

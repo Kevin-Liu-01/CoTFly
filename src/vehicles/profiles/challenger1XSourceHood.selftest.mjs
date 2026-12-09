@@ -1,11 +1,13 @@
+// Source-space regression: undo only the owner-directed 1.10 uniform size.
+// Installed metre bounds/unit rigs are checked by vehicleSize.selftest.
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { registerProfiledBuilders } from '../tankFactoryCore.ts';
 import { buildChallenger1X } from './challenger1X.ts';
 import { addChallenger1SourceHood } from './challenger1XSourceHood.ts';
 import { CHALLENGER1_SUPPLIED_DATUMS as D } from './challenger1XSuppliedFrame.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 const close = (a, b, label, eps = 3e-6) => assert.ok(Number.isFinite(a) && Math.abs(a - b) <= eps, `${label}: ${a}, expected ${b}`);
 const ray = (objects, o, d, far = 4) => new THREE.Raycaster(new THREE.Vector3(...o), new THREE.Vector3(...d), 0, far).intersectObjects(objects, false)[0];
 const meshes = root => { const a = []; root.traverse(m => { if (m.isMesh && !m.userData.vehicleMarking && !m.name.includes('ShadowProxy') && m.material?.colorWrite !== false) a.push(m); }); return a; };
@@ -56,10 +58,8 @@ function checkReturns(objects) {
   close(ray(objects, [.5248, 1.85, 1.9], [0, 1, 0])?.point.y, 1.9304913092459688, 'source inboard cap underside', .002);
   close(ray(objects, [.72, 2.05, 2.124], [0, -1, 0])?.point.y, 1.9178771580913694, 'source diagonal cap crown', .003);
 }
-function updateHash(h, g) {
-  for (const key of Object.keys(g.attributes).sort()) { const a = g.attributes[key].array; h.update(key).update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)); }
-  if (g.index) { const a = g.index.array; h.update(Buffer.from(a.buffer, a.byteOffset, a.byteLength)); }
-}
+// The frozen digest of every pre-existing authored primitive is retired: whole-tank change detection of
+// challenger1_mk3 is the fleet geometry ledger's. The omit-build counterfactual stays a live same-run baseline.
 function crosses(a, others) {
   const p = a.geometry.attributes.position, ix = a.geometry.index, count = ix?.count ?? p.count;
   for (let i = 0; i < count; i += 3) for (let j = 0; j < 3; j++) {
@@ -82,33 +82,33 @@ function contacts(parts, base) {
   assert.deepEqual(parts.filter((_, i) => !connected.has(i)).map(p => p.name), [], 'every hood part has an actual surface-crossing attachment path to permanent geometry');
 }
 for (const quality of ['high', 'low']) {
-  const h = createHash('sha256'); let newCount = 0;
-  registerProfiledBuilders({ challenger1_x: p => buildChallenger1X(new Proxy(p, { get(o, key) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  let newCount = 0;
+  registerProfiledBuilders({ challenger1_mk3: p => buildChallenger1X(new Proxy(p, { get(o, key) {
     if (['add', 'addEquipment', 'addCupola', 'addMudguard'].includes(key)) return (...args) => {
       const gi = key === 'addMudguard' ? 2 : 1;
       if (args[gi].userData.challenger1SourceHood) newCount++;
-      else { h.update(key).update(JSON.stringify(args.slice(0, gi))).update(JSON.stringify(args.slice(gi + 1))); updateHash(h, args[gi]); }
       return o[key](...args);
     }; return Reflect.get(o, key);
   } })) });
-  const actual = createTank('challenger1_x', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
+  const actual = createTank('challenger1_mk3', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
   // Only the new, specifically tagged equipment is omitted from this process-
   // local counterfactual; all real core, rig, gear and old equipment remains.
-  registerProfiledBuilders({ challenger1_x: p => buildChallenger1X(new Proxy(p, { get(o, key) {
+  registerProfiledBuilders({ challenger1_mk3: p => buildChallenger1X(new Proxy(p, { get(o, key) {
     if (key === 'addEquipment') return (...args) => {
       if (args[1].userData.challenger1SourceHood) { args[1].dispose(); return; }
       return o[key](...args);
     }; return Reflect.get(o, key);
   } })) });
-  const before = createTank('challenger1_x', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
+  const before = createTank('challenger1_mk3', null, { quality, proceduralOnly: true, geometryReceipt: true, batchStatic: false });
   const parts = [], material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
   addChallenger1SourceHood({ addEquipment: (bucket, g) => {
     assert.equal(bucket, 'turretDetail', 'hood remains permanent turret equipment, not armor or ERA');
     const m = new THREE.Mesh(g, material); m.name = g.userData.challenger1SourceHood; m.position.set(...D.turretPivot); m.updateMatrixWorld(true); parts.push(m);
   } });
   try {
-    assert.equal(newCount, 9); assert.equal(parts.length, 9);
-    assert.equal(h.digest('hex'), 'e456a8f4009c749032ffbf23adb3f2d5b0a299e2308e0475c4479f7ece7747c8', 'every pre-existing authored primitive buffer, placement and ownership is immutable');
+    assert.equal(newCount, 10); assert.equal(parts.length, 10); // + 'pocket-back' (e5b13c563a, the 265 minors pass)
+    actual.root.scale.setScalar(1 / 1.10); before.root.scale.setScalar(1 / 1.10);
     actual.root.updateMatrixWorld(true); before.root.updateMatrixWorld(true);
     const all = meshes(actual.root), base = meshes(before.root);
     checkSurfaces(all); checkReturns(all); checkAir(all); checkAir(base);
@@ -123,13 +123,13 @@ for (const quality of ['high', 'low']) {
     for (const yaw of [-.6, .7]) {
       turret.rotation.y = yaw; gun.rotation.x = -.15; actual.root.updateMatrixWorld(true);
       const [x, z, top] = SURFACES[0], local = new THREE.Vector3(x - D.turretPivot[0], top - D.turretPivot[1], z - D.turretPivot[2]);
-      const world = turret.localToWorld(local), up = new THREE.Vector3(0, 1, 0).transformDirection(turret.matrixWorld);
+      const world = turret.localToWorld(local.multiplyScalar(1.10)), up = new THREE.Vector3(0, 1, 0).transformDirection(turret.matrixWorld);
       const hit = ray(all, world.clone().addScaledVector(up, .08).toArray(), up.clone().negate().toArray(), .16);
       close(hit?.point.distanceTo(world), 0, 'hood follows turret yaw independently of gun pitch');
     }
   } finally {
     actual.dispose(); before.dispose(); for (const m of parts) m.geometry.dispose(); material.dispose();
-    registerProfiledBuilders({ challenger1_x: buildChallenger1X });
+    registerProfiledBuilders({ challenger1_mk3: buildChallenger1X });
   }
 }
-console.log('challenger1XSourceHood: high/low source surfaces and real air, positive geometric attachment graph, immutable old primitive buffers and moving equipment ownership pass');
+console.log('challenger1XSourceHood: high/low source surfaces and real air, positive geometric attachment graph and moving equipment ownership pass');

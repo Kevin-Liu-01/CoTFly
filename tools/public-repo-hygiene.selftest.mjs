@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { SELFTEST_SUITES } from './selftest-suites.mjs';
 
-const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' })
+const tracked = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8', maxBuffer: 1 << 28 })
   .split('\0')
   .filter((file) => file && fs.existsSync(file));
 
@@ -36,6 +36,9 @@ assert.deepEqual(missingSelftests, [],
 // independent. Historical experiments belong in Git history, not the public
 // checkout.
 const maintainedStandaloneTools = new Set([
+  'tools/gunship-fx.browser.mjs', // the AC-130 on the October tracers, missile and trail (native capture, run by hand)
+  'tools/drone-details.browser.mjs', // main's docked/flight drone airframe regression (native capture, run by hand)
+  'tools/base-shell-surface-audit.mjs', // main's base hull/turret mirror-and-planarity census (3d0c3c50e; CPU-only, docs/qa/base-shell-audit-20261005, run by hand)
   'tools/atgm-guidance-probe.mjs',
   'tools/bot-combat-probe.mjs',
   'tools/fleet-battle-views.mjs',
@@ -46,16 +49,33 @@ const maintainedStandaloneTools = new Set([
   'tools/ifv-recoil-probe.mjs',
   'tools/mobile-dynamic-aim-probe.mjs',
   'tools/qa-evidence-manifest.mjs',
+  'tools/rapid-fire-feedback.browser.mjs', // main's rapid-fire HUD/readout regression (7095d2058; browser, through the capture lock, run by hand)
   'tools/reviveprobe.mjs',
   'tools/switch-latency-probe.mjs',
+  'tools/time-to-battle-probe.mjs', // the perf lane's click-to-playable-battle probe per build, map and cache state (2026-10-07; browser, through the capture FIFO, run by hand)
   'tools/voice-smoke.mjs',
   'tools/winding-audit.mjs',
   'tools/world-pole-visual-audit.mjs',
   'tools/world-vehicle-visual-audit.mjs',
   'tools/world-wreck-visual-audit.mjs',
+  'tools/turret-seam-daylight.mjs', // the gun-hull lane's turret-seam daylight census (owner 2026-10-24, see-through turrets; CPU raster, run by hand)
+  'tools/gate-audio-probe.mjs', // UI-LOCKDOWN E: the entry gate's first press and the audio device (headed Chrome, A B B A, run by hand)
+  'tools/mp-room-census.mjs', // UI-LOCKDOWN E: the rooms flow's console census on a built dist (two browsers + a LAN host, run by hand)
+  'tools/armor-zone-plates-report.mjs', // 263 (armor-highlight-262-zones): the zone plates' fleet report before a flip of the flag (CPU, run by hand)
+  'tools/roof-pocket-census.mjs', // 263 (vehicles-leclerc-false-roofs-262): the turret roof-pocket census (--ids | --all, --gate; CPU, run by hand)
+  'tools/photo-mode-gauntlet.browser.mjs', // 271 (photo-mode-271): the photo mode's UI gauntlet captures, 8 sizes in en-US and zh-CN (browser, run by hand under the capture lock)
+  'tools/gun-face-split-table.mjs', // 266 (gunface-span-265): the gun-face split's fleet table, frontal turret hits moved per id (CPU, run by hand)
+  'tools/landmark-shots.mjs', // 271 (landmarks-271): the set pieces' cloud-pinned A/B stills per build arm, resumable per pair (browser, under the capture lock, run by hand)
+  'tools/wreck-census.mjs', // wrecks-270: every map's placed hulks, their states, clearances and in-view repeats (Node, run by hand)
+  'tools/armour-default.browser.mjs', // 273 (armour-default-273): armour colours on once for saved-off profiles, the first-battle tip, H sticks (headless Chrome, run by hand)
+  'tools/settings-unify.browser.mjs', // 278 (settings-unify-278): the one pause screen in a solo battle: Settings paused, Resume, Photo mode and back, Leave (headless Chrome, run by hand under the capture lock)
+  'tools/settings-quality-stills.mjs', // 277 (texture-diet-277): Settings' graphics levels with their previews at 1920x1080 and 390x844 (headless Chrome, run by hand)
+  'tools/world-cloth-census.mjs', // 279 (world-flags-279): every flag-like cloth on the 33 maps by worldFlags.ts design id (Node map builds, run by hand)
 ]);
+// 2026-09-23: the marketing generators are governed too (owner cleanup ruling:
+// a generator stays only while a document or manifest cites it).
 const standaloneTools = tracked.filter((file) => (
-  /^tools\/[^/]+\.mjs$/.test(file) && !file.endsWith('.selftest.mjs')
+  /^tools\/(?:marketing-shots\/)?[^/]+\.mjs$/.test(file) && !file.endsWith('.selftest.mjs')
 ));
 const toolReferenceFiles = tracked.filter((file) => (
   file !== 'tools/public-repo-hygiene.selftest.mjs' && (
@@ -84,6 +104,7 @@ const ownedSkillDocs = new Set([
   '.agents/skills/improve-threejs/SKILL.md',
   'SKILL.md',
   'api/SKILL.md',
+  'docs/audio-generation/SKILL.md',
   'docs/tank-generation/SKILL.md',
   'server/SKILL.md',
   'src/SKILL.md',
@@ -95,9 +116,10 @@ const ownedSkillDocs = new Set([
   'src/fx/SKILL.md',
   'src/gallery/SKILL.md',
   'src/game/SKILL.md',
-  'src/net/SKILL.md',
+  'src/mp/SKILL.md',
   'src/presentation/SKILL.md',
   'src/sim/SKILL.md',
+  'src/techTree/SKILL.md',
   'src/ui/SKILL.md',
   'src/vehicles/SKILL.md',
   'src/world/SKILL.md',

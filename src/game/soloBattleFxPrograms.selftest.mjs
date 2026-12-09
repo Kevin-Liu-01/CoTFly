@@ -9,6 +9,7 @@ import { createArmorAimOverlay } from './armorAimOverlay.ts';
 import { stageCombatFxProgramSubmission } from './battleWarmRuntime.ts';
 import { createCombatWarmCoordinator } from './combatWarmCoordinator.ts';
 import { createSoloBattleDeploymentRuntime } from './soloBattleDeploymentRuntime.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
 
 // Actual deployment, staging, strict private-target preparation, isolated draw,
 // armor, coordinator and frame-plus-task owners. Only native I/O, effect emission
@@ -79,17 +80,20 @@ function createFixture(mode, host) {
     return mesh;
   });
   const initialMeshMasks = meshes.map(mesh => mesh.layers.mask);
-  const cell = { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces: [{ indices: [0, 1, 2],
-    normal: [0, 0, 1], center: [1 / 3, 1 / 3, 0], internal: false }] };
+  // a unit cube cell as the combat anatomy hands one over (its bounds and its outward face planes n·x + c <= 0)
+  const cell = { min: [0, 0, 0], max: [1, 1, 1], faces: [
+    [1, 0, 0, -1], [-1, 0, 0, 0], [0, 1, 0, -1], [0, -1, 0, 0], [0, 0, 1, -1], [0, 0, -1, 0],
+  ].map(([x, y, z, constant]) => ({ normal: [x, y, z], constant, plate: 'hull', internal: false })) };
   const player = { id: 'player', specId: 'fixture', team: 'player', isPlayer: true,
     visual: { root: playerRoot }, state: { pos: new Vector3(), yaw: 0 },
     combat: { destroyed: false, shellSlot: 0 },
     spec: { armor: { collisionShells: { hull: [cell], turret: [] } },
       gun: { shells: [{ caliberMm: 120 }] } } };
   const game = { phase: 'battle', preBattleS: 4, player, tanks: [player] };
-  const armor = createArmorAimOverlay(), armorEntry = armor.prime(player);
-  assert.equal(armorEntry.frames.length, 1);
-  const armorMesh = armorEntry.frames[0].mesh;
+  // the scoped armour flashlight is paint on the vehicles' own burn-hooked programs (262): its warm shows no mesh of
+  // its own, and a visual without paint handles takes no entry
+  const armor = createArmorAimOverlay();
+  assert.equal(armor.prime(player), null);
   let generation = 0, draws = 0, programFrames = 0, programCompiles = 0;
   let fxRestores = 0, armorRestores = 0, programCloses = 0, openingRetries = 0;
   let destructionReady = false, invalidated = false, contextLost = false;
@@ -140,7 +144,7 @@ function createFixture(mode, host) {
     properties: { get: material => properties.get(material) },
     compileAsync() { assert.fail('the strict integration must not call raw compileAsync'); },
     compile(root, selectedCamera, targetScene) {
-      assert.equal(selectedCamera, camera); assert.equal(targetScene, scene);
+      assert.ok(selectedCamera === camera); assert.ok(targetScene === scene);
       const selected = [];
       root.traverse(object => { if (object.material) selected.push(object); });
       if (activeTarget !== sourceTarget) {
@@ -151,7 +155,7 @@ function createFixture(mode, host) {
         assert.equal(privateTarget.texture.type, HalfFloatType);
         assert.equal(privateTarget.texture.colorSpace, LinearSRGBColorSpace);
         assert.deepEqual([privateTarget.width, privateTarget.height], [100, 75]);
-        assert.deepEqual(selected, meshes, 'strict compilation selects the actual staged visible FX only');
+        assert.deepEqual(graphLabels(selected), graphLabels(meshes), 'strict compilation selects the actual staged visible FX only');
         assert.equal(fxRoot.visible, true, 'prepare before isolated-draw hiding');
         assert.equal(camera.layers.mask, stagedMask);
         events.push('private-compile');
@@ -167,7 +171,7 @@ function createFixture(mode, host) {
       return selectedMaterials;
     },
     render(renderScene, renderCamera) {
-      assert.equal(renderScene, scene); assert.equal(renderCamera, camera);
+      assert.ok(renderScene === scene); assert.ok(renderCamera === camera);
       if (!fxRoot.visible) return; // Separate production world/player warm cohorts.
       draws++;
       assert.equal(activeTarget, privateTarget, 'draw uses the very same prepared private target');
@@ -236,10 +240,10 @@ function createFixture(mode, host) {
     assert.equal(camera.layers.mask, stagedMask, 'only the existing staging camera lease spans a wait');
     assert.equal(fxRoot.visible, true); assert.ok(meshes.every(mesh => mesh.visible));
     assert.deepEqual(meshes.map(mesh => mesh.layers.mask), initialMeshMasks);
-    assert.deepEqual(meshes.map(mesh => mesh.material), materials);
+    assert.deepEqual(graphLabels(meshes.map(mesh => mesh.material)), graphLabels(materials));
     assert.ok(meshes.every(mesh => mesh.parent === fxRoot));
     assert.equal(worldRoot.visible, true); assert.equal(playerRoot.visible, true);
-    assert.equal(retained.visible, false); assert.equal(armorMesh.visible, true);
+    assert.equal(retained.visible, false);
     assert.equal(draws, 0, 'neither pending native links nor the rAF-only checkpoint may draw FX');
     assert.equal(coordinator.isOpeningReady(), false); assert.equal(destructionReady, false);
   };
@@ -267,6 +271,7 @@ function createFixture(mode, host) {
     getFx: () => currentFx, getWarmRender: () => currentWarmer,
     getDeploymentShadowWarm: () => ({ prime: async () => ({}) }),
     getEntryLifecycle: () => ({ primeReveal: async () => { events.push('reveal'); }, coverRendering() {} }),
+    preparePlayerPanel: async () => {},
     prepareRevealCamera() {},
     runSceneWatchdog: async assertCurrent => { assertCurrent(); events.push('watchdog');
       return { before: 10, after: null, rescued: false, stage: null }; },
@@ -289,7 +294,7 @@ function createFixture(mode, host) {
     get invalidated() { return invalidated; },
     assertCleanup() {
       assert.equal(fxRestores, 1); assert.equal(armorRestores, 1);
-      assert.equal(armorMesh.visible, false); assert.equal(fxRoot.visible, false);
+      assert.equal(fxRoot.visible, false);
       assert.ok(meshes.every(mesh => !mesh.visible));
       assert.deepEqual(meshes.map(mesh => mesh.layers.mask), initialMeshMasks);
       assert.equal(camera.layers.mask, initialMask);
@@ -297,7 +302,7 @@ function createFixture(mode, host) {
       assert.equal(worldRoot.visible, true); assert.equal(playerRoot.visible, true); assert.equal(retained.visible, false);
       assert.equal(alternateRoot.visible, true, 'stale predecessor cleanup cannot touch the successor FX root');
       const parent = mode === 'stale-detach' ? null : mode === 'stale-reparent' ? alternateParent : scene;
-      assert.equal(fxRoot.parent, parent, 'cleanup must preserve externally changed root ownership');
+      assert.ok(fxRoot.parent === parent, 'cleanup must preserve externally changed root ownership');
     },
     dispose() {
       coordinator.reset(); armor.dispose(); warmer.dispose(); alternateWarmer.dispose();

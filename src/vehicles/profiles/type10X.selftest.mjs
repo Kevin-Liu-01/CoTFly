@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
 import {TYPE10_X_DATUMS} from './type10X.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const v=(x,y,z)=>new THREE.Vector3(x,y,z);
-const near=(actual,expected,tolerance,label)=>assert.ok(Number.isFinite(actual)&&
-  Math.abs(actual-expected)<=tolerance,`${label}: ${actual} vs ${expected} ±${tolerance}`);
 const hit=(root,origin,direction,far=20)=>new THREE.Raycaster(origin,direction,0,far).intersectObject(root,true)[0];
 
 function envelopeAndOwnership(tank,quality) {
@@ -36,8 +36,8 @@ function envelopeAndOwnership(tank,quality) {
 
 function foldedGuard(tank,quality) {
   const hull=tank.root.getObjectByName('hull');
-  // Source Object_4:92 triangle-plane measurements at raw X±1.1. X is
-  // independently authored at the unchanged uniform-oracle metre scale.
+  // Fixed triangle-plane measurements at raw X±1.1. X is
+  // independently authored at the unchanged uniform metre scale.
   for(const side of [-1,1])for(const [z,roof,floor] of[
     [3.665198,1.110784,1.092888],[3.778860,.890474,.871269],
   ]) {
@@ -140,15 +140,12 @@ function measuredWhipsAndWeapon(tank,quality) {
     const rod=hit(tank.root.getObjectByName('turretDark'),v(x,2.30,z),v(0,1,0))?.point.y;
     assert.ok(base-rod>0&&base-rod<.021,`${quality}: measured whip physically seats on insulator ${base-rod}`);
   }
-  for(const [x,z,y]of[[-.224478,.836727,3.002408],[-.224478,.36171,2.950278],
-    [-.246,.36171,2.982153],[-.224478,.55,2.948460],[-.311927,.22,2.938328]])
-    near(hit(tank.root,v(x,3.10,z),v(0,-1,0))?.point.y,y,.003,
-      `${quality}: actual source weapon sight/receiver/grip crown`);
-  assert.ok(!hit(tank.root,v(-.225,2.88,.22),v(0,0,1),.055),
-    `${quality}: true air between the two separate rear grips`);
-  assert.ok(!hit(tank.root,v(-.224478,2.9795,1),v(0,0,-1),.68),
-    `${quality}: actual forward sight hoop and rear notch remain open`);
-  const weapon=tank.root.getObjectByName('sourceMachineGun_turretDetail');
+  // 264 (owner 2026-10-28: "... actual machine guns of current dimensions"): the remote M2 is the fleet's M2 construction
+  // (libraryRoofMg.ts libraryStationGun) in place of the traced receiver, grips and sights: its muzzle device's face
+  // stands on the published muzzle and its bore is open 70 mm behind it
+  const weapon=tank.root.getObjectByName('type10RemoteM2');
+  near(hit(weapon,v(-.224478,2.905,2.4),v(0,0,-1))?.point.z,1.8175,.001,`${quality}: the M2's muzzle device face on the published muzzle`);
+  near(hit(weapon,v(-.224478,2.887,2.4),v(0,0,-1))?.point.z,1.8175-.07,.005,`${quality}: the M2's bore open 70 mm behind its muzzle`);
   const foot=hit(weapon,v(-.31,2.35,.50),v(0,1,0))?.point.y;
   const roof=hit(tank.root.getObjectByName('turretDetail'),v(-.31,2.44,.50),v(0,-1,0))?.point.y;
   assert.ok(roof-foot>.02&&roof-foot<.04,`${quality}: actual weapon foot engages retained cupola ${roof-foot}`);
@@ -209,7 +206,8 @@ function spareLinksAndBacking(tank,quality) {
 }
 
 for(const quality of ['high','low']) {
-  const tank=createTank('type10_x',null,{quality,geometryReceipt:true,batchStatic:false,proceduralOnly:true,camoSeed:4242});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('type10',null,{quality,geometryReceipt:true,batchStatic:false,proceduralOnly:true,camoSeed:4242});
   try {
     tank.root.updateMatrixWorld(true);
     envelopeAndOwnership(tank,quality);foldedGuard(tank,quality);sightAndRack(tank,quality);sourceRearAndCourses(tank,quality);

@@ -1,3 +1,10 @@
+import { fisheryWharfClearance } from './fisheryWharfSite.ts';
+import type { RiverLandingAnchor } from './maps/riverLandings.ts';
+import { sceneryClearances, type SceneryConfig } from './sceneryPlan.ts';
+import { landmarkClearances, landmarkFloraStations, type LandmarkTreeStation } from './landmarks/plan.ts';
+import type { LandmarkPlacement } from './landmarks/types.ts';
+import { railSpurBerthClearances, type RailSpurConfig } from './railSpurs.ts';
+
 /** Construction-only clearance shared by every tree placement path. */
 export interface StructureClearance {
   x: number;
@@ -34,6 +41,36 @@ export function createStructureClearances(
   });
 }
 
+/**
+ * The keepout hook for placed structures that need clear ground: each publishes its real footprint from the same plan
+ * its placement uses, so a terrain or landing edit moves the clearance with it. The first user is Mangrove's fishery
+ * wharf (maps-and-layouts lane, 2026-10-02). A map without such a structure gets none, and its vegetation is exact.
+ */
+export function placedStructureClearances(mapId: string | undefined,
+  field: Parameters<typeof fisheryWharfClearance>[1] & { _layout?: { railSpurs?: readonly RailSpurConfig[] } },
+  riverLandings: readonly RiverLandingAnchor[],
+  landmarks: readonly LandmarkPlacement[] | null = null, scenery: SceneryConfig | null = null): StructureClearance[] {
+  const wharf = fisheryWharfClearance(mapId, field, riverLandings);
+  // the scenery lane (2026-10-03): a map's rock formations and landmarks (sceneryPlan.ts), from its config alone; the
+  // landmarks lane (2026-10-05): its set pieces' footprints (landmarks/plan.ts), from the config alone too, and a
+  // 'clearance' rail spur's berth (railSpurs.ts railSpurBerthClearances: the berth out of noVeg, no stream moves)
+  return [...(wharf ? [wharf] : []), ...sceneryClearances(scenery), ...landmarkClearances(landmarks),
+    ...railSpurBerthClearances(field._layout?.railSpurs)];
+}
+
+/**
+ * (landmark-primitives-278) The trees a map's set pieces plant (landmarks/plan.ts flora), each with whether another
+ * piece's ground (its vegetation clearance) takes its seat. A piece's own ground is no keep-out to its own trees: the
+ * structure pass exempts them (vegetation.ts plantLandmarkFlora).
+ */
+export function landmarkFloraSites(landmarks: readonly LandmarkPlacement[] | null | undefined): Array<LandmarkTreeStation & { blocked: boolean }> {
+  const stations = landmarkFloraStations(landmarks);
+  if (!stations.length) return [];
+  const own = landmarks!.map((placement) => landmarkClearances([placement]));
+  return stations.map((station) => ({ ...station,
+    blocked: own.some((sites, k) => k !== station.owner && overlapsStructureClearance(sites, station.x, station.z, 0.5)) }));
+}
+
 export function overlapsStructureClearance(
   sites: readonly StructureClearance[], x: number, z: number, radius: number,
 ): boolean {
@@ -57,10 +94,12 @@ export function excludeStructureVegetation<T extends { x: number; z: number },
   O extends { treeIdx: number }, C>(
   trees: T[], obstacles: O[], concealers: C[],
   sites: readonly StructureClearance[], radiusOf: (tree: T) => number,
+  /** (landmark-primitives-278) trees the sites never take (a set piece's own trees on its ground) */
+  exempt?: (tree: T) => boolean,
 ): number {
   if (!sites.length) return 0;
   return excludeVegetation(trees,obstacles,concealers,
-    tree=>overlapsStructureClearance(sites,tree.x,tree.z,radiusOf(tree)));
+    tree=>!exempt?.(tree) && overlapsStructureClearance(sites,tree.x,tree.z,radiusOf(tree)));
 }
 
 interface TreeIndexReceipt {

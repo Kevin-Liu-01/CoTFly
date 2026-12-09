@@ -37,6 +37,15 @@ TOW pod folding on the turret LEFT, ODS appliqué armor package.
 - Engine front-right (exhaust on the right hull side) — the hull roof
   runs flat from the turret aft to the rear ramp (troop compartment).
 
+## Comparison target (270, current)
+`m2a2_bradley` is compared to **photographs**, not to a 3D model: photo packet
+`docs/references/photos/m2a2-bradley-20261106.json` (fixture `src/vehicles/profiles/m3a2Bradley.selftest.mjs`;
+numerical 3D comparison unverified). Since the 269 swap it carries the classic turret rebuilt as an ODS turret, and no
+registered or owner-supplied model shows that turret. The 42manako print described below is the model of the source
+turret, which `m3a2_bradley` carries, so it is registered to `m3a2_bradley` (`tools/procedural-fidelity.html`); the
+sections below record its history as this id's oracle. See "270 — the comparison registration follows the swap" at
+the end.
+
 ## Oracle status
 ORACLE LANDED (2026-08-04): owner-downloaded 42manako "M2 Bradley IFV"
 (CC-BY-4.0 embedded; ATTRIBUTION.md "AFV oracle drop") at
@@ -895,3 +904,103 @@ buildM2A2Bradley, m3a3/ua call it inside their wrappers):
 ### ua_m2a3 enrollment
 DECIDED (§5.354): **NOT ENROLLED** — measurement-only clone convention.
 See docs/references/tanks/ua_m2a3_bradley.md.
+
+## 268 — owner-supplied model as the target; the Bradley shell rebuilt in place (2026-11-02)
+
+Owner (2026-11-02, 17:20): "the m1a1s and bradleys look odd. here are the actual models, runn our tank generation
+procedures on them." Source: `~/Downloads/Claude of Tanks Models/m2_bradley_ifv.glb` (private, comparison only), sha256
+`523dd567a3717f735f479bb841b600de320f6a4731fe65e19287ce67ee8bbaf7`, 6,261,496 bytes, seven meshes (body_lod0 11,830
+tris, turret_lod 5,672 with the gun and TOW fused, treads_lod 744, bagsbagsba 1,883, three small pieces). It is the
+same 42manako print as the repo gate oracle `public/models/tanks/community/m2_bradley_ifv.glb` (sha256 0d3f779a…), whose
+copy is the batch-38 non-uniform warp (z ×1.087, y ×0.903 against the raw); the raw file is the target.
+
+Registration (`tools/source-x-oracle.mjs --prepare`, recipe id `m2a2_bradley_x`): axes x,y,z (det +1, bow +Z, up +Y),
+one uniform scale 2.673 (hull length 2.4504 raw → 6.55 m published), translation 0 (tread bottom at y 0; hull centred
+within 1 cm). Prepared export: `public/models/community-candidates/m2a2_bradley_x_source.glb` (ignored, never staged).
+Handedness: the source carries the TOW launcher and the driver on +X, the vehicle's left in this repo's frame, the
+engine and its exhaust on −X, as real Bradleys do; the family (all four ids) now does too (it had them mirrored).
+
+The family is built on the source's datums (`modern3.ts` BRADLEY_HULL, BRADLEY_GLACIS, BRADLEY_GEAR, BRADLEY_TURRET,
+BRADLEY_BIN, BRADLEY_TOW, BRADLEY_TURRET_RING). Datum table (registered source / candidate, metres):
+
+| datum | source | candidate |
+|---|---|---|
+| hull length | −3.285..3.265 | core −3.285..3.265 |
+| deck crown | 2.06 over ±0.85 | 2.06 over ±0.85 |
+| roof gutter behind the side plates | left (+X) 1.60–1.65 at x 1.45–1.50; right 1.71; over the engine (right, z 0.3–1.75) 1.85–1.90 | 1.60 / 1.67 / 1.86 at x 1.51 |
+| side plates | top 1.935 over ±1.50..1.55 | top 1.93 over ±1.51..1.57 |
+| stern corners | the plate top falls 1.935 → 1.556 over z −3.0..−3.3 | 1.93 → 1.575 |
+| rear boxes | x ±0.86..1.16, y 1.59..2.08, z −3.27..−3.00 | the same |
+| raised troop roof | 2.19 over x −0.44..0.72, z −2.9..−2.22, tapering to 2.12 over x −0.22..0.55 at z −3.0; its cargo-hatch block 2.244 over x −0.34..0.61, z −2.62..−2.13 | the same roof (x to 0.68 at z −2.9); the hatch block 2.234 over x −0.34..0.59, z −2.55..−2.13 (1 cm lower, 7 cm shorter: the M3A3's lower 25 mm keeps its pre-268 rear depression over it) |
+| engine-deck raise (right) | 2.108 over x −1.0..0.3 | 2.11 over x −0.96..0.28, z 0.59..1.51 |
+| driver's hatch (left) | x 0.18..0.68, z 0.78..1.28, top 2.135 | (0.43, 1.03), r 0.27, top 2.11 |
+| glacis | 2.06 at z ~1.6–1.7 → 1.52 at 2.70 | 2.06 at 1.70 → 1.52 at 2.70 |
+| skirt | ±1.70, hem 0.69 | ±1.70, hem 0.69 |
+| track | shoes 0.977..1.518 | 0.53 (the specs' visual.trackWidthM) at ±1.2475 |
+| turret ring | x −0.14, z −0.40 on 2.057 | the same (spec turretPivot) |
+| turret walls | left +0.68..0.71, right −1.08..−1.15 | +0.70, −1.12 (the shell 0.14 m off its ring) |
+| turret roof | plate 2.83; hatch rings 2.92–2.975; ISU x −0.05..0.70, z −0.40..0.15, top 3.19 | 2.83; 2.93 / 2.99; ISU x 0.06..0.66, z −0.33..0.13, top 3.18 |
+| right stowage bin | to x −1.50 over y 2.20–2.68, z −0.95..0.30 | −1.49, 2.20–2.68, z −0.95..0.40 |
+| antenna mast (right rear) | x −1.29..−0.90, y 2.62..3.59, z −1.50..−1.05 | none (round 3, blind A/B b2: the M2A2 ODS carries no mast box; its two whips stand on the roof's rear corners) |
+| gun line, muzzle | x −0.20, y 2.525; muzzle z 2.37 | the same |
+| TOW launcher | erected for firing: x 0.75..1.37, y 2.90..3.33, z −1.10..0.20, its pivot at the box's inner lower edge (0.75, 2.90) | built stowed: folded 90° down and out about that pivot, x 0.75..1.18, y 2.28..2.90 |
+
+Spec fields changed (old → new). `m2a2_bradley` (`modern3Specs.ts`; `ua_m2a3_bradley` inherits them): hw 1.635 → 1.70,
+trkTop 0.95 → 1.16, roofY 1.90 → 2.06, turretPivot [0, 1.895, −0.45] → [−0.14, 2.06, −0.40], gunPivot
+[−0.075, 0.375, 0.60] → [−0.06, 0.465, 0.60], barrelLenM 2.30 → 2.17, tw 0.82 → 0.98, tFrontZ 0.98 → 1.15,
+tRearZ −1.05 → −1.20, tH 0.87 → 0.77. `m3a3_bradley` (`afvFamily.ts`): hw 1.64 → 1.70, trkTop 0.95 → 1.16, roofY
+1.90 → 2.06, turretPivot [0.04, 1.895, −0.36] → [−0.14, 2.06, −0.40], barrelLenM 2.30 → 1.99 (the drawn M242 2.42 →
+1.99, to the M2's muzzle). `m6_linebacker` (`m6LinebackerSpecs.ts`, `m6LinebackerLayout.ts`): hw 1.64 → 1.70, trkTop
+0.95 → 1.16, roofY 1.90 → 2.06, LINEBACKER_RING [0.04, 1.895, −0.36] → [−0.14, 2.06, −0.40], LINEBACKER_LAUNCHER.x
+−1.62 → 1.62. `combatGunRigs.generated.ts` m2a2/ua rows re-measured by the census to the new frame (lengthM 2.1705).
+`fleetLauncherMuzzles.ts`: bradley [1.05/1.35, 1.055, 0.60] → stowed [1.105, 0.68/0.38, 0.60]; m3a3 x −0.91 → 0.91.
+
+269 (owner 2026-11-05: "the m3a2 bradley USA should be m2a2 bradley, and our current m2a2 bradley usa should be the m3a2
+bradley"): the M2A2 now carries the classic turret (`modern3.ts` `buildM2A2Bradley`, profiles/bradleyClassicTurret.ts; its
+datums set in `m3a2BradleySpecs.ts`) and the M3A2 the source-measured turret this packet describes
+(`buildBradleySourceTurretIfv`). The M2A2 row in `modern3Specs.ts` keeps the source datums as the family base its clones read.
+
+Shared seam (for the classic turret, the M3A2's in 268 and the M2A2's since 269): `buildBradleyHullSteps(P)` / `buildBradleyHull(P)` build the
+hull core, deck furniture, running gear and glacis links with no turret group; `BRADLEY_TURRET_RING` exports the ring
+datum (x −0.14, z −0.40, deckY 2.06); `bradleyFlankDressing(P, { turretSeat: false })` adds the side armour, bow kit,
+stern and markings without the A2 turret's seat pan and collar. `marder1a3` keeps its pre-268 donor build verbatim
+(`buildMarderDonorSteps`), byte-identical.
+
+Silhouette agreement (identical orthographic/perspective cameras, antennas excluded; lane evidence
+C/source/overlay-final4): against the source with its launcher folded to the travel pose the candidate is built in,
+IoU side 0.921, front 0.930, top 0.959, rear 0.931, front34 0.961; against the source as modelled (launcher
+erected) side 0.909, front 0.889, top 0.959, rear 0.890, front34 0.954. Round 1 read 0.784 / 0.751 / 0.950 /
+0.752 / 0.866.
+
+## 270 — the comparison registration follows the swap (2026-11-06)
+
+Main, 2026-11-06: "The comparison registration follows the owner's swap. m3a2_bradley takes the source turret's model
+... m2a2_bradley, now the classic turret, gets a classic-turret reference: a registered model if one exists, otherwise the
+photo-class route with a cited packet. Never score a build against a turret it no longer carries."
+
+- `m3a2_bradley` takes the 42manako registration unchanged (`/models/tanks/community/m2_bradley_ifv.glb`, sha256
+  0d3f779a…, pinned in `tools/oracle-pins.mjs`; `turretNode ^turret_lod$`, autoPivot, no yaw), in
+  `tools/procedural-fidelity.html` and `tools/visual-evaluator-page.html`. The prepared uniform export
+  `m2a2_bradley_x_source.glb` (268, above) was never registered: the gate measured the batch-38 copy, and still does.
+- `m2a2_bradley` is unregistered. Searched for a model of its turret: the registered oracles
+  (`public/models/community-candidates/`: `m2a3_bradley_ua_42manako.glb` and `m3a3_bradley_sipriv.glb`, both A3
+  turrets), the owner's folder (`m2_bradley_ifv.glb`, the source turret; `low_poly_m3a3_bradley.glb` and
+  `ukrainian_m2a3_bradley.glb`, A3s) and the research packets: none shows the classic/ODS turret. It takes the
+  photo-class route, as `m3a2_bradley` did in 268 and the true T-64s and the Type 10 TK-X do: packet
+  `docs/references/photos/m2a2-bradley-20261106.json` (`tools/photo-reference-policy.mjs`), its photographs the M2A2 ODS
+  research packet's (`~/cot-lanes/abrams-bradley-268-evidence/research/m2a2_bradley/`, sources.md: Commons
+  M2A2_ODS-SA_Bradley_Fighting_Vehicle.JPG, M2A2_Bradley.jpg, Mechanized_infantry_syria.jpg,
+  M2A2_Bradley_Infantry_Fighting_Vehicle.jpg, Bradley_M2A2_ODS_of_the_Croatian_Armed_Forces.jpg), the builder T2
+  rebuild that drew the turret from them (commit 0f0c4793f7; renders `~/cot-lanes/abrams-bradley-268-evidence/r269/T2/`),
+  armyrecognition's M2A2 ODS page and Wikipedia "M2 Bradley". Envelope as built: 3.502 x 6.618 m, whips to 3.46 m
+  (turret roof 2.98 m). `tools/photo-reference-check.mjs --ids=m2a2_bradley`: PASS physical configuration.
+- The M3A2's packet (`m3a2-bradley-20261102.json`) is retired: an id with a registered oracle never proves a packet
+  (`photo-reference-policy.mjs` rule (c)).
+
+Scores after the swap (2026-11-06, this tree): `m3a2_bradley` procedural-fidelity 89.4 (H92 T78 G100 R88), geometry gate
+34.1/90 (hull 45.3, whole 34.1, turret 64.2, stations 49.1, dims 44.9, floaters 100) — within 0.02 of this id's last
+ledger row on the same build and print (the 268 source-turret M2A2), so the scores moved with the turret. The dims row
+reads the source turret's silhouette targets the M3A2 clones from this row (6.28 / 6.25 / 3.25 / 2.83). `m2a2_bradley`:
+fidelity N/A (no comparison target), stage A on its photo packet. Before the swap the classic turret scored 0/90
+(dims 0) and fidelity 89.0 against the source turret's print.
+

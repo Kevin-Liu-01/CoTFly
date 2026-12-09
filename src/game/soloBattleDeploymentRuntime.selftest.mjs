@@ -13,10 +13,13 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
   night = false, failNight = false, pauseNight = false, cancelCover = false, failCover = false,
   compileSlices = 2, cancelCompile = false, lateCancelCompile = '', lateCancelWarm = '',
   streamedCadence = null, terrainPrograms = '', vegetationPrograms = '', failPost = false,
-  watchdog = 'healthy', pauseWatchdog = false, failRevealCover = false } = {}) {
+  watchdog = 'healthy', pauseWatchdog = false, failRevealCover = false, panel = '', deferOpponents = false, linkWaits = false,
+  lateFx = false } = {}) {
   const calls = [];
   let releaseAtmosphere;
   const atmosphereGate = new Promise((resolve) => { releaseAtmosphere = resolve; });
+  let releasePanel;
+  const panelGate = new Promise(resolve => { releasePanel = resolve; });
   let releaseNight;
   const nightGate = new Promise((resolve) => { releaseNight = resolve; });
   let releaseWatchdog;
@@ -59,6 +62,18 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
     warmResources.push(geometry, material);
     fxGroup.add(new THREE.Mesh(geometry, material), new THREE.Mesh(geometry, material));
   }
+  // (perf-253) staged effects on the late pass's layer, and one the late pass never draws
+  if (lateFx) {
+    const geometry = new THREE.BoxGeometry();
+    const material = new THREE.MeshBasicMaterial();
+    warmResources.push(geometry, material);
+    for (const name of ['late-a', 'forward-only', 'late-b', 'late-c']) {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = name;
+      if (name.startsWith('late')) mesh.layers.set(LATE_FX_LAYER);
+      fxGroup.add(mesh);
+    }
+  }
   const shadow = { autoUpdate: true, needsUpdate: true };
   const playerRoot = new THREE.Group();
   const game = {
@@ -82,6 +97,7 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
   });
   const lightState = new WebGLLights({ has: () => false });
   const lightSignatures = [];
+  let sceneSubmissions = 0;
   const compile = () => {
     const lights = [];
     scene.traverseVisible(object => { if (object.isLight) lights.push(object); });
@@ -104,7 +120,7 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
         calls.push(['terrain']);
       },
       primeOpeningTerrainPresentation: async options => {
-        assert.strictEqual(options.camera, camera);
+        assert.ok(options.camera === camera);
         assert.equal(typeof options.assertCurrent, 'function', 'solo supplies its generation owner to terrain');
         assert.deepEqual(camera.position.toArray(), [20, 6, -0.3], 'ground cover consumes the snapped pose');
         calls.push(['groundCover']);
@@ -139,15 +155,18 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
       compile: () => { throw new Error('deployment must not submit the whole scene atomically'); },
       compileSceneSteps: function* (options) {
         assert.equal(options.sliceMs, 8);
+        // (2026-10-15) the first submission is the early one, once the light signature is final (before the allies)
+        const prefix = sceneSubmissions++ === 0 ? 'early' : '';
+        const named = (name) => (prefix ? prefix + name[0].toUpperCase() + name.slice(1) : name);
         compile();
         try {
           for (let index = 0; index < compileSlices; index++) {
-            calls.push(['compileSlice', index]);
+            calls.push([named('compileSlice'), index]);
             yield;
           }
           options.timing.submissionSlices = compileSlices + 1;
-          calls.push(['compileComplete']);
-        } finally { calls.push(['compileClosed']); }
+          calls.push([named('compileComplete')]);
+        } finally { calls.push([named('compileClosed')]); }
       },
       initializeSteps: function* () {},
       prepareSceneSteps: function* (options) {
@@ -191,6 +210,19 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
         calls.push(['postYielded']);
         return { passes: 1 };
       },
+      ...(lateFx ? {
+        // the late pass's own draw: the effects it would draw now (its layer, not masked out, the chain visible)
+        warmLateFxDraw() {
+          const drawn = [];
+          fxGroup.traverseVisible((object) => {
+            if (object.isMesh && object.layers.isEnabled(LATE_FX_LAYER)) drawn.push(object.name);
+          });
+          // (a root holding lights stays lit: hiding it would change the light set the programs key on)
+          const lit = (root) => { let found = false; root.traverse((object) => { if (object.isLight) found = true; }); return found; };
+          const others = scene.children.filter((child) => child !== fxGroup && child.visible && !lit(child));
+          calls.push(['lateDraw', drawn, others.length]);
+        },
+      } : {}),
     },
     lighting: { csm: { lights: lateCancelWarm === 'forward' ? [{ shadow }] : [] } },
     createShell: () => {},
@@ -201,6 +233,8 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
         assert.equal(predicate(entity), true);
         calls.push([hidden ? 'enemies' : 'allies']);
         onProgress?.(1);
+        // the opponents stage hidden (detached): no late actor joins the light set
+        if (hidden) return 1;
         if (!hidden && failAllies) throw new Error('allied warm failed');
         const ally = { id: 'late-ally', team: 'player', specId: 'late-ally',
           visual: { root: new THREE.Group() }, combat: { destroyed: false } };
@@ -250,6 +284,12 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
       atmosphereReady = true;
       calls.push(['atmosphereReady']);
     },
+    preparePlayerPanel: async () => {
+      calls.push(['playerPanel']);
+      if (panel === 'pause') await panelGate;
+      if (panel === 'fail') throw new Error('player panel failed');
+      calls.push(['playerPanelReady']);
+    },
     prepareNightLighting: async () => {
       calls.push(['nightLighting']);
       if (pauseNight) await nightGate;
@@ -267,6 +307,8 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
         after: null, rescued: false, stage: null,
         ...(watchdog === 'black' || watchdog === 'unrestorable' ? { failed: true } : {}) };
     },
+    ...(deferOpponents ? { deferOpponentVisuals: () => true } : {}),
+    ...(linkWaits ? { awaitProgramLinks: async (yieldForBudget) => { calls.push(['links']); await yieldForBudget(true); } } : {}),
     getGeneration: () => generation,
     advanceGeneration: () => ++generation,
     setPending: (value) => { pending = value; },
@@ -307,7 +349,7 @@ function createHarness({ failAllies = false, failAtmosphere = false, pauseAtmosp
     calls,
     releaseAtmosphere,
     releaseWatchdog,
-    releaseNight, lamps, lightSignatures,
+    releasePanel, releaseNight, lamps, lightSignatures,
     shadow, worldGroup, playerRoot, fxGroup, sourceTarget,
     disposeWarmResources() { sourceTarget.dispose(); for (const resource of warmResources) resource.dispose(); },
     get generation() { return generation; },
@@ -394,7 +436,7 @@ function createStreamedCadence(cancelAt = '') {
 
 {
   const cadence = createStreamedCadence();
-  const harness = createHarness({ streamedCadence: cadence });
+  const harness = createHarness({ streamedCadence: cadence, deferOpponents: true });
   const warmed = await harness.runtime.warm(Promise.resolve());
   assert.equal(warmed.revealPrimed, true);
   assert.equal(cadence.tasks.find(row => row.privateId)?.atMs, 12,
@@ -417,17 +459,33 @@ function createStreamedCadence(cancelAt = '') {
     'all seven hidden opponents remain deferred, not dropped or eagerly built');
 }
 
+// transitions-249: by default the seven hidden opponents are built under the cover too, after the allies, and staged
+// detached
+{
+  const cadence = createStreamedCadence();
+  const harness = createHarness({ streamedCadence: cadence });
+  const warmed = await harness.runtime.warm(Promise.resolve());
+  assert.equal(warmed.revealPrimed, true);
+  const opponents = cadence.game.tanks.filter(entity => entity.team === 'enemy');
+  assert.equal(opponents.length, 7);
+  assert.ok(opponents.every(entity => entity.visual && entity.visual.root.parent === null),
+    'every opponent is built under the cover and left detached until the battle spots it');
+  assert.equal(globalThis.__BATTLE_COUNTDOWN_WARM.enemyVisualsDeferred, false);
+}
+
 for (const [cancelAt, admitted] of [['before', 2], ['task', 3], ['frame', 8]]) {
   const cadence = createStreamedCadence(cancelAt);
-  const harness = createHarness({ streamedCadence: cadence });
+  const harness = createHarness({ streamedCadence: cadence, deferOpponents: true });
   cadence.cancel = () => { harness.generation++; };
   await assert.rejects(harness.runtime.warm(Promise.resolve()), /superseded/);
   assert.equal(cadence.checkpoints.length, admitted,
     `${cancelAt}: a stale generation cannot resume the next private construction checkpoint`);
   assert.deepEqual(cadence.closed, [['allied-1', false]], 'await rejection closes the actual streamer iterator');
   assert.deepEqual(cadence.published, [], 'cancellation never publishes an unfinished visual');
-  assert.ok(!harness.calls.some(([name]) => ['terrain', 'compile', 'shadowWarm', 'postWarm', 'reveal'].includes(name)),
+  assert.ok(!harness.calls.some(([name]) => ['terrain', 'compileClosed', 'shadowWarm', 'postWarm', 'reveal'].includes(name)),
     'stale allied construction cannot advance deployment warming or reveal');
+  assert.equal(harness.calls.filter(([name]) => name === 'compile').length, 1,
+    'only the early submission (before the allied builds) reached the compiler');
   assert.equal(cadence.game.tanks.length, 14, 'cancellation leaves roster ownership intact');
 }
 
@@ -442,6 +500,8 @@ assert.equal(happy.pending, true, 'deferred warm owns the pending latch after en
 assert.equal(happy.destructionWarmed, true);
 const order = happy.calls.map(([name]) => name);
 for (const [before, after] of [
+  ['playerPanel', 'playerPanelReady'],
+  ['playerPanelReady', 'atmosphere'],
   ['atmosphere', 'atmosphereReady'],
   ['atmosphereReady', 'allies'],
   ['atmosphereReady', 'compile'],
@@ -505,11 +565,31 @@ for (const failPost of [false, true]) for (const watchdog of ['healthy', 'black'
   assert.ok(!h.calls.some(([name]) => name === 'reveal' || name === 'watchdogSettled'));
   h.disposeWarmResources();
 }
-assert.equal(order.includes('enemies'), false,
-  'hidden opponents are deferred until the visible deployment countdown');
+assert.ok(order.indexOf('allies') < order.indexOf('enemies') && order.indexOf('enemies') < order.indexOf('terrain'),
+  'hidden opponents stream under the cover, after the allies and before the terrain grid (transitions-249)');
+// transitions-249: the queued links are awaited between tasks before the shadow warm and before the post warm
+{
+  const h = createHarness({ linkWaits: true });
+  await h.runtime.warm(Promise.resolve());
+  const names = h.calls.map(([name]) => name);
+  const links = names.flatMap((name, index) => name === 'links' ? [index] : []);
+  assert.equal(links.length, 2, 'two link waits');
+  assert.ok(links[0] < names.indexOf('shadowWarm') && names.indexOf('shadowWarm') < links[1]
+    && links[1] < names.indexOf('postWarm'), 'one before the shadow warm, one before the post warm');
+  assert.equal(globalThis.__BATTLE_COUNTDOWN_WARM.deploymentLinkWaitMs.length, 2);
+  h.disposeWarmResources();
+}
+// deferOpponentVisuals leaves them to the revealed countdown's warm
+{
+  const h = createHarness({ deferOpponents: true });
+  await h.runtime.warm(Promise.resolve());
+  assert.equal(h.calls.some(([name]) => name === 'enemies'), false, 'deferred opponents are not streamed under the cover');
+  assert.equal(globalThis.__BATTLE_COUNTDOWN_WARM.enemyVisualsDeferred, true);
+  h.disposeWarmResources();
+}
 assert.equal(happyTrace.done, true);
 assert.equal(happyTrace.doneBeforeRollout, true);
-assert.equal(happyTrace.enemyVisualsDeferred, true);
+assert.equal(happyTrace.enemyVisualsDeferred, false);
 assert.equal(happyTrace.deploymentUniformsDeferred, true);
 assert.equal(happyOpeningWarm.covered, true);
 assert.equal(happyTrace.deploymentProgramSubmission.submissionSlices, 3);
@@ -521,8 +601,30 @@ for (let index = 0; index < happy.calls.length; index++) {
 assert.ok(order.indexOf('compileClosed') < order.indexOf('warmRender'));
 assert.deepEqual(happy.calls[order.indexOf('compileClosed') + 1], ['yield', true],
   'final submission releases its task before the first native forward bind');
-assert.deepEqual(happy.lightSignatures, [[0, 0], [0, 0]], 'day constructs no night light pool');
-assert.equal(happy.lamps.current, null);
+// (local-fps-266, Main's ruling on the 266 ranking) a day battle's lit set has no night pool (its manual headlights light
+// their lenses only), fixed before the first submission as the night's is
+assert.deepEqual(happy.lightSignatures, [[0, 0], [0, 0], [0, 0]],
+  'a day battle keeps the pool out of its lit set; the early submission sees the final signature');
+// (2026-10-15, the perf lane) the scene's programs reach the driver once the light signature is final, before the
+// allied builds, so they link while those run; every early slice releases its task
+for (const [before, after] of [['nightLighting', 'earlyCompileClosed'], ['earlyCompileClosed', 'allies'],
+  ['earlyCompileClosed', 'compileClosed']]) {
+  assert.ok(order.indexOf(before) >= 0 && order.indexOf(before) < order.indexOf(after), `${before} precedes ${after}`);
+}
+for (let index = 0; index < happy.calls.length; index++) {
+  if (happy.calls[index][0] === 'earlyCompileSlice') {
+    assert.deepEqual(happy.calls[index + 1], ['yield', true], 'every early submission slice releases its task');
+  }
+}
+assert.deepEqual(happy.calls[order.indexOf('earlyCompileClosed') + 1], ['yield', true],
+  'the early submission releases its task before the allied builds');
+assert.equal(happyTrace.deploymentEarlySubmission.submissionSlices, 3);
+assert.equal(typeof happyTrace.stages.earlyPrograms, 'number');
+// (2026-10-15) the vision (thermal) variants are the deferred countdown owner's, never linked under the cover
+assert.equal(happyTrace.visionProgramsDeferred, true);
+assert.equal(happyTrace.stages.visionPrograms, undefined);
+assert.ok(happy.lamps.current);
+assert.ok(happy.lamps.current.lights.every(light => light.intensity === 0), 'day starts with every manual light off');
 
 const shortCompile = createHarness({ compileSlices: 0 });
 await shortCompile.runtime.warm(Promise.resolve());
@@ -640,8 +742,8 @@ for (const lateCancelWarm of ['cover', 'fx', 'forward']) {
 
 const nocturnal = createHarness({ night: true });
 assert.equal((await nocturnal.runtime.warm(Promise.resolve())).revealPrimed, true);
-assert.deepEqual(nocturnal.lightSignatures, [[2, 1], [2, 1]],
-  'real Three light signatures are final before BOTH allied and scene/player submissions');
+assert.deepEqual(nocturnal.lightSignatures, [[2, 1], [2, 1], [2, 1]],
+  'real Three light signatures are final before the early, allied and scene/player submissions');
 assert.equal(nocturnal.lamps.current.emitterCount, 2,
   'player collected before streaming and late ally appended without another prepare');
 assert.equal(nocturnal.calls.filter(([name]) => name === 'nightLighting').length, 1);
@@ -708,3 +810,40 @@ assert.throws(result.assertRevealReady, /superseded/, 'a returned receipt cannot
 delete globalThis.__BATTLE_COUNTDOWN_WARM;
 delete globalThis.__COMBAT_OPENING_WARM;
 console.log('soloBattleDeploymentRuntime.selftest: exact day/night light signatures, late actors, order, cancellation and fallback pass');
+
+// (perf-253) the late pass's own draws of the staged effects: its layer's only, two at a time, every other root hidden,
+// after the forward FX draws and before the effects are restored and the post warm runs
+{
+  const h = createHarness({ lateFx: true });
+  await h.runtime.warm(Promise.resolve());
+  const names = h.calls.map(([name]) => name);
+  const late = h.calls.filter(([name]) => name === 'lateDraw');
+  assert.deepEqual(late.map(([, drawn]) => drawn), [['late-a', 'late-b'], ['late-c']],
+    'the late pass draws its own layer\'s staged effects, two at a time');
+  assert.ok(late.every(([, , others]) => others === 0), 'every other root is hidden for its draws');
+  const first = names.indexOf('lateDraw'), lastLate = names.lastIndexOf('lateDraw');
+  assert.ok(names.slice(0, first).includes('warmRender'), 'after the forward FX draws');
+  assert.ok(lastLate < names.indexOf('restoreFx') && lastLate < names.indexOf('postWarm'), 'before the restore and the post warm');
+  const receipt = globalThis.__BATTLE_COUNTDOWN_WARM?.deploymentFxForwardWarm;
+  if (receipt) assert.equal(receipt.lateBatches, 2, 'the trace counts the late cohorts');
+  assert.equal(h.fxGroup.children.every((child) => child.layers.mask === (child.name.startsWith('late') ? 1 << LATE_FX_LAYER : 1)),
+    true, 'every mask restored');
+  h.disposeWarmResources();
+}
+
+for (const outcome of ['ready', 'cancelled', 'failed']) {
+  const h = createHarness({ panel: outcome === 'failed' ? 'fail' : 'pause' });
+  const work = h.runtime.warm(Promise.resolve()).then(value => ({ value }), error => ({ error }));
+  for (let i = 0; i < 20 && !h.calls.some(([name]) => name === 'playerPanel'); i++) await Promise.resolve();
+  assert.ok(h.calls.some(([name]) => name === 'playerPanel'));
+  assert.ok(!h.calls.some(([name]) => ['compile', 'reveal'].includes(name)), 'unfinished panel remains covered');
+  if (outcome === 'cancelled') h.generation++;
+  h.releasePanel();
+  const result = await work;
+  if (outcome === 'ready') assert.equal(result.value.revealPrimed, true);
+  else {
+    assert.match(String(result.error), outcome === 'failed' ? /player panel failed/ : /superseded/);
+    assert.ok(!h.calls.some(([name]) => name === 'reveal'), 'failed/stale panel cannot reveal');
+  }
+  h.disposeWarmResources();
+}

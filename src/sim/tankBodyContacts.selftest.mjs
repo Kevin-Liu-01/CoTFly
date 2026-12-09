@@ -2,6 +2,7 @@ import { Vector3 } from 'three';
 import { createTankState, SIM_DT } from './movement.ts';
 import {
   prefersVerticalTankContact,
+  tanksVerticallyClear,
   resolveTankBodyContacts,
 } from './tankBodyContacts.ts';
 import { tankContactRect } from './tankContactShape.ts';
@@ -159,9 +160,13 @@ assert(exactRect.exact && exactRect.halfWidth === 1.8 && exactRect.halfLength ==
     `roof-down root uses the 2.2 m armor roof, not 3.5 m published height (${upper.state.pos.y})`);
 }
 
-// Positive visual pitch uses the same -Z contribution as movement's terrain
-// support transform. An asymmetric shell makes a reversed sign obvious: its
-// long nose is the low contact point, so it must be lifted well above 2 m.
+// Visual pitch composes as the renderer's rotation.x = -pitch and movement's
+// terrain support transform (worldY += z * sinPitch): positive pitch raises
+// the nose. This case asserted the mirrored sign from 2026-08-27 to 2026-10-03
+// (physics lane): a pitched hull's roof contact was measured front-to-back
+// reversed. An asymmetric shell makes a reversed sign obvious: pitched
+// nose-down, its long nose is the low contact point, so it must be lifted
+// well above 2 m (the mirrored sign finds only the short tail, clear of the roof).
 {
   const pitchedSpec = {
     ...spec,
@@ -175,7 +180,7 @@ assert(exactRect.exact && exactRect.halfWidth === 1.8 && exactRect.halfLength ==
   const upperState = createTankState(pitchedSpec, new Vector3(0, 1.95, 0), 0);
   lowerState.grounded = lowerState._ride.grounded = true;
   upperState.grounded = upperState._ride.grounded = false;
-  upperState.visualPitch = Math.PI / 6;
+  upperState.visualPitch = -Math.PI / 6;
   upperState.verticalSpeed = upperState._ride.v = -1;
   const lower = { id: 'pitch-lower', spec: pitchedSpec, state: lowerState };
   const upper = { id: 'pitch-upper', spec: pitchedSpec, state: upperState };
@@ -183,6 +188,21 @@ assert(exactRect.exact && exactRect.halfWidth === 1.8 && exactRect.halfLength ==
     'pitched asymmetric shells resolve vertical support');
   assert(upper.state.pos.y > 2.4,
     `nose-down support uses the canonical pitch sign (${upper.state.pos.y})`);
+}
+
+// Fly-over (2026-09-19, owner: "if you try to fly over a tank … you just hit an invisible wall"): an airborne hull
+// whose whole body is above another tank is neither pushed sideways nor stacked.
+{
+  const ground = entity('ground', 0, 0, 0, true);
+  const overflight = entity('overflight', 0.4, 3.6, 0.3, false);
+  assert(tanksVerticallyClear(overflight, ground) && tanksVerticallyClear(ground, overflight),
+    'a hull clearing another tank by more than the stacking approach is vertically clear');
+  assert(!prefersVerticalTankContact(overflight, ground), 'well above the approach it is not a stack contact either');
+  const beside = entity('beside', 0.4, 0, 0.3, true);
+  assert(!tanksVerticallyClear(beside, ground), 'two grounded hulls at one height are not clear');
+  const landing = entity('landing', 0.4, 2.62, 0.3, false);
+  assert(!tanksVerticallyClear(landing, ground), 'a hull inside the stacking approach is left to the vertical contact');
+  checks += 4;
 }
 
 console.log(`tankBodyContacts.selftest: ${checks} assertions passed`);

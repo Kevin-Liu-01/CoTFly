@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
-const near=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,`${label}: ${a} vs source ${b} ±${t}`);
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 function visibleMeshes(root){const list=[];root.traverseVisible(m=>{if(m.isMesh&&!m.userData.shadowOnly)list.push(m);});return list;}
 function sourceTops(meshes){
   for(const[x,z,y]of [[-.35,1.05,2.1257962708],[-.35,1.2,2.0773627771],[-.35,1.4,2.0130354594],[-.35,1.6,1.9432642610],
@@ -36,16 +37,17 @@ function openings(meshes){
 }
 function ownership(tank){
   const mount=tank.root.getObjectByName('gunMount'),pitch=tank.root.getObjectByName('rig_gun'),recoil=tank.root.getObjectByName('rig_recoil');
-  assert.equal(mount.parent,pitch,'source fixed shell is pitching, not recoil-owned');
+  assert.ok(mount.parent === pitch,'source fixed shell is pitching, not recoil-owned');
   const geometry=mount.geometry,point=new THREE.Vector3(.023, .296, .058),before=point.clone().applyMatrix4(mount.matrixWorld);
   recoil.position.z=-.2;tank.root.updateMatrixWorld(true);
   assert.ok(before.distanceTo(point.clone().applyMatrix4(mount.matrixWorld))<1e-9,'barrel recoil leaves shell fixed');
   pitch.rotation.x=-.15;tank.root.updateMatrixWorld(true);
   assert.ok(before.distanceTo(point.clone().applyMatrix4(mount.matrixWorld))>.02,'shell follows actual pitch');
-  assert.equal(mount.geometry,geometry,'pose updates preserve cold-created mesh buffers');
+  assert.ok(mount.geometry === geometry,'pose updates preserve cold-created mesh buffers');
 }
 for(const quality of ['high','low']){
-  const t=createTank('t90ms_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const t=createTank('t90ms_tagil',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
   try{t.root.updateMatrixWorld(true);const meshes=visibleMeshes(t.root);sourceTops(meshes);frontSurfaces(meshes);openings(meshes);ownership(t);}
   finally{t.dispose();}
 }

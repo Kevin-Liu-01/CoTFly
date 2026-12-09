@@ -1,8 +1,18 @@
+import { tankSeedId } from '../tankIdAliases.ts';
+import { LEOPARD_A7_FORWARD_CHEEK, LEOPARD_X_CHEEKS, LEOPARD_X_WEDGES, leopardA7ForwardCheekRing, leopardXCheekBacks,
+  leopardXCheekStations, leopardXShellRing, leopardXWedgePieces, type LeopardXCheekFront } from '../leopardXWedges.ts';
+import { antennaPart } from './antennaPart.ts';
+import { captureAuxiliaryStock } from './auxiliaryStation.ts';
+import { withSpareTrackRun } from '../spareTrackSeat.ts';
+import { addFieldRoofWeapon } from './fieldRoofWeapon.ts';
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
 // Four additive, independently authored source-study Leopards. No donor
 // builder, source loader, external topology, or texture is used here.
 import * as THREE from 'three';
 import { markVehicleNightLens } from '../vehicleNightLighting.ts';
 import { KIT, FITTINGS, orientedSlab } from './kit.ts';
+import { markFixedPaintedPanel } from './fixedPaintedPanel.ts';
+import { addLeopardTurretWithGunOpening, addLeopardMovingMantlet } from './leopardGunOpening.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
 import { bindPartitionedEraCover } from './sourceEraCover.ts';
 import { markEraFurniture } from './eraHitFaces.ts';
@@ -10,7 +20,9 @@ import { addLeopardA5XSourceDetails } from './leopardA5XDetails.ts';
 import { leopardReturnRollers } from './leopardReturnRollers.ts';
 import { lineUpperReturnBand } from '../upperReturnBandStock.ts';
 import { cappedSmokeLauncherGeometry } from '../smokeLauncherGeometry.ts';
+import { machinedRing } from '../machineGunGeometry.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
+import { addVehicleGhillieSuit } from '../ghillieSuit.ts';
 
 const { box, cylX, cylY, cylZ, torus } = KIT;
 type Station = readonly [z: number, half: number, bottom: number, top: number];
@@ -28,15 +40,19 @@ interface Datum {
 // Physical meters in the same hull-centered, ground-zero frame as the local
 // source receipt. These are integration datums, not self-certifying tests.
 export const LEOPARD_X_DATUMS: Readonly<Record<string, Datum>> = Object.freeze({
-  leo2a7v_x: { widthM: 4, hullLengthM: 7.72, overallLengthM: 10.97, heightM: 2.64,
+  leo2a7v: { widthM: 4, hullLengthM: 7.72, overallLengthM: 10.97, heightM: 2.64,
     turretPivot: [0, 1.79, .52], trunnion: [0, 2.0326, 2.02], muzzleZ: 6.969 },
-  leo2a6m_x: { widthM: 3.98, hullLengthM: 7.72, overallLengthM: 10.97, heightM: 3.03,
+  leo2a6m: { widthM: 3.98, hullLengthM: 7.72, overallLengthM: 10.97, heightM: 3.03,
     turretPivot: [.006, 1.719, .508], trunnion: [-.0005, 2.0894, 1.95], muzzleZ: 7.025 },
-  leo2a4m_x: { widthM: 3.77, hullLengthM: 7.72, overallLengthM: 9.96, heightM: 2.62,
+  leo2a5m: { widthM: 3.77, hullLengthM: 7.72, overallLengthM: 9.96, heightM: 2.62,
     turretPivot: [-.05, 1.65, .36], trunnion: [-.1273, 1.908, 1.91], muzzleZ: 6.10 },
-  leo2a5_x: { widthM: 3.75, hullLengthM: 7.72, overallLengthM: 9.97, heightM: 2.64,
+  leo2a5: { widthM: 3.75, hullLengthM: 7.72, overallLengthM: 9.97, heightM: 2.64,
     turretPivot: [0, 1.662, .661], trunnion: [.0238, 1.9979, 1.659], muzzleZ: 6.11 },
 });
+
+/** A national fit of a source-study Leopard (release 265): the Danish 2A5 DK and 2A7 DK (profiles/leopard2Dk.ts) drop
+ * the German build's PERI R17 head and remote 30 mm station for their own kit. */
+export interface LeopardXKit { readonly danish?: boolean }
 
 function begin(P: TankBuilderPort, d: Datum): void {
   P.hullG.position.set(0, 0, 0);
@@ -58,24 +74,30 @@ function tub([z, half, bottom, top]: Station, shoulderY: number): SolidSection {
   ] };
 }
 
-function shellSection(d: Datum, [z, left, right, bottom, top]: ShellStation,
-  bevelWidth=.12,upperDepth=.16): SolidSection {
-  const depth = top - bottom;
-  const lower = Math.min(.105, depth * .23);
-  const upper = Math.min(upperDepth, depth * .32);
-  const bevel = Math.min(bevelWidth, (right-left) * .16);
+function shellSection(d: Datum, station: ShellStation, bevelWidth=.12,upperDepth=.16): SolidSection {
   const x = d.turretPivot[0], y = d.turretPivot[1];
-  return { z: z - d.turretPivot[2], ring: [
-    [left + bevel - x, bottom - y], [right - bevel - x, bottom - y],
-    [right - x, bottom + lower - y], [right - x, top - upper - y],
-    [right - bevel - x, top - y], [left + bevel - x, top - y],
-    [left - x, top - upper - y], [left - x, bottom + lower - y],
-  ] };
+  return { z: station[0] - d.turretPivot[2],
+    ring: leopardXShellRing(station,bevelWidth,upperDepth).map(([px,py]) => [px - x, py - y] as [number, number]) };
 }
 
 function shell(P: TankBuilderPort, d: Datum, stations: readonly ShellStation[],
   bevelWidth=.12,upperDepth=.16): void {
-  P.add('turret', sectionSolid(stations.map((station) => shellSection(d, station,bevelWidth,upperDepth))));
+  addTurretSections(P,d,stations.map((station) => shellSection(d, station,bevelWidth,upperDepth)));
+}
+
+/** The frontal wedge, fitted on the turret's own drawn cheeks (leopardXWedges.ts, which its armour reads too): its root
+ *  is the cheeks' front section at their mouth, so no cheek front shows beside it (the owner 2026-10-30 and 2026-11-28:
+ *  roots authored inside the cheeks' mouths left their front faces showing round the wedge), then its forward stations. */
+function wedge(P:TankBuilderPort,d:Datum,id:keyof typeof LEOPARD_X_WEDGES):void {
+  const [x,y,z]=d.turretPivot;
+  for(const piece of leopardXWedgePieces(id)) addTurretSections(P,d,piece.map((section)=>({z:section.z-z,
+    ring:section.ring.map(([px,py])=>[px-x,py-y] as [number,number])})));
+}
+
+function addTurretSections(P:TankBuilderPort,d:Datum,sections:readonly SolidSection[]):void {
+  if(d===LEOPARD_X_DATUMS.leo2a5) P.add('turret',sectionSolid(sections));
+  else addLeopardTurretWithGunOpening(P,sections,
+    d.trunnion[0]-d.turretPivot[0],d.trunnion[1]-d.turretPivot[1],d.trunnion[2]-d.turretPivot[2]);
 }
 
 function equip(P: TankBuilderPort, d: Datum, bucket: string, geometry: THREE.BufferGeometry,
@@ -84,63 +106,60 @@ function equip(P: TankBuilderPort, d: Datum, bucket: string, geometry: THREE.Buf
 }
 
 /** Actual open sight approach: closed floor, two closed armor reveals, and
- * rear bulkhead. The glass is behind the opening; no hidden face spans it. */
-function opticPocket(P: TankBuilderPort, d: Datum, cfg: {
-  back: number; mouth: number; x0: number; x1: number;
-  floor: number; roof: number; outerLeft: number; outerRight: number; bottom: number; frontRoof?: number;
-  cheekShoulder?:number; mouthInset?:number; frontBottomRise?:number;
-  sourceA7Cheek?:boolean;
-}): void {
-  const { back, mouth, x0, x1, floor, roof, outerLeft, outerRight, bottom } = cfg;
-  const frontRoof = cfg.frontRoof ?? Math.max(floor + .026, roof - .30);
-  const inset=cfg.mouthInset??.31, rise=cfg.frontBottomRise??.16;
-  const left:ShellStation[]=[[back,outerLeft,x0,bottom,roof]];
-  const right:ShellStation[]=[[back,x1,outerRight,bottom,roof]];
-  if(cfg.cheekShoulder!==undefined) {
-    const k=(cfg.cheekShoulder-back)/(mouth-back);
-    left.push([cfg.cheekShoulder,outerLeft-.03,x0,bottom,roof+(frontRoof-roof)*k]);
-    right.push([cfg.cheekShoulder,x1,outerRight+.03,bottom,roof+(frontRoof-roof)*k]);
-  }
-  left.push([mouth,Math.min(outerLeft+inset,x0-.065),x0,bottom+rise,frontRoof]);
-  right.push([mouth,x1,Math.max(outerRight-inset,x1+.065),bottom+rise,frontRoof]);
-  shell(P,d,left);
-  if(cfg.sourceA7Cheek)a7ForwardCheek(P,d);
-  else shell(P,d,right);
-  shell(P, d, [[back, x0 - .012, x1 + .012, bottom, floor],
-    [mouth + .005, x0 - .012, x1 + .012, bottom + .16, floor - .012]]);
+ * rear bulkhead. The glass is behind the opening; no hidden face spans it.
+ * (Its cheeks' numbers live in leopardXWedges.ts, which fits the wedge on them.) */
+function opticPocket(P: TankBuilderPort, d: Datum, cfg: LeopardXCheekFront): void {
+  const { x0, x1, floor, roof } = cfg, back = cfg.body[0];
+  const { left, right, floor: sightFloor } = leopardXCheekStations(cfg);
+  // each starts on the body's front section (leopardXCheekBacks), then runs to its own stations
+  const backs = leopardXCheekBacks(cfg);
+  const from = (ring: readonly (readonly [number, number])[], stations: readonly ShellStation[]): SolidSection[] => [
+    { z: backs.z - d.turretPivot[2], ring: ring.map(([x, y]) => [x - d.turretPivot[0], y - d.turretPivot[1]] as [number, number]) },
+    ...stations.map((station) => shellSection(d, station))];
+  addTurretSections(P,d,from(backs.left,left));
+  if(cfg.sourceA7Cheek)a7ForwardCheek(P,d,backs.right);
+  else addTurretSections(P,d,from(backs.right,right));
+  addTurretSections(P,d,from(backs.floor,sightFloor));
   const mid = (x0 + x1) / 2;
-  equip(P, d, 'turretDark', box(x1 - x0 - .02, roof - floor - .05, .055), mid,
-    (floor + roof) / 2, back + .025);
+  // the window wall fills the approach's back from its floor to the body's top, where the cheeks start (it stood 1 cm in
+  // from the cheeks and 2.5 cm off the floor, framed in body face: leo2a7-cheeks-fenders-280)
+  const wallTop = Math.max(roof, cfg.body[4]);
+  equip(P, d, 'turretDark', box(x1 - x0, wallTop - floor, .055), mid, (floor + wallTop) / 2, back + .025);
   equip(P, d, 'turretGlass', box(x1 - x0 - .09, roof - floor - .12, .012), mid,
     (floor + roof) / 2, back + .060);
   equip(P, d, 'turretDetail', box(x1 - x0 + .04, .028, .18), mid, roof + .007, back + .02);
 }
 
-function a7ForwardCheek(P:TankBuilderPort,d:Datum): void {
-  // Actual source positive cheek is not transversely flat: its raised
-  // ridge runs diagonally in plan and the outer armor falls about .27 m
-  // per lateral meter. The negative-X optic opening remains independent.
-  const rows=[
-    [1.65,1.48,.70,1.75,2.61,2.61,2.40],
-    [2.10,1.45,.45,1.8306,2.54285,2.56965,2.3017],
-    [2.30,1.39,.30,1.8927,2.45903,2.52886,2.2363],
-    [2.51,1.17,.10,1.930,2.3709,2.4904,2.2057],
-  ];
-  const sections=rows.map(([z,outer,ridge,bottom,leftTop,peak,outerTop])=>({z:z-d.turretPivot[2],
-    ring:[[-.60,bottom],[ridge,bottom],[outer,Math.min(outerTop-.045,bottom+.24)],
-      [outer,outerTop],[ridge,peak],[-.60,leftTop]].map(([x,y])=>[
-      x-d.turretPivot[0],y-d.turretPivot[1],
-    ] as [number,number]),
-  }));
-  P.add('turret',sectionSolid(sections));
+function a7ForwardCheek(P:TankBuilderPort,d:Datum,back:readonly (readonly [number,number])[]): void {
+  // Actual source positive cheek is not transversely flat (leopardXWedges.ts LEOPARD_A7_FORWARD_CHEEK); it starts as the
+  // body's own front section right of the sight's approach. The negative-X optic opening remains independent.
+  const local=(ring:readonly (readonly [number,number])[])=>ring.map(([x,y])=>[
+    x-d.turretPivot[0],y-d.turretPivot[1],
+  ] as [number,number]);
+  addTurretSections(P,d,[{z:LEOPARD_X_CHEEKS.leo2a7v.body[0]-d.turretPivot[2],ring:local(back)},
+    ...LEOPARD_A7_FORWARD_CHEEK.map((row)=>({z:row[0]-d.turretPivot[2],ring:local(leopardA7ForwardCheekRing(row))}))]);
 }
 
 function mainGun(P: TankBuilderPort, d: Datum, radius: number, long: boolean): void {
   const length = d.muzzleZ - d.trunnion[2];
-  KIT.buildGun(P, { len: length, r: radius, baseR: radius * 1.6,
+  // Release 240 (gun sweep): the A7V and A5M trunnions stand only 19-25 cm over the deck round the turret, and their
+  // mounts hung under it. The .275 m bearing drum stood in the deck at every pitch (A7V 1.758 under 1.796, A5M 1.633
+  // under 1.662), so neither gun had a clear pitch at any yaw. The rocker's -.205 keel took the deck in depression abeam,
+  // and the kit's breech collar (.177 m at its rear, recoiling) took it at full elevation. Both now sit inside the rocker:
+  // a .16 m drum, a keel 1 cm under the barrel tube, and a collar no wider than the tube's root. The nose's receiving
+  // collar (.195 m, 7-10 cm under the barrel) took the engine deck astern; it now stands 2 cm proud of the sleeve.
+  const trimmed = d !== LEOPARD_X_DATUMS.leo2a6m;
+  KIT.buildGun(P, { len: length, r: radius, baseR: radius * (trimmed ? 1 : 1.6),
     sleeve: true, evac: long ? .43 : .35, evacR: 1.66, collar: true, paintSleeveBands: true });
+  // (the 2A7 DK's Barracuda wrap, 265 r6-r12 a sand sleeve and coat bands, 267 a khaki sleeve, is its coat: the coat is
+  // the cover, catalogCamoPainter paintBarracuda; profiles/leopard2Dk.ts)
   // The existing physical collar pitches but is not part of barrel recoil.
-  P.add('gunMount', box(.41, .41, .52), 0, .025, .18);
+  const fit=d===LEOPARD_X_DATUMS.leo2a7v
+    ? {crown:.515,noseZ:1.10,noseRoof:.145,drumR:.16,keel:-.13,collarR:.14}
+    : d===LEOPARD_X_DATUMS.leo2a6m
+      ? {crown:.390,noseZ:1.24,noseRoof:.105}
+      : {crown:.445,noseZ:1.04,noseRoof:.120,drumR:.16,keel:-.11,collarR:.12};
+  addLeopardMovingMantlet(P,fit);
   P.add('gunDark', cylZ(radius * .84, .016, 24), 0, 0, length + .001);
   P.add('gun', torus(radius * .93, radius * .10, 24, 6), 0, 0, length + .007, Math.PI / 2);
   P.addEquipment('gun', box(.066, .055, .15), 0, radius + .025, length - .41);
@@ -217,14 +236,17 @@ function a5Evacuator(P:TankBuilderPort,d:Datum): void {
   P.add('gun',sectionSolid(sections));
 }
 
-function fans(P: TankBuilderPort, y: number, z: number, radius = .51): void {
+// (`flat`, release 240: a 1 cm rim and the guard bars on the disc, 3.4 cm over the deck for the 4.6 cm default, where a
+// bustle passes low over the fans)
+function fans(P: TankBuilderPort, y: number, z: number, radius = .51, flat = false): void {
+  const rim = flat ? .010 : .021, rimY = flat ? .016 : .024, barY = flat ? .016 : .028;
   for (const x of [-.54, .54]) {
     P.addEquipment('hullDark', cylY(radius, radius, .026, 36), x, y, z);
-    P.addEquipment('hullDetail', torus(radius - .015, .021, 36, 7), x, y + .024, z);
+    P.addEquipment('hullDetail', torus(radius - .015, rim, 36, 7), x, y + rimY, z);
     for (let i = -8; i <= 8; i++) {
       const off = i * radius / 9;
       const length = 2 * Math.sqrt(Math.max(0, (radius - .035) ** 2 - off ** 2));
-      P.addEquipment('hullDetail', box(Math.max(.04, length), .012, .015), x, y + .028, z + off);
+      P.addEquipment('hullDetail', box(Math.max(.04, length), .012, .015), x, y + barY, z + off);
     }
   }
 }
@@ -237,12 +259,16 @@ function bowFittings(P: TankBuilderPort, y: number, z: number, spareTracks: bool
     for (const x of [1.04, 1.4]) P.addEquipment('hullDetail', cylY(.012, .012, .15, 8), side * x, y + .057, z + .085);
     P.addEquipment('hullDark', cylZ(.092, .12, 12), side * .82, y - .07, z + .06);
     P.addEquipment('hullDetail', torus(.072, .026, 12, 6), side * .82, y - .065, z + .12, Math.PI / 2);
-    if (spareTracks) for (let i = 0; i < 3; i++) {
-      const x = side * (.15 + i * .18);
-      P.addEquipment('hullDark', box(.16, .027, .36), x, y + .105, z - .11, -.20);
-      P.addEquipment('hullDetail', box(.12, .044, .12), x, y + .135, z - .11, -.20);
-      P.addEquipment('hullDetail', cylX(.018, .19, 8), x, y + .125, z + .04);
-    }
+    // VEH-13: each side's three links are one registered run (spareTrackSeat.ts)
+    if (spareTracks) withSpareTrackRun(P, { site: `leopardx-bow-links-${side < 0 ? 'L' : 'R'}`, source: 'adhoc',
+      rotation: [-.20, 0, 0] }, (P) => {
+      for (let i = 0; i < 3; i++) {
+        const x = side * (.15 + i * .18);
+        P.addEquipment('hullDark', box(.16, .027, .36), x, y + .105, z - .11, -.20);
+        P.addEquipment('hullDetail', box(.12, .044, .12), x, y + .135, z - .11, -.20);
+        P.addEquipment('hullDetail', cylX(.018, .19, 8), x, y + .125, z + .04);
+      }
+    });
   }
 }
 
@@ -277,17 +303,33 @@ function recoveryCable(P:TankBuilderPort,name:string,path:THREE.CatmullRomCurve3
   P.hullG.add(mesh);
 }
 
-function driver(P: TankBuilderPort, y: number, x: number, z: number): void {
-  P.addHatch('hull', box(.66, .027, .58), x, y + .011, z);
+// Release 240 (the owner: "make sure all tank turrets are clear of hulls"): the station lies under the turret's lower
+// body, whose seated underside stands 3 cm over the deck round the ring, and the periscope heads stood 11 cm over the hatch,
+// into the turret at rest and through it in traverse; `sink` sets the heads and the handle down into the hatch's frame
+// under that underside (they show when the turret is turned off the station).
+// `rake`: the plate the station lies on falls toward the bow by this angle (the upper glacis plate), the station flat on
+// it, `y` that plate's height under the hatch's middle.
+function driver(P: TankBuilderPort, y: number, x: number, z: number, sink = 0, rake = 0): void {
+  const at = (dy: number, dz: number): [number, number] =>
+    [y + dy * Math.cos(rake) - dz * Math.sin(rake), z + dy * Math.sin(rake) + dz * Math.cos(rake)];
+  const [hy, hz] = at(.011, 0);
+  P.addHatch('hull', box(.66, .027, .58), x, hy, hz, rake, 0, 0);
   for (let i = -1; i <= 1; i++) {
-    P.addEquipment('hullDark', box(.145, .085, .12), x + i * .165, y + .07, z + .18);
-    P.addEquipment('hullGlass', box(.114, .043, .009), x + i * .165, y + .08, z + .245);
+    const [py, pz] = at(.07 - sink, .18), [gy, gz] = at(.08 - sink, .245);
+    P.addEquipment('hullDark', box(.145, .085, .12), x + i * .165, py, pz, rake, 0, 0);
+    P.addEquipment('hullGlass', box(.114, .043, .009), x + i * .165, gy, gz, rake, 0, 0);
   }
-  P.addEquipment('hullDetail', box(.18, .028, .035), x, y + .041, z - .06);
+  const [ly, lz] = at(.041 - Math.min(sink, .03), -.06);
+  P.addEquipment('hullDetail', box(.18, .028, .035), x, ly, lz, rake, 0, 0);
 }
 
 function roofHatch(P: TankBuilderPort, d: Datum, x: number, y: number, z: number, r = .32): void {
   equip(P, d, 'turretDark', cylY(r + .027, r + .027, .025, 28), x, y + .012, z);
+  // 2026-10-11 (fleet-weapons lane, round 3b; wave 348's critics on the Leopard 2A7V: the hatch rings "broken chains of
+  // separate dark grey blocks with gaps between them ... loose beads", "chains of loose dark-grey rectangular blocks lying
+  // in arcs on the deck ... like rubble"): the periscope heads stand in a continuous armoured collar round the hatch, so
+  // they read as the vision blocks of one ring. The collar stays under the heads' tops and inside the roof's envelope.
+  equip(P, d, 'turretDetail', machinedRing(r + .03, r + .145, .05, .008, 32), x, y, z);
   P.addHatch('turretHatch', cylY(r, r, .032, 28), x - d.turretPivot[0], y + .039 - d.turretPivot[1], z - d.turretPivot[2]);
   equip(P, d, 'turretDetail', box(.16, .034, .035), x, y + .074, z);
   equip(P, d, 'turretDetail', box(.24, .040, .083), x, y + .041, z - r + .025);
@@ -314,18 +356,16 @@ function sightHousing(P: TankBuilderPort, d: Datum, x: number, bottom: number,
   equip(P,d,'turretDetail',box(width+.035,.026,.38),x,bottom+height+.009,z+.015);
 }
 
-function mast(P: TankBuilderPort, d: Datum, x: number, y: number, z: number, top: number,
-  rake = 0, topR = .009, bottomR = .014): void {
-  equip(P, d, 'turretDetail', cylY(.053, .068, .13, 12), x, y + .062, z);
-  equip(P, d, 'turretDark', cylY(topR, bottomR, top-y-.11, 8), x, (top+y+.11)/2, z - rake/2, -Math.atan2(rake, top-y));
-}
-
 function mg(P: TankBuilderPort, d: Datum, x: number, y: number, z: number, remote = false,
-  lengthScale = 1, heightScale = 1): void {
+  lengthScale = 1, heightScale = 1, automatic = remote): void {
   equip(P, d, 'turretDetail', cylY(.12, .15, remote ? .23 : .105, 20), x, y + (remote ? .11 : .05), z);
-  const weapon = FITTINGS.pintleMG({ mats: P.mats, cls: 'mag', scale: .76,
-    tone: 'two-tone', elev: 0, ammo: true, shield: false, ring: false, seed: 260905 });
-  weapon.name = `${P.spec.id}RoofMachineGun`;
+  // 2026-10-07 (round 4): keeps the right-hand feed; the left-hand can would stand in the source-measured roof stations beside these guns (feed-side collision census).
+  // 2026-10-08 (owner, 6763d7cc0): `automatic` makes the gun a working remote station (the 2A5M's original 7.62 mm)
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): where it is not the remote station it is the working
+  // crew-served loader's gun
+  const weapon = FITTINGS.pintleMG({ mats: P.mats, cls: 'mag', scale: .76, sourceScale: true, remoteControlled: automatic,
+    working: !automatic, ridingCradle: true, tone: 'two-tone', elev: 0, ammo: true, shield: false, ring: false, seed: 260905, feed: 'right' });
+  weapon.name = `${tankSeedId(P.spec.id)}RoofMachineGun`; // schema-1 name (tankIdAliases.ts)
   weapon.scale.set(1,heightScale,lengthScale);
   weapon.position.set(x-d.turretPivot[0], y+(remote ? .22 : .08)-d.turretPivot[1], z-d.turretPivot[2]);
   P.turretG.add(weapon);
@@ -341,10 +381,13 @@ function smokeBank(P: TankBuilderPort, d: Datum, side: number, x: number, y: num
     const row = Math.floor(i / 4), col = i % 4;
     const zz = z + (col - 1.5) * .18 + row * .13;
     const yy = y + row * .17;
-    equip(P, d, 'turretDark', box(.10, .12, .13), side * (x - .045), yy - .045, zz);
-    const launcher = cappedSmokeLauncherGeometry(.043, .22, .034, .012, 12);
-    equip(P, d, 'turretDetail', launcher.body, side * x, yy, zz, -.48, side * 1.00);
-    equip(P, d, 'turretDark', launcher.cap, side * x, yy, zz, -.48, side * 1.00);
+    // 2026-10-19 (owner float sweep): launchers stood 23-50 mm off the narrowing flank (leo2a7v); each slides in onto it.
+    P.snapGroup(`leo-x-smoke-${side}-${x}-${i}`, () => {
+      equip(P, d, 'turretDark', box(.10, .12, .13), side * (x - .045), yy - .045, zz);
+      const launcher = cappedSmokeLauncherGeometry(.043, .22, .034, .012, 12);
+      equip(P, d, 'turretDetail', launcher.body, side * x, yy, zz, -.48, side * 1.00);
+      equip(P, d, 'turretDark', launcher.cap, side * x, yy, zz, -.48, side * 1.00);
+    }, { reachM: .10, direction: [-side, 0, 0] });
   }
 }
 
@@ -387,7 +430,8 @@ function surfacePanel(P:TankBuilderPort,d:Datum,owner:'hull'|'turret',corners:re
 function roofPlateEdges(P:TankBuilderPort,d:Datum,front:number,rear:number,eraPrefix?:string): void {
   // Positive cheek's broad top cover, the narrow opposite outer cheek, and
   // two accessible roof lids. The EMES approach at negative X is untouched.
-  const right:PlanPoint[]=[[.25,rear],[1.04,rear+.08],[.66,front],[.29,front+.05]];
+  const inner=d===LEOPARD_X_DATUMS.leo2a5?.25:d.trunnion[0]+.44;
+  const right:PlanPoint[]=[[inner,rear],[1.04,rear+.08],[.66,front],[inner+.04,front+.05]];
   const left:PlanPoint[]=[[-1.24,rear],[-1.11,rear+.04],[-1.10,front-.43],[-1.22,front-.48]];
   if(eraPrefix) {
     bindPartitionedEraCover(P,'turret',`${eraPrefix}_R`,right);
@@ -447,8 +491,60 @@ function a7Skirts(P: TankBuilderPort): void {
     }
     a7TerminalSkirt(P,side);
     P.add('hull',box(.30,.39,1.49),side*1.71,1.76,-3.06);
-    P.addMudguard('a7v-x-front-flap','hullRubber',box(.62,.17,.045),side*1.49,1.08,3.79,-.14);
-    P.addMudguard('a7v-x-rear-flap','hullRubber',box(.63,.50,.045),side*1.48,.76,-3.86,.10);
+    P.hangMudguard('a7v-x-rear-flap','hullRubber',box(.63,.50,.045),side*1.48,.76,-3.86,.10);
+  }
+}
+
+/**
+ * The 2A7's front fenders (the owner 2026-11-30: "add the front parts of the fenders to the 2a7s"), from the 2A7V's and
+ * 2A7DK's photos (leo2a7-cheeks-fenders-280 notes: Commons, the 2A7V at NATO Days 2023 and Bad Frankenhausen 2024, the
+ * DK 68.630 at the 2018 tank challenge): over each track at the hull's front corner, from the hull side to the skirt's
+ * inner face, a block whose top runs on from the upper glacis and whose front face leans back with the lower glacis,
+ * its outer top edge cut; a bolted clamp bar on its bottom ledge, and the black rubber flap of track width hung from it.
+ * The two marks' fenders are the same in the photos; the German flap carries a V retaining wire the Danish one does not
+ * show. A drawn track guard: no armour plates. (The flap hung 11 cm ahead of everything on a bracket, owner 2026-10-19;
+ * the hull's corner face left the track open from above, the owner's mark at x 1.02-1.98, z 2.43-3.21.)
+ */
+interface A7FrontFender {
+  /** the V retaining wire on the flap's face (the 2A7V's photos show it, the 2A7 DK's do not) */
+  readonly flapWire: boolean;
+}
+
+/** Each mark's front fender: one description, the marks differing only in its fields (the owner 2026-11-30, through Main:
+ *  "Match photos"; a further split lands here as a field). */
+const A7_FRONT_FENDERS = Object.freeze({ german: { flapWire: true }, danish: { flapWire: false } } as const satisfies
+  Record<string, A7FrontFender>);
+
+function a7FrontFenders(P:TankBuilderPort,fender:A7FrontFender): void {
+  const inner=1.02,outer=1.855;
+  // [z, underside, top]: the back meets the hull's sponson (shoulder 1.51, deck 1.628 at z 2.43); the underside clears
+  // the track's top run and the idler's wrap by 4 cm or more
+  const rows:readonly (readonly [number,number,number])[]=[[2.43,1.51,1.628],[3.00,1.38,1.52],[3.30,1.30,1.46],
+    [3.62,1.21,1.215]];
+  for(const side of [-1,1]) {
+    const sections:SolidSection[]=rows.map(([z,bottom,top])=>{
+      const cut=Math.min(.06,(top-bottom)*.4),bevel=Math.min(.08,cut*4/3);
+      const ring:[number,number][]=[[side*inner,bottom],[side*outer,bottom],[side*outer,top-cut],
+        [side*(outer-bevel),top],[side*inner,top]];
+      return {z,ring:side<0?ring.reverse():ring};
+    });
+    P.addMudguard(`a7v-x-front-fender-${side}`,'hullPaintedDetail',
+      markFixedPaintedPanel(sectionSolid(sections),'a7-fixed-front-fender','hullDetail'));
+    // the bolted clamp bar on the ledge, and the flap of track width hung from it
+    P.addMudguard(`a7v-x-front-fender-clamp-${side}`,'hullDetail',box(outer-inner-.04,.04,.035),
+      side*(inner+outer)/2,1.205,3.625);
+    for(let i=0;i<5;i++) P.addEquipment('hullDark',cylZ(.011,.012,8),side*(inner+.10+i*(outer-inner-.20)/4),1.205,3.644);
+    P.hangMudguard('a7v-x-front-flap','hullRubber',box(.66,.17,.045),side*1.48,1.10,3.645,-.14);
+    if(fender.flapWire) {
+      // the flap's V retaining wire (2A7V photos), from its top corners to its bottom centre, on its face
+      for(const end of [-1,1]) {
+        const top:[number,number]=[side*1.48+end*.30,1.175],low:[number,number]=[side*1.48,1.03];
+        const length=Math.hypot(top[0]-low[0],top[1]-low[1]);
+        // laid in the flap's leaned plane, 7 mm proud of its face
+        P.addEquipment('hullDetail',cylY(.006,.006,length,6),(top[0]+low[0])/2,(top[1]+low[1])/2,3.645+.0292,
+          -.14,0,Math.atan2(top[0]-low[0],low[1]-top[1]));
+      }
+    }
   }
 }
 
@@ -472,20 +568,22 @@ function a7TerminalSkirt(P:TankBuilderPort,side:number): void {
   P.add('hull',sectionSolid(sections));
 }
 
+// (release 240: posts and rails top out at 1.80, 4 cm under the turret's low cheek corners, which swing 2 m off the
+// ring's axis over the side cage; they stood to 1.905)
 function a6HullCage(P: TankBuilderPort): void {
   for(const side of [-1,1]) {
     for(let i=0;i<7;i++) skirt(P,side,-3.65+i*1.01,-2.66+i*1.01,1.805,1.68,
       i<2?1.0:.92,1.68,i===6?1.41:1.68);
     for(let i=0;i<8;i++) {
       const z=-3.90+i*1.00;
-      P.addEquipment('hullOpenLattice',box(.035,.93,.035),side*1.972,1.44,z);
+      P.addEquipment('hullOpenLattice',box(.035,.82,.035),side*1.972,1.385,z);
       P.addEquipment('hullOpenLatticeDark',box(.26,.035,.044),side*1.86,1.64,z);
     }
-    for(let j=0;j<13;j++) P.addEquipment('hullOpenLattice',box(.027,.018,7.05),side*1.972,.983+j*.071,-.38);
-    P.addMudguard('a6m-x-rear-flap','hullRubber',box(.55,.48,.045),side*1.34,.72,-3.69);
+    for(let j=0;j<13;j++) P.addEquipment('hullOpenLattice',box(.027,.018,7.05),side*1.972,.983+j*.0675,-.38);
+    P.hangMudguard('a6m-x-rear-flap','hullRubber',box(.55,.48,.045),side*1.34,.72,-3.69);
   }
-  for(let j=0;j<13;j++) P.addEquipment('hullOpenLattice',box(3.96,.018,.027),0,.983+j*.071,-3.93);
-  for(const x of [-1.96,-.66,.66,1.96]) P.addEquipment('hullOpenLattice',box(.036,.94,.036),x,1.445,-3.93);
+  for(let j=0;j<13;j++) P.addEquipment('hullOpenLattice',box(3.96,.018,.027),0,.983+j*.0675,-3.93);
+  for(const x of [-1.96,-.66,.66,1.96]) P.addEquipment('hullOpenLattice',box(.036,.83,.036),x,1.39,-3.93);
 }
 
 function a5Skirts(P: TankBuilderPort): void {
@@ -507,8 +605,16 @@ function a5Skirts(P: TankBuilderPort): void {
       for(const z of [rear[i]+.10,rear[i+1]-.10]) P.addEquipment('hullDetail',box(.012,.033,.09),side*1.729,1.28,z);
     }
     P.add('hull',box(.12,.10,5.21),side*1.66,1.515,-.94);
+    // Fender-to-skirt closure 2026-09-13 (owner: "a huge gap between the top
+    // fender area and the sideskirts"): the rear six panels crown at 1.308
+    // while the sponson shelf undersides at 1.480, leaving a 17 cm slot that
+    // showed the bare hull wall. A flush continuation of the skirt skin
+    // (hull wall x 1.704 -> skirt face x 1.737) rises to the shelf, and the
+    // 1.50..1.672 slot ahead of the rear run closes against the first hanger.
+    P.add('hull',box(.033,1.480-1.308,1.50-(-3.49)),side*1.7205,(1.480+1.308)/2,(1.50+(-3.49))/2);
+    P.add('hull',box(.041,1.480-1.344,1.672-1.493),side*1.7585,(1.480+1.344)/2,(1.672+1.493)/2);
     a5FrontGuard(P,side);
-    P.addMudguard('a5-x-rear-flap','hullRubber',box(.60,.45,.045),side*1.371,.85,-3.53);
+    P.hangMudguard('a5-x-rear-flap','hullRubber',box(.60,.45,.045),side*1.371,.85,-3.53);
     a5BowTowEye(P,side);
     P.addEquipment('hullDetail',box(.10,.11,.08),side*.646,1.207,3.74);
   }
@@ -613,7 +719,7 @@ function a5HullShell(P:TankBuilderPort): void {
 function a5BowSpare(P:TankBuilderPort,x:number,y:number,z:number): void {
   const slope=.637;
   P.addEquipment('hullDetail',box(.1207,.018,.239),x,y-.0295,z-.012,slope);
-  P.addEquipment('hullDark',box(.105,.025,.056),x,y+.012,z-.004,slope);
+  P.addEquipment('hullDark',box(.105,.025,.056),x,y-.003,z-.015,slope);          // 2026-10-19 (owner float sweep): stood 17 mm off its plate
   for(const k of [-1,1]) {
     const along=k*.094;
     P.addEquipment('hullDetail',cylX(.014,.130,10),x,
@@ -643,8 +749,10 @@ function a7Stern(P:TankBuilderPort): void {
     1.548+i*.0366,-3.723-i*.00696,-.18);
   for(const side of [-1,1]) {
     for(const x of [.527,1.223]) P.addEquipment('hullDark',box(.038,.425,.030),side*x,1.735,-3.787,-.18);
-    P.addEquipment('hullDark',cylZ(.098,.08,16),side*1.219,1.353,-3.738);
-    P.addEquipment('hullDetail',torus(.068,.025,14,6),side*.94,1.162,-3.754,Math.PI/2);
+    // 2026-10-19 (owner float sweep): stern light and tow eye stood 46-61 mm off the stern; the eye slides forward onto the
+    // plate, the light (outboard of it) seats on the mudguard bracket behind it.
+    P.snapGroup(`a7v-stern-light-${side}`,()=>P.addEquipment('hullDark',cylZ(.098,.08,16),side*1.219,1.353,-3.738),{reachM:.06});
+    P.snapGroup(`a7v-stern-eye-${side}`,()=>P.addEquipment('hullDetail',torus(.068,.025,14,6),side*.94,1.162,-3.754,Math.PI/2),{reachM:.30,direction:[0,0,1]});
     const path=new THREE.CatmullRomCurve3([
       new THREE.Vector3(side*1.31,2.018,-3.076),
       new THREE.Vector3(side*1.31,2.018,-3.60),
@@ -656,7 +764,7 @@ function a7Stern(P:TankBuilderPort): void {
     ]);
     recoveryCable(P,`leo2a7v_xRecoveryCable_${side}`,path,40);
   }
-  P.addEquipment('hullDetail',box(.34,.16,.17),0,1.28,-3.69);
+  P.snapGroup('a7v-stern-box',()=>P.addEquipment('hullDetail',box(.34,.16,.17),0,1.28,-3.69),{reachM:.08}); // 2026-10-19 (owner float sweep): stood 63 mm off the stern
 }
 
 function a6Stern(P:TankBuilderPort): void {
@@ -673,7 +781,7 @@ function a6Stern(P:TankBuilderPort): void {
   for(let i=0;i<12;i++)P.addEquipment('hullDetail',box(3.23-i*.0052,.023,.037),
     .00765,1.418+i*.0335,-3.745-i*.00275,-.38);
   for(const side of [-1,1]) {
-    P.addEquipment('hullDark',cylZ(.127,.047,20),side*.844,1.197,-3.662);
+    P.snapGroup(`a6-stern-light-${side}`,()=>P.addEquipment('hullDark',cylZ(.127,.047,20),side*.844,1.197,-3.662),{reachM:.07}); // 2026-10-19 (owner float sweep): stood 55 mm under the stern lip
     P.addEquipment('hullDetail',torus(.079,.023,18,7),side*.916,.840,-3.650,Math.PI/2);
     P.addEquipment('hullDetail',box(.083,.11,.10),side*.916,.928,-3.59);
     a6RecoveryCable(P,side);
@@ -788,25 +896,28 @@ function a7BowFittings(P:TankBuilderPort): void {
 function a5CrewBasket(P: TankBuilderPort,d:Datum): void {
   // Source floor extrema fix an ellipse: retain transverse radius and Y,
   // correcting only the former circular contour's 10.4 mm axial overhang.
-  const axialScale=.97573431/.986,centerZ=.66115932;
+  // Release 240: the carrier turns inside the hull's ring bore (rim .965 m), so its .986 m wall comes in to .975 m. At
+  // .986 the wall stood past the turret seat's keep radius (rim + 2 cm), and the seat lifted the whole basket, floor and
+  // all, from .82 m to the deck.
+  const outer=.975,inner=outer-.065,axialScale=.97573431/.986,centerZ=.66115932;
   const band=(bottom:number,top:number) => new THREE.LatheGeometry([
-    new THREE.Vector2(.921,bottom),new THREE.Vector2(.986,bottom),
-    new THREE.Vector2(.986,top),new THREE.Vector2(.921,top),
-    new THREE.Vector2(.921,bottom),
+    new THREE.Vector2(inner,bottom),new THREE.Vector2(outer,bottom),
+    new THREE.Vector2(outer,top),new THREE.Vector2(inner,top),
+    new THREE.Vector2(inner,bottom),
   ],48).scale(1,1,axialScale);
   equip(P,d,'turretDetail',band(.84,1.025),0,0,centerZ);
   equip(P,d,'turretDetail',band(1.515,1.71),0,0,centerZ);
-  equip(P,d,'turretDetail',cylY(.986,.986,.025,40).scale(1,1,axialScale),0,.8328,centerZ);
+  equip(P,d,'turretDetail',cylY(outer,outer,.025,40).scale(1,1,axialScale),0,.8328,centerZ);
   for(let i=0;i<4;i++) {
     const start=Math.PI/8+i*Math.PI/2;
     const outline:THREE.Vector2[]=[];
     for(let j=0;j<=12;j++) {
       const a=start+j*Math.PI/48;
-      outline.push(new THREE.Vector2(.986*Math.cos(a),.986*Math.sin(a)));
+      outline.push(new THREE.Vector2(outer*Math.cos(a),outer*Math.sin(a)));
     }
     for(let j=12;j>=0;j--) {
       const a=start+j*Math.PI/48;
-      outline.push(new THREE.Vector2(.921*Math.cos(a),.921*Math.sin(a)));
+      outline.push(new THREE.Vector2(inner*Math.cos(a),inner*Math.sin(a)));
     }
     const wall=new THREE.ExtrudeGeometry(new THREE.Shape(outline),{depth:.49,steps:1,bevelEnabled:false});
     wall.rotateX(-Math.PI/2);
@@ -843,7 +954,7 @@ function a5ArrowheadWraps(P:TankBuilderPort,d:Datum): void {
   }
 }
 
-function a5Optics(P:TankBuilderPort,d:Datum): void {
+function a5Optics(P:TankBuilderPort,d:Datum,periHead=true): void {
   // The source EMES is a long shallow housing. A short tall substitute
   // incorrectly removes the forward roof silhouette and obscures its frame.
   const [px,py,pz]=d.turretPivot;
@@ -855,16 +966,17 @@ function a5Optics(P:TankBuilderPort,d:Datum): void {
   equip(P,d,'turretGlass',box(.364,.13,.010),-.707,2.438,1.962);
   equip(P,d,'turretDetail',box(.47,.020,.23),-.687,2.578,1.834);
   equip(P,d,'turretDetail',box(.023,.25,.21),-.49,2.45,2.025);
-  a5Panorama(P,d);
+  a5Panorama(P,d,periHead);
   equip(P,d,'turretDetail',box(.394,.114,.127),-.630,2.675,.562);
   equip(P,d,'turretDark',box(.344,.084,.015),-.630,2.681,.631);
   equip(P,d,'turretGlass',box(.301,.051,.009),-.630,2.681,.643);
 }
 
-function a5Panorama(P:TankBuilderPort,d:Datum): void {
+function a5Panorama(P:TankBuilderPort,d:Datum,head=true): void {
   // The .461 m round lower bearing stops at 2.799 m. The raised optical
   // head is only .273 m wide; a full-diameter top cap erases this step.
   equip(P,d,'turretDetail',cylY(.2304,.2304,.17186,32),-.27768,2.71286,-.37184);
+  if(!head) return;
   equip(P,d,'turretDetail',box(.2495,.2189,.2425),-.27822,2.9072,-.38895);
   for(const x of [-.4122,-.1432]) equip(P,d,'turretDetail',box(.004,.2005,.232),x,2.9133,-.4014);
   equip(P,d,'turretDetail',box(.273,.012,.252),-.2777,3.0106,-.391);
@@ -877,21 +989,28 @@ function a5SmokeBanks(P:TankBuilderPort,d:Datum): void {
   // Upper tubes are rearward and nearly forward-facing; lower tubes sit
   // further out and forward. A generic stacked outboard bank is not this
   // source arrangement and makes the roof silhouette too wide.
-  for(const [x,y,z,yaw] of [
-    [1.289,2.279,-1.658,.03],[1.296,2.279,-1.441,.03],
-    [1.303,2.278,-1.220,.03],[1.310,2.277,-.987,.03],
-    [1.394,2.046,-1.192,.30],[1.368,2.049,-.821,.25],
-    [1.353,2.049,-.615,.20],[1.367,2.049,-.392,.03],
+  // 2026-10-21 (float-gaps 230): the fifth value is the bracket's inboard arm, measured from its inner face to the
+  // casting along -x at its four corners (largest + 8 mm, to the cm).
+  for(const [x,y,z,yaw,arm] of [
+    [1.289,2.279,-1.658,.03,.07],[1.296,2.279,-1.441,.03,.02],
+    [1.303,2.278,-1.220,.03,.02],[1.310,2.277,-.987,.03,.02],
+    [1.394,2.046,-1.192,.30,.11],[1.368,2.049,-.821,.25,.07],
+    [1.353,2.049,-.615,.20,.05],[1.367,2.049,-.392,.03,.05],
     // The source's negative-X bank is staggered differently; mirroring the
     // positive bank creates a false long outboard shelf in the plan view.
-    [-1.200,2.307,-1.646,-.055],[-1.230,2.302,-1.433,-.055],
-    [-1.261,2.308,-1.217,-.055],[-1.293,2.308,-.979,-.055],
-    [-1.325,2.071,-1.443,-.47],[-1.343,2.071,-1.215,-.47],
-    [-1.355,2.073,-.850,-.39],[-1.375,2.074,-.629,-.30],
+    [-1.200,2.307,-1.646,-.055,.05],[-1.230,2.302,-1.433,-.055,.02],
+    [-1.261,2.308,-1.217,-.055,.02],[-1.293,2.308,-.979,-.055,.03],
+    [-1.325,2.071,-1.443,-.47,.12],[-1.343,2.071,-1.215,-.47,.11],
+    [-1.355,2.073,-.850,-.39,.08],[-1.375,2.074,-.629,-.30,.07],
   ]) {
-    equip(P,d,'turretDetail',cylZ(.044,.26,14),x,y,z,-.79,yaw);
-    equip(P,d,'turretDark',cylZ(.034,.012,14),x+Math.sin(yaw)*.10,y+.097,z+.09,-.79,yaw);
-    equip(P,d,'turretDetail',box(.11,.068,.13),x-Math.sign(x)*.014,y-.089,z-.031);
+    // 2026-10-19 (owner float sweep): the lower bank stood 31-68 mm off the casting and the splayed tubes' caps 22 mm
+    // off their muzzles; the caps follow the tube axis and each discharger seats on the casting.
+    // 2026-10-21 (float-gaps 230): the tubes keep their source stations (leopardX.selftest's asymmetric negative-side
+    // station and fan angle); each bracket grows inboard by its arm onto the casting instead of sliding the discharger.
+    const ax=[Math.sin(yaw),Math.sin(.79)*Math.cos(yaw),Math.cos(.79)*Math.cos(yaw)],side=Math.sign(x);
+    equip(P,d,'turretDetail',markSmokeTube(cylZ(.044,.26,14)),x,y,z,-.79,yaw);
+    equip(P,d,'turretDark',cylZ(.034,.012,14),x+ax[0]*.134,y+ax[1]*.134,z+ax[2]*.134,-.79,yaw);
+    equip(P,d,'turretDetail',box(.11+arm,.068,.13),x-side*(.014+arm/2),y-.089,z-.031);
   }
 }
 
@@ -909,7 +1028,7 @@ function a5Whip(P:TankBuilderPort,d:Datum,x:number,yOffset:number,zOffset:number
   put(cylY(.01295,.01295,.13717,14),2.67516,-1.745,-.087);
   put(cylY(.0103,.0103,.11449,12),2.79641,-1.7547,-.06);
   put(torus(.015,.004,12,6),2.777,-1.763,Math.PI/2);
-  equip(P,d,'turretDark',cylY(.00455,.00455,1.279,8),x,
+  equip(P,d,'turretDark',antennaPart(cylY(.00455,.00455,1.279,8)),x,
     3.47994+yOffset,-1.81638+zOffset,-.088);
 }
 
@@ -933,16 +1052,31 @@ function a7CurvedWhip(P:TankBuilderPort,d:Datum,x:number,bottom:number,top:numbe
   const points=stations.map(([y,z])=>new THREE.Vector3(0,y,z));
   const shaft=new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points),40,.0167,8,false);
   shaft.scale(1.287,1,1);
-  equip(P,d,'turretDark',shaft,x,0,0);
+  equip(P,d,'turretDark',antennaPart(shaft),x,0,0);
+  // 2026-10-14 (the sealed-hull dump on leo2a7v: 11 of its open px at 256 were these whips' open tube ends, seen down
+  // the tube from above): a whip ends in its rounded tip, not an open tube.
+  const tip=new THREE.SphereGeometry(.0167,8,6);tip.scale(1.287,1,1);
+  const end=points[points.length-1]!;
+  equip(P,d,'turretDark',antennaPart(tip),x,end.y,end.z);
 }
 
 function a6Whip(P:TankBuilderPort,d:Datum,x:number): void {
+  // 2026-10-19 (owner float sweep): the foot stood 74 mm off the bustle roof's edge.
+  // 2026-10-21 (float-gaps 230): the foot and shaft keep their source station (leopardX.selftest); a 20 mm post under
+  // the foot carries it down to the bustle's falling rear deck (embedded 7-43 mm), instead of sliding the whip 59 mm
+  // down and 48 mm forward.
+  equip(P,d,'turretDetail',cylY(.02,.02,.148,10),x,2.454,-1.8716);
   equip(P,d,'turretDetail',cylY(.0306,.0306,.0722,12),x,2.562,-1.87188);
   equip(P,d,'turretDark',cylY(.00348,.0171,.047,10),x,2.6215,-1.8716);
-  equip(P,d,'turretDark',cylY(.00348,.00348,.74385,10),x,3.016925,-1.8716);
+  equip(P,d,'turretDark',antennaPart(cylY(.00348,.00348,.74385,10)),x,3.016925,-1.8716);
 }
 
 function a6RoofEquipment(P:TankBuilderPort,d:Datum): void {
+  // 2026-10-19 (owner float sweep): the panorama stood 59 mm over the commander's hatch and 64 mm over its collar.
+  // 2026-10-21 (float-gaps 230): the panorama keeps its source crown and inset glass (leopardX.selftest); a 0.12 m
+  // pedestal under its base, set 90 mm off the base's centre away from the hatch (clear of the hatch disc by 30 mm),
+  // stands 6 mm into the roof and 2 mm into the base, instead of dropping the whole sight 61 mm.
+  equip(P,d,'turretDetail',cylY(.12,.12,.122,20),-.1789,2.601,-.318);
   equip(P,d,'turretDetail',cylY(.2135,.2135,.06,28),-.2614,2.69,-.282);
   equip(P,d,'turretDetail',cylY(.195,.195,.1215,28),-.2614,2.757,-.282);
   a6PanoramaHead(P,d);
@@ -983,8 +1117,9 @@ function a6LowHatchMG(P:TankBuilderPort,d:Datum): void {
   // Full, unscaled-height pintle seats directly on the hatch flank. The
   // source rail remains alongside the barrel, not pierced by it; there is
   // no added tall pedestal above the already complete pintle assembly.
-  const weapon=FITTINGS.pintleMG({mats:P.mats,cls:'mag',scale:.76,
-    tone:'two-tone',elev:0,ammo:true,shield:false,ring:false,seed:260905});
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): a working station
+  const weapon=FITTINGS.pintleMG({mats:P.mats,cls:'mag',scale:.76,sourceScale:true,
+    tone:'two-tone',elev:0,ammo:true,shield:false,ring:false,seed:260905,working:true,ridingCradle:true});
   weapon.name='leo2a6m_xRoofMachineGun';
   weapon.scale.set(1,1,1.75);
   weapon.position.set(-.80-d.turretPivot[0],2.546-d.turretPivot[1],.12-d.turretPivot[2]);
@@ -992,16 +1127,22 @@ function a6LowHatchMG(P:TankBuilderPort,d:Datum): void {
 }
 
 function a4RemoteMount(P:TankBuilderPort,d:Datum): void {
+  const finishSupport=captureAuxiliaryStock(P,`${tankSeedId(P.spec.id)}RoofMachineGun`); // matches the literal schema-1 names
   equip(P,d,'turretDetail',cylY(.12,.16,.36,20),.743,2.62,-.926);
   // Source crossbar is a broad low cradle, separate from the tall weapon
   // cheeks and from the outboard receiver/ammunition body.
   equip(P,d,'turretDetail',box(.55891,.12256,.40355),.73998,2.7160,-.9222);
   for(const x of [.634,.854]) equip(P,d,'turretDetail',box(.024,.185,.266),x,2.868,-.929);
-  mg(P,d,.766,2.79,-.969,false,1.713,.74);
+  // 2026-10-08 (owner, 6763d7cc0): the original 7.62 mm station is activated (automatic), its support captured. A remote
+  // station's gun has no crew butt, so the owner's own seat and stretch put its receiver back on the source stations
+  // (push 5's leopardX receipt: rear -1.214, barrel -0.087). The lane's round-4 forward shift (-0.925, stretch 1.609)
+  // corrected a crew gun's butt growth and does not apply to the activated station.
+  mg(P,d,.766,2.79,-.969,false,1.713,.74,true);
   a4OutboardReceiver(P,d);
   equip(P,d,'turretDetail',box(.257,.184,.306),.381,3.005,-1.055);
   equip(P,d,'turretDark',box(.204,.138,.014),.381,3.005,-.897);
   equip(P,d,'turretGlass',box(.151,.091,.008),.381,3.005,-.884);
+  finishSupport();
 }
 
 function a4OutboardReceiver(P:TankBuilderPort,d:Datum): void {
@@ -1024,7 +1165,7 @@ function a7FrontalRack(P:TankBuilderPort,d:Datum): void {
     ring:[[.3325,bottom],[1.26655,bottom],[1.26655,top],[.3325,top]] as [number,number][],
   }));
   equip(P,d,'turretDetail',sectionSolid(tray),0,0,0);
-  for(const x of [.40,1.10])equip(P,d,'turretDetail',box(.030,.21,.047),x,2.390,2.492);
+  for(const x of [.46,1.10])equip(P,d,'turretDetail',box(.030,.21,.047),x,2.390,2.492);
   const radius=.0480369,length=.2234353,rake=.27477,zScale=.92099385;
   const outline=new THREE.Shape();
   outline.absarc(0,0,radius,0,Math.PI*2,false);
@@ -1054,18 +1195,22 @@ function a7FrontalRack(P:TankBuilderPort,d:Datum): void {
 function a4Whip(P:TankBuilderPort,d:Datum,x:number,dy:number,dz:number): void {
   equip(P,d,'turretDetail',cylY(.045,.049,.13,12),x,2.487+dy,-1.956+dz);
   const rise=1.829,rake=.3264;
-  equip(P,d,'turretDark',cylY(.0008,.0155,Math.hypot(rise,rake),10),x,
+  equip(P,d,'turretDark',antennaPart(cylY(.0008,.0155,Math.hypot(rise,rake),10)),x,
     3.4645+dy,-2.1417+dz,-Math.atan2(rake,rise));
 }
 
 // A7V: separate authored tub, low broad asymmetric shell, deep actual EMES
 // recess, full-height modules, and the source's two rear tall masts.
-export function buildLeopard2A7VX(P: TankBuilderPort): void {
-  const d = LEOPARD_X_DATUMS.leo2a7v_x;
+export function buildLeopard2A7VX(P: TankBuilderPort, kit: LeopardXKit = {}): void {
+  // 2026-10-09 (owner): the field net and garnish (ghillieFleetSuits.ts), laid on the assembled build
+  addVehicleGhillieSuit(P);
+  const d = LEOPARD_X_DATUMS.leo2a7v;
   begin(P, d);
   const stations: Station[] = [
     [-3.86,1.80,1.955,2.00], [-3.47,1.80,1.22,1.994], [-3.08,1.80,.64,1.99],
-    [-1.52,1.80,.61,1.967], [-.85,1.80,.60,1.819], [1.64,1.80,.575,1.785],
+    // (release 240: the engine deck stays under 1.875 out to -1.88, 2.4 m off the ring's axis, past the sweep of the
+    // turret's low cheek corners (2 m at 1.88) and wedge nose (2.33 m at 1.91), and climbs behind it; it reached 1.967 at -1.52)
+    [-2.10,1.80,.61,1.967], [-1.88,1.80,.61,1.872], [-1.56,1.80,.61,1.852], [-.85,1.80,.60,1.819], [1.64,1.80,.575,1.785],
     [2.43,1.98,.56,1.628],[3.21,1.015,.68394,1.48155],
     [3.25,1.015,.71025,1.47377],[3.30,1.015,.74314,1.43897],
     [3.40,1.015,.85212,1.35682],[3.50,1.015,.96001,1.27468],
@@ -1079,26 +1224,31 @@ export function buildLeopard2A7VX(P: TankBuilderPort): void {
     sprocket:{z:-3.120,y:.9647,r:.3813}, idler:{z:3.247,y:.9063,r:.2785},
     paintedEnds:true, arms:true, coveredTop:true },[-2.05,-.35,1.25,2.20]));
   a7Skirts(P);
+  a7FrontFenders(P,A7_FRONT_FENDERS[kit.danish?'danish':'german']);
   fans(P,2.018,-2.82,.54);
-  driver(P,1.783,-.54,1.14);
+  // Release 240: the driver's station on the upper glacis plate 0.31 m ahead of the deck's break, as the 2A5's source
+  // hatch lies (this source carries no hatch of its own), flat on that plate; it stood inside the ring's circle, so a
+  // kill's ring cut took part of it.
+  driver(P,1.6658,-.54,2.24,.03,Math.atan2(1.785-1.628,2.43-1.64));
   a7BowFittings(P);
   a7Stern(P);
   shell(P,d,[[-2.80,-1.11,1.25,2.092,2.235],[-2.49,-1.14,1.26,2.084,2.628],
     [-1.35,-1.30,1.29,2.057,2.658],[-.77,-1.38,1.30,2.01,2.672],
     [-.13,-1.43,1.30,1.778,2.674],[.75,-1.605,1.486,1.763,2.637],
-    [1.65,-1.56,1.48,1.748,2.601]]);
+    LEOPARD_X_CHEEKS.leo2a7v.body]);
   P.add('turret',cylY(1.02,1.02,.11,40),0,.023,0);
-  opticPocket(P,d,{back:1.65,mouth:2.51,x0:-1.025,x1:-.60,
-    floor:2.352,roof:2.61,outerLeft:-1.56,outerRight:1.48,bottom:1.75,sourceA7Cheek:true});
-  shell(P,d,[[2.505,-1.13,1.16,1.91,2.340],[2.82,-.72,.77,2.016,2.286],
-    [3.11,-.22,.29,2.146,2.181]]);
+  opticPocket(P,d,LEOPARD_X_CHEEKS.leo2a7v);
+  wedge(P,d,'leo2a7v');
   roofHatch(P,d,-.61,2.675,-.35);
   roofHatch(P,d,.66,2.670,-.35);
   equip(P,d,'turretDetail',cylY(.20,.22,.16,24),-.301,2.74,-.433);
   panorama(P,d,-.301,2.817,-.433);
   sightHousing(P,d,-.785,2.362,1.47,.54,.42);
-  equip(P,d,'turretDetail',cylY(.075,.10,.21,20),.965,2.81,-.15);
-  mg(P,d,.965,2.91,-.15,false,2.10,.82);
+  // 2026-10-07 (tank-accessories round 4): round 3's true-scale MAG grew its butt 4.2 cm (local) aft, which the 2.10
+  // length stretch carried to 7 cm and put the source rear station at -0.527 (source -0.455). The mount moves 4.7 cm
+  // forward and the stretch drops to 1.963, so the gun spans the source stations again (rear -0.455, muzzle 0.92).
+  equip(P,d,'turretDetail',cylY(.075,.10,.21,20),.965,2.81,-.103);
+  mg(P,d,.965,2.91,-.103,false,1.963,.82);
   a7CurvedWhip(P,d,-1.00,3.113,5.56);
   a7CurvedWhip(P,d,1.055,3.119,5.35);
   for(const x of [-1.00,1.055]) equip(P,d,'turretDetail',cylY(.037,.055,.48,12),x,2.89,-1.84);
@@ -1112,12 +1262,13 @@ export function buildLeopard2A7VX(P: TankBuilderPort): void {
   roofPlateEdges(P,d,2.77,1.72);
   hullDeckEdges(P,d,'a7v_upper_glacis_era');
   mainGun(P,d,.096,true);
+  if(!kit.danish) addFieldRoofWeapon(P,[-.68,.882594,-1.10],30,'Leopard 2A7V remote 30 mm cannon',.54,.70);
 }
 
 // A6M CAN: clean low tub and compact central turret. The cage is genuine
 // stand-off equipment, not solid armor sheets or a second running-gear copy.
 export function buildLeopard2A6MX(P: TankBuilderPort): void {
-  const d=LEOPARD_X_DATUMS.leo2a6m_x;
+  const d=LEOPARD_X_DATUMS.leo2a6m;
   begin(P,d);
   a6HullShell(P);
   P.gear=KIT.buildRunningGear(P,{style:'rubber',wheelR:.3579,wheelW:.35,
@@ -1133,19 +1284,20 @@ export function buildLeopard2A6MX(P: TankBuilderPort): void {
     returnRollerWidthM:.18,returnRollerInsetM:.03,
     paintedEnds:true,arms:true,coveredTop:true});
   a6HullCage(P);
-  fans(P,1.853,-2.86,.48);
-  driver(P,1.72,-.56,1.15);
+  fans(P,1.825,-2.86,.48,true);                                               // (release 240: flat, under the bustle cage's 1.88)
+  // Release 240: the driver's station on the upper glacis plate 0.31 m ahead of the deck's break, as the 2A5's source
+  // hatch lies (this source carries no hatch of its own), flat on that plate; it stood inside the ring's circle, so a
+  // kill's ring cut took part of it.
+  driver(P,1.6443,-.56,2.12,.03,Math.atan2(1.72-1.58,2.63-1.52));
   a6BowFittings(P);
   a6Stern(P);
   shell(P,d,[[-2.70,-1.14,1.15,1.948,1.979],[-2.39,-1.14,1.15,1.93,1.979],
     [-1.70,-1.14,1.16,1.908,2.546],
     [-.37,-1.27,1.283,1.869,2.546],[.34,-1.27,1.283,1.741,2.546],
-    [.75,-1.27,1.283,1.741,2.536],[1.66,-1.27,1.283,1.741,2.459]]);
+    [.75,-1.27,1.283,1.741,2.536],LEOPARD_X_CHEEKS.leo2a6m.body]);
   P.add('turret',cylY(1.027,1.027,.16,40),0,.015,0);
-  opticPocket(P,d,{back:1.64,mouth:2.43,x0:-1.04,x1:-.56,floor:2.15,
-    roof:2.46,frontRoof:2.302,outerLeft:-1.27,outerRight:1.283,bottom:1.738});
-  shell(P,d,[[2.42,-1.12,1.14,1.895,2.302],[2.95,-.60,.64,2.038,2.219],
-    [3.28,-.20,.29,2.104,2.126]]);
+  opticPocket(P,d,LEOPARD_X_CHEEKS.leo2a6m);
+  wedge(P,d,'leo2a6m');
   // Turret cage extends around the bustle but never closes its stand-off air.
   for(const side of [-1,1]) {
     for(let j=0;j<9;j++) equip(P,d,'turretOpenLattice',box(.025,.017,2.60),side*1.496,1.947+j*.074,-1.45);
@@ -1169,10 +1321,12 @@ export function buildLeopard2A6MX(P: TankBuilderPort): void {
 // A4M: full-width forward hull modules and the distinctive broad, low
 // AMAP shell; the stern frame is intentionally left-offset, not a generic rack.
 export function buildLeopard2A4MX(P: TankBuilderPort): void {
-  const d=LEOPARD_X_DATUMS.leo2a4m_x;
+  const d=LEOPARD_X_DATUMS.leo2a5m;
   begin(P,d);
+  // (release 240: the engine deck's climb ends 4 cm lower at -1.90, outside the sweep of the turret's low front corners,
+  // 2.2 m off the ring's axis at 1.74, which ran into it with the turret turned aft)
   const stations: Station[]=[[-3.83,1.60,1.67,1.70],[-3.44,1.675,1.23,1.79],
-    [-3.06,1.675,.523,1.816],[-1.86,1.675,.525,1.778],[-1.14,1.70,.528,1.616],
+    [-3.06,1.675,.523,1.816],[-1.90,1.675,.525,1.735],[-1.14,1.70,.528,1.616],
     [-.77,1.85,.529,1.618],[1.60,1.85,.533,1.684],[2.75,1.85,.536,1.45],
     [3.44,1.82,.75,1.32],[3.86,1.018,.97,.994]];
   P.add('hull',sectionSolid(stations.map(s=>tub(s,1.40))));
@@ -1188,20 +1342,30 @@ export function buildLeopard2A4MX(P: TankBuilderPort): void {
     for(let i=0;i<3;i++) skirt(P,side,-3.72+i*.97,-2.765+i*.97,1.72,1.687,1.00,1.69);
     P.addMudguard('a4m-x-front-flap','hullRubber',box(.57,.18,.045),side*1.36,1.07,3.73,-.11);
     P.addMudguard('a4m-x-rear-flap','hullRubber',box(.57,.43,.045),side*1.36,.75,-3.69,.07);
+    // Owner 2026-10-19 (Gallery markup, "floating"): the rear flap hung 0.60 m under the hull's rear overhang with
+    // nothing holding it. Two flat steel hangers run from 35 mm inside its top edge, within its thickness, up into
+    // the overhang's underside (y 1.569 over the flap, 18-34 mm deep along its slope), and a clamp bar across the
+    // flap's rear face, 4 mm into the rubber, carries them. Both stand 0.18 m behind the sprocket's track course.
+    for(const dx of [-.19,.19])
+      P.addMudguard('a4m-x-rear-flap-hanger','hullDetail',box(.06,.665,.022),side*1.36+dx,1.2625,-3.675);
+    P.addEquipment('hullDetail',box(.53,.05,.014).translate(0,.185,-.0255),side*1.36,.75,-3.69,.07);
   }
-  fans(P,1.833,-2.95,.51);
-  driver(P,1.68,-.58,1.0);
+  fans(P,1.81,-2.95,.51,true);                                                // (release 240: flat, under the bustle's 1.842)
+  // Release 240: the driver's station on the upper glacis plate 0.31 m ahead of the deck's break, as the 2A5's source
+  // hatch lies (this source carries no hatch of its own), flat on that plate; it stood inside the ring's circle, so a
+  // kill's ring cut took part of it.
+  driver(P,1.5619,-.58,2.20,.03,Math.atan2(1.684-1.45,2.75-1.60));
   bowFittings(P,1.33,3.56,false);
   sternFittings(P,1.47,-3.79,1.65);
-  shell(P,d,[[-2.82,-1.02,-.64,1.873,2.33],[-2.53,-1.05,.98,1.856,2.387],
+  // (the owner 2026-10-30: the bustle's rear square across its width; its last station covered the left half only, so the
+  // rear plate ran skewed)
+  shell(P,d,[[-2.82,-1.02,.98,1.873,2.33],[-2.53,-1.05,.98,1.856,2.387],
     [-2.24,-1.405,1.33,1.842,2.437],[-1.36,-1.50,1.412,1.846,2.444],
     [-.78,-1.512,1.417,1.671,2.446],[.39,-1.519,1.408,1.674,2.448],
-    [1.36,-1.496,1.374,1.675,2.374]]);
+    LEOPARD_X_CHEEKS.leo2a5m.body]);
   P.add('turret',cylY(1.015,1.015,.11,40),0,.018,0);
-  opticPocket(P,d,{back:1.355,mouth:2.28,x0:-1.10,x1:-.65,floor:2.12,
-    roof:2.38,outerLeft:-1.497,outerRight:1.375,bottom:1.675});
-  shell(P,d,[[2.27,-1.27,1.15,1.742,2.129],[2.70,-.76,.63,1.813,2.139],
-    [3.02,.10,.16,1.978,1.997]]);
+  opticPocket(P,d,LEOPARD_X_CHEEKS.leo2a5m);
+  wedge(P,d,'leo2a5m');
   roofHatch(P,d,-.62,2.448,-.24);
   roofHatch(P,d,.62,2.448,-.24);
   panorama(P,d,-.342,2.487,-.529);
@@ -1221,8 +1385,13 @@ export function buildLeopard2A4MX(P: TankBuilderPort): void {
 
 // A5: separately laid out basic armor tub and arrowhead modules, restrained
 // thin rear skirts, clear frontal optic approach and L/44 instead of L/55.
-export function buildLeopard2A5X(P: TankBuilderPort): void {
-  const d=LEOPARD_X_DATUMS.leo2a5_x;
+// A5 web/horn stock hangs 14.03 mm inside the authored 38.9 mm band's inner face; on the 28 mm fleet band the same stock
+// sits (38.9 − 28) mm further in, so the roller seat and the inner lining follow it (2026-09-17).
+const A5_WEB_INSET_M = .01403 + (.0389 - .028);
+export function buildLeopard2A5X(P: TankBuilderPort, kit: LeopardXKit = {}): void {
+  // 2026-10-09 (owner): the field net and garnish (ghillieFleetSuits.ts), laid on the assembled build
+  addVehicleGhillieSuit(P);
+  const d=LEOPARD_X_DATUMS.leo2a5;
   begin(P,d);
   a5HullShell(P);
   P.gear=KIT.buildRunningGear(P,leopardReturnRollers(P,{style:'rubber',wheelR:.3516,wheelW:.34,
@@ -1236,48 +1405,54 @@ export function buildLeopard2A5X(P: TankBuilderPort): void {
     sprocket:{z:-2.91,y:.914,r:.360,trackR:.2712},idler:{z:3.46,y:.915,r:.273,trackR:.2471},
     // Actual native placement (including the 12 mm shoe/course offset)
     // puts the A5 web 14.03 mm inward of the carrier's inner face.
-    paintedEnds:true,arms:true,coveredTop:true,trackCarrierFromOuterFace:true},[-1.94,-.16,1.48,2.30],.01403));
+    paintedEnds:true,arms:true,coveredTop:true,trackCarrierFromOuterFace:true},[-1.94,-.16,1.48,2.30],A5_WEB_INSET_M));
   // Keep the actual near-shoe web and distant carrier load-bearing at the
   // same supports. Only inner stock grows; the protected shoe course stays.
-  lineUpperReturnBand(P,[-1.94,-.16,1.48,2.30],.01403);
+  lineUpperReturnBand(P,[-1.94,-.16,1.48,2.30],A5_WEB_INSET_M);
   a5Skirts(P);
   a5InnerSuspension(P);
   fans(P,1.811,-2.89,.514);
-  driver(P,1.661,-.54,1.20);
+  // Release 240: the driver's station at the source's hatch_01 (X -1.106..-.331, Z 2.050..2.571: on the upper glacis
+  // plate, 0.31 m ahead of the deck's break), flat on that plate; it stood at Z 1.20 inside the ring's circle (the
+  // source's basket, radius .986 about Z .661), so a kill's ring cut took part of it.
+  driver(P,1.568,-.718,2.34,.03,Math.atan2(1.661-1.5003,2.78-1.74));
   a5BowFittings(P);
   a5Stern(P);
   // Rear hull marker rod, present in the supplied x_root_107 node; unlike
   // the roof masts it stays on the hull when the turret turns.
-  P.addEquipment('hullDetail',cylY(.018,.020,.062,12),-.085,1.87,-3.75);
-  P.addEquipment('hullDetail',cylY(.0034,.0034,.49,8),-.085,2.135,-3.802,-.213);
-  P.addEquipment('hullDetail',cylY(.009,.009,.019,10),-.085,2.37,-3.855);
+  // 2026-10-19 (owner float sweep): the rod's foot stood 92 mm off the stern deck edge; the rod seats on it.
+  P.snapGroup('a5-stern-marker-rod',()=>{
+    P.addEquipment('hullDetail',cylY(.018,.020,.062,12),-.085,1.87,-3.75);
+    P.addEquipment('hullDetail',cylY(.0034,.0034,.49,8),-.085,2.135,-3.802,-.213);
+    P.addEquipment('hullDetail',cylY(.009,.009,.019,10),-.085,2.37,-3.855);
+  },{reachM:.10});
   shell(P,d,[[-2.725,-.56,.21,2.35,2.405],[-2.64,-.56,.50,1.92,2.414],
     [-2.48,-.68,.76,1.92,2.431],
     [-1.72,-1.10,1.18,1.869,2.511],[-1.50,-1.16,1.225,1.866,2.519],
     [-.78,-1.24,1.245,1.72,2.519],[-.45,-1.28,1.26,1.679,2.519],
-    [.40,-1.26,1.245,1.679,2.519],[1.64,-1.22,1.22,1.679,2.37]],.028,.045);
+    [.40,-1.26,1.245,1.679,2.519],LEOPARD_X_CHEEKS.leo2a5.body],...LEOPARD_X_CHEEKS.leo2a5.bodyBevel);
   P.add('turret',cylY(1.013,1.013,.12,40),0,.015,0);
   a5CrewBasket(P,d);
   a5ArrowheadWraps(P,d);
   a5SmokeBanks(P,d);
   a5RearClamps(P,d);
-  opticPocket(P,d,{back:1.62,mouth:2.41,x0:-1.02,x1:-.55,floor:2.10,
-    roof:2.39,frontRoof:2.235,outerLeft:-1.39,outerRight:1.39,bottom:1.704,
-    cheekShoulder:2.06,mouthInset:.17,frontBottomRise:0});
-  shell(P,d,[[2.40,-1.22,1.22,1.85,2.235],[2.90,-.70,.72,2.01,2.140],
-    [3.23,-.19,.29,2.104,2.126]]);
+  opticPocket(P,d,LEOPARD_X_CHEEKS.leo2a5);
+  wedge(P,d,'leo2a5');
   // Rear stowage and launchers remain separate from the faceted arrowheads.
   for(const side of [-1,1]) {
     const basketX=side>0?.994:-.911;
     equip(P,d,'turretDetail',box(.72,.53,.89),basketX,2.186,-2.337);
-    equip(P,d,'turretDark',box(.67,.015,.84),basketX,2.457,-2.337);
+    // (the Danish cage leaves the bins' lids in the coat: r3 critics read the dark lids as bare plates)
+    equip(P,d,kit.danish?'turretDetail':'turretDark',box(.67,.015,.84),basketX,2.457,-2.337);
   }
   for(const [x,z] of [[-.604,.070],[.589,.050]]) {
     P.add('turret',cylY(.37,.40,.049,32),x-d.turretPivot[0],2.543-d.turretPivot[1],z-d.turretPivot[2]);
     roofHatch(P,d,x,2.566,z);
   }
-  a5Optics(P,d);
-  mg(P,d,.954,2.612,-.161,false,1.92,1.077);
+  a5Optics(P,d,!kit.danish);
+  // 2026-10-07 (tank-accessories round 4): round 3's butt growth under the 1.92 stretch put the stock at -0.505 (source
+  // -0.437). The gun moves 4.6 cm forward and the stretch drops to 1.795: stock -0.437, muzzle 0.820 again.
+  mg(P,d,.954,2.612,-.115,false,1.795,1.077);
   equip(P,d,'turretDetail',box(.386,.036,.247),1.041,2.663,.013);
   equip(P,d,'turretDetail',box(.20,.13,.20),1.137,2.777,.030);
   equip(P,d,'turretDark',box(.20,.025,.22),1.137,2.854,.030);
@@ -1287,11 +1462,13 @@ export function buildLeopard2A5X(P: TankBuilderPort): void {
   hullDeckEdges(P,d);
   a5Gun(P,d);
   addLeopardA5XSourceDetails(P);
+  if(!kit.danish) addFieldRoofWeapon(P,[-.65,.857,-1],30,'Leopard 2A5 remote 30 mm cannon',.43,.70);
 }
 
 export const LEOPARD_X_PROFILES = Object.freeze({
-  leo2a7v_x: { build: buildLeopard2A7VX },
-  leo2a6m_x: { build: buildLeopard2A6MX },
-  leo2a4m_x: { build: buildLeopard2A4MX },
-  leo2a5_x: { build: buildLeopard2A5X },
+  // (the factory passes the profile record second; the German rows take the default kit)
+  leo2a7v: { build: (P: TankBuilderPort) => buildLeopard2A7VX(P) },
+  leo2a6m: { build: buildLeopard2A6MX },
+  leo2a5m: { build: buildLeopard2A4MX },
+  leo2a5: { build: (P: TankBuilderPort) => buildLeopard2A5X(P) },
 });

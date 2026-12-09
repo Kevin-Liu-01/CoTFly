@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { PerspectiveCamera, Scene } from 'three';
+import { PerspectiveCamera, Scene, Vector3 } from 'three';
 
 import { createMainFrameRuntime } from './mainFrameRuntime.ts';
 import { createGarageFramePacer } from '../engine/garageFramePacer.ts';
+import { createLighting } from '../engine/lighting.ts';
+import { CSMFrustum } from 'three/examples/jsm/csm/CSMFrustum.js';
 
 function createFixture({
   phase = 'garage', shotMode = false, studioActive = false, trace = null,
-  densityChanged = false, contextLost = false, useRealGaragePacer = false,
+  densityChanged = false, contextLost = false, useRealGaragePacer = false, modePreview = null, lighting: lightingPort = null,
 } = {}) {
   const calls = [];
   const frameRequests = [];
-  const postFrames = [], simulationFrames = [], fxFrames = [], studioFrames = [];
+  const postFrames = [], simulationFrames = [], fxFrames = [], studioFrames = [], shadowMerges = [], framing = [];
   const replay = { active: false };
   const scene = new Scene();
   const camera = new PerspectiveCamera(70, 1, 0.1, 1000);
@@ -26,9 +28,10 @@ function createFixture({
   const realGaragePacer = createGarageFramePacer();
   const fx = { update: dt => { calls.push('fx'); fxFrames.push(dt); } };
   const world = { update: () => calls.push('world') };
-  const lighting = {
+  const lighting = lightingPort ?? {
     updateFov: () => calls.push('lighting:fov'),
     setStaticPresentationDormant: (value) => calls.push(`lighting:dormant:${value}`),
+    setVehicleShadowMerge: (on) => shadowMerges.push(on),
     update: (force) => calls.push(`lighting:update:${force}`),
   };
   const runtime = createMainFrameRuntime({
@@ -70,6 +73,7 @@ function createFixture({
       update: () => calls.push('showroom'),
     },
     pedestal: { switchPending: false },
+    garageModePreview: modePreview,
     networkSession: { pump: () => calls.push('network') },
     garageFramePacer: {
       noteActivity: nowMs => {
@@ -103,6 +107,9 @@ function createFixture({
     rig: {
       cinematicActive: false,
       update: () => calls.push('rig'),
+      // battle-camera-264: the chase's lens shift comes off in the Garage and under Watch; a paused battle previews it
+      suspendFraming: () => framing.push('suspend'),
+      previewFraming: () => framing.push('preview'),
     },
     killcam: {
       fxTimeScale: 1,
@@ -126,6 +133,8 @@ function createFixture({
     simulationFrames,
     fxFrames,
     studioFrames,
+    shadowMerges,
+    framing,
     replay,
     camera,
     game,
@@ -161,14 +170,52 @@ for (const shotMode of [false, true]) {
     'sustained low FPS keeps raw overload evidence instead of flattening it to 100ms');
   frame.runtime.tick(1640);
   assert.deepEqual(frame.postFrames.at(-1), { dt: .02, wallDt: .02 }, 'ordinary cadence is unchanged');
+  // (battle-spikes-253) a live battle frame turns the near hulls' merged shadow casters on; a shot frame leaves them
+  if (!shotMode) assert.ok(frame.shadowMerges.length > 0 && frame.shadowMerges.every((on) => on === true), 'a live battle frame merges');
+  else assert.equal(frame.shadowMerges.length, 0, 'a shot frame leaves the merge as it was');
 }
 
 const shot = createFixture({ shotMode: true });
 shot.runtime.tick(1000);
 assert.deepEqual(shot.calls, [
   'schedule', 'viewport:sync', 'world', 'sniper', 'fx', 'night-lights', 'hud:frozen',
-  'lighting:update:true', 'post',
+  'lighting:dormant:false', 'lighting:update:true', 'post',
 ]);
+
+// The Garage -> shot latch (2026-10-08, the clouds lane's F2c forensics; the perf lane's fix): the Garage GPU warm leaves
+// lighting's static-presentation dormancy latch set in its `finally` (garageGpuWarmRuntime.ts) and can finish after a
+// capture has staged its battlefield. A shot frame releases the latch as a battle frame does, so a capture tool sampling
+// the live, unforced update (the cost probes' costLiveLighting) still renders every cascade. The real lighting owner.
+{
+  const lighting = createLighting(new Scene(), new PerspectiveCamera(60, 16 / 9, 0.5, 4000), new Vector3(1, 1, 1).normalize());
+  const allCascades = (1 << lighting.csm.lights.length) - 1;
+  try {
+    lighting.update(true);
+    lighting.setStaticPresentationDormant(true); // the Garage warm's `finally`
+    // the capture tool's live sampling: the shot frame's forced update made unforced, as costLiveLighting does
+    const sampled = {
+      updateFov: () => lighting.updateFov(),
+      setStaticPresentationDormant: (on) => lighting.setStaticPresentationDormant(on),
+      setVehicleShadowMerge: (on) => lighting.setVehicleShadowMerge(on),
+      update: () => lighting.update(false, 1 / 60),
+    };
+    sampled.update();
+    assert.equal(lighting.scheduledMask, 0,
+      'negative: on a latched lighting an unforced update renders no shadow map (F2c\'s page: -193 calls, -2.3 M triangles)');
+    const shotPage = createFixture({ shotMode: true, lighting: sampled });
+    shotPage.runtime.tick(1000);
+    assert.equal(lighting.getShadowTelemetry().staticPresentationDormant, false, 'a shot frame releases the Garage latch');
+    assert.equal(lighting.scheduledMask, allCascades, 'every cascade renders on a shot page after a Garage warm');
+    lighting.setStaticPresentationDormant(true); // a warm finishing after the staging
+    shotPage.runtime.tick(1016);
+    assert.equal(lighting.scheduledMask, allCascades, 'a late Garage warm cannot freeze the next shot frame\'s cascades');
+    lighting.update(false, 1 / 60);
+    assert.ok(lighting.scheduledMask > 0, 'and the live schedule resumes between shot frames');
+  } finally {
+    lighting.csm.remove();
+    lighting.csm.dispose();
+  }
+}
 
 const studio = createFixture({ studioActive: true });
 studio.runtime.tick(1000);
@@ -193,6 +240,78 @@ assert.ok(battle.calls.indexOf('night-lights') < battle.calls.indexOf('post'));
 assert.equal(battle.calls.filter((entry) => entry === 'night-lights').length, 2,
   'retained lamps follow final visual/camera transforms once before each live draw');
 assert.equal(battle.calls.filter((entry) => entry === 'entry:frame').length, 2);
+
+// (battle-camera-264) the chase framing's lens shift (cameraRig.ts applyLens: camera.view) moves the projection without
+// the fov. CSM's cascade slices are the projection's unprojection at their last fit, so every change of the lens refits
+// them (lighting.updateFov), as a fov change does; a held lens and a primed fit refit nothing.
+{
+  const garage = createFixture();
+  garage.runtime.tick(1000);
+  assert.ok(garage.framing.includes('suspend'), 'a Garage frame takes the chase framing\'s lens off the camera');
+  const live = createFixture({ phase: 'battle' });
+  live.runtime.tick(1000);
+  assert.deepEqual(live.framing, [], 'a live battle frame leaves the framing to the rig\'s own update');
+}
+const lensView = (shift) => ({ enabled: true, fullWidth: 1, fullHeight: 1, width: 1, height: 1, offsetX: 0, offsetY: shift });
+{
+  const lens = createFixture({ phase: 'battle' });
+  const refits = () => lens.calls.filter((entry) => entry === 'lighting:fov').length;
+  lens.runtime.noteFovPrimed(lens.camera.fov);
+  lens.runtime.tick(1000);
+  assert.equal(refits(), 0);
+  lens.camera.view = lensView(0.115);
+  lens.camera.updateProjectionMatrix();
+  lens.runtime.tick(1016);
+  assert.equal(refits(), 1, 'a lens shift with the fov unchanged refits the cascades');
+  lens.runtime.tick(1032);
+  assert.equal(refits(), 1, 'a held lens refits nothing more');
+  lens.camera.view.offsetY = 0.12;
+  lens.camera.updateProjectionMatrix();
+  lens.runtime.tick(1048);
+  assert.equal(refits(), 2, 'each step of the lens\'s ease refits');
+  lens.camera.clearViewOffset();
+  lens.runtime.tick(1064);
+  assert.equal(refits(), 3, 'clearing the shift (the scope, the Garage) refits them back');
+  lens.camera.view = lensView(0.05);
+  lens.camera.updateProjectionMatrix();
+  lens.runtime.noteFovPrimed(lens.camera.fov); // the battle entry's final shadows fit the lens it reveals
+  lens.runtime.tick(1080);
+  assert.equal(refits(), 3, 'a primed fit is not refitted again');
+}
+// The real lighting: after a lens change the cascades' slices are the shifted projection's own; without the refit they
+// keep the centred one (the negative control)
+{
+  const sameFrustum = (a, b) => ['near', 'far'].every((plane) => a.vertices[plane].every((v, i) => v.distanceTo(b.vertices[plane][i]) < 1e-6));
+  let real = null;
+  const port = {
+    updateFov: () => real.updateFov(),
+    setStaticPresentationDormant: (on) => real.setStaticPresentationDormant(on),
+    setVehicleShadowMerge: (on) => real.setVehicleShadowMerge(on),
+    update: () => real.update(false, 1 / 60),
+  };
+  const lens = createFixture({ phase: 'battle', lighting: port });
+  lens.camera.fov = 60;
+  lens.camera.aspect = 16 / 9;
+  lens.camera.updateProjectionMatrix();
+  real = createLighting(new Scene(), lens.camera, new Vector3(0.4, 0.8, -0.3).normalize());
+  try {
+    const csm = real.csm;
+    const fitted = () => new CSMFrustum({ webGL: true, projectionMatrix: lens.camera.projectionMatrix, maxFar: csm.maxFar });
+    real.updateFov();
+    lens.runtime.noteFovPrimed(lens.camera.fov);
+    lens.runtime.tick(1000);
+    assert.ok(sameFrustum(csm.mainFrustum, fitted()), 'centred: the slices are the projection\'s');
+    lens.camera.view = lensView(0.115);
+    lens.camera.updateProjectionMatrix();
+    assert.ok(!sameFrustum(csm.mainFrustum, fitted()), 'negative: before the frame the slices still hold the centred lens');
+    lens.runtime.tick(1016);
+    assert.ok(sameFrustum(csm.mainFrustum, fitted()), 'the frame refits them to the shifted lens');
+    assert.ok(csm.frustums[0].vertices.near[2].distanceTo(fitted().vertices.near[2]) < 1e-6, 'cascade 0 reaches the picture\'s bottom edge');
+  } finally {
+    real.csm.remove();
+    real.csm.dispose();
+  }
+}
 
 const replaying = createFixture({ phase: 'battle' });
 replaying.runtime.tick(1000);
@@ -306,9 +425,30 @@ assert.ok(inertStudioAt >= 0 && inertStudioAt < mainFrameAt,
   'an inert Studio presentation must exist before the frame scheduler can tick');
 assert.ok(liveStudioAt > mainFrameAt,
   'the lazy Studio presentation replaces the inert owner after composition');
-assert.match(mainSource, /syncViewportPixelRatio: viewport\.syncPixelRatio/,
+// (replay-fixes-277) the MP4 film holds the page's size while it renders; otherwise the real owner syncs
+assert.match(mainSource, /syncViewportPixelRatio: \(\) => \(replayFilmHeld \? false : viewport\.syncPixelRatio\(\)\)/,
   'production composition uses the real viewport owner, not a test-only forced resize');
 assert.match(mainSource, /isTransitionHoldingSceneForFadeIn: \(\) => transition\.holdingSceneForFadeIn/,
   'production frames consume the transition owner lease, not veil visibility through fade-out');
 
 console.log('mainFrameRuntime.selftest: retained Garage, studio, shot, and battle frames pass');
+
+{
+ let updates=0,clears=0;
+ const preview={animated:true,update(){updates++;},clear(){clears++;}};
+ const fixture=createFixture({useRealGaragePacer:true,modePreview:preview});
+ fixture.runtime.tick(1000);fixture.runtime.tick(1100);
+ assert.ok(updates>=2,'mode animation keeps settled Garage frames alive');
+ assert.equal(clears,0);
+ const battle=createFixture({phase:'battle',modePreview:preview});battle.runtime.tick(2000);
+ assert.ok(clears>0,'Garage preview releases before battle presentation');
+}
+{
+ const preview={animated:false,pending:true,update(){},clear(){}};
+ const fixture=createFixture({useRealGaragePacer:true,modePreview:preview});
+ fixture.runtime.tick(1000);fixture.runtime.tick(5000);
+ assert.equal(fixture.postFrames.length,0,'retain the complete canvas while mode shaders prepare');
+ assert.ok(fixture.calls.filter(call=>call==='network').length>=2,'pending preview never blocks multiplayer pumping');
+ preview.pending=false;preview.animated=true;fixture.runtime.tick(5016);
+ assert.equal(fixture.postFrames.length,1,'prepared mode reveals on the next frame');
+}

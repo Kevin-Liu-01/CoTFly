@@ -1,7 +1,8 @@
-// Owner-supplied AFV/IFV oracle registrations.
+import {applyEscortFieldKitArmor} from './escortFieldKitArmor.ts';
+import {ESCORT_FIELD_KITS} from './escortFieldKitLayout.ts';
+// AFV/IFV registrations.
 //
-// The GLBs remain local comparison material only. Runtime vehicles are
-// first-party procedural constructions in profiles/afvFamily.ts, inheriting
+// Runtime vehicles are first-party procedural constructions in profiles/afvFamily.ts, inheriting
 // complete certified hull/suspension rigs and publishing their own gameplay
 // identity here.
 //
@@ -47,6 +48,8 @@ const AFV_FAMILY_IDS = Object.freeze([
   'upior',
   // §5.363 owner order — the Terminator on a T-90 hull (new id, tier 10)
   'bmpt_t90',
+  // 267 — the original Ob'yekt 199 "Ramka" Terminator (2009-2013 standard) on the T-72 X hull (new id)
+  'bmpt_terminator',
 ] as const);
 
 type AFVStatOverrides = Partial<Pick<FleetTankSpec,
@@ -133,9 +136,11 @@ const heat = (
   count: number,
   reloadS: number,
   soundProfile: string,
+  /** launcher tubes modelled for the round (0 = gun-launched); the load is at least one round per tube (2026-09-18) */
+  launcherTubes = 0,
 ): ShellSpec =>
   shell(name, 'HEAT', caliberMm, pen, pen, damage, velocityMps, {
-    pen2000Mm: pen, count, reloadS, guided: true, soundProfile,
+    pen2000Mm: pen, count, reloadS, guided: true, soundProfile, launcherTubes,
   });
 const he = (
   name: string,
@@ -167,8 +172,8 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
       soundProfile: '2a72' },
     shells: [
       ap('3UBR11 APFSDS', 30, [128, 116, 104], 58, 1120, 180, 0.36),
-      heat('9M117M1 Arkan', 100, 750, 470, 240.5, 8, 2.4, 'arkan-launch'),
-      he('3UOF19 HE-FRAG', 100, 340, 355, 22, 4.0, 'bmp3-100mm'),
+      { ...heat('9M117M1 Arkan', 100, 750, 470, 240.5, 8, 2.4, 'arkan-launch', 0), reloadGroup: '2a70' },
+      { ...he('3UOF19 HE-FRAG', 100, 340, 355, 22, 4.0, 'bmp3-100mm'), reloadGroup: '2a70' },
     ],
   }),
   ua_m2a3_bradley: variant('ua_m2a3_bradley', 'm2a2_bradley', {
@@ -182,11 +187,11 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
     gun: { reloadS: 0.42, soundProfile: 'm242-bushmaster' },
     shells: [
       ap('M919 APFSDS-T', 25, [142, 128, 116], 64, 1345, 225, 0.42),
-      heat('BGM-71E TOW-2A', 152, 900, 560, 195, 7, 2.6, 'tow-launch'),
+      heat('BGM-71E TOW-2A', 152, 900, 560, 195, 7, 2.6, 'tow-launch', 2),
       he('M792 HEI-T', 25, 56, 1100, 300, 0.42),
     ],
   }),
-  bmpt_terminator2: variant('bmpt_terminator2', 't72b3m', {
+  bmpt_terminator2: variant('bmpt_terminator2', 't72b3m_2022', {
     name: 'BMPT Terminator 2', nation: 'Russia', number: 'BMPT-2',
     // The previous digital field peaked in pale sage/khaki. Under the
     // garage key those tones made the ERA, engine covers and station armor
@@ -212,16 +217,18 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
       muzzles: [{ x: -0.16, y: 0 }, { x: 0.16, y: 0 }] },
     shells: [
       ap('3UBR8 APDS', 30, [118, 106, 94], 52, 1120, 425, 0.30),
-      heat('9M120-1 Ataka-T', 130, 850, 540, 357.5, 4, 2.5, 'ataka-launch'),
+      heat('9M120-1 Ataka-T', 130, 850, 540, 357.5, 4, 2.5, 'ataka-launch', 4),
       he('3UOF8 HE-I', 30, 48, 960, 425, 0.30),
     ],
   }),
   bwp1: variant('bwp1', 'bmp2', {
     name: 'BWP-1 (Bojowy Wóz Piechoty 1)', nation: 'Poland', number: 'BWP-1',
     base: '#3f4a3e', weather: '#535d4d', patches: ['#28312b', '#5d5948', '#706750'],
-    dims: { hullLengthM: 6.90, overallLengthM: 7.12, widthM: 3.45, heightM: 3.02,
-      silhouetteHullLengthM: 6.61, silhouetteOverallLengthM: 6.72,
-      silhouetteWidthM: 3.45, silhouetteHeightM: 2.82 },
+    // 267 round 2: the as-built envelope of the BMP-1 hull with the appliqué and the RCWS-30 (the 30 mm muzzle stays
+    // inside the bow; height to the station's head, whips excluded)
+    dims: { hullLengthM: 6.76, overallLengthM: 6.76, widthM: 3.05, heightM: 2.60,
+      silhouetteHullLengthM: 6.76, silhouetteOverallLengthM: 6.76,
+      silhouetteWidthM: 3.05, silhouetteHeightM: 2.60 },
     trackWidthM: 0.44,
     stats: { hp: 1850, enginePowerHp: 720, weightTons: 32.0, topSpeedKmh: 68,
       reverseSpeedKmh: 28, hullTraverseDegS: 48, turretTraverseDegS: 60, gunPitchDegS: 46 },
@@ -229,7 +236,7 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
       soundProfile: 'mk30-2' },
     shells: [
       ap('MK30 APFSDS-T', 30, [158, 144, 130], 62, 1385, 220, 0.32),
-      heat('Spike-LR2', 152, 850, 580, 117, 4, 2.6, 'spike-launch'),
+      heat('Spike-LR2', 152, 850, 580, 117, 4, 2.6, 'spike-launch', 1),
       he('30 mm ABM', 30, 60, 1100, 220, 0.32),
     ],
   }),
@@ -239,13 +246,10 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
   // -------------------------------------------------------------------------
 
   marder1a3: {
-    // Marder 1A3, the Bundeswehr's tall-hull IFV — 20 mm MK20 in the small
-    // two-man turret, MILAN on the mount, rear ramp. §5.302 OWNER ORDER:
-    // "now completely revert our marder hull while preserving its new
-    // turret" — the pre-§5.286 Bradley-donor hull returns (buildBradley +
-    // A3 rails); the §5.269 cast turret with the external MK20 carriage is
-    // preserved and re-seated. Print marder1a3_arrafi.glb stays fused/
-    // suspect (rip-poster account history) — PHOTOS GOVERN (§B7 class).
+    // Marder 1A3, the Bundeswehr's tall-hull IFV — 20 mm Rh 202 in the external mount of the two-man turret, MILAN on
+    // its firing post, rear ramp. 274 (owner 2026-11-20: "update the marder 1a3's turret and hull. redesign it too"):
+    // its own hull and turret (profiles/marder1a3.ts) replace the §5.302 Bradley-donor hull and the §5.269 cast turret;
+    // stations from the local reference print scaled to the published hull (docs/references/tanks/marder1a3.md).
     id: 'marder1a3', name: 'Marder 1A3', nation: 'Germany', era: 'modern', role: 'ifv',
     hp: 1250,
     enginePowerHp: 600, weightTons: 33.5, topSpeedKmh: 65, reverseSpeedKmh: 17,
@@ -262,29 +266,26 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
       shells: [
         shell('DM63 APDS-T', 'APFSDS', 20, 72, 64, 32, 1100, { pen2000Mm: 56, reloadS: 0.20, count: 500 }),
         shell('MILAN 2', 'HEAT', 115, 720, 720, 450, 130,
-          { reloadS: 2.3, count: 4, guided: true, soundProfile: 'milan-launch' }),
+          { reloadS: 2.3, count: 4, guided: true, soundProfile: 'milan-launch', launcherTubes: 1 }),
         shell('DM81 HEI-T', 'HE', 20, 6, 6, 30, 1045, { reloadS: 0.20, count: 750 }),
       ],
     },
-    // Published Marder 1A3 data: 6.88 hull (gun never passes the bow —
-    // overall = hull), 3.38 over the appliqué, 3.02 to the sight crown.
-    // §5.302 hull revert: the silhouette* rows return with the pre-§5.286
-    // Bradley-donor hull (hull-side honest-measured dims; heightM stays on
-    // the preserved turret's sight-crown publication).
+    // Published Marder 1A3 data: 6.88 hull (gun never passes the bow — overall = hull), 3.38 over the appliqué, 3.02
+    // to the sight crown. 274: the silhouette rows are the new build's (bow 3.43 to stern -3.42, the appliqué ribs at
+    // ±1.69, the MILAN tube's crown 2.93).
     dims: { hullLengthM: 6.88, overallLengthM: 6.88, widthM: 3.38, heightM: 3.02,
-      silhouetteHullLengthM: 6.39, silhouetteOverallLengthM: 6.41,
-      silhouetteWidthM: 3.38, silhouetteHeightM: 2.85 },
+      silhouetteHullLengthM: 6.85, silhouetteOverallLengthM: 6.85,
+      silhouetteWidthM: 3.38, silhouetteHeightM: 2.93 },
     armor: ifvArmor({
-      // §5.302 reverted-hull envelope (m2a2 family datum — the Bradley donor
-      // hull the order restores): roof 1.90, ring station (0.18, -0.05) at
-      // 1.895 carrying the PRESERVED §5.269 cast turret + external MK20
-      // carriage; turret-side values stay on the wave's print-measured band.
-      hl: 3.27, hw: 1.64, inW: 0.95, floor: 0.45, trkTop: 0.95, roofY: 1.90,
-      turretPivot: [0.18, 1.895, -0.05], gunPivot: [0, 0.78, 0.26],
-      barrelLenM: 2.55, barrelRadM: 0.026,
+      // 274: the Marder's own hull (belly 0.43, roof 1.964, tub ±0.98 between the tracks, appliqué face ±1.66, track
+      // top run 1.08) and turret (ring on the centreline at z -0.05; the drum ±0.86 from z 0.78 to -0.98, the external
+      // housing to 0.92 over the ring; the Rh 202's trunnion 0.65 up, its muzzle 1.76 ahead of it).
+      hl: 3.43, hw: 1.66, inW: 0.98, floor: 0.43, trkTop: 1.08, roofY: 1.964,
+      turretPivot: [0, 1.964, -0.05], gunPivot: [-0.03, 0.65, -0.05],
+      barrelLenM: 1.76, barrelRadM: 0.024,
       glacis: [30, 45, 75], lower: [25, 32, 45], side: [20, 35, 60],
       skirt: [15, 25, 45], rear: 15, roof: 12,
-      tw: 0.75, tFrontZ: 0.80, tRearZ: -0.75, tH: 0.60,
+      tw: 0.86, tFrontZ: 0.78, tRearZ: -1.08, tH: 0.92,
       cheek: [35, 55, 80], tSide: [25, 40, 60], tRear: 15, tRoof: 10,
       mantlet: [35, 55, 80],
     }),
@@ -303,7 +304,10 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
     // returns and the wave's equipment suite (TOW twin-box, ISU, CIV drum,
     // bustle, glacis appliqué, coax) re-seats on it. Print
     // m3a3_bradley_sipriv.glb is a rigged lowpoly (bind-pose vertex reads
-    // are scattered — the browser gate poses it correctly).
+    // are scattered — the browser gate poses it correctly). 269 (owner: "redesign the m3a3 bradley turret"): that print,
+    // the owner's low_poly_m3a3_bradley.glb, loads assembled under three's GLTFLoader in Node (its loose parts are the
+    // TOW rounds and a launch tube modelled beside the hull); the A3 turret is measured from it and the Ukrainian M2A3
+    // (profiles/bradleyA3Turret.ts).
     id: 'm3a3_bradley', name: 'M3A3 Bradley CFV', nation: 'USA', era: 'modern', role: 'ifv',
     // Tier X reconnaissance support: materially lower durability than the
     // T-90-based Terminator, paid back through fast acquisition, a modern
@@ -314,6 +318,10 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
     terrainResistance: { hard: 0.75, medium: 0.85, soft: 1.4 },
     pivotStyle: 'neutral',
     turretTraverseDegS: 60, gunPitchDegS: 40, gunElevationDeg: 30, gunDepressionDeg: 9,
+    // Preserve full front/side depression. Only the aft hatch sector needs a mechanical stop, shared by game and Gallery.
+    // 269 (the A3 turret on the A2 shell and trunnion, the gun line 7.3 cm higher; tools/gun-depression-sweep.mjs): the
+    // front quarter keeps full depression with no mount conflict, and only the raised troop roof aft holds a stop from 160.
+    gunPitchByYawDeg: [[0, -9], [158, -9], [161, -7.7], [162, -7.4], [166, -7.4], [180, -7.8]],
     gun: {
       caliberMm: 25, reloadS: 0.33, baseAccuracy: 0.25, aimTimeS: 1.05,
       soundProfile: 'm242-bushmaster',
@@ -321,8 +329,10 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
       shells: [
         shell('M919 APFSDS-T', 'APFSDS', 25, 185, 170, 70, 1345,
           { pen2000Mm: 155, reloadS: 0.33, count: 300 }),
+        // 269 (owner: "a launcher aonn its other sdie"): a second twin launcher on the turret's right, four ready tubes
+        // (launcherTubes 2 -> 4); the ten rounds carried are unchanged
         shell('BGM-71F TOW-2B', 'HEAT', 152, 1050, 1050, 700, 195,
-          { reloadS: 2.8, count: 10, guided: true, soundProfile: 'tow-launch' }),
+          { reloadS: 2.8, count: 10, guided: true, soundProfile: 'tow-launch', launcherTubes: 4 }),
         shell('M792 HEI-T', 'HE', 25, 8, 8, 62, 1100,
           { pen2000Mm: 8, reloadS: 0.33, count: 300 }),
       ],
@@ -330,16 +340,29 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
     // §5.306 base revert: the pre-§5.286 declared dims return with the
     // buildBradley base (silhouette* rows are that base's honest-measured
     // values; re-trued against the hybrid build at gate time).
+    // 2026-11-06 (270, Main: "The spec describes what we build"): silhouetteHeightM 3.05 -> 3.41, the drawn height as the
+    // gate's dims row measures it (procedural-fidelity.html heightM: body top 3.4098 to roof-fittings top 3.4177 at the
+    // gate's width fit). The 269 A3 turret and the owner's order of 2026-11-05 ("make the m3a3 special by having a munch of
+    // extra optics tech and a launcher aonn its other sdie and a bunch of extra boxes") raised it: the LRAS3-pattern
+    // sensor head over the gunner's hatch, the camera pods and the rear-corner posts stand over the 3.05 m roof line.
     dims: { hullLengthM: 6.55, overallLengthM: 6.55, widthM: 3.61, heightM: 3.73,
       silhouetteHullLengthM: 6.71, silhouetteOverallLengthM: 6.70,
-      silhouetteWidthM: 3.61, silhouetteHeightM: 3.05 },
+      silhouetteWidthM: 3.61, silhouetteHeightM: 3.41 },
     armor: ifvArmor({
-      hl: 3.27, hw: 1.64, inW: 0.95, floor: 0.45, trkTop: 0.95, roofY: 1.90,
-      turretPivot: [0, 1.895, -0.45], gunPivot: [-0.06, 0.375, 0.60],
-      barrelLenM: 2.30, barrelRadM: 0.038,
+      // 268: the shared hull measured from the owner's source (modern3.ts BRADLEY_HULL): hw 1.64 -> 1.70, trkTop 0.95 ->
+      // 1.16, roofY 1.90 -> 2.06; the A3 ring on the M2's datum (modern3.ts BRADLEY_TURRET_RING, was
+      // [0.04, 1.895, -0.36]); the M242 to the M2's muzzle at world z 2.37 (barrelLenM
+      // 2.30 -> 1.99, the drawn tube 2.42 -> 1.99).
+      // 269: the A3 turret on the family's measured A2 shell (profiles/bradleyA3Turret.ts): the M242 on the A2's trunnion,
+      // 0.305 m under the 0.77 roof as both A3 sources carry it (gunPivot [-0.06, 0.392, 0.78] -> [-0.06, 0.465, 0.60]),
+      // to the same muzzle at world z 2.37 (barrelLenM 1.99 -> 2.17); the turret envelope is the shell's, as the M2A2's
+      // (tw 0.85 -> 0.98, tFrontZ 1.00 -> 1.15, tRearZ -1.10 -> -1.20, tH 0.90 -> 0.77).
+      hl: 3.27, hw: 1.70, inW: 0.95, floor: 0.45, trkTop: 1.16, roofY: 2.06,
+      turretPivot: [-0.14, 2.06, -0.40], gunPivot: [-0.06, 0.465, 0.60],
+      barrelLenM: 2.17, barrelRadM: 0.038,
       glacis: [45, 70, 80], lower: [45, 60, 60], side: [35, 40, 45],
       skirt: [25, 35, 70], rear: 25, roof: 20,
-      tw: 0.85, tFrontZ: 1.00, tRearZ: -1.10, tH: 0.90,
+      tw: 0.98, tFrontZ: 1.15, tRearZ: -1.20, tH: 0.77,
       cheek: [40, 70, 80], tSide: [35, 40, 45], tRear: 25, tRoof: 20,
       mantlet: [45, 70, 80],
     }),
@@ -376,9 +399,9 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
       shells: [
         shell('3UBR11 APFSDS-T', 'APFSDS', 30, 112, 102, 55, 1120, { pen2000Mm: 92, reloadS: 0.34, count: 200 }),
         shell('9M117M1 Arkan', 'HEAT', 100, 750, 750, 500, 240.5,
-          { reloadS: 2.4, count: 8, guided: true, soundProfile: 'arkan-launch' }),
+          { reloadS: 2.4, count: 8, guided: true, soundProfile: 'arkan-launch', launcherTubes: 0, reloadGroup: '2a70' }),
         shell('3UOF19 HE-FRAG', 'HE', 100, 12, 12, 360, 250,
-          { reloadS: 4.0, count: 22, soundProfile: 'bmp3-100mm' }),
+          { reloadS: 4.0, count: 22, soundProfile: 'bmp3-100mm', reloadGroup: '2a70' }),
       ],
     },
     // Published: 7.14 hull; the 2A70 muzzle overhangs the bow ~0.27 in the
@@ -387,8 +410,6 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
     // gun; dims grace covers the published datum).
     dims: { hullLengthM: 7.14, overallLengthM: 7.14, widthM: 3.23, heightM: 2.40 },
     armor: ifvArmor({
-      // Print envelope (x0.9684 z-map): tub floor 0.29, sponson/deck 1.84,
-      // fender band to ±1.615, ring plane 1.85 at z +0.24.
       hl: 3.57, hw: 1.615, inW: 1.00, floor: 0.29, trkTop: 1.20, roofY: 1.84,
       turretPivot: [0, 1.85, 0.24], gunPivot: [0.05, 0.28, 0.65],
       barrelLenM: 2.95, barrelRadM: 0.058,
@@ -406,13 +427,8 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
   },
 
   upior: {
-    // NEW GROUND-UP ID: the Upiór — FICTIONAL Polish concept IFV; the print
-    // IS the design (faceted stealth hull, BMP-2-class turret, tall left
-    // sensor tower). DIMS = PRINT-PROPORTIONAL at the banked 3.00 width
-    // anchor (§5.249 ASK-OWNER default "print-proportional"): the extract
-    // reads L 5.11 / H 2.55 at W 3.00 — the REG row's provisional 6.70
-    // length was a pre-extraction BMP-2-class guess and is superseded by
-    // the print's own proportions (conflict reported to the orchestrator).
+    // Owner's original Polish concept, rebuilt in October with a raised
+    // angular IFV turret, fitted side cassettes and open cage screens.
     id: 'upior', name: 'Upiór IFV', nation: 'Poland', era: 'modern', role: 'ifv',
     hp: 1700,
     enginePowerHp: 800, weightTons: 30.0, topSpeedKmh: 75, reverseSpeedKmh: 30,
@@ -427,45 +443,37 @@ const AFV_FAMILY_SPECS: Record<string, FleetTankSpec> = {
       shells: [
         shell('3UBR11 APFSDS-T', 'APFSDS', 30, 146, 132, 58, 1120, { pen2000Mm: 118, reloadS: 0.30, count: 220 }),
         shell('Spike-LR', 'HEAT', 152, 800, 800, 550, 117,
-          { reloadS: 2.6, count: 4, guided: true, soundProfile: 'spike-launch' }),
+          { reloadS: 2.6, count: 4, guided: true, soundProfile: 'spike-launch', launcherTubes: 1 }),
         shell('3UOF8 HE-I', 'HE', 30, 8, 8, 52, 960, { reloadS: 0.30, count: 300 }),
       ],
     },
-    // OWNER FLIP ORDER dims (2026-08-17): with the hull un-mirrored (wedge
-    // bow +z, receipts shots/upior-flip/) the turret re-seats rear-of-mid
-    // at the print's own ring station and the 30 mm stays BEHIND the nose
-    // exactly like the print ("gun stays behind the nose", §5.248 packet):
-    // overall = the hull's own span again. The §5.269 6.20 overall was the
-    // mirrored front-of-mid seat's gun overhang.
-    dims: { hullLengthM: 5.15, overallLengthM: 5.21, widthM: 3.00, heightM: 2.55 },
+    // The rear ring station retains the established forward hull orientation.
+    dims: { hullLengthM: 5.15, overallLengthM: 5.30, widthM: 3.69, heightM: 2.98 },
     armor: ifvArmor({
       // Print envelope (width-anchored frame IS the authoring frame): deck
       // crown 1.60, skirts to ±1.50, BMP-2-class turret ring 1.47 at
       // [x -0.10, z -0.74], roof 1.91, tower crown 2.55.
       hl: 2.555, hw: 1.50, inW: 0.85, floor: 0.28, trkTop: 0.83, roofY: 1.58,
-      turretPivot: [-0.10, 1.47, -0.74], gunPivot: [0, 0.21, 0.55],
+      turretPivot: [-0.10, 1.64, -0.74], gunPivot: [0, 0.35, 0.76],
       barrelLenM: 2.40, barrelRadM: 0.035,
       glacis: [40, 90, 140], lower: [35, 60, 90], side: [30, 55, 90],
       skirt: [25, 45, 120], rear: 25, roof: 15,
-      tw: 0.88, tFrontZ: 0.88, tRearZ: -0.77, tH: 0.45,
-      // (OWNER FLIP ORDER 2026-08-17: ring back at the -0.74 rear-of-mid
-      // print station — §5.269's +0.74 "native-frame fix" was itself the
-      // mirrored read; pixel receipts shots/upior-flip/before/)
+      tw: 1.02, tFrontZ: 0.88, tRearZ: -1.04, tH: 0.62,
       cheek: [45, 80, 120], tSide: [30, 50, 80], tRear: 25, tRoof: 15,
       mantlet: [50, 90, 130],
     }),
     visual: {
       scheme: 'digital', base: '#3d4639', weather: '#4b5344',
       patches: ['#262e26', '#565243', '#6a6252'], marking: 'number', number: 'W-01',
-      trackWidthM: 0.36, camoScale: 0.42,
+      trackWidthM: 0.44, camoScale: 0.42,
     },
   },
 
   // -------------------------------------------------------------------------
   // §5.363 OWNER ORDER (verbatim): "add a bmp terminator 2 where it has an
   // even crazier beefier two autocannon turret with even more equipment and
-  // decorations and even some era on a t90 hull". NEW id on the certified
-  // T-90A donor (spec clone t90a; geometry T90_PROFILES.t90a + the beefed
+  // decorations and even some era on a t90_1992 hull". NEW id on the certified
+  // T-90A donor (spec clone t90a_2004; geometry T90_PROFILES.t90a_2004 + the beefed
   // station in profiles/afvFamily.ts). FALSE-0/photo-class — never gated.
   // Tier 10 (one over bmpt_terminator2's 9 — the beefier variant).
   // -------------------------------------------------------------------------
@@ -487,7 +495,7 @@ AFV_FAMILY_SPECS.m3a3_bradley.armor.turretPlates.push(
   reactivePlate('m3a3_turret_side_L', 'left'),
 );
 
-AFV_FAMILY_SPECS.bmpt_t90 = variant('bmpt_t90', 't90a', {
+AFV_FAMILY_SPECS.bmpt_t90 = variant('bmpt_t90', 't90a_2004', {
   name: 'BMPT T-90', nation: 'Russia', number: 'BMPT-90',
   base: '#414c39', weather: '#565f48', patches: ['#2b3329', '#615a43', '#6f6852'],
   // Published stance: the T-90A donor's 6.86 hull IS the vehicle; overall
@@ -513,13 +521,17 @@ AFV_FAMILY_SPECS.bmpt_t90 = variant('bmpt_t90', 't90a', {
     muzzles: [{ x: -0.20, y: 0 }, { x: 0.20, y: 0 }] },
   shells: [
     ap('3UBR8 APDS', 30, [122, 110, 98], 50, 1120, 500, 0.28),
-    heat('9M120-1 Ataka-T', 130, 850, 560, 357.5, 8, 2.6, 'ataka-launch'),
+    heat('9M120-1 Ataka-T', 130, 850, 560, 357.5, 8, 2.6, 'ataka-launch', 8),
     he('3UOF8 HE-I', 30, 46, 960, 500, 0.28),
   ],
 });
 
 // The Terminator 2 station replaces the donor tank turret and has no turret
 // ERA of its own; retaining the T-72B3M cheek plates created invisible armor.
+// The ring and trunnion of the BMPT-72 station (profiles/bmpt72Station.ts on the T-72B3M ring, 267); the physical frame
+// is synchronized with its hull donor in fleetRenewalSpecs.ts.
+AFV_FAMILY_SPECS.bmpt_terminator2.armor.turretPivot = [0, 1.52948397398, 0.1143146502203];
+AFV_FAMILY_SPECS.bmpt_terminator2.armor.gunPivot = [0, 0.92, 0.10];
 AFV_FAMILY_SPECS.bmpt_terminator2.armor.turretPlates =
   AFV_FAMILY_SPECS.bmpt_terminator2.armor.turretPlates.filter(
     (plate) => plate.kind !== 'era',
@@ -529,9 +541,75 @@ AFV_FAMILY_SPECS.bmpt_terminator2.armor.turretPlates =
 // reactive fields. T-90A intentionally omits Proryv's flank kit, so restore
 // only those two gameplay zones for this station; the anatomy receipt seats
 // them to the station's own authored cassette faces.
-const bmptT90FlankEra = registries.tankSpecs.t90m?.armor.turretPlates
+const bmptT90FlankEra = registries.tankSpecs.t90am?.armor.turretPlates
   .filter((plate) => plate.kind === 'era' && /side/i.test(plate.name))
   .map((plate) => structuredClone(plate)) || [];
 AFV_FAMILY_SPECS.bmpt_t90.armor.turretPlates.push(...bmptT90FlankEra);
+
+// 267 (lane bmpt-family-267; the owner: "lets actually make a BMPT Terminator and a BMPT T-90"): the original Ob'yekt 199
+// "Ramka" of 2009-2013, also Kazakhstan's (docs/references/tanks/bmpt_terminator.md), on the T-72 X hull
+// (profiles/bmptTerminator.ts; spec clone of the T-72B3M obr. 2016, whose hull it draws). Its combat frame sits between
+// the BMPT-72 (bmpt_terminator2) and the 2018 BMPT T-90 (bmpt_t90), an earlier, lighter standard than the T-90's:
+// - hp 2820: between 2700 and 2950, over the BMPT-72 for its Kontakt-5 glacis and the full skirt and side-box wall;
+// - its own V-92S2 at 1000 hp (published) on 47 t (published 47-48 t), 60/18 km/h, hull 33 and turret 59 deg/s between
+//   the two, the cannons' +45/-5;
+// - the twin 2A42 at 0.29 s (between 0.30 and 0.28), accuracy 0.265 and aim 1.22 s between the two; the same 3UBR8 APDS
+//   and 3UOF8 HE-I natures as bmpt_t90 at in-between penetration (123/111/99 between the installed 125/112/100 and
+//   122/110/98) and damage, 850 rounds in all (425 + 425, published);
+// - four 9M120-1 Ataka-T, one per open tube (guided-load rule), damage 520 (the installed 540 and 500) and 2.55 s.
+// The real vehicle's two bow AG-17D were hull equipment only, as on bmpt_t90 (no secondary-weapon row); the build leaves
+// them off at the owner's ruling (round 5), so nothing in the combat data changes.
+AFV_FAMILY_SPECS.bmpt_terminator = variant('bmpt_terminator', 't72b3m_2022', {
+  name: 'BMPT Terminator', nation: 'Russia', number: '01',
+  // the Engineering Technologies 2012 vehicle's three-tone (photos 03-12): large olive and brown blots on sand
+  base: '#a6936a', weather: '#b3a27a', patches: ['#5f6748', '#7b6142'],
+  scheme: 'nato', camoScale: 0.60,
+  // the T-72's 6.95 m hull; overall, width and height the build's measured envelope without whips (the guns never pass
+  // the bow: the stern slat cage to the front fenders' noses 7.55, over the side boxes' handles 4.10, the panoramic
+  // sight's lid at the published 3.44)
+  dims: { hullLengthM: 6.95, overallLengthM: 7.55, widthM: 4.10, heightM: 3.44,
+    silhouetteHullLengthM: 7.55, silhouetteOverallLengthM: 7.55,
+    silhouetteWidthM: 4.10, silhouetteHeightM: 3.44 },
+  trackWidthM: 0.58,
+  stats: { hp: 2820, enginePowerHp: 1000, weightTons: 47.0, topSpeedKmh: 60,
+    reverseSpeedKmh: 18, hullTraverseDegS: 33, turretTraverseDegS: 59, gunPitchDegS: 46,
+    gunElevationDeg: 45, gunDepressionDeg: 5 },
+  // the twin 2A42 bores at x +-0.15 in the cradle (profiles/bmptTerminatorStation.ts RAMKA_BARREL_X)
+  gun: { caliberMm: 30, reloadS: 0.29, baseAccuracy: 0.265, aimTimeS: 1.22,
+    soundProfile: 'twin-2a42',
+    muzzles: [{ x: -0.15, y: 0 }, { x: 0.15, y: 0 }] },
+  shells: [
+    ap('3UBR8 APDS', 30, [123, 111, 99], 51, 1120, 425, 0.29),
+    heat('9M120-1 Ataka-T', 130, 850, 520, 357.5, 4, 2.55, 'ataka-launch', 4),
+    he('3UOF8 HE-I', 30, 47, 960, 425, 0.29),
+  ],
+});
+// The Ramka station has no turret ERA: drop the donor turret's reactive plates (as on bmpt_terminator2). Its yaw axis
+// and trunnion are the station's (bmptTerminatorStation.ts RAMKA_RING, RAMKA_TRUNNION) and its barrel the twin 2A42's
+// (RAMKA_MUZZLE_Z from the trunnion; the envelope round both box brakes).
+AFV_FAMILY_SPECS.bmpt_terminator.armor.turretPivot = [0, 1.5295, -0.40];
+AFV_FAMILY_SPECS.bmpt_terminator.armor.gunPivot = [0, 0.95, -0.90];
+AFV_FAMILY_SPECS.bmpt_terminator.armor.gunBarrel.lengthM = 2.711;
+AFV_FAMILY_SPECS.bmpt_terminator.armor.gunBarrel.radiusM = 0.10;
+AFV_FAMILY_SPECS.bmpt_terminator.armor.turretPlates =
+  AFV_FAMILY_SPECS.bmpt_terminator.armor.turretPlates.filter((plate) => plate.kind !== 'era');
+
+applyEscortFieldKitArmor(AFV_FAMILY_SPECS.upior,ESCORT_FIELD_KITS.upior);
+
+// 267: the ROK BMP-3 stands on the BMP-3 hull (profiles/afvFamily.ts buildBMP3ROK): its ring moves to the bmp3 ring
+// (was the BMP-2 donor's [0, 1.66, 0.03]); the trunnion is its own turret's, as drawn and as the combat rig already
+// records it (was the donor's [0, 0.285, 0.55]). The barrel datum stays.
+AFV_FAMILY_SPECS.bmp3_rok.armor.turretPivot = [...AFV_FAMILY_SPECS.bmp3.armor.turretPivot];
+AFV_FAMILY_SPECS.bmp3_rok.armor.gunPivot = [0, 0.34, 0.62];
+// 267 round 2: its hull plates take the BMP-3 hull's faces (bmp3's plates of the same name: the hull it draws) and keep
+// their own protection (physical, KE and CE millimetres and kind), so shots meet plates where the hull is.
+for (const rokPlate of AFV_FAMILY_SPECS.bmp3_rok.armor.hullPlates) {
+  const bmp3Plate = AFV_FAMILY_SPECS.bmp3.armor.hullPlates.find((candidate) => candidate.name === rokPlate.name);
+  if (!bmp3Plate) throw new Error(`bmp3_rok hull plate ${rokPlate.name} has no BMP-3 face`);
+  rokPlate.verts = structuredClone(bmp3Plate.verts);
+}
+// 267: the BWP-1's RCWS-30 carries its cradle between the yoke cheeks of its strut frame (profiles/bwp1Rcws30.ts); the
+// trunnion follows the drawn station (was the BMP-2 donor's [0, 0.285, 0.55]; the old turret drew it at [0, 0.40, 0.60]).
+AFV_FAMILY_SPECS.bwp1.armor.gunPivot = [0, 0.55, 0.10];
 
 registerFleetSpecs(registries, AFV_FAMILY_IDS, AFV_FAMILY_SPECS);

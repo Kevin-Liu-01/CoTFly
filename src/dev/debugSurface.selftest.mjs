@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { installDebugSurface } from './debugSurface.ts';
 import { visitOwnedObject3DGeometries } from '../engine/resourceLifetime.ts';
 
-let selected = 'm1a2';
+let selected = 'm1a1_abrams_hc';
 let shotMode = false;
 let networkState = 'connected';
 let nightLighting = null;
+let bands = null;
 const target = {};
 const calls = [];
 const action = (...args) => { calls.push(args); return args[0] ?? null; };
@@ -35,6 +36,7 @@ const surface = installDebugSurface({
   getGarageGpuResidency: () => ({ suspended: false }),
   getLastWorldRelease: () => null,
   isGraphicsContextLost: () => false,
+  getBattleBands: () => bands,
   selectGarageTank: (id) => { selected = id; },
   stagePedestalTank: action,
   getWorld: () => ({ mapId: 'verdant' }),
@@ -52,13 +54,16 @@ const surface = installDebugSurface({
   getDamagePanel: () => ({ visible: true }),
   devTrace: null,
   getNetworkDiagnostics: () => ({ state: networkState }),
-  getNetworkPresentationStats: () => ({ queued: 0 }),
+  isNetworkBattle: () => false,
   collectTelemetry: () => ({ fps: 120 }),
   sampleShadowContribution: async () => ({ changed: false }),
-  injectNetworkEvents: () => true,
 }, target);
 
 assert.equal(target.__DEBUG, surface);
+// the HUD's chase bands, live (tools/hud-chase-bands.browser.mjs records the fixture from them): read through, never cached
+assert.equal(surface.battleBands, null, 'no bands before the battle HUD lays out');
+bands = { width: 390, height: 844, touch: true, floor: [], ceiling: 66 };
+assert.equal(surface.battleBands, bands, 'the bands the layout last published');
 assert.equal(attachedSchedulerObserver, null, 'installing diagnostics never arms the frame observer');
 assert.equal(surface.observeFrameLoopScheduler, observeFrameLoopScheduler,
   'the explicit port preserves the actual scheduler attachment and owned cleanup');
@@ -71,10 +76,10 @@ assert.equal(surface.nightLighting, nightLighting,
   'native probes get the actual lifecycle owner through the live diagnostic getter');
 assert.equal(surface.visitOwnedGeometries, visitOwnedObject3DGeometries,
   'explicit diagnostics expose the maintained read-only owner without a boot/frame scan');
-assert.equal(surface.selectedSpecId, 'm1a2');
-surface.selectGarageTank('t90m');
-assert.equal(surface.selectedSpecId, 't90m', 'selection getter remains live');
-assert.deepEqual(surface.pedestalCacheIds, ['t90m']);
+assert.equal(surface.selectedSpecId, 'm1a1_abrams_hc');
+surface.selectGarageTank('t90am');
+assert.equal(surface.selectedSpecId, 't90am', 'selection getter remains live');
+assert.deepEqual(surface.pedestalCacheIds, ['t90am']);
 surface.shotMode = true;
 assert.equal(surface.shotMode, true, 'shot-mode accessor preserves coercion owner');
 assert.equal(surface.network.state, 'connected');
@@ -82,5 +87,9 @@ networkState = 'recovering';
 assert.equal(surface.network.state, 'recovering', 'network diagnostics remain live');
 assert.equal(surface.spotting.active, true);
 assert.deepEqual(surface.telemetry(), { fps: 120 });
+assert.equal(surface.battleHold.armed, false, 'the battle hold starts released');
+surface.battleHold.set(true);
+assert.equal(surface.game.devBattleHold, true, 'the battle hold arms the live game (game/devBattleHold.ts reads it)');
+surface.battleHold.set(false);
 
 console.log('debugSurface.selftest: live lazy diagnostic surface passed');

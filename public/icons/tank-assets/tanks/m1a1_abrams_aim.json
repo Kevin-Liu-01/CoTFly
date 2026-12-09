@@ -1,0 +1,1732 @@
+{
+  "id": "m1a1_abrams_aim",
+  "name": "M1A1 Abrams AIM",
+  "label": {
+    "id": "m1a1_abrams_aim",
+    "displayName": "M1A1 Abrams AIM",
+    "shortName": "M1A1 Abrams AIM",
+    "searchAliases": ["M1A1 Abrams AIM","m1a1_abrams_aim"],
+    "noteKey": null
+  },
+  "markings": {
+    "schemaVersion": 1,
+    "countryCode": "us",
+    "countryLabel": "United States",
+    "filterLabel": "US",
+    "insignia": "us-star",
+    "tacticalNumber": "23",
+    "designation": "US-23",
+    "markingCode": "US:us-star:23"
+  },
+  "nation": "USA",
+  "countryCode": "us",
+  "era": "modern",
+  "tier": 8,
+  "tierNumeral": "VIII",
+  "dimensionsM": {
+    "hullLength": 7.93,
+    "overallLength": 9.77,
+    "width": 3.66,
+    "height": 3.44
+  },
+  "gun": {
+    "caliberMm": 120,
+    "shells": [
+      {
+        "name": "M829A4 APFSDS",
+        "type": "APFSDS",
+        "pen100Mm": 916,
+        "pen1000Mm": 833,
+        "pen2000Mm": 750
+      },
+      {
+        "name": "M830A1 MPAT",
+        "type": "HEAT",
+        "pen100Mm": 600,
+        "pen1000Mm": 600,
+        "pen2000Mm": null
+      },
+      {
+        "name": "M1147 AMP",
+        "type": "HE",
+        "pen100Mm": 60,
+        "pen1000Mm": 60,
+        "pen2000Mm": null
+      }
+    ]
+  },
+  "armor": {
+    "schemaVersion": 3,
+    "turretPivot": [0,1.632,0.35],
+    "plates": [
+      {
+        "hitboxId": "H01",
+        "name": "upper_glacis",
+        "physicalMm": 38,
+        "keMm": 120,
+        "ceMm": 120,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.6201,1.1394,3.95],
+          [1.6201,1.1394,3.95],
+          [1.6201,1.7122,1.6338],
+          [-1.6201,1.7122,1.6338]
+        ]
+      },
+      {
+        "hitboxId": "H02",
+        "name": "lower_front",
+        "physicalMm": 650,
+        "keMm": 600,
+        "ceMm": 750,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.6201,0.4691,3.5472],
+          [1.6201,0.4691,3.5472],
+          [1.6201,1.1394,3.95],
+          [-1.6201,1.1394,3.95]
+        ]
+      },
+      {
+        "hitboxId": "H03",
+        "name": "hull_side_upper_R",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.853,1.2003,1.6338],
+          [1.853,1.2003,-3.9051],
+          [1.853,1.7122,-3.9051],
+          [1.853,1.7122,1.6338]
+        ]
+      },
+      {
+        "hitboxId": "H04",
+        "name": "hull_side_upper_L",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.853,1.2003,-3.9051],
+          [-1.853,1.2003,1.6338],
+          [-1.853,1.7122,1.6338],
+          [-1.853,1.7122,-3.9051]
+        ]
+      },
+      {
+        "hitboxId": "H05",
+        "name": "hull_side_lower_R",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.205,0.4691,3.5472],
+          [1.205,0.4691,-3.8044],
+          [1.205,1.2003,-3.8044],
+          [1.205,1.2003,3.5472]
+        ]
+      },
+      {
+        "hitboxId": "H06",
+        "name": "hull_side_lower_L",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.205,0.4691,-3.8044],
+          [-1.205,0.4691,3.5472],
+          [-1.205,1.2003,3.5472],
+          [-1.205,1.2003,-3.8044]
+        ]
+      },
+      {
+        "hitboxId": "H07",
+        "name": "skirt_front_R",
+        "physicalMm": 70,
+        "keMm": 150,
+        "ceMm": 450,
+        "kind": "spaced",
+        "turretLocal": false,
+        "verts": [
+          [1.86,0.6255,3.9],
+          [1.86,0.6255,0.9],
+          [1.86,1.1154,0.9],
+          [1.86,1.1154,3.9]
+        ]
+      },
+      {
+        "hitboxId": "H08",
+        "name": "skirt_front_L",
+        "physicalMm": 70,
+        "keMm": 150,
+        "ceMm": 450,
+        "kind": "spaced",
+        "turretLocal": false,
+        "verts": [
+          [-1.86,0.6255,0.9],
+          [-1.86,0.6255,3.9],
+          [-1.86,1.1154,3.9],
+          [-1.86,1.1154,0.9]
+        ]
+      },
+      {
+        "hitboxId": "H09",
+        "name": "skirt_rear_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "spaced",
+        "turretLocal": false,
+        "verts": [
+          [1.86,0.6255,0.9],
+          [1.86,0.6255,-3.9],
+          [1.86,1.1154,-3.9],
+          [1.86,1.1154,0.9]
+        ]
+      },
+      {
+        "hitboxId": "H10",
+        "name": "skirt_rear_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "spaced",
+        "turretLocal": false,
+        "verts": [
+          [-1.86,0.6255,-3.9],
+          [-1.86,0.6255,0.9],
+          [-1.86,1.1154,0.9],
+          [-1.86,1.1154,-3.9]
+        ]
+      },
+      {
+        "hitboxId": "H11",
+        "name": "track_R",
+        "physicalMm": 25,
+        "keMm": 25,
+        "ceMm": 25,
+        "kind": "external",
+        "turretLocal": false,
+        "verts": [
+          [1.51,0.1564,3.96],
+          [1.51,0.1564,-3.96],
+          [1.51,1.0945,-3.96],
+          [1.51,1.0945,3.96]
+        ]
+      },
+      {
+        "hitboxId": "H12",
+        "name": "track_L",
+        "physicalMm": 25,
+        "keMm": 25,
+        "ceMm": 25,
+        "kind": "external",
+        "turretLocal": false,
+        "verts": [
+          [-1.51,0.1564,-3.96],
+          [-1.51,0.1564,3.96],
+          [-1.51,1.0945,3.96],
+          [-1.51,1.0945,-3.96]
+        ]
+      },
+      {
+        "hitboxId": "H13",
+        "name": "hull_rear",
+        "physicalMm": 30,
+        "keMm": 30,
+        "ceMm": 30,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [1.6201,0.4691,-3.9655],
+          [-1.6201,0.4691,-3.9655],
+          [-1.6201,1.7122,-3.9655],
+          [1.6201,1.7122,-3.9655]
+        ]
+      },
+      {
+        "hitboxId": "H14",
+        "name": "hull_roof",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": false,
+        "verts": [
+          [-1.6201,1.7122,1.6338],
+          [1.6201,1.7122,1.6338],
+          [1.6201,1.7122,-3.9655],
+          [-1.6201,1.7122,-3.9655]
+        ]
+      },
+      {
+        "hitboxId": "H15",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,-2.0875],
+          [1.982,1.3275,-1.7725],
+          [1.982,1.0525,-1.7725],
+          [1.982,1.0525,-2.0875]
+        ]
+      },
+      {
+        "hitboxId": "H16",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,-2.0875],
+          [1.972,0.98,-1.7725],
+          [1.972,0.79,-1.7725],
+          [1.972,0.79,-2.0875]
+        ]
+      },
+      {
+        "hitboxId": "H17",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,-1.6475],
+          [1.982,1.3275,-1.3325],
+          [1.982,1.0525,-1.3325],
+          [1.982,1.0525,-1.6475]
+        ]
+      },
+      {
+        "hitboxId": "H18",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,-1.6475],
+          [1.972,0.98,-1.3325],
+          [1.972,0.79,-1.3325],
+          [1.972,0.79,-1.6475]
+        ]
+      },
+      {
+        "hitboxId": "H19",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,-1.2075],
+          [1.982,1.3275,-0.8925],
+          [1.982,1.0525,-0.8925],
+          [1.982,1.0525,-1.2075]
+        ]
+      },
+      {
+        "hitboxId": "H20",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,-1.2075],
+          [1.972,0.98,-0.8925],
+          [1.972,0.79,-0.8925],
+          [1.972,0.79,-1.2075]
+        ]
+      },
+      {
+        "hitboxId": "H21",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,-0.7675],
+          [1.982,1.3275,-0.4525],
+          [1.982,1.0525,-0.4525],
+          [1.982,1.0525,-0.7675]
+        ]
+      },
+      {
+        "hitboxId": "H22",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,-0.7675],
+          [1.972,0.98,-0.4525],
+          [1.972,0.79,-0.4525],
+          [1.972,0.79,-0.7675]
+        ]
+      },
+      {
+        "hitboxId": "H23",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,-0.3275],
+          [1.982,1.3275,-0.0125],
+          [1.982,1.0525,-0.0125],
+          [1.982,1.0525,-0.3275]
+        ]
+      },
+      {
+        "hitboxId": "H24",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,-0.3275],
+          [1.972,0.98,-0.0125],
+          [1.972,0.79,-0.0125],
+          [1.972,0.79,-0.3275]
+        ]
+      },
+      {
+        "hitboxId": "H25",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,0.1125],
+          [1.982,1.3275,0.4275],
+          [1.982,1.0525,0.4275],
+          [1.982,1.0525,0.1125]
+        ]
+      },
+      {
+        "hitboxId": "H26",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,0.1125],
+          [1.972,0.98,0.4275],
+          [1.972,0.79,0.4275],
+          [1.972,0.79,0.1125]
+        ]
+      },
+      {
+        "hitboxId": "H27",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,0.5525],
+          [1.982,1.3275,0.8675],
+          [1.982,1.0525,0.8675],
+          [1.982,1.0525,0.5525]
+        ]
+      },
+      {
+        "hitboxId": "H28",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,0.5525],
+          [1.972,0.98,0.8675],
+          [1.972,0.79,0.8675],
+          [1.972,0.79,0.5525]
+        ]
+      },
+      {
+        "hitboxId": "H29",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,0.9925],
+          [1.982,1.3275,1.3075],
+          [1.982,1.0525,1.3075],
+          [1.982,1.0525,0.9925]
+        ]
+      },
+      {
+        "hitboxId": "H30",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,0.9925],
+          [1.972,0.98,1.3075],
+          [1.972,0.79,1.3075],
+          [1.972,0.79,0.9925]
+        ]
+      },
+      {
+        "hitboxId": "H31",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,1.4325],
+          [1.982,1.3275,1.7475],
+          [1.982,1.0525,1.7475],
+          [1.982,1.0525,1.4325]
+        ]
+      },
+      {
+        "hitboxId": "H32",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,1.4325],
+          [1.972,0.98,1.7475],
+          [1.972,0.79,1.7475],
+          [1.972,0.79,1.4325]
+        ]
+      },
+      {
+        "hitboxId": "H33",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.982,1.3275,1.8725],
+          [1.982,1.3275,2.1875],
+          [1.982,1.0525,2.1875],
+          [1.982,1.0525,1.8725]
+        ]
+      },
+      {
+        "hitboxId": "H34",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.972,0.98,1.8725],
+          [1.972,0.98,2.1875],
+          [1.972,0.79,2.1875],
+          [1.972,0.79,1.8725]
+        ]
+      },
+      {
+        "hitboxId": "H35",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.978,0.895,2.2],
+          [1.978,1.165,2.2],
+          [1.978,1.165,2.44],
+          [1.978,0.895,2.44]
+        ]
+      },
+      {
+        "hitboxId": "H36",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.928,1.1425,2.54],
+          [1.928,1.1425,2.78],
+          [1.928,0.9175,2.78],
+          [1.928,0.9175,2.54]
+        ]
+      },
+      {
+        "hitboxId": "H37",
+        "name": "m1a2_sepv2_skirt_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [1.878,1.12,2.88],
+          [1.878,1.12,3.12],
+          [1.878,0.94,3.12],
+          [1.878,0.94,2.88]
+        ]
+      },
+      {
+        "hitboxId": "H38",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,-2.0875],
+          [-1.982,1.0525,-1.7725],
+          [-1.982,1.3275,-1.7725],
+          [-1.982,1.3275,-2.0875]
+        ]
+      },
+      {
+        "hitboxId": "H39",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,-2.0875],
+          [-1.972,0.79,-1.7725],
+          [-1.972,0.98,-1.7725],
+          [-1.972,0.98,-2.0875]
+        ]
+      },
+      {
+        "hitboxId": "H40",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,-1.6475],
+          [-1.982,1.0525,-1.3325],
+          [-1.982,1.3275,-1.3325],
+          [-1.982,1.3275,-1.6475]
+        ]
+      },
+      {
+        "hitboxId": "H41",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,-1.6475],
+          [-1.972,0.79,-1.3325],
+          [-1.972,0.98,-1.3325],
+          [-1.972,0.98,-1.6475]
+        ]
+      },
+      {
+        "hitboxId": "H42",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,-1.2075],
+          [-1.982,1.0525,-0.8925],
+          [-1.982,1.3275,-0.8925],
+          [-1.982,1.3275,-1.2075]
+        ]
+      },
+      {
+        "hitboxId": "H43",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,-1.2075],
+          [-1.972,0.79,-0.8925],
+          [-1.972,0.98,-0.8925],
+          [-1.972,0.98,-1.2075]
+        ]
+      },
+      {
+        "hitboxId": "H44",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,-0.7675],
+          [-1.982,1.0525,-0.4525],
+          [-1.982,1.3275,-0.4525],
+          [-1.982,1.3275,-0.7675]
+        ]
+      },
+      {
+        "hitboxId": "H45",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,-0.7675],
+          [-1.972,0.79,-0.4525],
+          [-1.972,0.98,-0.4525],
+          [-1.972,0.98,-0.7675]
+        ]
+      },
+      {
+        "hitboxId": "H46",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,-0.3275],
+          [-1.982,1.0525,-0.0125],
+          [-1.982,1.3275,-0.0125],
+          [-1.982,1.3275,-0.3275]
+        ]
+      },
+      {
+        "hitboxId": "H47",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,-0.3275],
+          [-1.972,0.79,-0.0125],
+          [-1.972,0.98,-0.0125],
+          [-1.972,0.98,-0.3275]
+        ]
+      },
+      {
+        "hitboxId": "H48",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,0.1125],
+          [-1.982,1.0525,0.4275],
+          [-1.982,1.3275,0.4275],
+          [-1.982,1.3275,0.1125]
+        ]
+      },
+      {
+        "hitboxId": "H49",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,0.1125],
+          [-1.972,0.79,0.4275],
+          [-1.972,0.98,0.4275],
+          [-1.972,0.98,0.1125]
+        ]
+      },
+      {
+        "hitboxId": "H50",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,0.5525],
+          [-1.982,1.0525,0.8675],
+          [-1.982,1.3275,0.8675],
+          [-1.982,1.3275,0.5525]
+        ]
+      },
+      {
+        "hitboxId": "H51",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,0.5525],
+          [-1.972,0.79,0.8675],
+          [-1.972,0.98,0.8675],
+          [-1.972,0.98,0.5525]
+        ]
+      },
+      {
+        "hitboxId": "H52",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,0.9925],
+          [-1.982,1.0525,1.3075],
+          [-1.982,1.3275,1.3075],
+          [-1.982,1.3275,0.9925]
+        ]
+      },
+      {
+        "hitboxId": "H53",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,0.9925],
+          [-1.972,0.79,1.3075],
+          [-1.972,0.98,1.3075],
+          [-1.972,0.98,0.9925]
+        ]
+      },
+      {
+        "hitboxId": "H54",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,1.4325],
+          [-1.982,1.0525,1.7475],
+          [-1.982,1.3275,1.7475],
+          [-1.982,1.3275,1.4325]
+        ]
+      },
+      {
+        "hitboxId": "H55",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,1.4325],
+          [-1.972,0.79,1.7475],
+          [-1.972,0.98,1.7475],
+          [-1.972,0.98,1.4325]
+        ]
+      },
+      {
+        "hitboxId": "H56",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.982,1.0525,1.8725],
+          [-1.982,1.0525,2.1875],
+          [-1.982,1.3275,2.1875],
+          [-1.982,1.3275,1.8725]
+        ]
+      },
+      {
+        "hitboxId": "H57",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.972,0.79,1.8725],
+          [-1.972,0.79,2.1875],
+          [-1.972,0.98,2.1875],
+          [-1.972,0.98,1.8725]
+        ]
+      },
+      {
+        "hitboxId": "H58",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.978,0.895,2.44],
+          [-1.978,1.165,2.44],
+          [-1.978,1.165,2.2],
+          [-1.978,0.895,2.2]
+        ]
+      },
+      {
+        "hitboxId": "H59",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.928,0.9175,2.54],
+          [-1.928,0.9175,2.78],
+          [-1.928,1.1425,2.78],
+          [-1.928,1.1425,2.54]
+        ]
+      },
+      {
+        "hitboxId": "H60",
+        "name": "m1a2_sepv2_skirt_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": false,
+        "verts": [
+          [-1.878,0.94,2.88],
+          [-1.878,0.94,3.12],
+          [-1.878,1.12,3.12],
+          [-1.878,1.12,2.88]
+        ]
+      },
+      {
+        "hitboxId": "T01",
+        "name": "turret_cheek_R",
+        "physicalMm": 800,
+        "keMm": 850,
+        "ceMm": 1250,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.2494,-0.182,1.9],
+          [1.7247,-0.182,0.7967],
+          [1.7247,0.6986,0.6299],
+          [0.2494,0.6986,1.7332]
+        ]
+      },
+      {
+        "hitboxId": "T02",
+        "name": "turret_cheek_L",
+        "physicalMm": 800,
+        "keMm": 850,
+        "ceMm": 1250,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-1.7247,-0.182,0.7967],
+          [-0.2494,-0.182,1.9],
+          [-0.2494,0.6986,1.7332],
+          [-1.7247,0.6986,0.6299]
+        ]
+      },
+      {
+        "hitboxId": "T03",
+        "name": "mantlet",
+        "physicalMm": 300,
+        "keMm": 350,
+        "ceMm": 450,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-0.2909,-0.1302,1.9],
+          [0.2909,-0.1302,1.9],
+          [0.2909,0.3567,1.8615],
+          [-0.2909,0.3567,1.8615]
+        ]
+      },
+      {
+        "hitboxId": "T04",
+        "name": "turret_side_R",
+        "physicalMm": 350,
+        "keMm": 380,
+        "ceMm": 500,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [1.7247,-0.182,0.6171],
+          [1.7247,-0.182,-2.898],
+          [1.7247,0.6986,-2.898],
+          [1.7247,0.6986,0.6171]
+        ]
+      },
+      {
+        "hitboxId": "T05",
+        "name": "turret_side_L",
+        "physicalMm": 350,
+        "keMm": 380,
+        "ceMm": 500,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-1.7247,-0.182,-2.898],
+          [-1.7247,-0.182,0.6171],
+          [-1.7247,0.6986,0.6171],
+          [-1.7247,0.6986,-2.898]
+        ]
+      },
+      {
+        "hitboxId": "T06",
+        "name": "turret_rear",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [1.6831,-0.182,-2.898],
+          [-1.6831,-0.182,-2.898],
+          [-1.6831,0.6986,-2.898],
+          [1.6831,0.6986,-2.898]
+        ]
+      },
+      {
+        "hitboxId": "T07",
+        "name": "turret_roof",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [-1.6831,0.709,1.2329],
+          [1.6831,0.709,1.2329],
+          [1.6831,0.709,-2.898],
+          [-1.6831,0.709,-2.898]
+        ]
+      },
+      {
+        "hitboxId": "T08",
+        "name": "bustle_rack",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "external",
+        "turretLocal": true,
+        "verts": [
+          [0,0.276,-3.076],
+          [0,0.469,-3.076],
+          [0.78,0.469,-3.073],
+          [0.78,0.276,-3.073]
+        ]
+      },
+      {
+        "hitboxId": "T09",
+        "name": "bustle_rack",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "external",
+        "turretLocal": true,
+        "verts": [
+          [0,0.469,-3.077],
+          [0,0.782,-3.077],
+          [0.76,0.782,-3.072],
+          [0.76,0.469,-3.072]
+        ]
+      },
+      {
+        "hitboxId": "T10",
+        "name": "m1a2_sepv2_turret_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.5853,0.2833,0.9114],
+          [1.6365,0.1773,1.1026],
+          [1.6977,0.0507,1.016],
+          [1.6465,0.1567,0.8248]
+        ]
+      },
+      {
+        "hitboxId": "T11",
+        "name": "m1a2_sepv2_turret_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.4254,0.6139,0.8004],
+          [1.4824,0.496,0.9906],
+          [1.5388,0.3794,0.9015],
+          [1.4818,0.4974,0.7112]
+        ]
+      },
+      {
+        "hitboxId": "T12",
+        "name": "m1a2_sepv2_turret_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.5812,0.2917,0.6063],
+          [1.642,0.166,0.789],
+          [1.7018,0.0424,0.684],
+          [1.641,0.1681,0.5013]
+        ]
+      },
+      {
+        "hitboxId": "T13",
+        "name": "m1a2_sepv2_turret_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.4116,0.6425,0.4927],
+          [1.4767,0.508,0.676],
+          [1.5322,0.3931,0.572],
+          [1.4671,0.5276,0.3888]
+        ]
+      },
+      {
+        "hitboxId": "T14",
+        "name": "m1a2_sepv2_turret_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.0121,0.1954,1.6915],
+          [0.721,0.196,1.9028],
+          [0.7293,0.1711,1.9142],
+          [1.0204,0.1706,1.703]
+        ]
+      },
+      {
+        "hitboxId": "T15",
+        "name": "m1a2_sepv2_turret_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [0.8746,0.4686,1.5988],
+          [0.5919,0.4505,1.8171],
+          [0.6016,0.4255,1.8277],
+          [0.8844,0.4436,1.6093]
+        ]
+      },
+      {
+        "hitboxId": "T16",
+        "name": "m1a2_sepv2_turret_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.4769,0.1965,1.3529],
+          [1.1856,0.1971,1.5643],
+          [1.1947,0.1696,1.577],
+          [1.486,0.169,1.3656]
+        ]
+      },
+      {
+        "hitboxId": "T17",
+        "name": "m1a2_sepv2_turret_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.328,0.4994,1.2475],
+          [1.0452,0.4813,1.4658],
+          [1.056,0.4536,1.4775],
+          [1.3388,0.4717,1.2592]
+        ]
+      },
+      {
+        "hitboxId": "T18",
+        "name": "m1a2_sepv2_turret_era_R",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [1.3566,0.4874,0.05],
+          [1.3566,0.4874,0.55],
+          [1.55,0.0874,0.55],
+          [1.55,0.0874,0.05]
+        ]
+      },
+      {
+        "hitboxId": "T19",
+        "name": "m1a2_sepv2_turret_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.6465,0.1567,0.8248],
+          [-1.6977,0.0507,1.016],
+          [-1.6365,0.1773,1.1026],
+          [-1.5853,0.2833,0.9114]
+        ]
+      },
+      {
+        "hitboxId": "T20",
+        "name": "m1a2_sepv2_turret_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.4818,0.4974,0.7112],
+          [-1.5388,0.3794,0.9015],
+          [-1.4824,0.496,0.9906],
+          [-1.4254,0.6139,0.8004]
+        ]
+      },
+      {
+        "hitboxId": "T21",
+        "name": "m1a2_sepv2_turret_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.641,0.1681,0.5013],
+          [-1.7018,0.0424,0.684],
+          [-1.642,0.166,0.789],
+          [-1.5812,0.2917,0.6063]
+        ]
+      },
+      {
+        "hitboxId": "T22",
+        "name": "m1a2_sepv2_turret_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.4671,0.5276,0.3888],
+          [-1.5322,0.3931,0.572],
+          [-1.4766,0.508,0.676],
+          [-1.4116,0.6425,0.4927]
+        ]
+      },
+      {
+        "hitboxId": "T23",
+        "name": "m1a2_sepv2_turret_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.0204,0.1706,1.703],
+          [-0.7293,0.1712,1.9142],
+          [-0.721,0.196,1.9027],
+          [-1.0121,0.1954,1.6915]
+        ]
+      },
+      {
+        "hitboxId": "T24",
+        "name": "m1a2_sepv2_turret_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-0.8844,0.4436,1.6093],
+          [-0.6016,0.4255,1.8277],
+          [-0.5918,0.4505,1.8171],
+          [-0.8746,0.4686,1.5988]
+        ]
+      },
+      {
+        "hitboxId": "T25",
+        "name": "m1a2_sepv2_turret_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.486,0.169,1.3657],
+          [-1.1948,0.1696,1.577],
+          [-1.1856,0.1971,1.5642],
+          [-1.4769,0.1965,1.3529]
+        ]
+      },
+      {
+        "hitboxId": "T26",
+        "name": "m1a2_sepv2_turret_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.3388,0.4717,1.2592],
+          [-1.056,0.4536,1.4775],
+          [-1.0452,0.4813,1.4658],
+          [-1.328,0.4993,1.2475]
+        ]
+      },
+      {
+        "hitboxId": "T27",
+        "name": "m1a2_sepv2_turret_era_L",
+        "physicalMm": 10,
+        "keMm": 10,
+        "ceMm": 10,
+        "kind": "era",
+        "turretLocal": true,
+        "verts": [
+          [-1.5258,0.1374,0.31],
+          [-1.5258,0.1374,0.81],
+          [-1.3324,0.5374,0.81],
+          [-1.3324,0.5374,0.31]
+        ]
+      },
+      {
+        "hitboxId": "T28",
+        "name": "turret_hatch_01_front",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.2512,0.669,-0.3592],
+          [0.7988,0.669,-0.3592],
+          [0.7988,0.77,-0.3592],
+          [0.2512,0.77,-0.3592]
+        ]
+      },
+      {
+        "hitboxId": "T29",
+        "name": "turret_hatch_01_rear",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.7988,0.669,-0.9208],
+          [0.2512,0.669,-0.9208],
+          [0.2512,0.77,-0.9208],
+          [0.7988,0.77,-0.9208]
+        ]
+      },
+      {
+        "hitboxId": "T30",
+        "name": "turret_hatch_01_right",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.7988,0.669,-0.3592],
+          [0.7988,0.669,-0.9208],
+          [0.7988,0.77,-0.9208],
+          [0.7988,0.77,-0.3592]
+        ]
+      },
+      {
+        "hitboxId": "T31",
+        "name": "turret_hatch_01_left",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.2512,0.669,-0.9208],
+          [0.2512,0.669,-0.3592],
+          [0.2512,0.77,-0.3592],
+          [0.2512,0.77,-0.9208]
+        ]
+      },
+      {
+        "hitboxId": "T32",
+        "name": "turret_hatch_01_top",
+        "physicalMm": 40,
+        "keMm": 40,
+        "ceMm": 40,
+        "kind": "main",
+        "turretLocal": true,
+        "verts": [
+          [0.2512,0.77,-0.3592],
+          [0.7988,0.77,-0.3592],
+          [0.7988,0.77,-0.9208],
+          [0.2512,0.77,-0.9208]
+        ]
+      }
+    ],
+    "modules": [
+      {
+        "volumeId": "M01",
+        "name": "gun",
+        "min": [-0.187,-0.1302,-0.1783],
+        "max": [0.187,0.3878,1.4253],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M02",
+        "name": "turretRing",
+        "min": [-0.9619,1.3492,-0.7578],
+        "max": [0.9619,1.593,1.4578],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M03",
+        "name": "engine",
+        "min": [-1.0126,0.53,-3.0858],
+        "max": [1.0126,1.6893,-1.9917],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M04",
+        "name": "transmission",
+        "min": [-0.8708,0.7776,-3.7057],
+        "max": [0.8708,1.5381,-3.0722],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M05",
+        "name": "fuelTank",
+        "min": [0.4557,0.53,2.4394],
+        "max": [1.1645,1.3304,3.6479],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M06",
+        "name": "ammoRack",
+        "min": [-0.8831,-0.0625,-2.2119],
+        "max": [0.8831,0.595,-0.6914],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M07",
+        "name": "radio",
+        "min": [0.1039,-0.0784,-0.6273],
+        "max": [0.6234,0.336,0.0142],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M08",
+        "name": "optics",
+        "min": [-1.2,0.6445,-0.3545],
+        "max": [0.545,1.245,0.885],
+        "parts": [
+          {
+            "min": [-0.714,0.811,-0.3545],
+            "max": [-0.416,1.245,0.0025]
+          },
+          {
+            "min": [0.125,0.8725,-0.119],
+            "max": [0.275,0.9475,-0.105]
+          },
+          {
+            "min": [0.395,0.8725,-0.119],
+            "max": [0.545,0.9475,-0.105]
+          },
+          {
+            "min": [-1.2,0.6445,0.22],
+            "max": [-0.4,0.884,0.885]
+          }
+        ],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "M09",
+        "name": "trackL",
+        "min": [-1.715,0.043,-3.628],
+        "max": [-1.135,1.4498,3.3887],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M10",
+        "name": "trackR",
+        "min": [1.135,0.043,-3.628],
+        "max": [1.715,1.4498,3.3887],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "M11",
+        "name": "roofGun",
+        "min": [-0.3548,-0.2808,-0.1368],
+        "max": [0.2178,0.1649,0.8806],
+        "parts": [
+          {
+            "min": [-0.0621,-0.0603,-0.0288],
+            "max": [0.0621,0.0216,0.0864]
+          },
+          {
+            "min": [-0.2155,-0.06,-0.1368],
+            "max": [0.2178,0.1649,0.8806]
+          },
+          {
+            "min": [-0.3548,-0.2808,-0.1296],
+            "max": [0.2106,0.1494,0.1152]
+          },
+          {
+            "min": [-0.2018,-0.0338,0.013],
+            "max": [0.1818,0.1188,0.1696]
+          }
+        ],
+        "turretLocal": false
+      }
+    ],
+    "crew": [
+      {
+        "volumeId": "C01",
+        "name": "driver",
+        "min": [-0.2297,0.8842,1.9628],
+        "max": [0.2297,1.2697,3.8224],
+        "turretLocal": false
+      },
+      {
+        "volumeId": "C02",
+        "name": "gunner",
+        "min": [-0.8011,-0.83,-0.1831],
+        "max": [-0.3417,0.5221,0.5518],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "C03",
+        "name": "commander",
+        "min": [-0.7774,-1.0271,-0.5817],
+        "max": [-0.3677,0.3377,0.261],
+        "turretLocal": true
+      },
+      {
+        "volumeId": "C04",
+        "name": "loader",
+        "min": [0.3677,-1.04,-0.0059],
+        "max": [0.8271,0.6402,0.4461],
+        "turretLocal": true
+      }
+    ]
+  },
+  "geometryHash": "4680754e",
+  "metadataHash": "3ae9c5a0",
+  "presentationAnchor": {
+    "xM": 0.0005,
+    "zM": 0.0537
+  },
+  "presentationHash": "bf0cf87d",
+  "presentationProjection": {
+    "centerYM": 2.0996,
+    "topHalfM": 6.3946,
+    "sideHalfM": 3.1973
+  },
+  "appearance": {
+    "version": 1,
+    "issues": [],
+    "roles": {
+      "wheelTire": 2,
+      "wheelDish": 6,
+      "suspensionLink": 1,
+      "suspensionJoint": 1,
+      "trackHardware": 4,
+      "trackBand": 2,
+      "trackPad": 1,
+      "trackPadSimplified": 1,
+      "gunmetal": 13,
+      "fittingPaint": 6,
+      "armorPaint": 12,
+      "gearShadow": 3,
+      "opticGlass": 3,
+      "wood": 1,
+      "unclassified": 23,
+      "machineGun": 9,
+      "ammoBox": 1,
+      "canvas": 1,
+      "canvasPale": 1
+    }
+  },
+  "muzzleBore": {
+    "tagged": 1,
+    "rims": 0,
+    "physicalRims": 1,
+    "physicalFloors": 1,
+    "discs": 0,
+    "authored": 0,
+    "fallback": 1
+  },
+  "vehicleMarkings": {
+    "total": 4,
+    "insignia": 1,
+    "designation": 1,
+    "verifiedInsignia": 1,
+    "verifiedDesignation": 1,
+    "minimumVisibilityRatio": 0.6666667,
+    "codes": ["US:us-star:23"]
+  },
+  "assets": {
+    "angle": {
+      "file": "m1a1_abrams_aim_angle.webp",
+      "width": 512,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 30736,
+      "sha256": "5236cc4c254b73d53cfe0cf53c79eccd5c9c7e94e9565296f73be716edce8d52",
+      "thumbnail": {
+        "file": "thumbs/m1a1_abrams_aim_angle.webp",
+        "width": 256,
+        "height": 256,
+        "mime": "image/webp",
+        "bytes": 12332,
+        "sha256": "550b93a74f2308d779b58772d134a61ac7596f2ce5a2288419550831895426e9"
+      }
+    },
+    "top": {
+      "file": "m1a1_abrams_aim_top.webp",
+      "width": 512,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 17296,
+      "sha256": "62b341402397d4cc52c680f22ab101574a38329b79cf7d26681bd20afaf941c0"
+    },
+    "side": {
+      "file": "m1a1_abrams_aim_side.webp",
+      "width": 512,
+      "height": 256,
+      "mime": "image/webp",
+      "bytes": 15130,
+      "sha256": "45f71bc33b0f48c723c07f6a2c1b5dfbe291119481064c0c9678e396926ecaf4"
+    },
+    "topSilhouette": {
+      "file": "m1a1_abrams_aim_top_silhouette.png",
+      "width": 128,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 1394,
+      "sha256": "73c10a151ee96247c8f40c41a1b3993cfb5d64a6a20fc9e295e38df59228761d"
+    },
+    "sideSilhouette": {
+      "file": "m1a1_abrams_aim_side_silhouette.png",
+      "width": 256,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 4607,
+      "sha256": "2a9387b636ce1f04cddf81afbf08965b8cdad6864c5af7dd7ba422de241acf07"
+    },
+    "armorSide": {
+      "file": "m1a1_abrams_aim_armor_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 30946,
+      "sha256": "2daa486478c0f433de62ad4b03b12f8d69eca39045d260a6e2b9c1c74d868d72"
+    },
+    "modulesSide": {
+      "file": "m1a1_abrams_aim_modules_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 31558,
+      "sha256": "afbc3eec11fc2ab337894fd218c273b4cdc4060c02c25fc412894bb4978a2eae"
+    },
+    "crewSide": {
+      "file": "m1a1_abrams_aim_crew_side.webp",
+      "width": 1024,
+      "height": 512,
+      "mime": "image/webp",
+      "bytes": 30358,
+      "sha256": "aa2f3d1a66753b64f9e48f9e31a3bf3e9481d651f7b421cf0d32baafae3b3c5e"
+    },
+    "markings": {
+      "file": "m1a1_abrams_aim_markings.png",
+      "width": 256,
+      "height": 128,
+      "mime": "image/png",
+      "bytes": 34686,
+      "sha256": "0cb7c6570b524c4f9b66fe2f18ffee3cf775b31c550af7776c72f6d8f0c35478"
+    },
+    "technicalLabels": {
+      "file": "m1a1_abrams_aim_technical.json",
+      "mime": "application/json",
+      "bytes": 5021,
+      "sha256": "7bd46486b76c49cf37c6bb6d5c63f31d446d71d754885b54eb90982931816762"
+    }
+  }
+}

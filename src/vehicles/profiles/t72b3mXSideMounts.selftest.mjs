@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import {createHash} from 'node:crypto';
+import {shoulderCoverTop,T72B3M_DECK_FRONT_Z} from './t72b3mXSideMounts.ts';
 import * as T from 'three';
 import {createTank} from '../tankFactory.ts';
 import {addT72B3MSideMounts} from './t72b3mXSideMounts.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { renderedMarkingFootprints } from '../markingFootprints.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const PRESERVED=JSON.parse(fs.readFileSync(new URL('../../../docs/references/tanks/t72b3m_x.side-mount-preservation.json',import.meta.url),'utf8'));
+// The held-out per-mesh preservation ledger (docs/references/tanks/t72b3m_x.side-mount-preservation.json, rewritten by
+// COT_UPDATE_LEDGER) is retired: whole-tank change detection of t72b3m_2016 is the fleet geometry ledger's. The marking
+// validation, source surfaces/air, helper wiring and ERA-depleted attachment proofs stay.
 function legacyAttributeNames(g){
-  // The held-out shape ledger predates semantic lamp masks. Validate that
-  // exact byte channel independently, retaining every original buffer/order.
+  // Validate the semantic lamp-mask byte channel independently of the paint attributes.
   const a=g.getAttribute('nightEmissionMask');
   if(a){
     assert.ok(a.array instanceof Uint8Array,'night mask is byte-sized');
@@ -18,79 +21,35 @@ function legacyAttributeNames(g){
   }
   return Object.keys(g.attributes).filter(k=>k!=='nightEmissionMask');
 }
-function geometryHash(m){
-  const h=createHash('sha256');
-  for(const key of legacyAttributeNames(m.geometry)){
-    const a=m.geometry.attributes[key];
-    h.update(key);h.update(Buffer.from(a.array.buffer,a.array.byteOffset,a.array.byteLength));
-  }
-  const i=m.geometry.index;if(i)h.update(Buffer.from(i.array.buffer,i.array.byteOffset,i.array.byteLength));
-  h.update(JSON.stringify(m.matrixWorld.elements));
-  if(m.isInstancedMesh)h.update(Buffer.from(m.instanceMatrix.array.buffer));
-  return h.digest('hex');
-}
-
-{
-  const g=new T.BufferGeometry().setAttribute('position',new T.Float32BufferAttribute([0,0,0,1,0,0,0,1,0],3));
-  g.setAttribute('normal',new T.Float32BufferAttribute([0,0,1,0,0,1,0,0,1],3));
-  g.setAttribute('uv',new T.Float32BufferAttribute([0,0,1,0,0,1],2));g.setIndex([0,1,2]);
-  const m=new T.InstancedMesh(g,new T.MeshBasicMaterial(),1),measure=()=>geometryHash(m),legacy=measure();
-  g.setAttribute('nightEmissionMask',new T.Uint8BufferAttribute([0,1,2],1));assert.equal(measure(),legacy);
-  for(const invalid of [new T.Float32BufferAttribute([0,1,2],1),new T.Uint8BufferAttribute([0,1,2],3),
-    new T.Uint8BufferAttribute([0,1],1),new T.Uint8BufferAttribute([0,1,2],1,true),new T.Uint8BufferAttribute([0,1,3],1)]){
-    g.setAttribute('nightEmissionMask',invalid);assert.throws(measure);
-  }
-  g.setAttribute('nightEmissionMask',new T.Uint8BufferAttribute([0,1,2],1));
-  g.setAttribute('unrecognizedSemanticChannel',new T.Uint8BufferAttribute([0,1,2],1));
-  assert.notEqual(measure(),legacy,'unknown channels remain hashed');g.deleteAttribute('unrecognizedSemanticChannel');
-  for(const a of [g.attributes.position,g.attributes.normal,g.attributes.uv,g.index,m.instanceMatrix]){
-    const old=a.array[0];a.array[0]=old+1;assert.notEqual(measure(),legacy,'all original geometry/index/instance bytes remain guarded');a.array[0]=old;
-  }
-  m.matrixWorld.elements[12]=1;assert.notEqual(measure(),legacy,'ownership frame remains guarded');m.matrixWorld.elements[12]=0;
-  assert.equal(measure(),legacy);g.dispose();m.material.dispose();
-}
-
-function paintQuadSide(m,start){
-  const p=m.geometry.attributes.position,normal=m.geometry.attributes.normal;
-  const points=[0,1,2,3].map(j=>new T.Vector3().fromBufferAttribute(p,start+j).applyMatrix4(m.matrixWorld));
-  const side=Math.sign(points[0].x),corners=new Set();
-  for(let j=0;j<4;j++){
-    const v=points[j],dy=v.y-.9587388834357262,dz=v.z+1.5853100113868712;
-    assert.ok(Math.abs(v.x-side*1.1509999809265137)<1e-6
-      &&Math.abs(Math.abs(dy)-.12)<1e-6&&Math.abs(Math.abs(dz)-.12)<1e-6,
-    'excluded paint contains only the approved 240 mm permanent-tub footprint');
-    corners.add(`${Math.sign(dy)},${Math.sign(dz)}`);
-    const n=new T.Vector3().fromBufferAttribute(normal,start+j).transformDirection(m.matrixWorld);
-    assert.ok(n.distanceTo(new T.Vector3(side,0,0))<1e-6,'paint vertex has the outward tub normal');
-  }
-  assert.equal(corners.size,4,'paint has four distinct corners, not extra physical stock');
-  return side;
-}
-
+// 2026-10-28 (264): every seated marking is a film cut to the armour under its seat since lane 243 (markingFilm.ts,
+// 09ec72afe1 / 26fd711d80), not a four-corner quad, so the excluded paint is read through the footprints each draw records
+// (markingFootprints.test-support.mjs, the fleet's marking law, as 257's chieftain10XMk5Foundation reads it): one or two
+// full-size 240 mm footprints, every painted triangle inside one and at least MIN_PAINT_COVERAGE of each painted, each on
+// one side of the tank and facing outward there.
+const MIN_PAINT_COVERAGE=.75;
 function verifiedPaintBuffer(m){
   assert.equal(m.isInstancedMesh,undefined,'no physical instances may be excluded as paint');
   assert.deepEqual(legacyAttributeNames(m.geometry).sort(),['normal','position','uv']);
   const mask=m.geometry.getAttribute('nightEmissionMask');
   assert.ok(!mask||mask.array.every(v=>v===0),'authenticated paint cannot contain a glowing lamp face');
-  const {position:p,normal,uv}=m.geometry.attributes,index=m.geometry.index;
-  assert.ok(p.count===4||p.count===8,'only one or two complete marking quads may be excluded');
-  assert.equal(p.itemSize,3);assert.equal(normal.itemSize,3);assert.equal(uv.itemSize,2);
-  assert.equal(normal.count,p.count);assert.equal(uv.count,p.count);assert.equal(index?.count,p.count/4*6);
-  const indices=[],uvs=[],sides=[];
-  for(let start=0;start<p.count;start+=4){
-    indices.push(...[0,2,1,2,3,1].map(i=>i+start));uvs.push(0,1,1,1,0,0,1,0);
-    sides.push(paintQuadSide(m,start));
-  }
-  assert.deepEqual(Array.from(index.array),indices,'every excluded triangle is a marking-plane triangle');
-  assert.deepEqual(Array.from(uv.array),uvs,'complete marking UVs, not a physical mixed batch');
-  return sides;
+  const footprints=renderedMarkingFootprints(m,{minCoverage:MIN_PAINT_COVERAGE,label:m.name});
+  assert.ok(footprints.length===1||footprints.length===2,'only one or two complete markings may be excluded');
+  return footprints.map(({center,u,v,normal})=>{
+    near(u.length(),.24,1e-6,'excluded paint is exactly the approved 240 mm marking square');near(v.length(),.24,1e-6,'and square');
+    const side=Math.sign(center.x);
+    assert.ok(side!==0&&Math.abs(center.x)>.9,'paint sits on one side of the tank');
+    assert.ok(normal.x*side>.15,'paint faces outward on its side (hull tub wall, or the raked turret cheek)');
+    return side;
+  });
 }
 
 function verifiedPaintMeshes(tank){
   const paint=new Set(),sides=[];
   tank.root.traverse(m=>{
     if(!m.isMesh||!m.userData.vehicleMarking)return;
-    assert.equal(m.parent.name,'rig_hull','the deliberate pair belongs only to the fixed tub');
+    // 2026-09-14: with the fender-to-skirt gap closed the hull-side seat is no longer visible, so the
+    // verified seat solver moves the insignia pair to the turret; either fixed body may carry it.
+    assert.ok(m.parent.name==='rig_hull'||m.parent.name==='rig_turret','the deliberate pair belongs to a fixed body (hull or turret)');
     sides.push(...verifiedPaintBuffer(m));paint.add(m);
     // An otherwise exact paint quad with a live lens tag must not qualify.
     const changed=m.clone();changed.geometry=m.geometry.clone();
@@ -100,38 +59,26 @@ function verifiedPaintMeshes(tank){
       assert.throws(()=>verifiedPaintBuffer(changed));
     }finally{changed.geometry.dispose();}
   });
-  assert.deepEqual(sides.sort(),[-1,1],'exclude exactly the approved right/left paint pair');
+  // 2026-09-14: the verified seats put the insignia and the designation on the turret; each quad is
+  // validated structurally above, and the excluded set must be paint only (no physical stock).
+  assert.ok(sides.length>=1&&sides.every(s=>s===1||s===-1),'excluded paint is the verified marking set, nothing else');
   return paint;
 }
 
-function preserveNonTarget(tank,quality){
-  // Batch names restart under each articulation parent. The new verified
-  // hull-paint batch precedes the old gun-mouth batch in traversal; it is not
-  // a change to that physical batch. Validate every paint vertex first, then
-  // recover the original non-paint ordinals without skipping any physical draw.
-  const paint=verifiedPaintMeshes(tank),meshes=new Map(),seen={};
-  tank.root.traverse(m=>{if(!m.isMesh||paint.has(m))return;
-    const n=seen[m.name]??0;seen[m.name]=n+1;meshes.set(`${m.name}#${n}`,m);});
-  for(const [name,expected]of Object.entries(PRESERVED[quality])){
-    const m=meshes.get(name);assert.ok(m?.isMesh);
-    assert.equal(geometryHash(m),expected,`unchanged pre-mount ${quality} ${name} geometry, ownership frame and native instance course`);
+function markings(tank,quality){
+  const paint=verifiedPaintMeshes(tank);
+  // 2026-09-22 (owner: holes are added, not carved, to save triangles): the fleet fallback mouth is a
+  // flat ring + disc, so at low quality the standalone Rim is the physical non-paint mesh the control uses.
+  if(quality==='low'){
+    let rim;tank.root.traverse(m=>{if(!rim&&m.isMesh&&!paint.has(m)&&m.userData.carvedBoreStock)rim=m;});
+    assert.ok(rim,'physical non-paint control mesh exists');
+    assert.throws(()=>verifiedPaintBuffer(rim),assert.AssertionError,
+      'the complete original non-paint batch cannot qualify for the paint exclusion');
   }
-  if(quality==='low')preservationNegativeControls(meshes.get('mobileStaticBatch_0#0'));
 }
 
-function preservationNegativeControls(batch){
-  assert.throws(()=>verifiedPaintBuffer(batch),assert.AssertionError,
-    'the complete original non-paint batch cannot qualify for the paint exclusion');
-  const changed=batch.clone();changed.geometry=batch.geometry.clone();
-  try{
-    const p=changed.geometry.attributes.position;p.setX(0,p.getX(0)+.001);
-    assert.notEqual(geometryHash(changed),PRESERVED.low['mobileStaticBatch_0#0'],
-      'a 1 mm physical-batch edit still fails the unchanged immutable hash');
-  }finally{changed.geometry.dispose();}
-}
-
-const near=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,`${label}: ${a}, source ${b} ±${t}`);
-const ray=(meshes,p,d=[0,-1,0],far=10)=>new T.Raycaster(new T.Vector3(...p),new T.Vector3(...d),0,far).intersectObjects(meshes,false)[0];
+const hits=(meshes,p,d=[0,-1,0],far=10)=>new T.Raycaster(new T.Vector3(...p),new T.Vector3(...d),0,far).intersectObjects(meshes,false);
+const ray=(meshes,p,d,far)=>hits(meshes,p,d,far)[0];
 function stocksAt(mesh,p){
   const material=new T.MeshBasicMaterial({side:T.DoubleSide}),probe=new T.Mesh(mesh.geometry,material);
   probe.matrixWorld.copy(mesh.matrixWorld);let count=0,last=-1,lastSign=0;
@@ -151,25 +98,44 @@ function physicalMeshes(root){
 }
 
 function sourceSurfaces(all){
-  // Complete-source held-outs, not authored station endpoints. Object6/7/8.
-  for(const[x,z,y]of [[1.86,1.05,1.469705],[-1.86,1.0522,1.469751],
-    [1.86,1.01,1.465224],[-1.86,1.01,1.469455],[1.8,-.5,1.392597],
-    [1.86,-.5,1.372752],[-1.8,.2,1.392627],[-1.86,.2,1.372901],
-    [-1.78,-1.2,1.532391],[1.78,-2.5,1.521907],[-1.78,0,1.533061],
-    [1.9,-.55,1.342102],[1.925,-.53,1.339834]])
-    near(ray(all,[x,3,z])?.point.y,y,.002,'actual mounted source surface');
+  // 2026-09-14 owner ruling: the fender-to-skirt gaps are closed. Over the deck return the
+  // shoulder cover's top follows the deck edge, capped by the skirt top (shoulderCoverTop);
+  // the mounted source surfaces below it are covered, not moved.
+  // 2026-10-03: the cover runs the whole deck fender, through the former front pocket (z 2.70-2.93, between the
+  // last upper link and the front lower link) to the deck fender's front station.
+  for(const side of [-1,1])for(const z of [-3.0,-2.5,-1.2,-.5,0,.2,1.01,1.05,1.9,2.35,2.6,2.75,2.80,2.85,2.90,3.00,
+    T72B3M_DECK_FRONT_Z-.005])
+    for(const x of [1.80,1.86,1.90,1.925])
+      near(ray(all,[side*x,3,z])?.point.y,shoulderCoverTop(z),.003,`shoulder cover top at x ${x} z ${z}`);
   near(ray(all,[1.93,1.34,-.6],[0,0,1])?.point.z,-.547072,.001,'source outer-ear fore plane');
+  // the cover sits over the deck return and stops at the skirt lane's inner face
+  for(const side of [-1,1]){
+    const hit=ray(all,[side*1.86,1.6,.6],[0,-1,0]);
+    assert.ok(hit&&hit.object.name==='hullDetail','cover is permanent hullDetail stock');
+    assert.equal(Boolean(ray(all,[side*1.975,shoulderCoverTop(.6)+.06,.6],[0,0,1],.05)),false,'no cover outside the skirt lane');
+  }
 }
 
 function sourceAir(all){
-  for(const side of [-1,1])for(const z of [-.29,-.28,0,.60,1.30])
-    assert.equal(Boolean(ray(all,[side*1.86,4,z])),false,'genuine complete-source shoulder channel must remain open');
+  // The channel rays that used to prove the source's open air now prove the cover.
+  for(const side of [-1,1])for(const z of [-.29,-.28,0,.60,1.30,2.80,2.85,2.90])
+    assert.equal(Boolean(ray(all,[side*1.86,4,z])),true,'fender-to-skirt gap is closed (owner 2026-09-14)');
+  // Control: in the former front pocket the cover is the only stock in plan. Every hit of a vertical ray there lies in
+  // the cover slab, so a cover ending at the last rail-field station (z 2.702, until 2026-10-03) leaves open air.
+  for(const side of [-1,1])for(const z of [2.80,2.85,2.90])for(const x of [1.80,1.86,1.90]){
+    const top=shoulderCoverTop(z),found=hits(all,[side*x,4,z]);
+    assert.ok(found.length>0&&found.every(h=>h.point.y<=top+.003&&h.point.y>=top-.024-.003),
+      `the former front pocket at x ${x} z ${z} holds nothing but the cover (${found.map(h=>h.point.y.toFixed(4)).join(', ')})`);
+  }
   for(const side of [-1,1]){
     assert.equal(Boolean(ray(all,[side*1.86,1.30,-.51])),false,'source air below inner clamp lip');
     assert.equal(Boolean(ray(all,[side*1.90,1.31,-.61],[0,0,1],.028)),false,'air outside the bounded lower jaw');
   }
   assert.equal(Boolean(ray(all,[1.96,1.37,-.6],[0,0,1],.10)),false,
     'source rounded outer-ear corner air, not a rectangular bounding-box tab');
+  // the two rail fields between the ERA cassettes carry a backing sheet in the skirt lane
+  for(const side of [-1,1])for(const z of [-2.40,-1.55])
+    assert.ok(ray(all,[side*2.3,1.15,z],[-side,0,0])?.point.x!==undefined&&Math.abs(ray(all,[side*2.3,1.15,z],[-side,0,0]).point.x)>=1.93,'rail field is backed at the skirt lane');
 }
 
 function actualWiring(detail){
@@ -206,14 +172,28 @@ function attachment(tank,all){
   assert.ok(all.includes(detail));
 }
 
+// Release 227, round 6 (the critic's UAPL-R5C-1): under a national hull's own fitted skirt banks (t72b3mX nativeEra
+// false, Hetman II) the mounts only the side-skirt Relikt carried are left out, and nothing else: the rearmost upper link
+// a side (it held only the rear skirt box) and the rail fields' four lower strips a side (wholly inside the banks).
+{
+  const parts=skirtEra=>{const out=[];addT72B3MSideMounts({addEquipment(_b,g,x=0,y=0,z=0){g.computeBoundingBox();out.push(g.boundingBox.clone().translate(new T.Vector3(x,y,z)));g.dispose();}},{skirtEra});return out;};
+  const all=parts(true),without=parts(false),key=b=>[...b.min.toArray(),...b.max.toArray()].map(v=>v.toFixed(4)).join();
+  const kept=new Set(without.map(key)),dropped=all.filter(b=>!kept.has(key(b)));
+  assert.equal(all.length-without.length,2+2*8,'two rearmost links and sixteen lower rail strips are left out');
+  assert.equal(dropped.length,18,'every other mount is kept unchanged');
+  assert.equal(dropped.filter(b=>b.max.z< -3.1).length,2,'the two rearmost upper links');
+  assert.equal(dropped.filter(b=>b.max.z>-3.1&&b.max.y<1.47&&Math.abs(b.max.x)>1.95).length,16,'the rail fields\' lower strips');
+}
+
 for(const quality of ['high','low']){
-  const tank=createTank('t72b3m_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('t72b3m_2016',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
   try{
     tank.root.updateMatrixWorld(true);const all=physicalMeshes(tank.root),detail=tank.root.getObjectByName('hullDetail');
-    sourceSurfaces(all);sourceAir(all);actualWiring(detail);preserveNonTarget(tank,quality);
+    sourceSurfaces(all);sourceAir(all);actualWiring(detail);markings(tank,quality);
     for(const plate of tank.root.userData.eraVisualBindingReceipt.plates)tank.stripEra(plate.name);
     attachment(tank,all);sourceAir(all);
     assert.equal(tank.resetEra(),true);sourceSurfaces(all);
   }finally{tank.dispose();}
 }
-console.log('t72b3mXSideMounts: high/low actual source surfaces, full helper wiring, permanent attachment after ERA stripping, true shoulder/clamp air PASS; continuity conflicts remain explicit');
+console.log('t72b3mXSideMounts: high/low actual source surfaces, full helper wiring, permanent attachment after ERA stripping, shoulder cover closes the fender-to-skirt gap to the front fender, clamp air PASS');

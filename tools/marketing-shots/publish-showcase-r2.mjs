@@ -1,3 +1,4 @@
+// Big output (every film, any other file of 256 KB or more) belongs on Vercel Blob: after this tool, run `node tools/blob-media.mjs adopt --sweep` and `families --write` (media-blob-279; tools/blob-media-cutover.selftest.mjs fails while a big file is in public/media).
 // Publish the approved UI-only R2 masters as efficient web renditions plus
 // contact sheets and one page-coverage manifest.
 
@@ -7,6 +8,8 @@ import {
 } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { filteredStill, masterFilter } from '../media-r5/master-filter.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
@@ -23,7 +26,17 @@ const reviewRawDir = resolve(ROOT, 'shots/showcase-r2/review-sheets');
 const config = JSON.parse(readFileSync(join(HERE, 'showcase-r2.json'), 'utf8'));
 const report = JSON.parse(readFileSync(reportFile, 'utf8'));
 
-if (report.totals?.images !== config.expectedCount
+// --only <id,...> (2026-10-15, the manual's partial re-capture): re-encode just those shots from --raw; every other
+// shot keeps its public webp and its manifest entry as published. The report (grade-showcase-r2.mjs --only) must pass
+// each of them.
+const only = option('only', null)?.split(',').map((id) => id.trim()).filter(Boolean) ?? null;
+const published = only ? JSON.parse(readFileSync(join(outDir, 'manifest.json'), 'utf8')) : null;
+if (only) {
+  for (const id of only) {
+    if (!config.shots.some((shot) => shot.id === id)) throw new Error(`--only names no shot ${id}`);
+    if (!report.rows?.some((row) => row.id === id && row.passed)) throw new Error(`--only ${id}: no passing row in ${reportFile}`);
+  }
+} else if (report.totals?.images !== config.expectedCount
     || report.totals?.passed !== config.expectedCount
     || report.totals?.failed !== 0) {
   throw new Error(`R2 quality gate must be ${config.expectedCount}/${config.expectedCount}: ${JSON.stringify(report.totals)}`);
@@ -37,7 +50,7 @@ const preservedPublicFiles = new Set(config.shots
   .map((shot) => `${shot.id}.webp`));
 for (const directory of [outDir, processDir, reviewRawDir]) {
   for (const file of readdirSync(directory).filter((name) => /\.(?:png|webp)$/i.test(name))) {
-    if (directory === outDir && preservedPublicFiles.has(file)) continue;
+    if (directory === outDir && (preservedPublicFiles.has(file) || (only && !only.includes(file.replace(/\.webp$/i, ''))))) continue;
     rmSync(join(directory, file));
   }
 }
@@ -46,8 +59,10 @@ const run = (command, commandArgs, label) => {
   const result = spawnSync(command, commandArgs, { cwd: ROOT, stdio: 'inherit' });
   if (result.status !== 0) throw new Error(`${label} failed`);
 };
-const encodeWebp = (input, output, width, height, quality = 84) => {
-  if (!existsSync(input)) throw new Error(`Missing source image: ${input}`);
+const FILTER = masterFilter(); // optional local pass over the source pictures (media-r5/master-filter.mjs)
+const encodeWebp = (source, output, width, height, quality = 84) => {
+  if (!existsSync(source)) throw new Error(`Missing source image: ${source}`);
+  const input = filteredStill(source, join(tmpdir(), 'cot-master-filter', 'showcase'), `showcase-${basename(source).replace(/\.[^.]+$/, '')}`, FILTER);
   run('cwebp', [
     '-quiet', '-mt', '-m', '6', '-q', String(quality), '-sharp_yuv',
     '-resize', String(width), String(height), input, '-o', output,
@@ -115,6 +130,11 @@ const mapFor = (shot) => {
 };
 
 const shots = config.shots.map((shot) => {
+  if (only && !only.includes(shot.id)) {
+    const kept = published.shots.find((entry) => entry.id === shot.id);
+    if (!kept) throw new Error(`--only: ${shot.id} has no published entry to keep`);
+    return kept;
+  }
   const quality = qualityById.get(shot.id);
   if (!quality?.passed) throw new Error(`Missing passing quality row for ${shot.id}`);
   const isMobile = shot.sourceType === 'mobile';

@@ -6,6 +6,8 @@ import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import * as THREE from 'three';
 import { ownFittingGeometry, disposeOwnedFittingGeometry } from './ownedFittingGeometry.ts';
+import { staticMergePartsOf } from './staticMergeParts.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 const files = new Map([
   [new URL('./profiles/kit.ts', import.meta.url).href, [
@@ -81,15 +83,35 @@ function digest(root) {
 
 function fittingRecords(root) {
   const records = new Map();
+  const add = (mesh, geometry) => {
+    if (records.has(geometry)) return;
+    const record = { mesh, disposals: 0 };
+    geometry.addEventListener('dispose', () => record.disposals++);
+    records.set(geometry, record);
+  };
   root.traverse(object => {
-    if (!object.isMesh || typeof object.userData.fittingSlot !== 'string') return;
-    if (!records.has(object.geometry)) {
-      const record = { mesh: object, disposals: 0 };
-      object.geometry.addEventListener('dispose', () => record.disposals++);
-      records.set(object.geometry, record);
-    }
+    if (!object.isMesh) return;
+    // Battle builds fold contiguous same-material runs into one draw (staticDrawMerge.ts); its side table
+    // keeps each source buffer, which the visual still releases exactly once.
+    const parts = staticMergePartsOf(object);
+    for (const part of parts) if (typeof part.userData.fittingSlot === 'string') add(object, part.geometry);
+    if (!parts.length && typeof object.userData.fittingSlot === 'string') add(object, object.geometry);
   });
-  assert.equal(records.size, 13, 'all thirteen actual shared-kit merged fitting buffers');
+  // 2026-10-06 (accessory round 2): the shared machine gun's loaded feed moved the can from gunmetalAmmo to its
+  // own ammoCan slot and added a cartridge-belt slot: one more owned buffer per gun (m1a1_abrams_hc 16 -> 17, challenger3 14 -> 15).
+  // 2026-10-08 (tank-accessories round 5): the m1a1_abrams_hc loader's American M2 is the shared Browning construction (its can and
+  // belt rounds in their own slots, as every shared gun's): one more owned buffer (m1a1_abrams_hc 17 -> 18).
+  // 2026-10-16 (226 gate): VH.14 (76ef67d65, every drawn gun works) makes the m1a1_abrams_hc's guns working stations: the
+  // loader's 7.62 mm M240 (body, mount and can, the can and belt riding the pitch rig) and the commander's station take
+  // their own working slots, and the separate pintle can and belt slots fold into the station's; VEH-13 (TRACK-DECOR)
+  // renames the spare links' slot (spareTrack -> spareLink). One owned buffer fewer (m1a1_abrams_hc 18 -> 17).
+  // 2026-10-21 (715151d24c, the distinct M1A1 marks): the Heavy Common's roof jerry-can pair (m1a1hc-roof-cans) is a
+  // shared fitting with its own dark and detail buffers (m1a1_abrams_hc 17 -> 19).
+  // 2026-11-04 (release 268, the M1A1 shell from the owner's model, 6da16eebc0; blind A/B m1r2: "the loader's hatch
+  // shows two overlapping rings"): the loader M240 station's own skate race (its ring, a detail buffer) is gone; the
+  // one skate ring is the turret's, round the loader's hatch (profiles/abrams.ts tejasRoofKitTurretStage3). One owned
+  // buffer fewer (m1a1_abrams_hc 19 -> 18).
+  assert.equal(records.size, root.getObjectByName('fitting_americanRws_standard') ? 18 : 15, 'all actual shared-kit mount and articulated weapon buffers');
   return records;
 }
 
@@ -104,7 +126,8 @@ async function nativeChild(reference) {
   const { getSpec } = await import('./specs.ts');
   const { createTankState } = await import('../sim/movement.ts');
   const results = []; let buffers = 0, detachedCases = 0, batchCases = 0;
-  for (const id of ['m1a2', 'challenger_3x']) for (const quality of ['high', 'low']) for (const batchStatic of [false, true]) {
+  for (const id of ['m1a1_abrams_hc', 'challenger3']) for (const quality of ['high', 'low']) for (const batchStatic of [false, true]) {
+    await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
     const options = { quality, materialMode: 'geometry-only', proceduralOnly: true, camoSeed: 4242, decor: true,
       batchStatic, deferStaticBatch: !batchStatic, battleDetailLod: batchStatic };
     const a = createTank(id, null, options), b = createTank(id, null, options);
@@ -129,7 +152,8 @@ async function nativeChild(reference) {
         assert.ok(groups.length > 0);
         a.syncFromState(createTankState(getSpec(id), new THREE.Vector3(), 0), 0, 150);
         assert.ok(groups.every(group => group.parent === null), 'far detail really leaves the scene');
-        assert.ok([...first.values()].some(record => !a.root.getObjectById(record.mesh.id)), 'fitting buffer lives in detached detail');
+        assert.ok([...first.values()].every(record => a.root.getObjectById(record.mesh.id)),
+          'working fittings remain resident while cosmetic detail detaches');
         detachedCases++;
       }
     }
@@ -173,7 +197,7 @@ if (process.argv.includes('--native-child')) {
   };
   const before = run(true), after = run(false);
   assert.deepEqual(after, before, 'all native geometry/material/metadata/rig/instance/LOD results stay exact');
-  assert.equal(after.builds, 16); assert.equal(after.buffers, 208);
+  assert.equal(after.builds, 16); assert.equal(after.buffers, 264); // 8 builds x (18 m1a1_abrams_hc | 15 challenger3) x 2 visuals
   assert.equal(after.detachedCases, 2); assert.equal(after.batchCases, 4);
   console.log(JSON.stringify({ test: 'fitting geometry ownership', pass: true,
     nativeNodeBuilds: before.builds + after.builds, fixedBuffersReleasedOnce: after.buffers,

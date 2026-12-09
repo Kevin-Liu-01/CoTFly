@@ -1,29 +1,26 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import {execFileSync, spawnSync} from 'node:child_process';
+import {spawnSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {registerHooks, stripTypeScriptTypes} from 'node:module';
 import {fileURLToPath} from 'node:url';
 import {createInvocationEraWholeReuse} from './eraWholeFitReuse.ts';
 import {assertWholeReuseContract, digest} from './eraWholeFitReuse.test-support.mjs';
 import {installCanvasFixture} from './canvasFixture.test-support.mjs';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 assertWholeReuseContract(createInvocationEraWholeReuse);
 const sha = s => createHash('sha256').update(s).digest('hex');
-const upstream = execFileSync('git', ['show',
-  'e8ef757e231ae2792292eb98f1d066fd5815d2df:src/vehicles/tankFactoryCore.ts'], {encoding:'utf8'});
 const current = fs.readFileSync(new URL('./tankFactoryCore.ts', import.meta.url), 'utf8');
-const fitting = s => s.slice(s.indexOf('  const fittedEraSurfaces = (plate:'),
-  s.indexOf('\n  // Preserve the builder', s.indexOf('  const fittedEraSurfaces = (plate:')));
-assert.equal(sha(fitting(upstream)), 'c7b1c143893cdab08bd99fbd41c033f25a1fbc1028ac48d088b2e8c503ea0641');
-const unwrap = s => s.replace('    return wholeEraFitReuse.fit(parts, sideSuffix, frame, () => {\n', '')
-  .replace('    return [...exactSurfaces, ...deduplicateEraSurfaces(surfaces)];\n    });',
-    '    return [...exactSurfaces, ...deduplicateEraSurfaces(surfaces)];');
-assert.equal(unwrap(fitting(current)), fitting(upstream), 'complete original fitting calculation stays byte-exact');
-const collection = s => s.slice(s.indexOf('function createEraSurfaceFrame('), s.indexOf('interface TankPresentationSetup'));
-assert.equal(collection(current), collection(upstream), 'unchanged complete frame, collection, PCA and fallback algorithms');
+// 2026-10-01 (owner: retire frozen pins): the byte comparisons of the fitting calculation and the
+// frame/collection/PCA module against the e8ef757e2 upstream source (read from git history, authenticated
+// by a pinned digest) are gone. The memo-lifetime structure below and the live memoized-versus-uncached
+// native differential remain the contract.
 assert.equal(current.split('const wholeEraFitReuse = createInvocationEraWholeReuse();').length, 2);
-assert.equal(current.split('try { createTankAssemblyStage30(); } finally { wholeEraFitReuse.close(); }').length, 2);
+// Round 46 (docs/CLEANUP-2026-09-22.md §4.1) inlined the generated stage wrapper the try block used to call;
+// the fitting body now sits directly inside the try whose finally closes the per-invocation memo.
+assert.equal(current.split('} finally { wholeEraFitReuse.close(); }').length, 2);
+assert.equal(current.split('  try {\n    if (eraPlacements.length) {').length, 2, 'the ERA fitting runs inside the memo-owning try');
 
 async function child(reference) {
   const restoreCanvas=installCanvasFixture();
@@ -56,7 +53,8 @@ async function child(reference) {
   try {
     const {createTank}=await import('./tankFactory.ts');
     const rows=[];
-    for(const cycle of [0,1])for(const id of ['m1a2','challenger_3x','challenger2','leo2_revolution','t90m_x'])for(const quality of ['high','low']){
+    for(const cycle of [0,1])for(const id of ['m1a1_abrams_hc','challenger3','challenger2','leo2_revolution','t90m'])for(const quality of ['high','low']){
+      await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
       active={calls:0,calculations:0,outputs:[],closed:false};
       const tank=createTank(id,null,{quality,proceduralOnly:true,materialMode:'geometry-only',camoSeed:4242,decor:true,batchStatic:true});
       try {
@@ -68,9 +66,9 @@ async function child(reference) {
       }finally{tank.dispose();active=null;}
     }
     assert.equal(served,1);
-    for(const id of ['m1a2','challenger_3x'])assert.ok(rows.filter(r=>r.id===id).every(r=>r.memo.hits>0&&r.calculations<r.calls));
+    for(const id of ['m1a1_abrams_hc','challenger3'])assert.ok(rows.filter(r=>r.id===id).every(r=>r.memo.hits>0&&r.calculations<r.calls));
     assert.ok(rows.filter(r=>r.id==='challenger2').every(r=>r.calls===0));
-    assert.ok(rows.filter(r=>r.id==='t90m_x').every(r=>r.memo.bypasses>0),'actual authored-facet bypass exercised');
+    assert.ok(rows.filter(r=>r.id==='t90m').every(r=>r.memo.bypasses>0),'actual authored-facet bypass exercised');
     console.log('ERA_WHOLE_NATIVE '+JSON.stringify(rows));
   }finally{hook.deregister();delete globalThis.__eraWholeFitCheckpoint;restoreCanvas();}
 }

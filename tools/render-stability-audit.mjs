@@ -5,13 +5,14 @@
  *
  * Usage:
  *   npx vite --host 127.0.0.1
- *   agent-browser --session cot-render-stability open 'http://127.0.0.1:5173/?nosplash=1&tier=desktop&diagforce=1'
+ *   agent-browser --session cot-render-stability open 'http://127.0.0.1:5173/?nosplash=1&tier=desktop&diagforce=1&automation=harness'
  *   node tools/render-stability-audit.mjs cot-render-stability
  */
 
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
+import { AUTOMATION_PATH_EXPRESSION, BOOT_LOADED_EXPRESSION, sessionPathProblem } from './game-readiness.mjs';
 
 const session = process.argv[2] || 'cot-render-stability';
 const outPath = resolve(process.argv[3] || '.qa-dev/render-stability-audit.json');
@@ -45,8 +46,12 @@ async function waitForEvaluation(script, timeoutMs = 180_000) {
   throw lastError || new Error('browser evaluation did not become ready');
 }
 
-if (!evaluate('window.__GAME_READY === true && !!window.__DEBUG?.lighting')) {
+if (!evaluate(`${BOOT_LOADED_EXPRESSION} && !!window.__DEBUG?.lighting`)) {
   throw new Error('game/render debug facade is not ready in the audit browser');
+}
+{
+  const problem = sessionPathProblem(evaluate(AUTOMATION_PATH_EXPRESSION), 'harness');
+  if (problem) throw new Error(`render-stability-audit: ${problem}`);
 }
 const deviceTier = evaluate('window.__DEBUG.telemetry().quality.tier');
 const presets = deviceTier === 'mobile'
@@ -58,6 +63,20 @@ const failures = [];
 for (const preset of presets) {
   const result = evaluate(`(async () => {
     const D = window.__DEBUG;
+    const stageGl = D.renderer.getContext();
+    const glStages = [];
+    const checkpointGl = stage => {
+      const errors = [];
+      for (let i = 0; i < 8; i++) {
+        const error = stageGl.getError();
+        if (!error) break;
+        errors.push(error);
+      }
+      if (errors.length) glStages.push({ stage, errors });
+    };
+    // Record inherited errors separately. Clearing the flag for attribution
+    // never turns a polluted run into a pass.
+    checkpointGl('preflight');
     if (${JSON.stringify(deviceTier)} === 'mobile') {
       D.quality.setMobilePresetName(${JSON.stringify(preset)});
     } else {
@@ -66,6 +85,7 @@ for (const preset of presets) {
     await window.__SHOTS.set('battlefield');
     D.post.pinDynScale(1);
     await new Promise((resolve) => setTimeout(resolve, 700));
+    checkpointGl('preset-and-stage');
     // Marketing-shot staging deliberately freezes completed shadow maps. This
     // audit exercises moving gameplay, so release that presentation-only latch
     // before checking live cascade cadence.
@@ -90,6 +110,7 @@ for (const preset of presets) {
       .map((cascade) => cascade.autoUpdate);
     D.post.forcePerfTrim(0);
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    checkpointGl('adaptive-trim');
 
     const camera = D.camera;
     const csm = D.lighting.csm;
@@ -139,6 +160,7 @@ for (const preset of presets) {
       });
     }
 
+    checkpointGl('cascade-pose-sweep');
     // Render the same wide camera sweep twice into a tiny direct-render
     // viewport: first with an explicit force refresh (ground truth), then with
     // the production cascade schedule. This catches filter-phase changes that
@@ -189,6 +211,26 @@ for (const preset of presets) {
     };
     window.__SHADOW_DEBUG = {};
     const directReference = motionOffsets.map((offset) => directCapture(offset, true));
+    // Negative control: the same view with native shadow intensity removed
+    // must visibly change. Two blank frames or two unshadowed frames cannot
+    // establish cascade stability.
+    const shadowIntensities = csm.lights.map(light => light.shadow.intensity);
+    let shadowControlVisibleSamples = 0;
+    let shadowControlMaxRgbDelta = 0;
+    try {
+      csm.lights.forEach(light => { light.shadow.intensity = 0; });
+      const unshadowed = directCapture(0, true);
+      const shadowed = directReference[0];
+      for (let i = 0; i < directBytes; i += 4) {
+        const delta = Math.abs(unshadowed[i] - shadowed[i])
+          + Math.abs(unshadowed[i + 1] - shadowed[i + 1])
+          + Math.abs(unshadowed[i + 2] - shadowed[i + 2]);
+        if (delta > 12) shadowControlVisibleSamples++;
+        shadowControlMaxRgbDelta = Math.max(shadowControlMaxRgbDelta, delta);
+      }
+    } finally {
+      csm.lights.forEach((light, i) => { light.shadow.intensity = shadowIntensities[i]; });
+    }
     directCapture(0, true); // reset every cascade to the sweep origin
     let motionChangedSamples = 0;
     let motionVisiblyChangedSamples = 0;
@@ -240,9 +282,10 @@ for (const preset of presets) {
       savedScissor.x, savedScissor.y, savedScissor.z, savedScissor.w);
     D.renderer.setScissorTest(savedScissorTest);
     D.renderer.autoClear = savedAutoClear;
+    checkpointGl('raw-motion-and-shadow-control');
 
-    // Raw CSM stability is only half of the final image. High uses half-res
-    // GTAO with temporal reprojection, and stale dark history used to trail
+    // Raw CSM stability is only half of the final image. If the player enables
+    // GTAO it adds temporal reprojection, and stale dark history used to trail
     // camera motion around overlapping trees/structures even while the shadow
     // maps themselves were byte-stable. Compare the ordinary temporally
     // composed output against current-frame AO with every CSM cascade forced
@@ -253,7 +296,17 @@ for (const preset of presets) {
     // on that repeated frame. High is the default desktop path and therefore
     // owns this full-resolution release gate; the scalar policy has a focused
     // unit test and the remaining presets retain the raw/frozen CSM contracts.
+    // Keep the player's actual pass state: with AO disabled this measures
+    // repeated production composition, not AO quality. Legacy ao* result names
+    // remain compatible; explicit metadata describes what was really active.
     const auditTemporalAo = ${JSON.stringify(preset === 'high')};
+    const composedPasses = {
+      checked: auditTemporalAo,
+      aoEnabled: Boolean(D.post.gtao.enabled),
+      taaEnabled: Boolean(D.post.taa.enabled),
+      contactEnabled: D.post.aerial.uniforms.uContact.value > 0.5,
+      comparison: D.post.gtao.enabled ? 'current-frame-vs-temporal-ao' : 'repeated-actual-composite-ao-off',
+    };
     let aoTemporalComparedSamples = 0;
     let aoTemporalVisibleSamples = 0;
     let aoTemporalDarkerSamples = 0;
@@ -370,6 +423,7 @@ for (const preset of presets) {
       }
       window.__AO_EMA_OFF = savedAoEmaOff;
     }
+    checkpointGl('actual-composed-comparison');
 
     D.rig.setExternalPose(basePos, baseLook, camera.fov);
     camera.updateMatrixWorld(true);
@@ -381,6 +435,19 @@ for (const preset of presets) {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     }
 
+    // The volumetric sky owns a separate render clock from shot simulation.
+    // Settle and freeze it too; otherwise this assertion measures animated
+    // cloud history, even on Low with every AO pass disabled.
+    const frozenClouds = D.scene.userData.volumetricClouds;
+    const savedCloudPreset = frozenClouds?.currentPreset;
+    const savedCloudFrozen = frozenClouds?.frozen;
+    if (frozenClouds && savedCloudPreset) {
+      frozenClouds.setPreset({ ...savedCloudPreset, windSpeed: 0 });
+      frozenClouds.settleForCapture(camera);
+      frozenClouds.frozen = true;
+      for (let frame = 0; frame < 8; frame++) D.post.render(0);
+    }
+    checkpointGl('cloud-settle-and-freeze');
     // A frozen contract view must present byte-identical frames. This catches
     // shadow shimmer, Z-fighting, unstable shader noise, and stray animated
     // state without trying to infer any one artifact from a screenshot.
@@ -392,13 +459,35 @@ for (const preset of presets) {
     let previousFrame = null;
     let temporalChangedSamples = 0;
     let temporalMaxRgbDelta = 0;
+    let temporalComparedSamples = 0;
+    let frozenVisibleSamples = 0;
+    let frozenMinLuma = 765;
+    let frozenMaxLuma = 0;
+    const fixedProjection = { taaEnabledBefore: Boolean(D.post.taa.enabled), taaDisabledForCheck: true };
+    // (2026-11-02 audit U30, round 2) held off through post's one owner (its release resets the history); never written here
+    const taaHold = D.post.holdTemporalAA('qa');
+    try {
     for (let frame = 0; frame < 6; frame++) {
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      // These six fixed-state draws share one task: rAF/background producers
+      // may otherwise change scene state between a supposedly frozen pair.
       const pixels = frame % 2 ? frameB : frameA;
+      // Default framebuffer contents may be discarded after presentation.
+      // Read in the same synchronous task as a real render, never compare
+      // cleared buffers after awaiting an event-driven shot frame.
+      D.post.render(0);
+      checkpointGl('frozen-render-' + frame);
       gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      checkpointGl('frozen-read-' + frame);
+      if (frame === 0) for (let i = 0; i < pixels.length; i += 16) {
+        const luma = pixels[i] + pixels[i + 1] + pixels[i + 2];
+        if (luma > 6) frozenVisibleSamples++;
+        frozenMinLuma = Math.min(frozenMinLuma, luma);
+        frozenMaxLuma = Math.max(frozenMaxLuma, luma);
+      }
       if (previousFrame) {
         let changed = 0;
         for (let i = 0; i < pixels.length; i += 16) {
+          temporalComparedSamples++;
           const delta = Math.abs(pixels[i] - previousFrame[i])
             + Math.abs(pixels[i + 1] - previousFrame[i + 1])
             + Math.abs(pixels[i + 2] - previousFrame[i + 2]);
@@ -408,6 +497,13 @@ for (const preset of presets) {
         if (changed > temporalChangedSamples) temporalChangedSamples = changed;
       }
       previousFrame = pixels;
+    }
+    } finally {
+      taaHold.release();
+    }
+    if (frozenClouds && savedCloudPreset) {
+      frozenClouds.frozen = savedCloudFrozen;
+      frozenClouds.setPreset(savedCloudPreset);
     }
 
     let lods = 0;
@@ -482,7 +578,8 @@ for (const preset of presets) {
     });
 
     const telemetry = D.telemetry();
-    const glError = D.renderer.getContext().getError();
+    checkpointGl('final');
+    const glError = glStages[0]?.errors[0] || 0;
     return {
       preset: ${JSON.stringify(preset)},
       resolvedPreset: telemetry.quality.preset,
@@ -491,6 +588,15 @@ for (const preset of presets) {
       transitions,
       temporalChangedSamples,
       temporalMaxRgbDelta,
+      temporalComparedSamples,
+      frozenVisibleSamples,
+      frozenMinLuma,
+      frozenMaxLuma,
+      shadowControlVisibleSamples,
+      shadowControlMaxRgbDelta,
+      composedPasses,
+      fixedProjection,
+      glStages,
       motionChangedSamples,
       motionVisiblyChangedSamples,
       motionMaxVisiblyChangedSamplesPerFrame,
@@ -541,6 +647,18 @@ for (const preset of presets) {
   if (result.temporalChangedSamples !== 0) {
     reasons.push(`${result.temporalChangedSamples} unstable frozen-frame samples`);
   }
+  if (!(result.temporalComparedSamples > 0)
+    || result.frozenVisibleSamples < result.temporalComparedSamples / 5 * 0.01
+    || result.frozenMaxLuma - result.frozenMinLuma < 8) {
+    reasons.push('frozen-frame comparison did not contain a nonblank, varied scene');
+  }
+  if (result.shadowControlVisibleSamples < 20) {
+    reasons.push('native shadow negative control did not change at least 20 scene pixels');
+  }
+  if (result.composedPasses.aoEnabled) reasons.push('AO unexpectedly enabled in the actual-production audit');
+  if (preset === 'high' && (!result.composedPasses.checked || result.aoTemporalComparedSamples <= 0)) {
+    reasons.push('default-preset composed-frame comparison did not run');
+  }
   // One isolated low-resolution raster-edge sample can differ by a few 8-bit
   // values across repeated GPU renders (observed once, then zero on rerun).
   // A shadow refresh flash changes a contiguous region: the original bug was
@@ -558,7 +676,11 @@ for (const preset of presets) {
   const cascadeCount = result.cascades.length;
   const allCascadeMask = (2 ** cascadeCount) - 1;
   const nearCascadeMask = (2 ** Math.min(2, cascadeCount)) - 1;
-  const farCascadeMask = allCascadeMask & ~nearCascadeMask;
+  // shadowRefresh.ts deliberately holds only the outermost cascade on
+  // alternate frames, preserving its matching projection. Raw moving pixels
+  // above still have to match force-all, so this does not waive stability.
+  const outerCascadeMask = cascadeCount >= 4 ? 1 << (cascadeCount - 1) : 0;
+  const requiredFarMask = allCascadeMask & ~nearCascadeMask & ~outerCascadeMask;
   const missingNearFrame = result.motionSchedule.find((frame) =>
     (frame.scheduledMask & nearCascadeMask) !== nearCascadeMask);
   if (missingNearFrame) {
@@ -567,13 +689,11 @@ for (const preset of presets) {
       + `(mask ${missingNearFrame.scheduledMask.toString(2)})`,
     );
   }
-  const splitFarFrame = result.motionSchedule.find((frame) => {
-    const scheduledFar = frame.scheduledMask & farCascadeMask;
-    return scheduledFar !== 0 && scheduledFar !== farCascadeMask;
-  });
+  const splitFarFrame = result.motionSchedule.find((frame) =>
+    (frame.scheduledMask & requiredFarMask) !== requiredFarMask);
   if (splitFarFrame) {
     reasons.push(
-      `far cascades split across frames at offset ${splitFarFrame.offset} `
+      `a per-frame far cascade was withheld at offset ${splitFarFrame.offset} `
       + `(mask ${splitFarFrame.scheduledMask.toString(2)})`,
     );
   }
@@ -586,7 +706,7 @@ for (const preset of presets) {
     / Math.max(1, result.aoTemporalComparedSamples);
   if (result.aoTemporalComparedSamples > 0 && aoStrongDarkRatio > 0.002) {
     reasons.push(
-      `${result.aoTemporalStrongDarkSamples} strongly over-darkened temporal AO samples `
+      `${result.aoTemporalStrongDarkSamples} strongly over-darkened composed-frame samples `
       + `(${(aoStrongDarkRatio * 100).toFixed(3)}%, max frame `
       + `${result.aoTemporalMaxStrongDarkSamplesPerFrame})`,
     );
@@ -595,7 +715,7 @@ for (const preset of presets) {
     / Math.max(1, result.aoTemporalComparedSamples);
   if (result.aoTemporalComparedSamples > 0 && aoStrongBrightRatio > 0.002) {
     reasons.push(
-      `${result.aoTemporalStrongBrightSamples} strongly over-bright temporal AO samples `
+      `${result.aoTemporalStrongBrightSamples} strongly over-bright composed-frame samples `
       + `(${(aoStrongBrightRatio * 100).toFixed(3)}%, max frame `
       + `${result.aoTemporalMaxStrongBrightSamplesPerFrame})`,
     );
@@ -608,7 +728,7 @@ for (const preset of presets) {
   // with two orders of magnitude of margin.
   if (result.aoRepeatComparedSamples > 0 && aoRepeatStrongRatio > 0.001) {
     reasons.push(
-      `${result.aoRepeatStrongSamples} strongly changed temporal AO samples on `
+      `${result.aoRepeatStrongSamples} strongly changed composed-frame samples on `
       + `an identical repeated pose (${(aoRepeatStrongRatio * 100).toFixed(3)}%, `
       + `max frame ${result.aoRepeatMaxStrongSamplesPerFrame}, `
       + `max RGB delta ${result.aoRepeatMaxRgbDelta})`,
@@ -620,7 +740,7 @@ for (const preset of presets) {
   if (result.trimmedCascadeAutoUpdate.some(Boolean)) {
     reasons.push('adaptive trim escaped the coherent manual-cascade scheduler');
   }
-  if (result.glError !== 0) reasons.push(`WebGL error ${result.glError}`);
+  if (result.glError !== 0) reasons.push(`WebGL errors: ${result.glStages.map(row => row.stage + '=' + row.errors.join(',')).join('; ')}`);
   if (result.shaderErrors !== 0) reasons.push(`${result.shaderErrors} shader errors`);
   if (result.zeroHysteresisLevels !== 0) reasons.push(`${result.zeroHysteresisLevels} zero-hysteresis LOD levels`);
   if (result.invalidInstancedBounds !== 0) reasons.push(`${result.invalidInstancedBounds} invalid instanced bounds`);
@@ -646,9 +766,9 @@ for (const preset of presets) {
     + `step=${result.maxStepError.toExponential(1)} `
     + `crossings=${result.transitions} lods=${result.lods} `
     + (result.aoTemporalComparedSamples > 0
-      ? `aoDark=${result.aoTemporalStrongDarkSamples} `
-        + `aoBright=${result.aoTemporalStrongBrightSamples} `
-        + `aoRepeat=${result.aoRepeatStrongSamples} `
+      ? `ao=${result.composedPasses.aoEnabled ? 'on' : 'off'} composedDark=${result.aoTemporalStrongDarkSamples} `
+        + `composedBright=${result.aoTemporalStrongBrightSamples} `
+        + `composedRepeat=${result.aoRepeatStrongSamples} `
       : '')
     + `calls=${result.renderer.calls} tris=${Math.round(result.renderer.triangles / 1000)}k`,
   );
@@ -661,12 +781,13 @@ for (const preset of presets) {
 // two mutually exclusive presentation owners.
 const liveAuditUrl = new URL(evaluate('location.href'));
 liveAuditUrl.searchParams.set('_shadowAuditLive', String(Date.now()));
+liveAuditUrl.searchParams.set('automation', 'harness'); // (audit S3) the harness path, as the preset sweep ran
 execFileSync('agent-browser', [
   '--session', session,
   'open', liveAuditUrl.href,
 ], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
 await waitForEvaluation(`(() => ({
-  ready: window.__GAME_READY === true && !!window.__DEBUG?.lighting,
+  ready: ${BOOT_LOADED_EXPRESSION} && !!window.__DEBUG?.lighting,
   error: '',
 }))()`);
 
@@ -962,6 +1083,8 @@ const liveDrive = evaluate(`(() => {
   let canopyShadowProxyVertices = 0;
   let treeFoliageShadowCasters = 0;
   let treeTrunkShadowCasters = 0;
+  let treeMergedShadowCasters = 0;
+  let treeMergedShadowForwardLeaks = 0;
   let treeTrunkShadowReceivers = 0;
   let treeShadowLodFadeCasters = 0;
   let treeShadowLodFadeMissing = 0;
@@ -990,7 +1113,18 @@ const liveDrive = evaluate(`(() => {
       if (object.castShadow) treeTrunkShadowCasters++;
       if (object.receiveShadow) treeTrunkShadowReceivers++;
     }
-    if ((object.userData?.canopyShadowProxy || object.userData?.treeTrunk)
+    // Desktop near pools carry crown and trunk positions in one shadow-only
+    // draw. Mobile retains the visible trunk caster. The geometry union is
+    // checked byte-for-byte by treePoolCapacity.selftest; observe its actual
+    // render owner here rather than requiring the retired separate draw.
+    if (object.userData?.treeCanopyShadowProxy && object.castShadow) {
+      treeMergedShadowCasters++;
+      if (!object.userData.shadowOnly || object.layers.test(D.camera.layers)) {
+        treeMergedShadowForwardLeaks++;
+      }
+    }
+    if ((object.userData?.canopyShadowProxy || object.userData?.treeTrunk
+          || object.userData?.treeCanopyShadowProxy)
         && object.castShadow) {
       if (object.customDepthMaterial?.userData?.lodShadowFade
           && object.userData?.lodShadowFadeCaster
@@ -1038,6 +1172,8 @@ const liveDrive = evaluate(`(() => {
     canopyShadowProxyVertices,
     treeFoliageShadowCasters,
     treeTrunkShadowCasters,
+    treeMergedShadowCasters,
+    treeMergedShadowForwardLeaks,
     treeTrunkShadowReceivers,
     treeShadowLodFadeCasters,
     treeShadowLodFadeMissing,
@@ -1061,7 +1197,7 @@ const liveDrive = evaluate(`(() => {
 // observer far enough to demote a dense ring of trees. This turns the user's
 // intermittent forest-light flash into a deterministic frame boundary. All
 // cascades are current and instance culling is disabled, so the first frame
-// whose trunk-caster population drops measures only the near-tree handoff.
+// whose near-tree caster population drops measures only the LOD handoff.
 const treeLodShadowTransition = evaluate(`(() => {
   const D = window.__DEBUG;
   const renderer = D.renderer;
@@ -1095,7 +1231,8 @@ const treeLodShadowTransition = evaluate(`(() => {
   const casterCount = () => {
     let count = 0;
     D.scene.traverse((object) => {
-      if (object.userData?.treeTrunk && object.castShadow) count += object.count || 1;
+      if ((object.userData?.treeTrunk || object.userData?.treeCanopyShadowProxy)
+          && object.castShadow) count += object.count ?? 1;
     });
     return count;
   };
@@ -1109,7 +1246,31 @@ const treeLodShadowTransition = evaluate(`(() => {
     renderer.render(D.scene, camera);
     const pixels = new Uint8Array(bytes);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-    return pixels;
+    // The same LOD update also changes visible crowns and wind. Measure sun
+    // shadow contribution against an otherwise identical unshadowed render,
+    // so those color/geometry changes cannot masquerade as a shadow flash.
+    const lights = D.lighting.csm.lights;
+    const intensities = lights.map((light) => light.shadow.intensity);
+    const unshadowed = new Uint8Array(bytes);
+    try {
+      lights.forEach((light) => { light.shadow.intensity = 0; });
+      renderer.clear(true, true, false);
+      renderer.render(D.scene, camera);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, unshadowed);
+    } finally {
+      lights.forEach((light, index) => { light.shadow.intensity = intensities[index]; });
+    }
+    const shadow = new Int16Array(bytes);
+    let affectedSamples = 0;
+    for (let i = 0; i < bytes; i += 4) {
+      let delta = 0;
+      for (let channel = 0; channel < 3; channel++) {
+        shadow[i + channel] = pixels[i + channel] - unshadowed[i + channel];
+        delta += Math.abs(shadow[i + channel]);
+      }
+      if (delta > 12) affectedSamples++;
+    }
+    return { pixels, shadow, affectedSamples };
   };
   const diff = (previous, current) => {
     let changedSamples = 0;
@@ -1133,24 +1294,29 @@ const treeLodShadowTransition = evaluate(`(() => {
   let removalChangedSamples = 0;
   let removalVisiblyChangedSamples = 0;
   let removalMaxRgbDelta = 0;
+  let removalWholeFrameVisiblyChangedSamples = 0;
+  let shadowComparedVisibleSamples = 0;
   try {
     D.world.update(0, base, forward, null);
     D.world.update(0, base, forward, null);
     let previousPixels = capture();
+    shadowComparedVisibleSamples = previousPixels.affectedSamples;
     let previousCasterCount = casterCount();
     casterCountBefore = previousCasterCount;
     casterCountPeak = previousCasterCount;
     for (let frame = 0; frame < 30; frame++) {
       D.world.update(1 / 60, shifted, forward, null);
       const currentPixels = capture();
+      shadowComparedVisibleSamples = Math.max(shadowComparedVisibleSamples, currentPixels.affectedSamples);
       const currentCasterCount = casterCount();
       casterCountPeak = Math.max(casterCountPeak, currentCasterCount);
       if (removalFrame < 0 && currentCasterCount < previousCasterCount) {
-        const frameDiff = diff(previousPixels, currentPixels);
+        const frameDiff = diff(previousPixels.shadow, currentPixels.shadow);
         removalFrame = frame;
         removalChangedSamples = frameDiff.changedSamples;
         removalVisiblyChangedSamples = frameDiff.visiblyChangedSamples;
         removalMaxRgbDelta = frameDiff.maxRgbDelta;
+        removalWholeFrameVisiblyChangedSamples = diff(previousPixels.pixels, currentPixels.pixels).visiblyChangedSamples;
       }
       previousPixels = currentPixels;
       previousCasterCount = currentCasterCount;
@@ -1178,6 +1344,8 @@ const treeLodShadowTransition = evaluate(`(() => {
     removalChangedSamples,
     removalVisiblyChangedSamples,
     removalMaxRgbDelta,
+    removalWholeFrameVisiblyChangedSamples,
+    shadowComparedVisibleSamples,
   };
 })()`);
 
@@ -1212,8 +1380,11 @@ if (liveDrive.treeFoliageShadowCasters !== 0) {
     `${liveDrive.treeFoliageShadowCasters} alpha-tested tree-card shadow casters remain`,
   );
 }
-if (liveDrive.treeTrunkShadowCasters < 1) {
+if (liveDrive.treeTrunkShadowCasters + liveDrive.treeMergedShadowCasters < 1) {
   liveDriveReasons.push('live world has no tree-trunk ground-shadow casters');
+}
+if (liveDrive.treeMergedShadowForwardLeaks !== 0) {
+  liveDriveReasons.push('merged tree-shadow geometry is visible in the forward pass');
 }
 if (liveDrive.treeTrunkShadowReceivers !== 0) {
   liveDriveReasons.push(
@@ -1253,11 +1424,14 @@ if (liveDrive.groundContactDecalReceivers !== 0) {
   );
 }
 if (treeLodShadowTransition.removalFrame < 0) {
-  liveDriveReasons.push('tree LOD stress did not exercise a trunk-caster removal');
+  liveDriveReasons.push('tree LOD stress did not exercise a near-tree caster removal');
 } else if (treeLodShadowTransition.removalVisiblyChangedSamples > 800) {
   liveDriveReasons.push(
     `tree LOD caster removal changed ${treeLodShadowTransition.removalVisiblyChangedSamples} visible samples`,
   );
+}
+if (treeLodShadowTransition.shadowComparedVisibleSamples <= 800) {
+  liveDriveReasons.push('tree LOD shadow control did not cover enough visibly shadowed samples');
 }
 if (liveDriveReasons.length) failures.push({ preset: 'live-drive', reasons: liveDriveReasons });
 console.log(
@@ -1270,7 +1444,7 @@ console.log(
 
 mkdirSync(dirname(outPath), { recursive: true });
 writeFileSync(outPath, JSON.stringify({
-  version: 10,
+  version: 11,
   capturedAt: new Date().toISOString(),
   deviceTier,
   failures,

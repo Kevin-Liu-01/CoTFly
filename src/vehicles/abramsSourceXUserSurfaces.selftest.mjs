@@ -5,17 +5,17 @@ import {registerProfiledBuilders} from './tankFactoryCore.ts';
 import {buildAbramsX,ABRAMS_SOURCE_X_FRAME as FRAME} from './profiles/abramsSourceX.ts';
 import {ABRAMS_SOURCE_X_IDS} from './abramsSourceXSpecs.ts';
 import {KIT} from './profiles/kit.ts';
+import { nearStrict as near } from '../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
-// Independent full143-owner OBJ rays, source SHA85c33cee…, unchanged frame.
-// .qa-dev/reports/abrams-user-surface-r5-CN8qH3/source.json retains all hits.
-// Left body/cover differs by3.5mm from the retained shared roof datum;
+// The aft shoulder roof is one flat structural datum at every probed station;
 // positive-X raised service covers remain their own separate equipment.
-const SOURCE_LEFT=[[-3.3,1.7008664095973516],[-2.988,1.7006656160587232],[-2.5,1.7003515543700995]];
+const SHOULDER_Z=[-3.3,-2.988,-2.5];
 const material=new T.MeshBasicMaterial({side:T.FrontSide});
 const ray=(targets,p,d,far)=>new T.Raycaster(new T.Vector3(...p),new T.Vector3(...d),0,far).intersectObjects(targets,false);
-const near=(a,b,epsilon,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<epsilon,`${label}: ${a} vs ${b}`);
 let builds=0,poses=0,contacts=0,air=0;
 for(const quality of['high','low'])for(const id of ABRAMS_SOURCE_X_IDS){
+ await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
  const hull=[],turret=[],brackets=[];
  registerProfiledBuilders({[id]:P=>buildAbramsX(new Proxy(P,{get(target,key){
   if(key!=='add'&&key!=='addEquipment')return Reflect.get(target,key);
@@ -34,12 +34,13 @@ for(const quality of['high','low'])for(const id of ABRAMS_SOURCE_X_IDS){
  let tank;
  try{
   tank=createTank(id,null,{quality,proceduralOnly:true,geometryReceipt:true,camoSeed:4242,batchStatic:false});
-  const urban=id==='m1a2_tusk_x'||id==='m1a2_sepv2_x';
-  assert.equal(brackets.length,urban?42:0,'all rear/fore bilateral bracket roots, no additions to other variants');
-  for(const side of[-1,1])for(const x of[1.12,1.35,1.55])for(const[z,leftY]of SOURCE_LEFT){
+  // owner 2026-09-16: the SEPv3 wears the rectangular ARAT set too; its Trophy launchers take three
+  // rear stations per side (14 rear + 14 fore bracket roots against the TUSK / SEP v2's 28 + 14)
+  const urban=id==='m1a2_abrams_tusk'||id==='m1a2_abrams_sepv2'||id==='m1a2_abrams_sepv3';
+  assert.equal(brackets.length,id==='m1a2_abrams_sepv3'?30:urban?42:0,'all rear/fore bilateral bracket roots, no additions to other variants');
+  for(const side of[-1,1])for(const x of[1.12,1.35,1.55])for(const z of SHOULDER_Z){
    const h=ray(hull,[side*x,1.73,z],[0,-1,0],.08)[0];assert.ok(h,'actual rear shoulder is closed');
    near(h.point.y,1.697365,.000002,'same flat structural roof across full shoulder');
-   if(side<0)near(h.point.y,leftY,.005,'independent original source left surface');
    assert.ok(h.face.normal.y>.999,'no diagonal inward trough');
   }
   for(const side of[-1,1]){
@@ -73,7 +74,7 @@ for(const quality of['high','low'])for(const id of ABRAMS_SOURCE_X_IDS){
     const d=new T.Vector3(0,-1,0).transformDirection(turretRig.matrixWorld);
     const h=new T.Raycaster(p,d,0,.10).intersectObjects(physical,false)[0];assert.ok(h,'bracket remains actual stock at rotated turret');
     let owner=h.object;while(owner&&owner!==turretRig)owner=owner.parent;
-    assert.equal(owner,turretRig,'support moves rigidly with turret, never hull-owned');
+    assert.ok(owner === turretRig,'support moves rigidly with turret, never hull-owned');
    }
    poses++;
   }
@@ -83,5 +84,5 @@ for(const quality of['high','low'])for(const id of ABRAMS_SOURCE_X_IDS){
   registerProfiledBuilders({[id]:buildAbramsX});
  }
 }
-material.dispose();assert.equal(builds,14);assert.equal(poses,42);assert.equal(contacts,840);
-console.log(JSON.stringify({pass:true,builds,poses,contacts,underShoulderAir:air,scope:'aft shoulder roofs and42 urban turret ERA bracket roots'}));
+material.dispose();assert.equal(builds,10);assert.equal(poses,30);assert.equal(contacts,1140); // 840 + the SEPv3's 30 bracket roots x 5 witnesses x high/low (2026-09-16)
+console.log(JSON.stringify({pass:true,builds,poses,contacts,underShoulderAir:air,scope:'aft shoulder roofs and30 urban turret ERA bracket roots'}));

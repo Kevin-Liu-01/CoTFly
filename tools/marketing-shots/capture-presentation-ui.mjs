@@ -1,4 +1,5 @@
-import { acquireCaptureLock as acquireLock, refreshCaptureLock, releaseCaptureLock as releaseLock } from '../capture-lock.mjs';
+import { launchGuardedBrowser } from '../browser-launch.mjs';
+import { openCaptureHold } from '../capture-hold.mjs';
 // Capture the public Gallery, Scene Studio, and responsive mobile command deck
 // that sit beside tools/screenshot.mjs's deterministic game-state views in the
 // presentation-r1 archive.
@@ -11,6 +12,7 @@ import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { BOOT_LOADED_EXPRESSION } from '../game-readiness.mjs';
 
 const args = process.argv.slice(2);
 function opt(name, fallback) {
@@ -19,16 +21,16 @@ function opt(name, fallback) {
 }
 
 const collection = opt('collection', 'presentation');
+// COT_CAPTURE_LOAD_TIMEOUT_MS: the page-load waits on a loaded, shared machine (a cold dev-server load of the game
+// can outlast the default there); the default is unchanged.
+const LOAD_MS = Number(process.env.COT_CAPTURE_LOAD_TIMEOUT_MS) || 90000;
 const onlyTarget = opt('only', '');
 const outDir = resolve(opt('out', collection === 'feature-evidence'
   ? 'shots/feature-evidence-r2/ui-raw'
   : 'shots/presentation-r1/ui-raw'));
 mkdirSync(outDir, { recursive: true });
 
-await acquireLock(20 * 60 * 1000);
-process.on('exit', releaseLock);
-const lockRefresher = setInterval(() => { refreshCaptureLock(); }, 60 * 1000);
-lockRefresher.unref();
+const hold = await openCaptureHold({ label: 'capture-presentation-ui', timeoutMs: 20 * 60 * 1000 });
 
 const port = 7800 + Math.floor(Math.random() * 400);
 const server = await createServer({
@@ -52,7 +54,7 @@ try {
   await server.listen();
   const baseUrl = `http://localhost:${server.config.server.port}`;
   console.log(`[presentation-ui] vite up at ${baseUrl}/`);
-  browser = await puppeteer.launch({
+  browser = await launchGuardedBrowser(puppeteer, {
     headless: 'new',
     protocolTimeout: 300000,
     args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
@@ -75,28 +77,28 @@ try {
   const presentationTargets = [
     {
       id: 'gallery', width: 1920, height: 1080, dpr: 1,
-      path: '/gallery.html?id=m1a2', settleMs: 2500,
+      path: '/gallery.html?id=m1a1_abrams_hc&ids=4', settleMs: 2500,
       ready: () => document.querySelector('#viewport canvas'),
     },
     {
       id: 'studio', width: 1920, height: 1080, dpr: 1,
       path: '/?studio=1', settleMs: 4500,
-      ready: () => window.__GAME_READY === true && window.__STUDIO && getComputedStyle(document.querySelector('.cot-studio')).display !== 'none',
+      ready: `${BOOT_LOADED_EXPRESSION} && !!window.__STUDIO && getComputedStyle(document.querySelector('.cot-studio')).display !== 'none'`,
     },
     {
       id: 'mobile', width: 430, height: 932, dpr: 1, path: '/', settleMs: 1600,
-      ready: () => window.__GAME_READY === true,
+      ready: BOOT_LOADED_EXPRESSION,
     },
   ];
   const featureTargets = [
     {
       id: 'garage_4k', width: 1920, height: 1080, dpr: 2, path: '/', settleMs: 2800,
-      ready: () => window.__GAME_READY === true,
+      ready: BOOT_LOADED_EXPRESSION,
       setup: { kind: 'garage' },
     },
     {
       id: 'gallery_modules_carro45t_4k', width: 1920, height: 1080, dpr: 2,
-      path: '/gallery.html?id=carro45t&layer=modules', settleMs: 2200,
+      path: '/gallery.html?id=carro45t&ids=4&layer=modules', settleMs: 2200,
       ready: () => window.__TANK_GALLERY?.ready === true
         && window.__TANK_GALLERY.getState().overlayCount > 0,
       setup: { kind: 'gallery-modules' },
@@ -104,13 +106,13 @@ try {
     {
       id: 'studio_action_4k', width: 1920, height: 1080, dpr: 2,
       path: '/?studio=1&map=urban&nogate=1', settleMs: 2200,
-      ready: () => window.__GAME_READY === true && window.__STUDIO?.active === true,
+      ready: `${BOOT_LOADED_EXPRESSION} && window.__STUDIO?.active === true`,
       setup: { kind: 'studio-scene', scene: sourceStudioScene },
     },
     {
       id: 'mechanic_mbt70_missile_4k', width: 1920, height: 1080, dpr: 2,
       path: '/?studio=1&map=steppe&nogate=1', settleMs: 1000,
-      ready: () => window.__GAME_READY === true && window.__STUDIO?.active === true,
+      ready: `${BOOT_LOADED_EXPRESSION} && window.__STUDIO?.active === true`,
       setup: {
         kind: 'studio-scene',
         scene: {
@@ -129,7 +131,7 @@ try {
     {
       id: 'mechanic_strv_suspension_4k', width: 1920, height: 1080, dpr: 2,
       path: '/?studio=1&map=railyard&nogate=1', settleMs: 1200,
-      ready: () => window.__GAME_READY === true && window.__STUDIO?.active === true,
+      ready: `${BOOT_LOADED_EXPRESSION} && window.__STUDIO?.active === true`,
       studioCapture: true,
       setup: {
         kind: 'strv-suspension',
@@ -153,8 +155,8 @@ try {
   for (const target of targets) {
     errors = [];
     await page.setViewport({ width: target.width, height: target.height, deviceScaleFactor: target.dpr || 1 });
-    await page.goto(`${baseUrl}${target.path}`, { waitUntil: 'domcontentloaded', timeout: 90000 });
-    await page.waitForFunction(target.ready, { timeout: 90000 });
+    await page.goto(`${baseUrl}${target.path}`, { waitUntil: 'domcontentloaded', timeout: LOAD_MS });
+    await page.waitForFunction(target.ready, { timeout: LOAD_MS });
     if (target.setup) {
       await page.evaluate(async (setup) => {
         if (setup.kind === 'garage') {
@@ -195,6 +197,5 @@ try {
 } finally {
   if (browser) await browser.close();
   await server.close();
-  clearInterval(lockRefresher);
-  releaseLock();
+  await hold.release();
 }

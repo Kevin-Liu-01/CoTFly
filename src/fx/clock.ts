@@ -56,6 +56,15 @@ export function fxNow(): number | null {
   return clockFn ? clockFn() - shiftS : null;
 }
 
+/**
+ * The registered clock itself (seconds), without the rebase shift: the value the Studio's timeline (resetClock) and a
+ * frozen shot (setFrozen) pin, so a layer animated on it films the same frame on every page (the map's air,
+ * world/mapAmbience.ts). Null before an fx system registers.
+ */
+export function fxClockNow(): number | null {
+  return clockFn ? clockFn() : null;
+}
+
 // ---------------------------------------------------------------------------
 // Turret-pop smoke/ember trail bridge (effects_combat r6)
 // ---------------------------------------------------------------------------
@@ -64,7 +73,7 @@ export function fxNow(): number | null {
 // effects.ts; the pop arc lives in tankFactory.ts. effects registers a tiny
 // emitter here and the visual's applyPop calls it along the arc, so the
 // turret drags a readable smoke + ember wake for its whole flight (works for
-// live kills, GLB swaps and backdated composed captures alike).
+// live kills, mesh swaps and backdated composed captures alike).
 
 let popTrailFn: PopTrailEmitter | null = null;
 
@@ -87,4 +96,52 @@ export function emitPopTrail(
   birthOffset = 0,
 ): void {
   if (popTrailFn) popTrailFn(x, y, z, heat, birthOffset);
+}
+
+// ---------------------------------------------------------------------------
+// Turret landing bridge (physics lane, 2026-10-10)
+// ---------------------------------------------------------------------------
+// A popped turret is a rigid body now (sim/wreckTurrets.ts); the visual that follows it reports each hard landing
+// here, where it happens, so the dust rises from the impact and the landing's sound plays at it — not on a timer
+// beside the hull. Any number of listeners (the fx and the audio); none is a no-op.
+
+type TurretLandingListener = (x: number, y: number, z: number, speedMps: number) => void;
+const turretLandingListeners: TurretLandingListener[] = [];
+
+/** Listen for turret landings; returns the unsubscribe. */
+export function onTurretLanding(fn: TurretLandingListener): () => void {
+  turretLandingListeners.push(fn);
+  return () => {
+    const index = turretLandingListeners.indexOf(fn);
+    if (index >= 0) turretLandingListeners.splice(index, 1);
+  };
+}
+
+/** A turret hit the ground (or a hull, or a wall) at x, y, z falling at `speedMps`. */
+export function emitTurretLanding(x: number, y: number, z: number, speedMps: number): void {
+  for (let i = 0; i < turretLandingListeners.length; i++) turretLandingListeners[i](x, y, z, speedMps);
+}
+
+// ---------------------------------------------------------------------------
+// Debris landing bridge (the audio stream, 2026-10-13: B7)
+// ---------------------------------------------------------------------------
+// The rubble of a collapse is rigid bodies (fx/rubbleBodies.ts on its debris pool); the pool reports each hard landing
+// (debrisPhysics onImpact) here, where it happens, so a heavy piece's thud plays where it lands. Any number of listeners
+// (the audio); none is a no-op.
+
+type DebrisLandingListener = (x: number, y: number, z: number, speedMps: number, massKg: number) => void;
+const debrisLandingListeners: DebrisLandingListener[] = [];
+
+/** Listen for debris landings; returns the unsubscribe. */
+export function onDebrisLanding(fn: DebrisLandingListener): () => void {
+  debrisLandingListeners.push(fn);
+  return () => {
+    const index = debrisLandingListeners.indexOf(fn);
+    if (index >= 0) debrisLandingListeners.splice(index, 1);
+  };
+}
+
+/** A piece of debris of `massKg` hit the ground (or the heap) at x, y, z at `speedMps`. */
+export function emitDebrisLanding(x: number, y: number, z: number, speedMps: number, massKg: number): void {
+  for (let i = 0; i < debrisLandingListeners.length; i++) debrisLandingListeners[i](x, y, z, speedMps, massKg);
 }

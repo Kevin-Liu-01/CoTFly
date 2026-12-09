@@ -1,0 +1,612 @@
+{
+ "libraryId": "claude-of-tanks-versus-films-r1",
+ "schemaVersion": 1,
+ "author": "Kevin B. Liu",
+ "copyright": "Copyright © 2026 Kevin B. Liu",
+ "license": "LicenseRef-Claude-of-Tanks-Proprietary-Content-1.0",
+ "description": "The versus films: each versus scene's moving take, staged in the Scene Studio and filmed by the game engine, played muted on the landing page.",
+ "generatedBy": "tools/media-r5/versus/versus-films.mjs",
+ "count": 12,
+ "items": [
+  {
+   "id": "f6-leo2a6-steinburg-r7",
+   "map": "urban",
+   "hour": "day",
+   "title": {
+    "en": "Steinburg, day: Leopard 2A6 v T-90M Proryv",
+    "zh": "斯泰因堡，白天：Leopard 2A6 对 T-90M Proryv"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leo2a6",
+     "displayName": "Leopard 2A6",
+     "paint": "urbanblock"
+    },
+    {
+     "role": "foe",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "digital"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/f6-leo2a6-steinburg-r7.mp4",
+    "bytes": 2668631,
+    "sha256": "e3fba3ea7161c3b0de9e3ff31f4fa648aa8f36f42fe8c9bad0b454e7108034a1",
+    "width": 1280,
+    "height": 720,
+    "seconds": 5.9
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/f6-leo2a6-steinburg-r7-mobile.mp4",
+    "bytes": 1254117,
+    "sha256": "76048d6117b7f60fe232f05fa175e7554a4ef31228cddf5d0d59526d8894ce48",
+    "width": 960,
+    "height": 540,
+    "seconds": 5.9
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/f6-leo2a6-steinburg-r7.jpg",
+    "bytes": 149554,
+    "sha256": "9106eed70aa050e43a50805017215daa7c95387ff21b81ba600c647ddc221f3b",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "f7-t90m-column-r5",
+   "map": "frontier",
+   "hour": "day",
+   "title": {
+    "en": "Frontier Basin, day: T-90M Proryv v Leopard 2A6",
+    "zh": "边疆盆地，白天：T-90M Proryv 对 Leopard 2A6"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "digital"
+    },
+    {
+     "role": "foe",
+     "id": "leo2a6",
+     "displayName": "Leopard 2A6",
+     "paint": "service_leo2a6m"
+    },
+    {
+     "role": "ally",
+     "id": "t90a",
+     "displayName": "T-90A",
+     "paint": "service_t90m"
+    },
+    {
+     "role": "wreck",
+     "id": "leo2a6",
+     "displayName": "Leopard 2A6",
+     "paint": "service_leo2a6m"
+    },
+    {
+     "role": "wreck",
+     "id": "m1a2_abrams_sepv3",
+     "displayName": "M1A2 Abrams SEPv3",
+     "paint": "service_leo2a6m"
+    },
+    {
+     "role": "wreck",
+     "id": "leo2a7v",
+     "displayName": "Leopard 2A7V",
+     "paint": "service_leo2a6m"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/f7-t90m-column-r5.mp4",
+    "bytes": 3145099,
+    "sha256": "ec70da883bc69107a6ca801439ad3219b6e7c371f92bef650c2c0e1a5a4d864b",
+    "width": 1280,
+    "height": 720,
+    "seconds": 7.23
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/f7-t90m-column-r5-mobile.mp4",
+    "bytes": 1294332,
+    "sha256": "30e2d8e9ece6dd5ac21f4e1fd74fe5f0fefaceb51bb782023f17318d4666977e",
+    "width": 960,
+    "height": 540,
+    "seconds": 7.23
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/f7-t90m-column-r5.jpg",
+    "bytes": 175277,
+    "sha256": "c8bdfc617fab4f354ed7004e6f4deb3f512f4b28fcaf2d6cd2acdeb63512ef5e",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs01-desert-abrams-t90m-r6",
+   "map": "desert",
+   "hour": "day",
+   "title": {
+    "en": "Sirocco Wadi, day: M1A2 Abrams SEPv3 v T-90M Proryv",
+    "zh": "西罗科旱谷，白天：M1A2 Abrams SEPv3 对 T-90M Proryv"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "m1a2_abrams_sepv3",
+     "displayName": "M1A2 Abrams SEPv3",
+     "paint": "service_usa_desert"
+    },
+    {
+     "role": "foe",
+     "id": "t90m",
+     "displayName": "T-90M Proryv",
+     "paint": "service_t90m"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs01-desert-abrams-t90m-r6.mp4",
+    "bytes": 2416715,
+    "sha256": "ca877cff637bdb2e772303af24518c851a83fc5d88ece1c51482a28aca97cdd0",
+    "width": 1280,
+    "height": 720,
+    "seconds": 7.23
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs01-desert-abrams-t90m-r6-mobile.mp4",
+    "bytes": 976004,
+    "sha256": "845ec4659bf611625c1954f7078d5035bdf3898f48ea575075aa4492de94d10b",
+    "width": 960,
+    "height": 540,
+    "seconds": 7.23
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs01-desert-abrams-t90m-r6.jpg",
+    "bytes": 99738,
+    "sha256": "175b0cbab95a14d507e4a080e6dc493bdee53ddcb866138466a91d8cdfb8bbcd",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs02-verdant-challenger-t80u-r6",
+   "map": "verdant",
+   "hour": "day",
+   "title": {
+    "en": "Verdant Fields, day: Challenger 3 v T-80U",
+    "zh": "翠野原，白天：Challenger 3 对 T-80U"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "challenger3",
+     "displayName": "Challenger 3",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t80u",
+     "displayName": "T-80U",
+     "paint": "factory"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs02-verdant-challenger-t80u-r6.mp4",
+    "bytes": 2001535,
+    "sha256": "6fae40714403368ffb0886ac1ca14981208f4a273b09a60aa96c7033f6181700",
+    "width": 1280,
+    "height": 720,
+    "seconds": 4.87
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs02-verdant-challenger-t80u-r6-mobile.mp4",
+    "bytes": 810857,
+    "sha256": "74cb78f453a7ed92d1eb6da4fc7627d8477aaedaa15edb169cc401bd2d0b5e8e",
+    "width": 960,
+    "height": 540,
+    "seconds": 4.87
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs02-verdant-challenger-t80u-r6.jpg",
+    "bytes": 135083,
+    "sha256": "722102f3cf599d37b9c343a89aece3de2c4405e2664dc26c0c1962e17dc3f179",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs03-reservoir-k2-ztz99-r6",
+   "map": "reservoir",
+   "hour": "golden",
+   "title": {
+    "en": "Highland Reservoir, golden hour: K2 Black Panther v ZTZ-99 Longwei",
+    "zh": "高地水库，黄金时刻：K2 Black Panther 对 ZTZ-99 Longwei"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "k2_black_panther",
+     "displayName": "K2 Black Panther",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "ztz99_longwei",
+     "displayName": "ZTZ-99 Longwei",
+     "paint": "factory"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs03-reservoir-k2-ztz99-r6.mp4",
+    "bytes": 2415550,
+    "sha256": "b89a7b1d5b88508fbb36ba5eed1199afe7b358fd55528d7fb68ce5e3ad3211c1",
+    "width": 1280,
+    "height": 720,
+    "seconds": 7.23
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs03-reservoir-k2-ztz99-r6-mobile.mp4",
+    "bytes": 989536,
+    "sha256": "10a242b8711c7206b51baa8b72fc39d436051d4705c0eb45ec1c65535298a1ee",
+    "width": 960,
+    "height": 540,
+    "seconds": 7.23
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs03-reservoir-k2-ztz99-r6.jpg",
+    "bytes": 142940,
+    "sha256": "ea0e1e5fb1427bf75d58102830cc56223c4e6acdd07ea9ac9cdc50758c3c59a6",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs04-railyard-leclerc-t14-r7",
+   "map": "railyard",
+   "hour": "golden",
+   "title": {
+    "en": "Cinder Junction, golden hour: Leclerc SXXI v T-14 Armata",
+    "zh": "灰渣枢纽，黄金时刻：Leclerc SXXI 对 T-14 Armata"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "leclerc_sxxi",
+     "displayName": "Leclerc SXXI",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t14_armata",
+     "displayName": "T-14 Armata",
+     "paint": "factory"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs04-railyard-leclerc-t14-r7.mp4",
+    "bytes": 2288533,
+    "sha256": "3834d3c23a4c51b05bb5877b8e09b8df829db47b23420642f7a40342e57d9f02",
+    "width": 1280,
+    "height": 720,
+    "seconds": 6.23
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs04-railyard-leclerc-t14-r7-mobile.mp4",
+    "bytes": 984651,
+    "sha256": "d0c2a9f1ebed50f84055ee6c12fc98d0f76cc7614e28ae90795384114847366b",
+    "width": 960,
+    "height": 540,
+    "seconds": 6.23
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs04-railyard-leclerc-t14-r7.jpg",
+    "bytes": 118533,
+    "sha256": "64e4bdbfe69632099ee5ec4fa3f17d6d3850975e530dea8642f04df182c6ed1f",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs05-oasis-merkava-t72b3-r6",
+   "map": "oasis",
+   "hour": "day",
+   "title": {
+    "en": "Sunscar Oasis, day: Merkava Mk 4 v T-72B3",
+    "zh": "日痕绿洲，白天：Merkava Mk 4 对 T-72B3"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "merkava4",
+     "displayName": "Merkava Mk 4",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t72b3",
+     "displayName": "T-72B3",
+     "paint": "factory"
+    },
+    {
+     "role": "wreck",
+     "id": "t72b3",
+     "displayName": "T-72B3",
+     "paint": "factory"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs05-oasis-merkava-t72b3-r6.mp4",
+    "bytes": 3444922,
+    "sha256": "d40210e568b7d8c4c703d11483e9cb23cffc93e202d24ff1b93e6cca628dbf77",
+    "width": 1280,
+    "height": 720,
+    "seconds": 7.23
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs05-oasis-merkava-t72b3-r6-mobile.mp4",
+    "bytes": 1576643,
+    "sha256": "8de3e90c569579cffdc7a8cb527e7bf6826702f4018318a30a33c64f07a7e187",
+    "width": 960,
+    "height": 540,
+    "seconds": 7.23
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs05-oasis-merkava-t72b3-r6.jpg",
+    "bytes": 112599,
+    "sha256": "083591a824ac6720a487e981803837e92d779eacd206028736e660dba76ba6dd",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs06-coastal-type10-ztz99a2-r7",
+   "map": "coastal",
+   "hour": "day",
+   "title": {
+    "en": "Saltmere Bay, day: Type 10 v ZTZ-99A2",
+    "zh": "盐沼湾，白天：Type 10 对 ZTZ-99A2"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "type10",
+     "displayName": "Type 10",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "ztz99a2",
+     "displayName": "ZTZ-99A2",
+     "paint": "factory"
+    },
+    {
+     "role": "wreck",
+     "id": "type10",
+     "displayName": "Type 10",
+     "paint": "factory"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs06-coastal-type10-ztz99a2-r7.mp4",
+    "bytes": 2768333,
+    "sha256": "15a2f000928366effd7934e63b84113b366733a1488aac1216beb9b43ea07721",
+    "width": 1280,
+    "height": 720,
+    "seconds": 7.23
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs06-coastal-type10-ztz99a2-r7-mobile.mp4",
+    "bytes": 1160342,
+    "sha256": "1197b41701f4bd826bcd6328d338e70a027b5b227d375ad931b678e6a70df34a",
+    "width": 960,
+    "height": 540,
+    "seconds": 7.23
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs06-coastal-type10-ztz99a2-r7.jpg",
+    "bytes": 77910,
+    "sha256": "b7e3f7ce8ba410042ff1f67140cd7ad583d88d94c9c500271ed1062f928fe148",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs07-autumn-ariete-t62-r7",
+   "map": "autumn",
+   "hour": "golden",
+   "title": {
+    "en": "Amberford, golden hour: C2 Ariete v T-62MV-1",
+    "zh": "安伯福，黄金时刻：C2 Ariete 对 T-62MV-1"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "c2_ariete",
+     "displayName": "C2 Ariete",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t62mv1",
+     "displayName": "T-62MV-1",
+     "paint": "factory"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs07-autumn-ariete-t62-r7.mp4",
+    "bytes": 2186208,
+    "sha256": "a2c666a6b4214099e9422bdef6497ee150f2fb0c80ae6903afba491d383ce718",
+    "width": 1280,
+    "height": 720,
+    "seconds": 4.9
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs07-autumn-ariete-t62-r7-mobile.mp4",
+    "bytes": 933675,
+    "sha256": "e414c61ff6d5eebbb2d1b9fce0076af1b3e1607fcc4c81a8fa240b210e0f43cb",
+    "width": 960,
+    "height": 540,
+    "seconds": 4.9
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs07-autumn-ariete-t62-r7.jpg",
+    "bytes": 143340,
+    "sha256": "9d507b538b23f1b70f1dbf7ef4aac4d278f6430572890301741202bc58da1f74",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs08-winter-cv90-bmp3-r7",
+   "map": "winter",
+   "hour": "day",
+   "title": {
+    "en": "Frosthollow, day: CV90 Mk 4 v BMP-3",
+    "zh": "霜谷，白天：CV90 Mk 4 对 BMP-3"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "cv90_mk4",
+     "displayName": "CV90 Mk 4",
+     "paint": "winter"
+    },
+    {
+     "role": "foe",
+     "id": "bmp3",
+     "displayName": "BMP-3",
+     "paint": "winter"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs08-winter-cv90-bmp3-r7.mp4",
+    "bytes": 1435636,
+    "sha256": "c13ad310b6b08a0ce13abe699d44bdb178de9da63e1d41d349a5a0a900a5d476",
+    "width": 1280,
+    "height": 720,
+    "seconds": 5.57
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs08-winter-cv90-bmp3-r7-mobile.mp4",
+    "bytes": 614796,
+    "sha256": "8a8715052ad88bf7ba294a87d258c76dfe3027806ad18128ac8bffd3c5139b0f",
+    "width": 960,
+    "height": 540,
+    "seconds": 5.57
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs08-winter-cv90-bmp3-r7.jpg",
+    "bytes": 80843,
+    "sha256": "466fc01499b71cc1a0b831e05f95268e15607931e059909e41944b89c1924bb0",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs09-alpine-strv122-t80bv-r7",
+   "map": "alpine",
+   "hour": "day",
+   "title": {
+    "en": "Glacier Pass, day: Stridsvagn 122 v T-80BV",
+    "zh": "冰川关，白天：Stridsvagn 122 对 T-80BV"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "strv122",
+     "displayName": "Stridsvagn 122",
+     "paint": "winter"
+    },
+    {
+     "role": "foe",
+     "id": "t80bv",
+     "displayName": "T-80BV",
+     "paint": "winter"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs09-alpine-strv122-t80bv-r7.mp4",
+    "bytes": 2136781,
+    "sha256": "f9ad7692c73849c70e0f4fa1f67c76296a05088f3e221f07ee3537abfcbc4361",
+    "width": 1280,
+    "height": 720,
+    "seconds": 5.47
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs09-alpine-strv122-t80bv-r7-mobile.mp4",
+    "bytes": 910439,
+    "sha256": "376c56105904d18846c9851118ae03b861b13e1478bb432500e74c6447411a9b",
+    "width": 960,
+    "height": 540,
+    "seconds": 5.47
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs09-alpine-strv122-t80bv-r7.jpg",
+    "bytes": 55256,
+    "sha256": "3e90a9fa53178dc2f48826e9ed5a875ae46951e3c34a9a58d7c091170ec352c1",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  },
+  {
+   "id": "vs10-steppe-chieftain-t64-r7",
+   "map": "steppe",
+   "hour": "golden",
+   "title": {
+    "en": "Tarkhan Steppe, golden hour: Chieftain Mk 10 v T-64BV1",
+    "zh": "塔尔罕草原，黄金时刻：Chieftain Mk 10 对 T-64BV1"
+   },
+   "tanks": [
+    {
+     "role": "hero",
+     "id": "chieftain_mk10",
+     "displayName": "Chieftain Mk 10",
+     "paint": "factory"
+    },
+    {
+     "role": "foe",
+     "id": "t64bv1",
+     "displayName": "T-64BV1",
+     "paint": "factory"
+    }
+   ],
+   "film": {
+    "path": "/media/versus-films-r1/vs10-steppe-chieftain-t64-r7.mp4",
+    "bytes": 3323567,
+    "sha256": "1eba95d42aaa7cecdd54e8f6e2ee7815e81910be811d0c1d7ecc0b4771d57989",
+    "width": 1280,
+    "height": 720,
+    "seconds": 6.9
+   },
+   "mobile": {
+    "path": "/media/versus-films-r1/vs10-steppe-chieftain-t64-r7-mobile.mp4",
+    "bytes": 1525728,
+    "sha256": "5d1e1b259dd1fbe4c8668ee20450ad9b50565b518781280ce371b5e7a108d3ff",
+    "width": 960,
+    "height": 540,
+    "seconds": 6.9
+   },
+   "poster": {
+    "path": "/media/versus-films-r1/vs10-steppe-chieftain-t64-r7.jpg",
+    "bytes": 180158,
+    "sha256": "89b9a71bb62de7d981dde1bc331f1fa911896810e7a2ea70525b71b825443f5c",
+    "width": 1280,
+    "height": 720,
+    "seconds": 0.04
+   }
+  }
+ ]
+}

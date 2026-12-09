@@ -12,20 +12,53 @@ import {
   hitConfirmVisualState,
   reloadHudFraction,
   reloadHudCountdown,
+  reloadHudFigure,
+  reloadHudReadyFigure,
   reloadHudReadyPulse,
   ammunitionSelectionLabel,
   resolveReticleAnchor,
+  edgeAnchorFor,
+  RETICLE_EDGE_MARGIN_PX,
 } from './hud.ts';
+
+// round 32 (owner 2026-09-21 "double reticles"): the single fixed-mount sight
+// never leaves the frame — an off-screen or behind-the-eye gun mark rides the
+// frame edge on the gun's side instead of snapping to screen centre.
+{
+  const m = RETICLE_EDGE_MARGIN_PX;
+  assert.deepEqual(edgeAnchorFor(1280, 720, 0, 0, true, 700, 400, m), { x: 700, y: 400 },
+    'an in-frame projection passes through untouched');
+  assert.deepEqual(edgeAnchorFor(1280, 720, 0, 0, true, 1600, 360, m), { x: 1280 - m, y: 360 },
+    'a projection past the right edge parks on the right margin');
+  assert.deepEqual(edgeAnchorFor(1280, 720, 0, 0, true, 1250, 360, m), { x: 1280 - m, y: 360 },
+    'a projection just inside the frame but past the margin already sits on the margin (no off-screen excursion)');
+  const upRight = edgeAnchorFor(1280, 720, 0, 0, true, 1600, -300, m);
+  assert.ok(Math.abs(upRight.y - m) < 1e-9 && upRight.x > 640 && upRight.x < 1280 - m,
+    'a projection past the top-right corner keeps its direction and parks on the top margin');
+  assert.deepEqual(edgeAnchorFor(1280, 720, -3, 0.5, false, 0, 0, m), { x: m, y: 260 },
+    'a mark behind the eye on the left rides the left margin at its camera-space height');
+  assert.deepEqual(edgeAnchorFor(1280, 720, 0, 0, false, 0, 0, m), { x: 640, y: 360 },
+    'a mark dead behind the eye has no side and holds the centre');
+  const reused = { x: 0, y: 0 };
+  assert.equal(edgeAnchorFor(1280, 720, 2, 0, false, 0, 0, m, reused), reused,
+    'the live HUD path reuses its scratch anchor (no per-frame allocation)');
+}
 
 assert.deepEqual(
   ammunitionSlotViewState({ name: 'ATGM', type: 'ATGM', count: 0 }, false),
-  { count: 0, empty: true, selected: false },
+  { count: 0, empty: true, selected: false, unlimited: false },
   'an exhausted missile/ammo slot enters the gray empty presentation state',
 );
 assert.deepEqual(
   ammunitionSlotViewState({ name: 'Sabot', type: 'APFSDS', count: 4 }, true),
-  { count: 4, empty: false, selected: true },
+  { count: 4, empty: false, selected: true, unlimited: false },
   'stocked selected ammunition keeps its active presentation state',
+);
+// round 32 (owner 2026-09-21, Turbo Ball): unlimited rounds never read as empty, whatever the count says
+assert.deepEqual(
+  ammunitionSlotViewState({ name: 'HE', type: 'HE', count: 0, unlimited: true }, false),
+  { count: 0, empty: false, selected: false, unlimited: true },
+  'an unlimited slot never enters the empty presentation state',
 );
 
 assert.equal(
@@ -81,16 +114,16 @@ assert.deepEqual(
 );
 assert.deepEqual(
   aimWarningState({ blockedDistM: 18.4, blockedLabel: false }),
-  { visible: false, kind: 'blocked', text: 'MUZZLE BLOCKED · 18 M' },
+  { visible: false, kind: '', text: '' },
   'a new bore obstruction tints the sight without flashing unstable copy',
 );
 assert.deepEqual(
   aimWarningState({ blockedDistM: 18.4, blockedLabel: true }),
-  { visible: true, kind: 'blocked', text: 'MUZZLE BLOCKED · 18 M' },
-  'a continuous bore obstruction gains exact distance copy after its dwell',
+  { visible: false, kind: '', text: '' },
+  'even a delayed obstruction flag does not show muzzle-block copy',
 );
 assert.deepEqual(
-  aimWarningState({ blockedDistM: null, gunLimitSpec: true }),
+  aimWarningState({ blockedDistM: 18.4, blockedLabel: true, gunLimitSpec: true }),
   { visible: true, kind: 'limit', text: 'GUN TRAVEL LIMIT' },
   'physical articulation limits remain distinct from blocked muzzle paths',
 );
@@ -118,6 +151,13 @@ assert.equal(reloadHudCountdown({ t: 0, totalS: 3 }, true), 'SWITCHING',
   'pending confirmation must never paint a fabricated numeric countdown');
 assert.equal(reloadHudCountdown({ t: 2.8, totalS: 3 }), '2.8');
 assert.equal(reloadHudCountdown({ t: 10.2, totalS: 12 }), '11');
+// owner 2026-11-20: the loaded figure takes the countdown's rule, so the shot starts the countdown at the figure shown;
+// never four figures (9.96 s read 10.0)
+assert.equal(reloadHudFigure(7.4), '7.4');
+assert.equal(reloadHudFigure(12.4), '13');
+assert.equal(reloadHudFigure(9.96), '10');
+assert.equal(reloadHudReadyFigure({ t: 0, totalS: 6, readyS: 7.4 }), '7.4');
+assert.equal(reloadHudReadyFigure({ t: 0, totalS: 6 }), '', 'a view without the sim\'s figure shows none');
 assert.equal(reloadHudReadyPulse(true, false, true), false,
   'pending selection suppresses the old channel ready edge');
 assert.equal(reloadHudReadyPulse(false, false), false,
@@ -208,6 +248,29 @@ const fiveRound = autoloaderHudState(
 );
 assert.equal(fiveRound.visibleShells, 4, 'the compact rack remains capped at four silhouettes');
 assert.equal(fiveRound.overflow, 1, 'magazines above four retain an exact overflow read');
+
+// round 41 (owner 2026-09-22: missile tanks that "fire twice" must show the autoloader indicator): a guided rack
+// salvo group (ZTZ-100 prototype twin rack, Object 695 quad rack) reloads through the launcher's own 'shell' cycle.
+// With the launcher flag that cycle fills the shells progressively like a magazine reload; without it a 'shell'
+// cycle is a conventional gun's reload and the indicator stays a plain gray rack.
+const salvoLoading = autoloaderHudState(
+  { rounds: 0, capacity: 2, launcher: true },
+  { kind: 'shell', t: 9, totalS: 12 },
+);
+assert.equal(salvoLoading.fullReload, true, 'a salvo group reload uses the progressive shell fill');
+assert.equal(salvoLoading.loadProgress, 0.25, 'salvo group reload progress is normalized');
+assert.equal(salvoLoading.readyShells, 0, 'nothing is ready while the rack reloads');
+const salvoBetween = autoloaderHudState(
+  { rounds: 1, capacity: 2, launcher: true },
+  { kind: 'intraClip', t: 0.2, totalS: 0.35 },
+);
+assert.equal(salvoBetween.readyShells, 1, 'one missile remains lit between the two launches');
+assert.equal(salvoBetween.intraClip, true, 'the intra-salvo interval shows the intra-clip keyline');
+const cannonShellCycle = autoloaderHudState(
+  { rounds: 0, capacity: 3 },
+  { kind: 'shell', t: 9, totalS: 12 },
+);
+assert.equal(cannonShellCycle.fullReload, false, 'without the launcher flag a shell cycle is no group reload');
 
 const hitEntry = hitConfirmVisualState(0);
 const hitSettled = hitConfirmVisualState(0.14);

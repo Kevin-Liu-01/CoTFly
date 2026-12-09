@@ -1,7 +1,7 @@
 # How Claude of Tanks works
 
 This document describes the current game runtime. Historical fleet work and
-quarantined reference assets are outside its scope. A Vite application runs a
+tank-generation tooling are outside its scope. A Vite application runs a
 Three.js rendering stack around a deterministic 60 Hz armored-combat
 simulation. Multiplayer transports the same authority model over WebRTC or
 WebSocket without moving gameplay decisions into the renderer.
@@ -18,10 +18,11 @@ controls ──► 60 Hz authority ──► state + reliable events ──► p
 ```
 
 Solo composes the authority directly in the browser. LAN and private rooms put
-one trusted browser in charge and carry inputs/state over WebRTC. Ranked puts
-the authority in the dedicated Node service and uses an authenticated,
-reconnectable WebSocket. All modes share the same movement, armor, damage,
-spotting, bot, destructible, and outcome rules.
+the host commander's browser in charge — a Worker thread runs the same authority
+— and carry inputs and snapshots over WebRTC data channels; the room service
+(a Durable Object, or the LAN helper) seats players, relays the signaling and
+migrates the host when it leaves. All modes share the same movement, armor,
+damage, spotting, bot, destructible, and outcome rules.
 
 ## Boot, garage, and lazy work
 
@@ -46,10 +47,11 @@ signage, floor equipment, cables, cones, barrels, and authored industrial
 lighting. The restored stage is the sole Verdant owner; it does not allocate an
 outdoor terrain pack. After the Garage becomes interactive and quiet, one
 shared four-bay service layer streams in across all ten locations: a Burlak
-gantry, Abrams welding bay, T-90M armor station, and rolled K2 teardown occupy
-all four quadrants. Each environment shifts the complete layer slightly around
+gantry, Abrams welding bay, T-90M armor station, and rolled K2 teardown surround
+the podium. Each environment shifts the complete layer slightly around
 its landmark; only Verdant shows the wall-mounted interior props that require
-its enclosed shell. These are full-detail fleet shapes but not player-owned
+its enclosed shell. In Verdant the Abrams bay stands beside the FLAMMABLE
+canisters, as the owner placed it; outdoors it stands beside the camera. These are full-detail fleet shapes but not player-owned
 vehicles: the worker applies three shared solid national service finishes
 (Russian green, American desert tan, and Korean olive), allocates no camouflage
 or surface-map canvases, and does not transfer colour/UV/tangent attributes that
@@ -157,19 +159,16 @@ exhaust density fixed across 60, 120, and 240 Hz displays.
 
 ## First-party vehicle pipeline
 
-The registry currently retains **156 vehicle records**. The production
-projection exposes **117**; an explicit local-development key unlocks all
-**154 first-party playable models** with `DEV` labels, while two generic
-reference placeholders remain report-only. The generated inventory is
-maintained in `VEHICLE-ROSTER.md`.
+The registry's saved vehicle records, the production projection, and the
+models an explicit local-development key unlocks with `DEV` labels are counted
+in the generated inventory, `VEHICLE-ROSTER.md`.
 Playable geometry is assembled at runtime from authored profile stations,
 armor forms, fittings, and procedural running gear in
 `src/vehicles/factoryGeometry.ts`, `src/vehicles/tankFactoryCore.ts`,
 `src/vehicles/fleetFactory.ts`, and
 `src/vehicles/profiles/`. Node audits retain the eager `tankFactory.ts` facade;
 the browser runtime uses the demand-loaded facade. The public runtime
-does not swap those vehicles for community GLBs. Historical source assets are
-quarantined comparison material and are stripped from public builds.
+loads no model file for those vehicles, and public builds ship none.
 
 Each vehicle spec supplies dimensions, mass, mobility, gun limits, ammunition,
 armor plates, modules, crew, concealment, and render metadata. Texture programs
@@ -189,13 +188,13 @@ Twenty authored battlefields are generated from code. The original eight are
 Verdant Fields, Sirocco Wadi, Frosthollow, Steinburg, Saltmere Bay, Amberford,
 Tarkhan Steppe, and Cinder Junction; Frontier Basin, Nordhavn Fjord, Jade River
 Delta, Redrock Divide, Monsoon Ridge, Glacier Pass, Obsidian Caldera, and
-Ironworks form the second set; Ruinspires, Blackglass District, Titan Gorge,
+Ironworks form the second set; Ruinspires, Suzhou Creek, Titan Gorge,
 and Skybridge Chasm complete the current roster. Each owns a height field, material palette,
 roads, foliage, structures, collision, concealment, destructibles, lighting,
 sky, and minimap. Shared structure, wreck, loose-prop, utility-network,
 terrain-attachment, and destruction systems keep the expanded vocabulary
 consistent, while map-specific composition preserves distinct tactical spaces.
-The browser and dedicated server share generated collision manifests so an
+The solo battle and the browser host share generated collision manifests so an
 obstacle is not passable on one authority and solid on another.
 
 Buildings use two bounded authoring paths. Large landmarks add windows,
@@ -213,7 +212,7 @@ floating fixtures and disconnected landmark parts. The same support receipt is
 created before each lightweight building is merged, proving every intact roof,
 porch, ladder, rack, frame, utility fitting, and grounded accessory reaches a
 wall or physical ground contact. Collision is then captured from the final
-seeded worlds into the dedicated-server manifest.
+seeded worlds into the host's collision manifest.
 
 Wall, roof, stone, wood, straw, canvas, and structural-metal materials use
 color, normal, and a packed linear surface texture (red AO, green roughness).
@@ -286,11 +285,9 @@ gun parallax and could lay multiplayer barrels high. The authority still owns
 traverse, elevation/depression, muzzle position, dispersion, hits, damage,
 spotting, and victory.
 
-LAN/private WebRTC splits traffic:
-
-- reliable ordered control: handshake, lobby/room state, combat events, ping,
-  errors, and leave;
-- unordered zero-retransmit state: replaceable live input and 20 Hz snapshots.
+LAN/private WebRTC carries every message on one reliable, ordered data channel
+per seat (`match`): handshake, lobby/room state, live input, 20 Hz snapshots,
+combat events, ping, errors, and leave.
 
 Snapshots use compact encoding, acknowledgements, deltas, and periodic
 keyframes. Remote tanks use adaptive buffered interpolation with bounded
@@ -320,19 +317,19 @@ until the player unreadies. Explicit Leave disconnects from the room.
 
 Invite URLs carry the validated six-character room code and a normalized host
 callsign for human presentation. From the first loading frame the recipient
-sees “Join Name’s Game”; after signaling joins, the service-provided host
+sees “Join Name’s Game”; once the room seats the guest, the room's admin
 identity replaces the URL hint. Room-code-only legacy links remain valid. On
 the same deployed origin, opening the link loads the game and joins after the
 normal boot gate.
 Joined browsers keep that canonical room URL and a stable browser identity.
-Reloading while the host's persistent room is waiting creates a fresh WebRTC
-channel, reattaches the same player identity, and restores the room state;
-vehicle and equipment can then be selected before readying again. An explicit
-Leave clears the room URL. Because private/LAN authority lives in the host's
-browser, reloading the host itself still ends that browser-owned authority;
-host-failover would require migrating authority to another peer or service.
-LAN uses direct Wi-Fi WebRTC and automatic same-origin/local signaling; private
-internet rooms use deployed signaling plus configured ICE/TURN fallback.
+Reloading while the room is waiting resumes the seat with its stored
+capability and restores the room state; vehicle and equipment can then be
+selected before readying again. An explicit Leave clears the room URL. The
+match's authority lives in the host commander's browser; when the host leaves
+mid-match the room elects the next commander, which resumes the match from the
+sealed keyframe every peer kept. LAN rooms use direct Wi-Fi WebRTC through the
+local helper; private internet rooms use the rooms Worker plus configured
+ICE/TURN fallback.
 
 ## Results, replay, and presentation events
 
@@ -379,7 +376,7 @@ build checks in Vite.
 
 ```bash
 npm test
-npm run test:net:browser
+npm run test:net:v2:p2p
 npm run tank:native:check
 npm run build
 npm run build:private
@@ -387,7 +384,7 @@ npm run build:private
 
 For deeper contracts, continue with [FEATURES.md](FEATURES.md),
 [SYSTEMS.md](SYSTEMS.md), [DEVELOPMENT.md](DEVELOPMENT.md),
-[MULTIPLAYER-ARCHITECTURE.md](MULTIPLAYER-ARCHITECTURE.md),
+[MULTIPLAYER-V2.md](MULTIPLAYER-V2.md),
 [PERFORMANCE.md](PERFORMANCE.md), [STUDIO.md](STUDIO.md), and
 [GUNNERY-CAMERA-SPEC.md](GUNNERY-CAMERA-SPEC.md). The original
 [ARCHITECTURE.md](ARCHITECTURE.md) is retained as a historical implementation

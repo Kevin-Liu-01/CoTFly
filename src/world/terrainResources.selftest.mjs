@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { buildTerrainMeshes, createLayout } from './terrain.ts';
+import './maps/horizon.ts'; // installs the ring terrain meshes are built with (horizonRingHook.ts)
 import { getMapConfig } from './maps/index.ts';
 import { disposeObject3DResources, releaseObject3DGpuResources } from '../engine/resourceLifetime.ts';
 
+// round 72b (2026-09-25): the horizon ring's surface atlas adds NO binding — the program is at the 16-unit limit; the ring bands' draw
+// swaps the atlas into uNrmM's unit and back (horizonAutumnGround.ts), so the material owns the same ten textures as before
 const textureUniformNames = ['uAlbG', 'uAlbD', 'uAlbR', 'uAlbM', 'uNrmG', 'uNrmD', 'uNrmR', 'uNrmM', 'uMask', 'uNoise'];
 function ownedTextureBindings(uniforms) {
   const bindings = Object.entries(uniforms).filter(([, uniform]) => uniform.value?.isTexture);
   assert.deepEqual(bindings.map(([name]) => name).sort(), [...textureUniformNames].sort(),
-    'exactly eight surface maps + mask + noise, with no missing or extra texture binding');
+    'exactly eight surface maps + mask + noise, with no missing or extra texture binding (round 72b: the ring atlas is not a binding)');
   const textures = textureUniformNames.map(name => uniforms[name].value);
   assert.equal(new Set(textures).size, 10, 'all ten hidden texture bindings have distinct identities');
   return textures;
@@ -52,9 +55,13 @@ try {
   // Those revisions retain this owner and its ten textures; shader cache-key
   // revisions are not the resource-lifetime contract.
   assert.ok(group.userData.sourcedTexturesReady instanceof Promise, 'terrain exposes its sourced-texture readiness owner');
-  const materials = new Set(group.children.filter(child => child.isMesh
-    && child.material?.userData.sourcedTexturesReady === group.userData.sourcedTexturesReady).map(child => child.material));
+  // vista pass (2026-09-19): the horizon ring renders its rim bands with the terrain material as a second material
+  // slot on every map, so a mesh may carry a material array; the slot is the same shared material.
+  const materials = new Set(group.children.flatMap(child => (child.isMesh ? [child.material].flat() : []))
+    .filter(material => material?.userData?.sourcedTexturesReady === group.userData.sourcedTexturesReady));
   assert.equal(materials.size, 1, 'actual terrain meshes share one sourced-texture material');
+  assert.ok(group.children.some(child => child.name === 'horizon-ring' && Array.isArray(child.material)
+    && child.material.includes([...materials][0])), 'the horizon ring carries the terrain material for its rim bands');
   const [material] = materials;
   const compile = () => {
     const shader = { uniforms: {}, vertexShader: THREE.ShaderLib.standard.vertexShader,

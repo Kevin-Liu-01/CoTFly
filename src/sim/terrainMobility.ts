@@ -1,4 +1,5 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
+import * as detMath from './detMath.ts';
 /**
  * Shared deterministic terrain-mobility policy.
  *
@@ -12,8 +13,15 @@ import type { RuntimeValue } from '../runtimeTypes.ts';
 
 export const DRIVE_ACCEL_PER_HPT = 0.165;
 export const GRAVITY_MPS2 = 9.81;
-export const TRACKED_GRAVITY_SHARE = 0.3;
+const TRACKED_GRAVITY_SHARE = 0.3;
 export const TERRAIN_MARGIN_EPS = 0.01;
+/**
+ * Round 30 (owner 2026-09-20: hulls "going up walls, or sides of steep hills at high speeds"): ground rising
+ * steeper than this grade (tan 52°) is a wall for every hull whatever its power — the movement step stops against
+ * it (movement.ts cliffAhead) and the route planner never plans across it, so a bot is never sent into a face it
+ * cannot climb (the pacing receipt stranded bots when only the hull knew).
+ */
+export const CLIFF_GRADE = 1.28;
 
 const TRACK_GRIP_PER_RESISTANCE = 0.24;
 const TRACK_GRIP_MIN = 0.08;
@@ -27,6 +35,16 @@ export interface TerrainMobilitySpec {
   enginePowerHp?: RuntimeValue;
   weightTons?: RuntimeValue;
   trackTraction?: RuntimeValue;
+}
+
+export interface DriveGroundField {
+  getGroundType?(x: number, z: number): string;
+  getDriveGroundType?(x: number, z: number): string;
+}
+
+/** Movement and route costs share the water-aware sampler when available. */
+export function driveGroundTypeAt(field: DriveGroundField, x: number, z: number): string {
+  return field.getDriveGroundType?.(x, z) ?? field.getGroundType?.(x, z) ?? 'medium';
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -45,7 +63,7 @@ export function groundResistanceFor(
 }
 
 /** Rated engine acceleration available at the tracks on this ground. */
-export function engineDriveAcceleration(
+function engineDriveAcceleration(
   spec: TerrainMobilitySpec | null | undefined,
   groundType = 'medium',
   powerMult = 1,
@@ -64,7 +82,7 @@ export function engineDriveAcceleration(
  * optional explicit multiplier for vehicles with unusually capable or poor
  * running gear without forcing every existing specification to duplicate it.
  */
-export function trackGripCoefficient(
+function trackGripCoefficient(
   spec: TerrainMobilitySpec | null | undefined,
   groundType = 'medium',
 ): number {
@@ -82,6 +100,17 @@ export function trackGripCoefficient(
   );
 }
 
+/**
+ * Sliding friction coefficient of the tracks on this ground (the same grip coefficient the margins use): on a face
+ * steeper than the tracks hold, the hull slides under g·sin θ against μ·g·cos θ (movement.ts applySlopeForces).
+ */
+export function trackSlideCoefficient(
+  spec: TerrainMobilitySpec | null | undefined,
+  groundType = 'medium',
+): number {
+  return trackGripCoefficient(spec, groundType);
+}
+
 function forceMargin(available: number, required: number): number {
   if (!(available > 0)) return 0;
   return clamp((available - required) / available, 0, 1);
@@ -96,8 +125,8 @@ export function trackGripMargin(
   if (!(uphillPitchRad > 0)) return 1;
   const pitch = Math.min(uphillPitchRad, Math.PI * 0.5);
   const grip = trackGripCoefficient(spec, groundType) *
-    GRAVITY_MPS2 * Math.max(0, Math.cos(pitch));
-  const gravity = GRAVITY_MPS2 * Math.sin(pitch) * TRACKED_GRAVITY_SHARE;
+    GRAVITY_MPS2 * Math.max(0, detMath.cos(pitch));
+  const gravity = GRAVITY_MPS2 * detMath.sin(pitch) * TRACKED_GRAVITY_SHARE;
   return forceMargin(grip, gravity);
 }
 
@@ -116,9 +145,9 @@ export function uphillDriveMargin(
   const pitch = Math.min(uphillPitchRad, Math.PI * 0.5);
   const engine = engineDriveAcceleration(spec, groundType, powerMult, accelMult);
   const grip = trackGripCoefficient(spec, groundType) *
-    GRAVITY_MPS2 * Math.max(0, Math.cos(pitch));
+    GRAVITY_MPS2 * Math.max(0, detMath.cos(pitch));
   const available = Math.min(engine, grip);
-  const gravity = GRAVITY_MPS2 * Math.sin(pitch) * TRACKED_GRAVITY_SHARE;
+  const gravity = GRAVITY_MPS2 * detMath.sin(pitch) * TRACKED_GRAVITY_SHARE;
   return forceMargin(available, gravity);
 }
 
@@ -131,7 +160,8 @@ export function terrainSlopeMargin(
   accelMult = 1,
 ): number {
   if (!Number.isFinite(signedGrade) || signedGrade === 0) return signedGrade === 0 ? 1 : 0;
-  const pitch = Math.atan(Math.abs(signedGrade));
+  if (signedGrade > CLIFF_GRADE) return 0; // a wall, whatever the power-to-weight says
+  const pitch = detMath.atan(Math.abs(signedGrade));
   return signedGrade > 0
     ? uphillDriveMargin(spec, groundType, pitch, powerMult, accelMult)
     : trackGripMargin(spec, groundType, pitch);

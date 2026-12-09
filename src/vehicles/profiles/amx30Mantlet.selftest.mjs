@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const ids = ['amx30', 'amx30b2'];
 const v = new THREE.Vector3();
 
 for (const id of ids) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = createTank(id, null, {
     proceduralOnly: true,
     geometryReceipt: true,
@@ -15,7 +17,7 @@ for (const id of ids) {
   const mount = gunRig?.getObjectByName('gunMount');
   assert.ok(gunRig && recoilRig && mount?.geometry,
     `${id}: articulated gun and gun-owned mantlet geometry exist`);
-  assert.equal(mount.parent, gunRig,
+  assert.ok(mount.parent === gunRig,
     `${id}: mantlet pitches with the gun instead of recoiling with the tube`);
 
   const position = mount.geometry.getAttribute('position');

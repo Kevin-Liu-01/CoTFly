@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const PIVOT = [.000026, 1.912199, 1.550505];
 const close = (actual, expected, tolerance, label) => assert.ok(Number.isFinite(actual)
@@ -32,14 +33,15 @@ function witnesses(mount, pitch) {
 }
 
 for (const quality of ['high', 'low']) {
-  const tank = createTank('chieftain_mk10_x', null, { quality, proceduralOnly: true,
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('chieftain_mk10', null, { quality, proceduralOnly: true,
     geometryReceipt: true, batchStatic: false });
   try {
     const root = tank.root, pitch = root.getObjectByName('rig_gun');
     const yaw = root.getObjectByName('rig_turret'), recoil = root.getObjectByName('rig_recoil');
     const mount = root.getObjectByName('gunMount'), gun = root.getObjectByName('gun');
-    assert.equal(mount.parent, pitch, 'real shield and linkage belong to the pitching cradle');
-    assert.equal(gun.parent, recoil, 'source breech cap belongs to the recoiling tube/breech');
+    assert.ok(mount.parent === pitch, 'real shield and linkage belong to the pitching cradle');
+    assert.ok(gun.parent === recoil, 'source breech cap belongs to the recoiling tube/breech');
     for (const [heading, elevation] of [[0, 0], [.63, -.12], [-.45, .15]]) {
       yaw.rotation.y = heading; pitch.rotation.x = elevation;
       recoil.position.z = -.13; root.updateMatrixWorld(true);

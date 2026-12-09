@@ -6,15 +6,36 @@
 //   node tools/presentation-centering.mjs --update
 //   node tools/presentation-centering.mjs --update --ids=a,b  # then regenerate selected images
 //   node tools/presentation-centering.mjs --sync-assets --ids=a,b
+//   node tools/presentation-centering.mjs --rekey   # move renamed ids' rows (tank id alias layer), no capture
 
+import { eachBrowserChunk } from './browser-id-chunks.mjs';
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve, sep } from 'node:path';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
-import { presentationNumberSource as numberSource, presentationReceiptErrors, syncAssetProjectionSource, updateSelectedPresentationSource } from './presentation-receipt.mjs';
+import { presentationNumberSource as numberSource, presentationReceiptErrors, rekeyPresentationSource, syncAssetProjectionSource, updateSelectedPresentationSource } from './presentation-receipt.mjs';
+import { TANK_IDS } from '../src/vehicles/tankIdAliases.ts';
+// the fleet's registered ids (the icons page's __FLEET_IDS): specs.ts alone holds only the seed ids
+import '../src/vehicles/tankFactory.ts';
+import { DEVELOPMENT_TANK_IDS } from '../src/vehicles/specs.ts';
+import { uniqueIds } from './id-list.mjs';
+import { readTankAssets } from './tank-assets-store.mjs';
+import { boundOrigin, loadReadyPage, toolServerOptions } from './tool-page-load.mjs';
+import { iconsPagePublicOnly } from './icons-page-public.mjs';
+import { ICONS_PAGE_CATALOG_KEYS, undeclaredCatalogReads } from './page-catalog-keys.mjs';
 import { TANK_PRESENTATION_ANCHORS, TANK_PRESENTATION_PROJECTIONS } from '../src/vehicles/presentationAnchors.generated.ts';
 
 const args = process.argv.slice(2);
+// --rekey (2026-10-13, SSOT 2.19): move the rows of ids the tank id alias layer renamed to their new ids. No capture:
+// a rename moves no vehicle.
+if (args.includes('--rekey')) {
+  const outputPath = resolve(process.cwd(), 'src/vehicles/presentationAnchors.generated.ts');
+  const before = readFileSync(outputPath, 'utf8');
+  const after = rekeyPresentationSource(before, (id) => (TANK_IDS.isRetired(id) ? TANK_IDS.resolveIncoming(id) : id));
+  if (after !== before) writeFileSync(outputPath, after);
+  console.log(`[presentation-centering] rekey: ${after === before ? 'nothing renamed' : 'renamed rows moved'}`);
+  process.exit(0);
+}
 const update = args.includes('--update');
 const check = args.includes('--check');
 const syncAssets = args.includes('--sync-assets');
@@ -31,7 +52,7 @@ function opt(name, fallback = '') {
   return index >= 0 ? (args[index + 1] ?? fallback) : fallback;
 }
 
-const selectedIds = opt('ids').split(',').map((id) => id.trim()).filter(Boolean);
+const selectedIds = uniqueIds(opt('ids').split(',').map((id) => id.trim()).filter(Boolean), 'presentation-centering --ids');
 if (args.some(arg => arg === '--ids' || arg.startsWith('--ids=')) && !selectedIds.length) {
   console.error('[presentation-centering] an explicit --ids scope must not be empty');
   process.exit(2);
@@ -103,63 +124,83 @@ const server = await createServer({
   cacheDir,
   logLevel: 'error',
   optimizeDeps: { noDiscovery: true },
-  server: {
-    host: '127.0.0.1',
-    port: 7600 + (process.pid % 200),
-    strictPort: true,
-    hmr: false,
-    watch: null,
-  },
+  server: toolServerOptions(7600),
+  // 266: --update serves only the public directories the step's key reads; any other public load fails the run before a
+  // row is written. The checks load the exported icons too, and record no key.
+  plugins: update ? [iconsPagePublicOnly((file) => pageErrors.push(`refused ${file}: not an icons-page input (tools/icons-page-public.mjs)`))] : [],
 });
 await server.listen();
-const address = server.httpServer.address();
-const port = typeof address === 'object' && address ? address.port : server.config.server.port;
-const browser = await puppeteer.launch({
-  headless: 'new',
-  protocolTimeout: 15 * 60 * 1000,
-  args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
-});
-const page = await browser.newPage();
+const origin = boundOrigin(server);
+// Page load under machine load (CPU budget 2026-10-08, rule 5; R4c 2026-10-16): 180 s for the icons page's first
+// navigation and one retry of a load that timed out by default; COT_NAV_TIMEOUT_MS, COT_READY_TIMEOUT_MS and
+// COT_NAV_RETRIES override them (tools/tool-page-load.mjs).
+const loadIconsPage = (page, url) => loadReadyPage(page, url, { label: 'presentation-centering', ready: 'window.__ICONS_READY === true' });
 const pageErrors = [];
-page.on('pageerror', (error) => pageErrors.push(String(error)));
-page.on('console', (message) => {
-  if (message.type() === 'error' && !message.text().includes('favicon')
-      && !message.text().includes('404')) {
-    pageErrors.push(message.text());
-  }
-});
 
 let failed = false;
 try {
-  const url = `http://127.0.0.1:${port}/tools/icons-page.html`;
-  await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await page.waitForFunction('window.__ICONS_READY === true', { timeout: 60000 });
-  const fleetIds = await page.evaluate(() => [...window.__FLEET_IDS]);
-  const unknown = selectedIds.filter((id) => !fleetIds.includes(id));
+  const url = `${origin}/tools/icons-page.html`;
+  const unknown = selectedIds.filter((id) => !DEVELOPMENT_TANK_IDS.includes(id));
   if (unknown.length) throw new Error(`unknown tank id(s): ${unknown.join(', ')}`);
-  const ids = selectedIds.length ? selectedIds : fleetIds;
-  // Match the asset generator's two-pass lifecycle. The warm pass settles
-  // deferred vehicle materials/attachments before either tool measures the
-  // finished top render; auditing a cold one-off build allowed a few cached
-  // fleet variants to disagree with their generated images.
-  await page.evaluate((tankIds) => window.__WARM(tankIds), ids);
-  await page.waitForFunction(
-    () => {
-      window.__CENTER_POLLS = (window.__CENTER_POLLS || 0) + 1;
-      const stats = window.__GLB_STATS;
-      if (!stats) return window.__CENTER_POLLS >= 10;
-      const settled = stats.started === stats.settled;
-      window.__CENTER_SETTLE_STREAK = settled
-        ? (window.__CENTER_SETTLE_STREAK || 0) + 1 : 0;
-      return window.__CENTER_SETTLE_STREAK >= 2;
-    },
-    { timeout: 120000, polling: 400 },
-  );
-  const rows = {};
-  for (let i = 0; i < ids.length; i += 12) {
-    const chunk = ids.slice(i, i + 12);
-    Object.assign(rows, await page.evaluate((tankIds) => window.__CENTER_AUDIT(tankIds), chunk));
-  }
+  const ids = selectedIds.length ? selectedIds : [...DEVELOPMENT_TANK_IDS];
+  // One browser per chunk of ids (tools/browser-id-chunks.mjs): its renderer grows with every id it builds. Each chunk
+  // runs every page measurement for its ids; the checks below read every chunk's rows.
+  const rows = {}, exportedRows = {}, live = { tanks: {} };
+  await eachBrowserChunk('tools/presentation-centering.mjs', ids, async (chunkIds, { launch }) => {
+    const browser = await launch(puppeteer, {
+      headless: 'new',
+      protocolTimeout: 15 * 60 * 1000,
+      args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
+    });
+    try {
+      const page = await browser.newPage();
+      page.on('pageerror', (error) => pageErrors.push(String(error)));
+      page.on('console', (message) => {
+        if (message.type() === 'error' && !message.text().includes('favicon')
+            && !message.text().includes('404')) {
+          pageErrors.push(message.text());
+        }
+      });
+      await loadIconsPage(page, url);
+      // Match the asset generator's two-pass lifecycle. The warm pass settles
+      // deferred vehicle materials/attachments before either tool measures the
+      // finished top render; auditing a cold one-off build allowed a few cached
+      // fleet variants to disagree with their generated images.
+      await page.evaluate((tankIds) => window.__WARM(tankIds), chunkIds);
+      await page.waitForFunction(
+        () => {
+          window.__CENTER_POLLS = (window.__CENTER_POLLS || 0) + 1;
+          const stats = window.__GLB_STATS;
+          if (!stats) return window.__CENTER_POLLS >= 10;
+          const settled = stats.started === stats.settled;
+          window.__CENTER_SETTLE_STREAK = settled
+            ? (window.__CENTER_SETTLE_STREAK || 0) + 1 : 0;
+          return window.__CENTER_SETTLE_STREAK >= 2;
+        },
+        { timeout: 120000, polling: 400 },
+      );
+      for (let i = 0; i < chunkIds.length; i += 12) {
+        const chunk = chunkIds.slice(i, i + 12);
+        Object.assign(rows, await page.evaluate((tankIds) => window.__CENTER_AUDIT(tankIds), chunk));
+      }
+      // 267: --update keys only the catalog strings this page draws; any other key it asked for fails the run
+      if (update) pageErrors.push(...await undeclaredCatalogReads(page, ICONS_PAGE_CATALOG_KEYS));
+      if (update) return;
+      for (let i = 0; i < chunkIds.length; i += 24) {
+        const chunk = chunkIds.slice(i, i + 24);
+        Object.assign(exportedRows, await page.evaluate(
+          (tankIds) => window.__TOP_ASSET_CENTER_AUDIT(tankIds), chunk,
+        ));
+      }
+      if (syncAssets) {
+        const { tanks, ...fields } = await page.evaluate(tankIds => window.__AUDIT(tankIds), chunkIds);
+        Object.assign(live, fields);
+        Object.assign(live.tanks, tanks);
+      }
+    } finally {
+      await browser.close();
+    }
+  });
 
   const errors = Object.entries(rows).filter(([, row]) => row.error);
   if (errors.length) {
@@ -202,13 +243,6 @@ try {
       throw new Error(`rendered center exceeds ${MAX_RESIDUAL_PX}px:\n${offCenter.slice(0, 20)
         .map((row) => `  ${row.id}: ${row.residualPx}px (${row.deltaM}m)`).join('\n')}`);
     }
-    const exportedRows = {};
-    for (let i = 0; i < ids.length; i += 24) {
-      const chunk = ids.slice(i, i + 24);
-      Object.assign(exportedRows, await page.evaluate(
-        (tankIds) => window.__TOP_ASSET_CENTER_AUDIT(tankIds), chunk,
-      ));
-    }
     const exportedErrors = Object.entries(exportedRows).filter(([, row]) => row.error);
     if (exportedErrors.length) {
       throw new Error(exportedErrors.map(([id, row]) => `${id}: ${row.error}`).join('\n'));
@@ -227,8 +261,7 @@ try {
     if (syncAssets) {
       const before = readFileSync(outputPath, 'utf8');
       const iconsRoot = resolve(root, 'public/icons');
-      const manifest = JSON.parse(readFileSync(resolve(iconsRoot, 'tank-assets.json'), 'utf8'));
-      const live = await page.evaluate(tankIds => window.__AUDIT(tankIds), ids);
+      const manifest = readTankAssets(iconsRoot);
       const captureErrors = ids.flatMap(id => presentationReceiptErrors(id,
         rows[id]?.currentAnchor, rows[id]?.capturedProjection,
         live.tanks[id]?.presentationAnchor, live.tanks[id]?.presentationProjection));
@@ -257,7 +290,6 @@ try {
     console.error(`[presentation-centering] page errors (${pageErrors.length}):`);
     for (const error of pageErrors.slice(0, 20)) console.error(`  ${error}`);
   }
-  await browser.close();
   await server.close();
   rmSync(cacheDir, { recursive: true, force: true });
 }

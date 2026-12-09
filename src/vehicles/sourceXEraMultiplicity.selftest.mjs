@@ -5,6 +5,7 @@ import { getSpec } from './specs.ts';
 import { createShell } from '../sim/ballistics.ts';
 import { queryAimArmor, tankPoseFromState, traceTank } from '../sim/armor.ts';
 import { createCombatState, estimatePenRatio, resolveShellHit } from '../sim/damage.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 const state=()=>({pos:new Vector3(),yaw:0,visualPitch:0,visualRoll:0,turretYaw:0,gunPitch:0});
 const pose=tankPoseFromState(state());
@@ -46,8 +47,8 @@ function eventFor(spec,from,to,shellSpec,hits) {
 }
 
 function actualSmSeam(quality) {
-  const original=getSpec('t90sm_x');
-  const visual=createTank('t90sm_x',null,{quality,proceduralOnly:true,geometryReceipt:true});
+  const original=getSpec('t90sm');
+  const visual=createTank('t90sm',null,{quality,proceduralOnly:true,geometryReceipt:true});
   try {
     const spec=fittedSpec(original,visual.root.userData.eraVisualBindingReceipt);
     // Fixed measured seam through two adjacent actual right-cheek triangles.
@@ -79,7 +80,7 @@ function plate(name,z,kind='era') {
 }
 
 function fixture(plates) {
-  const original=getSpec('t90sm_x');
+  const original=getSpec('t90sm');
   return {...original,armor:{...original.armor,hullPlates:[...plates,plate('main',0,'main')],
     turretPlates:[],turretPivot:[0,0,0],gunPivot:[0,0,0],gunBarrel:null,
     collisionShells:null,trackShapes:null,modules:[],crew:[]}};
@@ -92,7 +93,7 @@ function fixtureOutcome(plates) {
   return {he:eventFor(spec,from,to,HE,hits),ke:estimatePenRatio(KE,0,info),ce:estimatePenRatio(CE,0,info)};
 }
 
-for(const quality of ['high','low'])actualSmSeam(quality);
+for(const quality of ['high','low']){ await betweenBuilds(); actualSmSeam(quality); }
 const surface=plate('bank_R',1),v=surface.verts;
 const one=fixtureOutcome([surface]);
 const split=fixtureOutcome([{...surface,verts:[v[0],v[1],v[2],v[2]]},

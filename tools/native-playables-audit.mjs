@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { sourceAfterInteriorFillValidation } from './native-interior-fill-policy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const vehicleRoot = path.join(root, 'src', 'vehicles');
@@ -17,20 +18,19 @@ const failures = [];
 const files = walk(vehicleRoot);
 const externalGeometryExt = /\.(?:glb|gltf|fbx|obj|stl|dae|blend|3ds|ply)$/i;
 
-// Local ignored comparison oracles are permitted authoring inputs, but an
-// external model file must never become a tracked/shippable asset again.
+// No mesh file may become a tracked or shippable asset.
 // Runtime world props use their attributed baked JSON representation.
 try {
   const trackedExternalGeometry = execFileSync(
     'git',
     ['ls-files', '-z'],
-    { cwd: root, encoding: 'utf8' },
+    { cwd: root, encoding: 'utf8', maxBuffer: 1 << 28 },
   ).split('\0').filter(Boolean).filter((file) => externalGeometryExt.test(file));
   for (const file of trackedExternalGeometry) {
-    failures.push(`${file}: tracked external model geometry is forbidden`);
+    failures.push(`${file}: tracked mesh file is forbidden`);
   }
 } catch (error) {
-  failures.push(`unable to audit tracked external model geometry (${error.message})`);
+  failures.push(`unable to audit tracked mesh files (${error.message})`);
 }
 
 for (const file of files) {
@@ -40,6 +40,9 @@ for (const file of files) {
   }
   if (!/\.(?:[cm]?js|[cm]?ts)$/.test(file)) continue;
   const source = fs.readFileSync(file, 'utf8');
+  let payloadSource = source;
+  try { payloadSource = sourceAfterInteriorFillValidation(rel, source); }
+  catch (error) { failures.push(`${rel}: ${error.message}`); }
   if (/\bALLOW_LOCAL_RECOVERED_MODELS\b/.test(source)) {
     failures.push(`${rel}: local recovered-model runtime switch is forbidden`);
   }
@@ -50,13 +53,13 @@ for (const file of files) {
   // the two common payload forms as well: runtime base64 decoding and giant
   // encoded string literals. Playable geometry must remain readable authored
   // construction code built from our primitives, not an opaque vertex blob.
-  if (/\batob\s*\(|Buffer\.from\s*\([^,]+,\s*['"]base64['"]/.test(source)) {
+  if (/\batob\s*\(|Buffer\.from\s*\([^,]+,\s*['"]base64['"]/.test(payloadSource)) {
     failures.push(`${rel}: decodes an opaque/base64 geometry payload`);
   }
-  if (/[`'"][A-Za-z0-9+/]{4096,}={0,2}[`'"]/.test(source)) {
+  if (/[`'"][A-Za-z0-9+/]{4096,}={0,2}[`'"]/.test(payloadSource)) {
     failures.push(`${rel}: contains a giant encoded payload literal`);
   }
-  // Likewise, a multi-thousand-value literal typed array is source mesh data
+  // Likewise, a multi-thousand-value literal typed array is copied mesh data
   // in another costume. Small arrays used by authored lofts remain legal.
   for (const match of source.matchAll(/(?:Float32Array|Uint(?:16|32)Array)\s*\(\s*\[([\s\S]*?)\]\s*\)/g)) {
     const values = match[1].split(',').length;
@@ -82,18 +85,17 @@ for (const file of files) {
 await import(pathToFileURL(path.join(vehicleRoot, 'tankFactory.ts')).href);
 const specsUrl = pathToFileURL(path.join(vehicleRoot, 'specs.ts')).href;
 const { ALL_TANK_IDS, MODEL_SOURCE, TANK_SPECS, RETIRED_EXTERNAL_PLACEHOLDER_IDS } = await import(specsUrl);
-// Runtime source selection is procedural-only. Comparison GLBs and their
-// articulation metadata belong to tools/vehicleComparisonSources.mjs.
+// Runtime source selection is procedural-only.
 const nonNative = ALL_TANK_IDS.filter((id) => MODEL_SOURCE[id] && MODEL_SOURCE[id].source !== 'procedural');
 for (const id of nonNative) {
   failures.push(`${id}: battle playable resolves to ${MODEL_SOURCE[id]?.source ?? 'unknown'} geometry`);
 }
 for (const id of ALL_TANK_IDS) {
   if (MODEL_SOURCE[id]?.glb?.path) {
-    failures.push(`${id}: battle playable retains an active external geometry path (${MODEL_SOURCE[id].glb.path})`);
+    failures.push(`${id}: battle playable retains an active mesh file path (${MODEL_SOURCE[id].glb.path})`);
   }
   if (MODEL_SOURCE[id]?.candidateGlb?.path) {
-    failures.push(`${id}: runtime registry leaks an offline comparison source (${MODEL_SOURCE[id].candidateGlb.path})`);
+    failures.push(`${id}: runtime registry leaks an offline mesh path (${MODEL_SOURCE[id].candidateGlb.path})`);
   }
 }
 
@@ -122,4 +124,4 @@ if (failures.length) {
   process.exit(1);
 }
 
-console.log(`Native-playable provenance audit PASS: ${ALL_TANK_IDS.length} first-party procedural battle playables, 0 runtime GLB or comparison sources.`);
+console.log(`Native-playable provenance audit PASS: ${ALL_TANK_IDS.length} first-party procedural battle playables, 0 runtime mesh files.`);

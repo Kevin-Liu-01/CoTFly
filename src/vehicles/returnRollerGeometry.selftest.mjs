@@ -8,17 +8,15 @@ import {createTankState} from '../sim/movement.ts';
 import {efficientReturnRoller} from './efficientReturnRoller.ts';
 import {normalizeTankAppearance,tagVehicleMaterial} from './appearanceAudit.ts';
 import {auditTankWheelQuality} from './wheelQuality.ts';
+import { geometryHash as kitGeometryHash, graphLabels } from '../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 const BASE={wheelR:.4,wheelW:.3,wheelZs:[-1,0,1],wheelY:.5,xc:1.3,
  sprocket:{z:-2,y:.7,r:.3},idler:{z:2,y:.7,r:.3},trackW:.5,topY:1,
  rollerR:.095,returnRollerWidthM:.16,returnRollerInsetM:.18,
  rollers:[{z:-.8,y:.86,r:.095},{z:.8,y:.86,r:.095}]};
 const bytes=a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength);
-function geometryHash(g){
- const h=createHash('sha256');
- for(const name of Object.keys(g.attributes).sort()){h.update(name);h.update(bytes(g.attributes[name].array));}
- if(g.index)h.update(bytes(g.index.array));h.update(JSON.stringify(g.groups));return h.digest('hex');
-}
+const geometryHash=g=>kitGeometryHash(g,{groups:true});
 function snapshot(root,accept=()=>true){
  root.updateMatrixWorld(true);const rows=[];
  root.traverse(o=>{if(!o.geometry||!accept(o))return;
@@ -34,7 +32,7 @@ function fixture(quality,options={}){
  const material=new T.MeshStandardMaterial();
  const mats=Object.fromEntries(['hull','detail','dark','shadow','trackLink','spareTrack','burnt','trackL','trackR'].map(k=>[k,material]));
  Object.assign(mats,{wheels:paint,wheelsRecessed:paint,rubber:neutral,trackTexL:new T.Texture(),trackTexR:new T.Texture()});
- const P={spec:{id:'t90sm'},disposables:[],mats,hullG:new T.Group(),geometryReceipt:true,q:quality==='high',batchStatic:false,add(){}};
+ const P={spec:{id:'t90sm_2013'},disposables:[],mats,hullG:new T.Group(),geometryReceipt:true,q:quality==='high',batchStatic:false,add(){}};
  P.hullG.name='rig_hull';
  try{const gear=KIT.buildRunningGear(P,{...BASE,...options});gear.update(0,0);return{P,gear,dispose};}
  catch(error){dispose();throw error;}
@@ -52,11 +50,11 @@ for(const quality of['high','low']){
  let disposed=0,instanceDisposed=0;leaf.rotor.addEventListener('dispose',()=>disposed++);im.addEventListener('dispose',()=>instanceDisposed++);
  try{
   assert.deepEqual(snapshot(base.P.hullG),snapshot(undefinedOption.P.hullG),'Absent and explicit undefined retain the full original recipe');
-  assert.equal(im.geometry,leaf.rotor);assert.equal(geometryHash(im.geometry),before,'Already fitted width is not scaled a second time');
-  assert.equal(im.count,4);assert.equal(im.parent,candidate.P.hullG);
-  assert.equal(candidate.P.hullG.getObjectByName('gearReturnRollerTires'),undefined);
-  assert.equal(candidate.P.hullG.getObjectByName('gearReturnRollerDiscs'),undefined);
-  assert.deepEqual(im.material,[candidate.P.mats.rubber,candidate.P.mats.wheels]);
+  assert.ok(im.geometry === leaf.rotor);assert.equal(geometryHash(im.geometry),before,'Already fitted width is not scaled a second time');
+  assert.equal(im.count,4);assert.ok(im.parent === candidate.P.hullG);
+  assert.ok(candidate.P.hullG.getObjectByName('gearReturnRollerTires') === undefined);
+  assert.ok(candidate.P.hullG.getObjectByName('gearReturnRollerDiscs') === undefined);
+  assert.deepEqual(graphLabels(im.material),graphLabels([candidate.P.mats.rubber,candidate.P.mats.wheels]));
   assert.equal(Object.hasOwn(im.userData,'appearanceRole'),false,'No uniform role may repaint both physical finish groups');
   const originalPaint=candidate.P.mats.wheels.color.getHex();
   for(const f of[base,undefinedOption,candidate])normalizeTankAppearance(f.P.hullG);
@@ -113,23 +111,24 @@ for(const value of[null,{},true]){assert.throws(()=>fixture('high',{returnRoller
 // Real factory lifecycle/material/frame integration, not an activated A6M
 // profile or a new claim that its inherited roller station/contact fits.
 for(const quality of['high','low']){
- const base=createTank('leo2a6m_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
+ await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+ const base=createTank('leo2a6m',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
  const build=KIT.buildRunningGear;let captured,rotor,rotorDisposed=0;
  KIT.buildRunningGear=(P,cfg)=>{
-  if(P.spec.id!=='leo2a6m_x')return build(P,cfg);
+  if(P.spec.id!=='leo2a6m')return build(P,cfg);
   const leaf=efficientReturnRoller({quality,radiusM:cfg.rollerR??.09,axialWidthM:cfg.returnRollerWidthM,
    spindleRadiusM:.026,spindleLengthM:.2});
   leaf.spindle.dispose();rotor=leaf.rotor;rotor.addEventListener('dispose',()=>rotorDisposed++);captured=P;
   return build(P,{...cfg,returnRollerGeometry:rotor});
  };
  let tank;
- try{tank=createTank('leo2a6m_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});}
+ try{tank=createTank('leo2a6m',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});}
  finally{KIT.buildRunningGear=build;}
  try{
-  const im=tank.root.getObjectByName('gearReturnRollerRotors');assert.equal(im.geometry,rotor);assert.equal(im.count,8);
-  assert.deepEqual(im.material,[captured.mats.rubber,captured.mats.wheels]);assert.equal(im.parent.name,'rig_hull');
+  const im=tank.root.getObjectByName('gearReturnRollerRotors');assert.ok(im.geometry === rotor);assert.equal(im.count,8);
+  assert.deepEqual(graphLabels(im.material),graphLabels([captured.mats.rubber,captured.mats.wheels]));assert.equal(im.parent.name,'rig_hull');
   assert.deepEqual(auditTankWheelQuality(tank.root).issues,[],'Real two-finish factory rotor passes the unchanged wider mechanical checks');
-  const state=createTankState(getSpec('leo2a6m_x'),new T.Vector3(),.12);
+  const state=createTankState(getSpec('leo2a6m'),new T.Vector3(),.12);
   for(const distance of[15,75,200]){
    state.trackScroll.l=.37;state.trackScroll.r=-.29;
    for(const t of[base,tank])t.syncFromState(state,1/60,distance);

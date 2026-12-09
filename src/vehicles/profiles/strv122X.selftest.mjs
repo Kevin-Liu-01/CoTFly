@@ -1,18 +1,18 @@
+import {assertHollowMuzzle} from '../../../tools/physical-muzzle.test-support.mjs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { KIT, registerProfiledBuilders } from '../tankFactoryCore.ts';
 import { buildStrv122X } from './strv122XPhotoDraft.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Historical photo contract only; actual supplied-ID tests are separate.
-registerProfiledBuilders({ strv122_x: buildStrv122X });
+registerProfiledBuilders({ strv122: buildStrv122X });
 
 // Independent FMV envelope values. Individual fittings below are explicit
 // photo-led construction contracts, never assertions against the AI source.
 const FMV = { width: 3.78, gunForwardLength: 9.97 };
-const near = (actual, expected, tolerance, label) => assert.ok(
-  Number.isFinite(actual) && Math.abs(actual - expected) <= tolerance,
-  `${label}: ${actual} versus ${expected} ± ${tolerance}`);
 const ray = (meshes, origin, direction, far = 20) => new THREE.Raycaster(
   new THREE.Vector3(...origin), new THREE.Vector3(...direction), 0, far,
 ).intersectObjects(meshes, false)[0];
@@ -86,11 +86,12 @@ function checkGalix(meshes, turret) {
 }
 
 for (const quality of ['high', 'low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const original = KIT.buildRunningGear;
   let gear, tank;
   KIT.buildRunningGear = (...args) => { gear = original(...args); return gear; };
   try {
-    tank = createTank('strv122_x', null, { quality, proceduralOnly: true,
+    tank = createTank('strv122', null, { quality, proceduralOnly: true,
       geometryReceipt: true, batchStatic: false });
   } finally { KIT.buildRunningGear = original; }
   try {
@@ -123,8 +124,7 @@ for (const quality of ['high', 'low']) {
     near(ray([hull], [0, 0, -3.18], [0, 1, 0])?.point.y, .48, .002,
       'FMV rear clearance, not an AI underside');
     near(muzzle.getWorldPosition(new THREE.Vector3()).z, 6.12, 1e-6, 'physical muzzle marker');
-    near(ray(meshes, [0, 2.055, 6.4], [0, 0, -1])?.point.z, 5.8305, .002,
-      'true 120 mm bore reaches its recessed inner backing');
+    assertHollowMuzzle(tank.root,6.12);
     const sight = ray(meshes, [.77, 2.64, 1.4], [0, 0, -1]);
     assert.equal(sight?.object.name, 'turretGlass', 'gunner sight reaches glass inside real cavity');
     near(sight?.point.z, .8135, .0001, 'inferred concealed glass construction plane');

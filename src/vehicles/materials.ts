@@ -7,14 +7,10 @@
 // No top-level side effects — canvases are created inside createTankMaterials.
 
 import * as THREE from 'three';
-import {
-  CAMO_PATTERN_IDS,
-  CAMO_CATALOG_PATTERN_IDS,
-  CAMO_PATTERN_LABEL,
+import { stockCamoPatternIdFor,
   CUSTOM_CAMO_ID,
   customCamoPatternId,
   defaultCamoPatternId,
-  factoryCamoPatternIdFor,
   hasSignatureCamo,
   isBuiltInCamoId,
   networkCamoId,
@@ -25,6 +21,10 @@ import {
 } from './camoPolicy.ts';
 import type { CamoPatternId, CustomCamo } from './camoPolicy.ts';
 import { ALBEDO_SIZE, MAP_SIZE, createMaterialPainter } from './materialPainter.ts';
+import { CAMO_UV_REPEATS_PER_M } from './camoWorldScale.ts';
+import { MANTLET_FORWARD_NZ, ZONE_FACING_MIN, ZONE_FACING_WEIGHT, ZONE_OUTSIDE_WEIGHT } from '../sim/armorZoneWeights.ts';
+import { tankSeedId } from './tankIdAliases.ts';
+import { catalogCamoArtId, fleetCamoArtId } from './catalogCamoPainter.ts';
 import type { MaterialBasePaintRequest, MaterialVisual, PlateFeatures } from './materialPainter.ts';
 import {
   canPaintMaterialBaseInWorker, tryPaintMaterialBase,
@@ -34,26 +34,36 @@ export {
   CLAUDE_CODE_MARK, CLAUDE_SPARK_MARK, fillHeightNormalRows, applyPatchRoughnessPixels,
 } from './materialPainter.ts';
 import { bindVehicleReadabilityUniform } from './vehicleReadability.ts';
+import { mapTintHex } from '../fx/mapPalette.ts';
+import { VEHICLE_ALPHA_TAG, tagUnlitVehiclePixels } from '../engine/vehicleOcclusion.ts';
+import { bindNightOwnGunUniforms, NIGHT_OWN_GUN_GLSL } from '../engine/nightLightingRuntime.ts';
 
 export {
   CAMO_CATALOG_PATTERN_IDS, CAMO_PATTERN_IDS, CAMO_PATTERN_LABEL, CUSTOM_CAMO_ID,
 } from './camoPolicy.ts';
 import { tagVehicleMaterial } from './appearanceAudit.ts';
-import { drawNationalInsignia, drawTacticalNumber, vehicleMarkingRecord } from './vehicleMarkings.ts';
+import { liftSrgbToWheelFloor } from './wheelPaintFloor.ts';
+import {
+  drawNationalInsignia, drawTacticalNumber, glacisMarkingOutline, GLACIS_MARKING_TRACKING, SHELL_MIDDLE_CAP_LIFT,
+  vehicleMarkingRecord,
+} from './vehicleMarkings.ts';
 import type { VehicleMarkingRecord } from './vehicleMarkings.ts';
+import { glacisPath, glacisSetsMarking, glacisWidth } from '../ui/glacisText.ts';
 import { isPostwarVehicleEra } from './taxonomy.ts';
+import { paintRubberSurface } from './rubberSurface.ts';
 // MOBILE r1: central texture-resolution lever (quality.ts). Every canvas bake
 // below allocates through texSize(): desktop tiers get the authored size
 // unchanged; the mobile tier halves it and clamps to the device texture cap.
 // The painters are all canvas.width-relative, so this is a pure resolution
 // change — identical feature plan, quarter the pixels at scale 0.5.
 import { texSize } from '../engine/quality.ts';
+import { programVariantOrigin } from '../engine/programVariants.ts';
 import type { RuntimeValue } from '../runtimeTypes.ts';
 
 type Rng = () => number;
 type Rgb = [number, number, number];
-export type MaterialTextureQuality = 'low' | 'ai' | 'preview' | 'high';
-export type ResolvedMaterialCamoPattern = Exclude<CamoPatternId, 'auto'> | 'urban';
+type MaterialTextureQuality = 'low' | 'ai' | 'preview' | 'high';
+type ResolvedMaterialCamoPattern = Exclude<CamoPatternId, 'auto'> | 'urban';
 type MaterialPatternId = CamoPatternId | 'urban' | typeof CUSTOM_CAMO_ID | string;
 type BakeYield = () => Promise<void> | void;
 
@@ -94,6 +104,8 @@ interface SharedTextureEntry {
   feats: PlateFeatures | null;
   patternId: MaterialPatternId;
   paintable: Set<PaintableRecord>;
+  /** Equipment painted for this entry's scheme (followVehicleScheme): told the new scheme on every repaint. */
+  schemeFollowers?: Set<(vis: MaterialVisual) => void>;
   quality: MaterialTextureQuality;
   camoCanvas: HTMLCanvasElement;
   normalCanvas: HTMLCanvasElement;
@@ -127,10 +139,10 @@ interface CamoApplyOptions {
 
 interface ShadowEngineContext {
   anisotropy?: number;
-  setupShadowMaterial?: <T extends THREE.Material>(
-    material: T,
+  setupShadowMaterial?: (
+    material: THREE.Material,
     extraHook?: typeof vehicleAmbientFloorHook,
-  ) => T;
+  ) => unknown;
   releaseShadowMaterial?: (material: THREE.Material) => boolean;
 }
 
@@ -155,84 +167,145 @@ function makeCanvas(w: number, h: number): HTMLCanvasElement {
 
 // Instantiation allocates no canvases; the existing DOM factory remains lazy.
 const materialPainter = createMaterialPainter(makeCanvas);
-const { mulberry32, hexToRgb, rgb, mix, scale3, luma,
-  paintCamo, paintRoughness, paintPatchRoughness, exposureTrim } = materialPainter;
+const { mulberry32, hexToRgb, mix, scale3, paintCamo, paintRoughness, paintPatchRoughness, exposureTrim } = materialPainter;
 
-// One track texture: 4 link rows per repeat, chevron/waffle grousers.
+// One track texture: 4 link rows per repeat.
+// Fleet lane round 1 (2026-10-08; the fleet audit's Garage running gear): the band's visible face is the track's INNER
+// run, the face the road wheels roll on (the shoes' pads cover its outer face), yet it carried the outer chevron
+// grousers, so the bottom run read as pale chevron planks. Each link now shows the inner surface: the joint and its pin
+// bosses, bolted end connectors at both edges, two road-wheel paths worn bright along the travel either side of the
+// guide-horn row, and the horn's shadow. Same warm manganese ramp (r3: never polished silver).
 function paintTrack(rng: Rng): HTMLCanvasElement {
   const S = texSize(512); // shared/repeating track tile keeps the world-scale budget
   const c = makeCanvas(S, S);
   const ctx = canvas2d(c);
-  // r3 (critic: Tiger "track links are bright sparkly silver-gray instead of
-  // dark manganese steel", T-90M idler "navy-blue sparkle"): the old cool
-  // blue-grey ramp read as polished silver under the field sun. Warm dark
-  // manganese-iron ramp with an earth cast; wear highlights cut below.
-  ctx.fillStyle = '#332f2a';
+  ctx.fillStyle = '#2a2824';
   ctx.fillRect(0, 0, S, S);
   const rows = 4, rh = S / rows;
   for (let r = 0; r < rows; r++) {
     const y = r * rh;
-    // link body shading
+    // link body: dark oily steel, a touch lighter across the middle of the link
     const g = ctx.createLinearGradient(0, y, 0, y + rh);
-    g.addColorStop(0, '#494439');
-    g.addColorStop(0.45, '#3a362e');
-    g.addColorStop(0.5, '#211f1a');
-    g.addColorStop(0.55, '#3c382f');
-    g.addColorStop(1, '#302d26');
+    g.addColorStop(0, '#2e2b25');
+    g.addColorStop(0.5, '#3a362f');
+    g.addColorStop(1, '#2c2924');
     ctx.fillStyle = g;
-    ctx.fillRect(0, y + 4, S, rh - 8);
-    // pin gap + end-connector bumps
-    ctx.fillStyle = '#0d0c0a';
-    ctx.fillRect(0, y, S, 6);
-    ctx.fillStyle = '#403c33';
-    for (let x = 0; x < S; x += S / 8) ctx.fillRect(x + 4, y, S / 16, 5);
-    // chevron grouser
-    ctx.strokeStyle = '#524d40';
-    ctx.lineWidth = 14;
-    ctx.beginPath();
-    ctx.moveTo(S * 0.08, y + rh * 0.72);
-    ctx.lineTo(S * 0.5, y + rh * 0.3);
-    ctx.lineTo(S * 0.92, y + rh * 0.72);
-    ctx.stroke();
-    ctx.strokeStyle = '#211f19';
-    ctx.lineWidth = 4;
-    ctx.beginPath();
-    ctx.moveTo(S * 0.08, y + rh * 0.78);
-    ctx.lineTo(S * 0.5, y + rh * 0.36);
-    ctx.lineTo(S * 0.92, y + rh * 0.78);
-    ctx.stroke();
-    // guide horn shadow (center)
-    ctx.fillStyle = '#0f0e0b';
-    ctx.fillRect(S * 0.46, y + rh * 0.15, S * 0.08, rh * 0.5);
-    // wear highlights on contact ridge — dull burnished steel, not silver
-    // sparkle (r3: alpha halved, count trimmed, warm dust tint)
-    ctx.fillStyle = 'rgba(148,138,118,0.26)';
-    for (let i = 0; i < 20; i++) ctx.fillRect(rng() * S, y + rh * (0.28 + rng() * 0.1), 5 + rng() * 14, 3);
-    // mud/rust — heavier, the run should read dragged through earth
-    ctx.fillStyle = 'rgba(92,70,44,0.32)';
-    for (let i = 0; i < 52; i++) {
-      ctx.beginPath(); ctx.arc(rng() * S, y + rng() * rh, 2 + rng() * 8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillRect(0, y + 5, S, rh - 10);
+    // the joint between two links and the pin's round bosses at both ends of it
+    ctx.fillStyle = '#0c0b09';
+    ctx.fillRect(0, y, S, 7);
+    ctx.fillStyle = '#56514a';
+    for (const bx of [0.11, 0.89]) { ctx.beginPath(); ctx.arc(S * bx, y + 3.5, rh * 0.085, 0, Math.PI * 2); ctx.fill(); }
+    // bolted end connectors over the pin ends
+    ctx.fillStyle = '#433f37';
+    ctx.fillRect(0, y + 8, S * 0.075, rh - 16);
+    ctx.fillRect(S * 0.925, y + 8, S * 0.075, rh - 16);
+    ctx.fillStyle = '#5b564b';
+    ctx.fillRect(0, y + 8, S * 0.075, 3);
+    ctx.fillRect(S * 0.925, y + 8, S * 0.075, 3);
+    // the road-wheel paths, worn bright along the travel either side of the guide-horn row
+    for (const [x0, x1] of [[0.16, 0.42], [0.58, 0.84]]) {
+      const w = ctx.createLinearGradient(S * x0, 0, S * x1, 0);
+      w.addColorStop(0, '#36332c');
+      w.addColorStop(0.5, '#59544a');
+      w.addColorStop(1, '#36332c');
+      ctx.fillStyle = w;
+      ctx.fillRect(S * x0, y + 8, S * (x1 - x0), rh - 16);
+      ctx.fillStyle = 'rgba(168,158,136,0.20)';
+      for (let i = 0; i < 10; i++) ctx.fillRect(S * (x0 + rng() * (x1 - x0)), y + 9, 2, (rh - 18) * (0.4 + rng() * 0.6));
+    }
+    // the guide horn's shadow in the middle of the link, its lit leading edge
+    ctx.fillStyle = '#0e0d0a';
+    ctx.fillRect(S * 0.455, y + rh * 0.18, S * 0.09, rh * 0.56);
+    ctx.fillStyle = '#4a453b';
+    ctx.fillRect(S * 0.455, y + rh * 0.18, S * 0.09, 3);
+    // mud and rust in the joints and along the edges, lighter on the polished paths
+    ctx.fillStyle = 'rgba(92,70,44,0.30)';
+    for (let i = 0; i < 40; i++) {
+      const edge = rng() < 0.6;
+      const x = edge ? (rng() < 0.5 ? rng() * 0.16 : 0.84 + rng() * 0.16) * S : rng() * S;
+      ctx.beginPath(); ctx.arc(x, y + rng() * rh, 2 + rng() * 7, 0, Math.PI * 2); ctx.fill();
     }
   }
   return c;
 }
 
-function redrawWhenMarkingFontReady(draw: () => void): void {
-  if (document.fonts && !document.fonts.check("bold 16px 'ABC Monument Grotesk'")) {
-    document.fonts.ready.then(draw).catch(() => {});
+// Lettering Glacis cannot set as written (a stencil's CTEx) keeps 'Cot UI': it bakes once in the face at hand and again
+// when the bold face arrives. Glacis lettering is outlines and never waits for a face.
+const MARKING_UI_FACE = "bold 16px 'Cot UI'";
+
+/** What a lettering painter drew: the string it lettered and how to draw its canvas again. */
+interface DecalLettering {
+  readonly text: string;
+  readonly redraw: () => void;
+}
+
+/**
+ * A decal's canvas and its bake (2026-11-08 round 8 s5-09). A decal is final at once (Glacis outlines, or a drawn mark
+ * that letters nothing) or provisional: lettered in the face at hand, then redrawn and uploaded once 'Cot UI' loads
+ * (final), or dropped when the load brings no face. Its material set's dispose does not end it: a copied material
+ * (cloneTankVisual) still draws the texture. paintDecal answers for its own lettering; createTankMaterials' decal()
+ * owns the one wait (one predicate, one waiter). Before, the painter redrew on its own waiter and decal() uploaded on a
+ * second one under its own guess at what the painter lettered.
+ */
+interface PaintedDecal {
+  readonly canvas: HTMLCanvasElement;
+  /** The lettering is provisional: Glacis cannot set it as written, so it bakes again in 'Cot UI'. */
+  readonly needsUiFace: boolean;
+  /** Draws the canvas again in the face now at hand (null: the decal letters nothing). */
+  readonly redraw: (() => void) | null;
+}
+
+/** The share of a 256 px text decal its lettering may span, outline included (8 px margins). */
+const MARKING_TEXT_SPAN = 240;
+
+/**
+ * A text decal's lettering (DECISIONS 2026-11-03): Glacis's outlines, spaced as painted markings are, at the decal's
+ * size rule brought down where the measured run would pass MARKING_TEXT_SPAN, an outlined marking's outline
+ * (glacisMarkingOutline: 6 % of the size, never under the old face's 6-texel stencil halo nor over the old face's halo on
+ * that marking) stroked under the fill with mitred corners clipped short so the chamfers stay crisp. `outlineWidth` is the
+ * old face's halo (and says the marking has one). Hull lettering's caps stand where the shell face's did over (x, y) (SHELL_MIDDLE_CAP_LIFT); a plate's or a
+ * disc's centre on it. Text Glacis cannot set keeps 'Cot UI' bold at the rule's size.
+ */
+function letterMarking(
+  ctx: CanvasRenderingContext2D, text: string, x: number, y: number, ruleSize: number,
+  fill: string, outlineWidth = 0, outline = '', seat: 'hull' | 'plate' = 'hull',
+): void {
+  ctx.save();
+  if (glacisSetsMarking(text)) {
+    const options = { tracking: GLACIS_MARKING_TRACKING, align: 'center', baseline: 'middle' } as const;
+    const size = Math.min(ruleSize,
+      (MARKING_TEXT_SPAN - outlineWidth) / Math.max(1e-6, glacisWidth(text, { ...options, size: 1 })));
+    const path = glacisPath(text, x, seat === 'hull' ? y - size * SHELL_MIDDLE_CAP_LIFT : y, { ...options, size });
+    if (outlineWidth) {
+      ctx.lineWidth = glacisMarkingOutline(size, outlineWidth);
+      ctx.lineJoin = 'miter'; ctx.miterLimit = 2; ctx.strokeStyle = outline;
+      ctx.stroke(path);
+    }
+    ctx.fillStyle = fill;
+    ctx.fill(path);
+  } else {
+    ctx.font = `bold ${ruleSize}px 'Cot UI', sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const anchorY = seat === 'hull' ? y : y + ruleSize * SHELL_MIDDLE_CAP_LIFT;
+    if (outlineWidth) { ctx.lineWidth = outlineWidth; ctx.strokeStyle = outline; ctx.strokeText(text, x, anchorY); }
+    ctx.fillStyle = fill;
+    ctx.fillText(text, x, anchorY);
   }
+  ctx.restore();
 }
 
 function paintDesignationDecal(
   ctx: CanvasRenderingContext2D,
   marking: VehicleMarkingRecord,
-): void {
+): DecalLettering {
   const draw = (): void => {
     ctx.clearRect(0, 0, 256, 256);
     drawTacticalNumber(ctx, marking, { x: 2, y: 34, width: 252, height: 188 });
   };
   draw();
-  redrawWhenMarkingFontReady(draw);
+  return { text: marking.tacticalNumber, redraw: draw };
 }
 
 function paintStarDecal(ctx: CanvasRenderingContext2D): void {
@@ -312,40 +385,144 @@ function paintGreyCrossDecal(ctx: CanvasRenderingContext2D): void {
   ctx.strokeRect(108, 48, 40, 160);
 }
 
-function paintTextDecal(ctx: CanvasRenderingContext2D, text: string): void {
+function paintTextDecal(ctx: CanvasRenderingContext2D, text: string): DecalLettering {
   const length = Math.max(1, text.length);
   const draw = (): void => {
     ctx.clearRect(0, 0, 256, 256);
-    ctx.font = `bold ${Math.min(120, Math.floor(380 / length))}px 'ABC Monument Grotesk', sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.lineWidth = 10;
-    ctx.strokeStyle = 'rgba(20,20,20,0.55)';
-    ctx.strokeText(text, 128, 128);
-    ctx.fillStyle = 'rgba(174,172,162,0.92)';
-    ctx.fillText(text, 128, 128);
+    letterMarking(ctx, text, 128, 128, Math.min(120, Math.floor(380 / length)), 'rgba(174,172,162,0.92)', 10, 'rgba(20,20,20,0.55)');
   };
   draw();
-  redrawWhenMarkingFontReady(draw);
+  return { text, redraw: draw };
 }
 
-// Transparent marking decal canvases.
+/** Stencilled black lettering with a thin pale edge (the United Nations' "UN" on white vehicles). */
+function paintMlcDecal(ctx: CanvasRenderingContext2D, text: string): DecalLettering {
+  const draw = (): void => {
+    ctx.clearRect(0, 0, 256, 256);
+    ctx.beginPath();
+    ctx.arc(128, 128, 118, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(214,170,46,0.97)';
+    ctx.fill();
+    ctx.lineWidth = 6;
+    ctx.strokeStyle = 'rgba(20,20,18,0.9)';
+    ctx.stroke();
+    letterMarking(ctx, text, 128, 128, text.length > 2 ? 100 : 130, 'rgba(18,18,18,0.95)', 0, '', 'plate');
+  };
+  draw();
+  return { text, redraw: draw };
+}
+
+function paintStencilDecal(ctx: CanvasRenderingContext2D, text: string, white = false): DecalLettering {
+  const length = Math.max(1, text.length);
+  const draw = (): void => {
+    ctx.clearRect(0, 0, 256, 256);
+    letterMarking(ctx, text, 128, 128, Math.min(150, Math.floor(400 / length)),
+      white ? 'rgba(236,234,226,0.95)' : 'rgba(18,18,18,0.94)', 6, white ? 'rgba(24,24,22,0.45)' : 'rgba(232,230,222,0.55)');
+  };
+  draw();
+  return { text, redraw: draw };
+}
+
+// A registration plate: black lettering on a white plate with a thin black border, the plate a strip across the square
+// canvas (the Bundeswehr's "Y" plates)
+function paintPlateDecal(ctx: CanvasRenderingContext2D, text: string): DecalLettering {
+  const length = Math.max(1, text.length);
+  const draw = (): void => {
+    ctx.clearRect(0, 0, 256, 256);
+    ctx.fillStyle = 'rgba(18,18,18,0.96)';
+    ctx.fillRect(2, 98, 252, 60);
+    ctx.fillStyle = 'rgba(238,236,228,0.98)';
+    ctx.fillRect(6, 102, 244, 52);
+    letterMarking(ctx, text, 128, 128, Math.min(46, Math.floor(330 / length)), 'rgba(18,18,18,0.96)', 0, '', 'plate');
+  };
+  draw();
+  return { text, redraw: draw };
+}
+
+// Transparent marking decal canvases: the drawn marks letter nothing; the rest say what they lettered.
 function paintDecal(
   kind: string,
   text: string | null | undefined,
   marking: VehicleMarkingRecord,
-): HTMLCanvasElement {
+): PaintedDecal {
   const canvas = makeCanvas(256, 256);
   const ctx = canvas2d(canvas);
   ctx.clearRect(0, 0, 256, 256);
+  let lettering: DecalLettering | null = null;
   if (kind === 'insignia') drawNationalInsignia(ctx, marking.insignia, 128, 128, 210);
-  else if (kind === 'designation') paintDesignationDecal(ctx, marking);
+  else if (kind === 'designation') lettering = paintDesignationDecal(ctx, marking);
   else if (kind === 'star') paintStarDecal(ctx);
   else if (kind === 'cross') paintCrossDecal(ctx);
   else if (kind === 'soot') paintSootDecal(ctx);
   else if (kind === 'crossgrey') paintGreyCrossDecal(ctx);
-  else paintTextDecal(ctx, text ?? '');
-  return canvas;
+  else if (kind === 'stencil') lettering = paintStencilDecal(ctx, text ?? '');
+  else if (kind === 'stencilWhite') lettering = paintStencilDecal(ctx, text ?? '', true);
+  else if (kind === 'plate') lettering = paintPlateDecal(ctx, text ?? '');
+  // a NATO bridge-classification disc: black number on a yellow disc
+  else if (kind === 'mlc') lettering = paintMlcDecal(ctx, text ?? '');
+  // a flag on its pole (the text names the insignia painter, e.g. 'dk-dannebrog'): drawn as itself, never re-seated as
+  // the vehicle's national insignia
+  else if (kind === 'flag') drawNationalInsignia(ctx, text ?? '', 128, 128, 250);
+  else lettering = paintTextDecal(ctx, text ?? '');
+  return { canvas, needsUiFace: !!lettering && !glacisSetsMarking(lettering.text), redraw: lettering?.redraw ?? null };
+}
+
+/**
+ * The spare links' weathering (VEH-13): one 128 px tile mapped onto every face of a link (each primitive's own 0..1
+ * UVs). Dark oily steel, rust bloom toward the face's middle, oil darkening in streaks, the edges worn to bare steel.
+ * Deterministic: the same tile on every build.
+ */
+function spareLinkWearTexture(aniso: number): THREE.CanvasTexture {
+  const n = 128;
+  const c = makeCanvas(n, n);
+  const g = c.getContext('2d')!;
+  const rng = mulberry32(0x5eed1c);
+  g.fillStyle = '#3b3934';
+  g.fillRect(0, 0, n, n);
+  // rust bloom: soft rust-brown clouds, denser toward the middle of the face
+  for (let i = 0; i < 46; i++) {
+    const r = 6 + rng() * 22, x = n * (0.15 + rng() * 0.7), y = n * (0.15 + rng() * 0.7);
+    const grad = g.createRadialGradient(x, y, 0, x, y, r);
+    const tone = rng() < 0.5 ? '96,62,38' : '112,74,44';
+    grad.addColorStop(0, `rgba(${tone},${0.30 + rng() * 0.25})`);
+    grad.addColorStop(1, `rgba(${tone},0)`);
+    g.fillStyle = grad;
+    g.fillRect(x - r, y - r, 2 * r, 2 * r);
+  }
+  // oil and grime: dark streaks along the face
+  for (let i = 0; i < 14; i++) {
+    g.strokeStyle = `rgba(18,17,15,${0.18 + rng() * 0.22})`;
+    g.lineWidth = 2 + rng() * 6;
+    const y = rng() * n;
+    g.beginPath(); g.moveTo(0, y); g.lineTo(n, y + (rng() - 0.5) * 24); g.stroke();
+  }
+  // bare steel worn bright along every edge of the face
+  const edge = g.createLinearGradient(0, 0, 0, n);
+  edge.addColorStop(0, 'rgba(120,118,110,0.55)'); edge.addColorStop(0.08, 'rgba(120,118,110,0)');
+  edge.addColorStop(0.92, 'rgba(120,118,110,0)'); edge.addColorStop(1, 'rgba(120,118,110,0.55)');
+  g.fillStyle = edge; g.fillRect(0, 0, n, n);
+  const side = g.createLinearGradient(0, 0, n, 0);
+  side.addColorStop(0, 'rgba(120,118,110,0.45)'); side.addColorStop(0.07, 'rgba(120,118,110,0)');
+  side.addColorStop(0.93, 'rgba(120,118,110,0)'); side.addColorStop(1, 'rgba(120,118,110,0.45)');
+  g.fillStyle = side; g.fillRect(0, 0, n, n);
+  return canvasTex(c, { srgb: true, aniso });
+}
+
+// The fleet rubber's detail maps (rubberSurface.ts), painted once per process; each material set uploads its own textures.
+let rubberSurfaceCanvases: { albedo: HTMLCanvasElement; roughness: HTMLCanvasElement; normal: HTMLCanvasElement } | null = null;
+function rubberSurfaceMaps(): { albedo: HTMLCanvasElement; roughness: HTMLCanvasElement; normal: HTMLCanvasElement } {
+  if (rubberSurfaceCanvases) return rubberSurfaceCanvases;
+  const pixels = paintRubberSurface();
+  const upload = (data: Uint8ClampedArray): HTMLCanvasElement => {
+    const canvas = makeCanvas(pixels.width, pixels.height);
+    const context = canvas2d(canvas);
+    const image = context.createImageData(pixels.width, pixels.height);
+    image.data.set(data);
+    context.putImageData(image, 0, 0);
+    return canvas;
+  };
+  rubberSurfaceCanvases = { albedo: upload(pixels.albedo), roughness: upload(pixels.roughness), normal: upload(pixels.normal) };
+  return rubberSurfaceCanvases;
 }
 
 function canvasTex(canvas: HTMLCanvasElement, { srgb = true, aniso = 4, repeat = false }: CanvasTextureOptions = {}): THREE.CanvasTexture {
@@ -398,9 +575,8 @@ function acquireSootTexture(
 // Refcounted so dispose() only frees GPU memory when the last user is gone.
 // ---------------------------------------------------------------------------
 
-// r8 exposure trim for the SHARED procedural albedo (not the GLB pattern
-// tiles — composeGlbShare applies its own 0.84 multiply): full-brightness
-// procedural paint rendered a milky pastel next to the trimmed Abrams GLB
+// r8 exposure trim for the SHARED procedural albedo: full-brightness
+// procedural paint rendered a milky pastel next to the trimmed Abrams
 // under the garage spots — the core of the roster-cohesion critique.
 const TEX_CACHE = new Map<string, SharedTextureEntry>();
 // Pending owners protect an existing entry while an in-place bake yields and
@@ -408,10 +584,23 @@ const TEX_CACHE = new Map<string, SharedTextureEntry>();
 const TEXTURE_LEASE_PENDING = new Map<string, number>();
 
 interface EntryPaintState {
+  /** Moves each time a writer takes the entry: the newest writer owns it. */
   revision: number;
   active: number;
   idle: Promise<void> | null;
   resolveIdle: (() => void) | null;
+  /**
+   * 2026-11-02 audit R5: true from the moment a writer starts on the live canvases until the newest writer completes.
+   * While it holds, `patternId` (the last completed pattern) does not name what the canvases show: a chunked repaint of
+   * B aborted after its albedo pass left B on the hull with `patternId` still A, so a sweep back to A skipped it.
+   */
+  dirty: boolean;
+}
+
+/** One writer's claim on an entry's live canvases (takeEntryPaint). */
+interface EntryPaintToken {
+  readonly state: EntryPaintState;
+  readonly revision: number;
 }
 
 // A pattern can change A -> B -> A while a worker is in flight. Pattern IDs
@@ -422,26 +611,49 @@ const ENTRY_PAINT_STATE = new WeakMap<SharedTextureEntry, EntryPaintState>();
 function entryPaintState(entry: SharedTextureEntry): EntryPaintState {
   let state = ENTRY_PAINT_STATE.get(entry);
   if (!state) {
-    state = { revision: 0, active: 0, idle: null, resolveIdle: null };
+    state = { revision: 0, active: 0, idle: null, resolveIdle: null, dirty: false };
     ENTRY_PAINT_STATE.set(entry, state);
   }
   return state;
 }
 
-function beginEntryRepaint(entry: SharedTextureEntry): EntryPaintState {
+/**
+ * The one paint-owner gate (2026-11-02 audit R5). Every writer of a published entry's canvases takes the entry here
+ * first: the sync repaint, the memoized restore, the chunked repaint, the sync and chunked quality promotions and the
+ * worker's promotion. The newest writer owns it; an older chunked writer checks ownsEntryPaint after each yield and
+ * stops without writing again (its partial work leaves the entry dirty for the next sweep). Only the owner's completion
+ * records its pattern and clears dirty.
+ */
+function takeEntryPaint(entry: SharedTextureEntry): EntryPaintToken {
   const state = entryPaintState(entry);
   state.revision++;
+  state.dirty = true;
   if (state.active++ === 0) {
     state.idle = new Promise<void>((resolve) => { state.resolveIdle = resolve; });
   }
-  return state;
+  return { state, revision: state.revision };
 }
 
-function endEntryRepaint(state: EntryPaintState): void {
+function ownsEntryPaint(token: EntryPaintToken): boolean {
+  return token.state.revision === token.revision;
+}
+
+/** End a writer's claim; `completed` is the pattern it finished painting in full, or null for an aborted write. */
+function releaseEntryPaint(entry: SharedTextureEntry, token: EntryPaintToken, completed: MaterialPatternId | null): void {
+  const { state } = token;
+  if (completed !== null && ownsEntryPaint(token)) {
+    entry.patternId = completed;
+    state.dirty = false;
+  }
   if (--state.active !== 0) return;
   state.resolveIdle?.();
   state.idle = null;
   state.resolveIdle = null;
+}
+
+/** Whether the entry's canvases may hold part of a pattern its `patternId` does not name. */
+function entryPaintDirty(entry: SharedTextureEntry): boolean {
+  return ENTRY_PAINT_STATE.get(entry)?.dirty === true;
 }
 
 function pendingEntryRepaint(key: string): Promise<void> | null {
@@ -449,8 +661,18 @@ function pendingEntryRepaint(key: string): Promise<void> | null {
   return entry ? ENTRY_PAINT_STATE.get(entry)?.idle ?? null : null;
 }
 
+/**
+ * The bake seed of a texture cache key (`<specId>` or `<specId>::<pattern>`). The vehicle part hashes its schema-1
+ * spelling (tankIdAliases.ts), so an id rename never repaints a hull; the cache key itself stays the live id.
+ */
+function textureSeedFor(key: string): number {
+  const split = key.indexOf('::');
+  const seedKey = split < 0 ? tankSeedId(key) : `${tankSeedId(key.slice(0, split))}${key.slice(split)}`;
+  return 0x5eed ^ seedKey.split('').reduce((a, ch) => (a * 33 + ch.charCodeAt(0)) | 0, 7);
+}
+
 function sharedTextureIdentity(specId: string, selection: string | null = null): SharedTextureIdentity {
-  if (selection == null) return { key: specId, patternId: resolveCamoPattern(specId), fixed: false };
+  if (selection == null || selection === STORED_CAMO_SELECTION) return { key: specId, patternId: resolveCamoPattern(specId), fixed: false };
   const patternId = resolveMultiplayerCamoPattern(specId, selection);
   return { key: `${specId}::${patternId}`, patternId, fixed: true };
 }
@@ -496,7 +718,11 @@ export function materialTextureDimensions<Value>(quality: Value): { albedo: numb
   return { albedo: sizes.albedo, map: sizes.map };
 }
 
-function bakeSharedCanvases(entry: SharedTextureEntry, quality: MaterialTextureQuality): void {
+/** What a base bake paints into: a published entry, or a private draft of one (upgradeEntryChunked). */
+type SharedPaintTarget = Pick<SharedTextureEntry,
+  'spec' | 'seed' | 'patternId' | 'feats' | 'camoCanvas' | 'normalCanvas' | 'roughCanvas' | 'quality'>;
+
+function bakeSharedCanvases(entry: SharedPaintTarget, quality: MaterialTextureQuality): void {
   const g = bakeSharedCanvasesSteps(entry, quality);
   let r = g.next();
   while (!r.done) r = g.next();
@@ -529,11 +755,14 @@ function sharedMaterialPaintRequest(
   return {
     visual: vis, seed, dimensions: sz,
     plateLines: vis.plateLines !== false && spec.visual.plateLines !== false,
+    // Round 35: the first bake paints the pattern from the same hull-independent stream every later repaint uses,
+    // so a shared preset lays out identically on every hull from the very first frame it is shown.
+    camoStreamSeed: camoPatternStreamSeed(vis, camoPatternIdHash(entry.patternId)),
   };
 }
 
 function* bakeSharedCanvasesSteps(
-  entry: SharedTextureEntry,
+  entry: SharedPaintTarget,
   quality: MaterialTextureQuality,
 ): Generator<void, void, void> {
   const request = sharedMaterialPaintRequest(entry, quality);
@@ -555,7 +784,7 @@ function acquireSharedTextures(
   let entry = TEX_CACHE.get(key);
   if (!entry) {
     const { patternId } = identity;
-    const seed = 0x5eed ^ (key.split('').reduce((a, ch) => (a * 33 + ch.charCodeAt(0)) | 0, 7));
+    const seed = textureSeedFor(key);
     entry = {
       refs: 0,
       // CAMO PATTERN SECTION: kept so applyCamoPatterns() can repaint the
@@ -609,8 +838,65 @@ export function isMaterialTextureQualityUpgrade<Current, Requested>(current: Cur
 // in-place promotion.
 const PREBAKE_PENDING = new Map<string, Promise<void>>();
 function upgradeEntry(entry: SharedTextureEntry, quality: MaterialTextureQuality = 'high'): void {
-  bakeSharedCanvases(entry, quality);
-  finalizeEntryResize(entry);
+  // a synchronous writer: it owns the entry for its whole bake, so a chunked repaint in flight stops at its next check
+  const token = takeEntryPaint(entry);
+  let completed: MaterialPatternId | null = null;
+  try {
+    bakeSharedCanvases(entry, quality);
+    finalizeEntryResize(entry);
+    completed = entry.patternId;
+  } finally {
+    releaseEntryPaint(entry, token, completed);
+  }
+}
+
+/**
+ * A chunked quality promotion of a published entry (2026-11-02 audit R5). It paints on private canvases between its
+ * yields and installs them in one synchronous step under the paint owner, so the live canvases (and the GPU's
+ * immutable storage) never hold a half-promoted bake and no repaint interleaves with its stages. A repaint that
+ * landed another pattern while it painted sends it round again; a selection that keeps moving ends in one synchronous
+ * promotion.
+ */
+async function upgradeEntryChunked(
+  entry: SharedTextureEntry,
+  quality: MaterialTextureQuality,
+  run: (steps: Generator<void, void, void>) => Promise<void>,
+): Promise<void> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    if (!isMaterialTextureQualityUpgrade(entry.quality, quality)) return;
+    const draft: SharedPaintTarget = {
+      spec: entry.spec, seed: entry.seed, patternId: entry.patternId, feats: null, quality: entry.quality,
+      camoCanvas: makeCanvas(4, 4), normalCanvas: makeCanvas(4, 4), roughCanvas: makeCanvas(4, 4),
+    };
+    const drafts = [draft.camoCanvas, draft.normalCanvas, draft.roughCanvas];
+    try {
+      await run(bakeSharedCanvasesSteps(draft, quality));
+      // promoted meanwhile (a synchronous acquire): nothing left to do
+      if (!isMaterialTextureQualityUpgrade(entry.quality, quality)) return;
+      // a repaint completed another pattern while this one painted: paint the promotion again for it
+      if (entry.patternId !== draft.patternId) continue;
+      const token = takeEntryPaint(entry);
+      let completed: MaterialPatternId | null = null;
+      try {
+        for (const [live, painted] of [[entry.camoCanvas, draft.camoCanvas], [entry.normalCanvas, draft.normalCanvas],
+          [entry.roughCanvas, draft.roughCanvas]] as const) {
+          live.width = painted.width;
+          live.height = painted.height;
+          canvas2d(live).drawImage(painted, 0, 0);
+        }
+        entry.feats = draft.feats;
+        entry.quality = quality;
+        finalizeEntryResize(entry);
+        completed = draft.patternId;
+      } finally {
+        releaseEntryPaint(entry, token, completed);
+      }
+      return;
+    } finally {
+      releaseWorkerPaintCanvases(drafts);
+    }
+  }
+  if (isMaterialTextureQualityUpgrade(entry.quality, quality)) upgradeEntry(entry, quality);
 }
 
 /** Post-resize texture ritual shared by synchronous acquisition and chunked
@@ -694,14 +980,21 @@ function commitWorkerPaintPromotion(
   ] as const;
   // No yield during installation. Materials keep the same THREE.Texture and
   // canvas identities; the immutable GPU storage is renewed only after all maps.
-  for (const [canvas, pixels] of pairs) {
-    canvas.width = pixels.width;
-    canvas.height = pixels.height;
-    canvas2d(canvas).putImageData(pixels, 0, 0);
+  const token = takeEntryPaint(entry);
+  let completed: MaterialPatternId | null = null;
+  try {
+    for (const [canvas, pixels] of pairs) {
+      canvas.width = pixels.width;
+      canvas.height = pixels.height;
+      canvas2d(canvas).putImageData(pixels, 0, 0);
+    }
+    entry.feats = result.features;
+    entry.quality = quality;
+    finalizeEntryResize(entry);
+    completed = entry.patternId;
+  } finally {
+    releaseEntryPaint(entry, token, completed);
   }
-  entry.feats = result.features;
-  entry.quality = quality;
-  finalizeEntryResize(entry);
 }
 
 interface WorkerPaintSnapshot {
@@ -740,7 +1033,7 @@ async function tryPrebakeSharedTexturesInWorker(
   if (initial && entryPaintState(initial).active) return false;
   if (initial && !isMaterialTextureQualityUpgrade(initial.quality, quality)) return true;
   const seed = initial?.seed
-    ?? (0x5eed ^ key.split('').reduce((a, ch) => (a * 33 + ch.charCodeAt(0)) | 0, 7));
+    ?? textureSeedFor(key);
   // Snapshot scalars rather than aliasing the live entry. Preserve the mutable
   // specId key/seed and its current pattern; the repaint owner uses a separate
   // pattern-keyed RNG stream and must not be folded into this base bake.
@@ -858,14 +1151,11 @@ export function prebakeSharedTextures(
     let entry = TEX_CACHE.get(key);
     if (entry) {
       // mirror acquire's only upgrade case; anything else is already adequate
-      if (isMaterialTextureQualityUpgrade(entry.quality, quality)) {
-        await run(bakeSharedCanvasesSteps(entry, quality));
-        finalizeEntryResize(entry);
-      }
+      if (isMaterialTextureQualityUpgrade(entry.quality, quality)) await upgradeEntryChunked(entry, quality, run);
       return;
     }
     const { patternId } = identity.fixed ? identity : sharedTextureIdentity(spec.id);
-    const seed = 0x5eed ^ (key.split('').reduce((a, ch) => (a * 33 + ch.charCodeAt(0)) | 0, 7));
+    const seed = textureSeedFor(key);
     entry = {
       refs: 0,
       cacheKey: key, fixedPattern: identity.fixed, spec, seed, feats: null,
@@ -885,8 +1175,7 @@ export function prebakeSharedTextures(
     const acquiredDuringBake = TEX_CACHE.get(key);
     if (acquiredDuringBake) {
       if (isMaterialTextureQualityUpgrade(acquiredDuringBake.quality, quality)) {
-        await run(bakeSharedCanvasesSteps(acquiredDuringBake, quality));
-        finalizeEntryResize(acquiredDuringBake);
+        await upgradeEntryChunked(acquiredDuringBake, quality, run);
       }
       return;
     }
@@ -978,7 +1267,9 @@ function disposeSharedTextureEntry(entry: SharedTextureEntry): void {
 
 function releaseSharedTextures(shared: SharedTextureEntry | null | undefined): void {
   const entry = shared && TEX_CACHE.get(shared.cacheKey);
-  if (!entry) return;
+  // (2026-11-02 audit R5) by identity: a late release of a disposed entry never decrements the new entry that re-created
+  // its key (which disposed the live tank's textures and orphaned it from every later camo sweep)
+  if (!entry || entry !== shared) return;
   if (--entry.refs <= 0 && !TEXTURE_LEASE_PENDING.has(entry.cacheKey)) disposeSharedTextureEntry(entry);
 }
 
@@ -1146,7 +1437,7 @@ function* burntBakeSteps(entry: SharedTextureEntry, aniso: number): Generator<vo
 //   'auto'    — resolves per active battlefield biome (set via setCamoBiome)
 //
 // Patterns repaint the SHARED per-spec albedo canvas in place, so the garage
-// pedestal, battle tanks, and any sourced-GLB overlay all update live without
+// pedestal, battle tanks, and any overlay consumer all update live without
 // rebuilding geometry. A pattern grants the small concealment bonus (see
 // src/sim/spotting.ts CAMO_PAINT_BONUS) only when it MATCHES the active
 // battlefield biome — hasCamoPaint() below; AUTO always matches.
@@ -1188,6 +1479,8 @@ const BIOME_PATTERN: Readonly<Record<string, readonly ResolvedMaterialCamoPatter
   coastal: ['summer', 'dpm', 'merdc'],
   steppe: ['desert', 'digitaldesert', 'chocchip'],
   railyard: ['urban', 'urbanblock', 'berlin'],
+  moon: ['urban', 'urbanblock'],
+  cliffbridge: ['summer', 'flecktarn', 'dpm'],
 };
 let activeBiome: string = 'verdant';
 
@@ -1232,6 +1525,13 @@ export function setCustomCamoSelection<Value>(specId: string, value: Value): Cus
   return next;
 }
 
+/**
+ * A battle seat that wears its vehicle's stored paint, custom paint included, as the page's own battle paints its tanks: a
+ * sortie on the solo sim Worker names it for its seats (game/soloSimSortie.ts). A network seat's paint is a built-in id
+ * every peer can draw (getMultiplayerCamoSelection); this one never leaves the page.
+ */
+export const STORED_CAMO_SELECTION = '@stored';
+
 /** Public lobby/ranked selection; custom local paint degrades to Factory. */
 export function getMultiplayerCamoSelection(specId: string): CamoPatternId {
   return networkCamoId(getCamoSelection(specId));
@@ -1262,7 +1562,11 @@ export function setCamoBiome(mapId: string): void {
 
 /** Concrete pattern id for a tank right now ('auto' resolved per biome). */
 function resolveCamoPattern(specId: string): MaterialPatternId {
-  const sel = CAMO_OVERRIDE.get(specId) || getCamoSelection(specId);
+  return resolveSelectionPattern(specId, CAMO_OVERRIDE.get(specId) || getCamoSelection(specId));
+}
+
+/** Concrete pattern id for one selection on a tank: its custom paint, the biome's pick for 'auto', or the pattern. */
+function resolveSelectionPattern(specId: string, sel: string): MaterialPatternId {
   if (sel === CUSTOM_CAMO_ID) return customCamoPatternId(getCustomCamoSelection(specId));
   if (sel !== 'auto') return sel;
   // camo r2: deterministic per-(spec, biome) pick from the biome pool — the
@@ -1271,7 +1575,7 @@ function resolveCamoPattern(specId: string): MaterialPatternId {
   // AUTO tanks fans out across the pool.
   const pool = BIOME_PATTERN[activeBiome];
   let h = 0;
-  const key = `${specId}:${activeBiome}`;
+  const key = `${tankSeedId(specId)}:${activeBiome}`; // schema-1 spelling: a rename keeps the AUTO pick
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
   return pool[(h >>> 0) % pool.length];
 }
@@ -1288,7 +1592,7 @@ export function resolveMultiplayerCamoPattern<Value>(
   const biome = Object.prototype.hasOwnProperty.call(BIOME_PATTERN, mapId) ? mapId : 'verdant';
   const pool = BIOME_PATTERN[biome];
   let h = 0;
-  const key = `${specId}:${biome}`;
+  const key = `${tankSeedId(specId)}:${biome}`; // schema-1 spelling: a rename keeps the AUTO pick
   for (let i = 0; i < key.length; i++) h = (h * 31 + key.charCodeAt(i)) | 0;
   return pool[(h >>> 0) % pool.length];
 }
@@ -1331,10 +1635,12 @@ const PATTERN_SEASON: Readonly<Record<string, readonly string[]>> = {
  * season list (a green-grass coastal map auto-resolves inside the green
  * pool; the pick must still earn its +3.5%).
  * A mismatched manual pick (winter paint on the desert map) still repaints
- * the tank but earns no concealment bonus; 'factory' never qualifies.
+ * the tank but earns no concealment bonus. Factory preserves any seasonal
+ * benefit the vehicle's stock recipe already had.
  */
 export function hasCamoPaint(specId: string): boolean {
-  const pat = resolveCamoPattern(specId);
+  const selection = resolveCamoPattern(specId);
+  const pat = selection === 'factory' ? stockCamoPatternIdFor(specId) || selection : selection;
   if (pat === 'factory') return false;
   // second clause: pool membership (camo r2 — BIOME_PATTERN rows are pools
   // now). AUTO always resolves to a pool member, so AUTO always qualifies;
@@ -1367,13 +1673,59 @@ function applySharedCamoVisual(
     bandAngle: undefined,
     blackK: undefined,
     rainK: undefined,
+    catalogPattern: fleetCamoArtId(recipe.scheme),
   };
 }
 
-function factoryVisual(spec: MaterialTankSpec, authored: MaterialVisual): MaterialVisual {
-  const patternId = factoryCamoPatternIdFor(spec.nation, spec.era);
-  return patternId ? applySharedCamoVisual(authored, patternId) || authored : authored;
+/** The try-on's albedo carries no plate features: the worn normal map it keeps draws the panel lines, welds and bolts. */
+const TRY_ON_FEATURES: PlateFeatures = Object.freeze({ hLines: [], vLines: [], rings: [], chips: [], streaks: [] }) as PlateFeatures;
+
+/**
+ * The camo try-on (INTERACTION-REDESIGN B: hovering a paint tries it on the Garage tank): `selection` painted as the
+ * hull whose albedo is `texture` would wear it (its recipe and pattern stream, the picker swatch's own tile), into a
+ * canvas the caller owns and sizes. A 256 px tile paints in about the 4.5 ms of a picker swatch (camoSwatchPainter.ts;
+ * the hull's plate features tripled it, and the worn normal map shows them anyway). False when `texture` is no
+ * repaintable albedo the cache holds.
+ */
+export function paintCamoTryOn(texture: THREE.Texture, selection: string, canvas: HTMLCanvasElement): boolean {
+  let entry: SharedTextureEntry | null = null;
+  for (const candidate of TEX_CACHE.values()) if (candidate.camoTex === texture) { entry = candidate; break; }
+  if (!entry || entry.fixedPattern) return false;
+  const patternId = resolveSelectionPattern(entry.spec.id, selection);
+  const visual = { ...patternVisual(entry.spec, patternId), modernWelds: isPostwarVehicleEra(entry.spec.era) };
+  const stream = camoPatternStreamSeed(visual, camoPatternIdHash(patternId));
+  // the pattern stream seeds the paint, never the hull's texture seed (camoPatternSeed.selftest pins every call's form)
+  paintCamo(canvas, visual, mulberry32(camoPatternStreamSeed(visual, camoPatternIdHash(patternId))), TRY_ON_FEATURES, stream);
+  exposureTrim(canvas);
+  return true;
 }
+
+/** Round 32: the noise stream a camo pattern paints with — keyed by the visible recipe and the pattern id, never the
+ * hull, so a shared preset lays out identically on every vehicle and re-bakes are byte-comparable. */
+export function camoPatternIdHash(patternId: string): number {
+  let h = 0;
+  for (const ch of patternId) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return h;
+}
+
+export function camoPatternStreamSeed(visual: MaterialVisual, patternHash: number): number {
+  const recipe = `${visual.scheme || 'solid'}|${visual.base}|${visual.weather}|${(visual.patches || []).join(',')}|${visual.camoScale ?? ''}`;
+  let h = 0x2c1b3c6d ^ (visual.patternSeedId ? camoPatternIdHash(visual.patternSeedId) : patternHash | 0);
+  for (const ch of recipe) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return h >>> 0;
+}
+
+function factoryVisual(spec: MaterialTankSpec, authored: MaterialVisual): MaterialVisual {
+  const patternId = stockCamoPatternIdFor(spec.id, spec.nation, spec.era);
+  return patternId ? { ...patternVisual(spec, patternId), patternSeedId: patternId }
+    : { ...authored, catalogPattern: fleetCamoArtId(authored.scheme) };
+}
+
+const NEUTRAL_PATTERN_MORPHOLOGY: Readonly<Pick<MaterialVisual,
+  'camoScale' | 'patchK' | 'digitalCellK' | 'solidWeatheringIntensity' | 'bandAngle' | 'blackK' | 'rainK'>> = Object.freeze({
+  camoScale: undefined, patchK: undefined, digitalCellK: undefined, solidWeatheringIntensity: undefined,
+  bandAngle: undefined, blackK: undefined, rainK: undefined,
+});
 
 function patternVisual(spec: MaterialTankSpec, patternId: MaterialPatternId): MaterialVisual {
   const v = spec.visual || { base: '#5a6b46', weather: '#6f7d55', scheme: 'solid', patches: [] };
@@ -1426,12 +1778,12 @@ function patternVisual(spec: MaterialTankSpec, patternId: MaterialPatternId): Ma
     // dominate"): USSR/Russia vehicles get a 4BO-dominant summer — green
     // field base with a darker green shadow tone and one muted earth accent
     // (the NATO black chip is a Western signature). Other nations keep the
-    // NATO 3-color, pulled a half-step deeper with the m1a2 factory greens.
-    // camo_spotting r6 (critic: m1a2 summer "reads monotone olive at mid
+    // NATO 3-color, pulled a half-step deeper with the m1a1_abrams_hc factory greens.
+    // camo_spotting r6 (critic: m1a1_abrams_hc summer "reads monotone olive at mid
     // distance, black component underweighted"): black '#2e2e2e'->'#292929'
     // and brown '#423a30'->'#3e352a' — one value step down each so both
     // pattern tones separate from the green base at 50-150 m. Still well off
-    // the '#26291f' floor that clipped to unlit pure black (r1); the m1a2's
+    // the '#26291f' floor that clipped to unlit pure black (r1); the m1a1_abrams_hc's
     // Keep the Tiger's already-good summer patch geometry unchanged.
     if (spec.nation === 'USSR' || spec.nation === 'Russia') {
       o = { scheme: 'nato', base: '#4a5638', weather: '#556042', patches: ['#333d2a', '#4a3f2e'] };
@@ -1445,9 +1797,9 @@ function patternVisual(spec: MaterialTankSpec, patternId: MaterialPatternId): Ma
     // wash at garage distance — the geometry has to survive at 12 m).
     // r9: highlight pulled down '#e4d3a8' -> '#d3bf92' — under the warm
     // garage key the old chip blew out toward pure white on tiger1/strv103/
-    // m1a2 and the scheme read as high-contrast "chocolate chip" dazzle
+    // m1a1_abrams_hc and the scheme read as high-contrast "chocolate chip" dazzle
     // (coverage is also trimmed ~25% in the desert painter above).
-    // camo_spotting r6 (critic: m1a2 desert "near-white cream blobs against
+    // camo_spotting r6 (critic: m1a1_abrams_hc desert "near-white cream blobs against
     // mid-brown ... read as dazzle/giraffe patches rather than a low-contrast
     // military desert scheme"): the AUTHORED ladder is now the ON-TEXTURE
     // ladder — the painter's darkHC 0.74x push and paleHC white lift are
@@ -1516,7 +1868,7 @@ function patternVisual(spec: MaterialTankSpec, patternId: MaterialPatternId): Ma
     if (patternId === 'merdc') {
     // MERDC US 4-color (Summer Verdant table): forest-green field + light
     // green second dominant, sand + black accents. Light green kept muted
-    // ('#5f6a4c' family — the calibrated factory-patch value from the m1a2
+    // ('#5f6a4c' family — the calibrated factory-patch value from the m1a1_abrams_hc
     // work) so the warm garage key can't push it minty; sand sits a step
     // under the desert mid so it reads accent, never highlight bloom.
     o = { scheme: 'merdc', base: '#44513a', weather: '#4e5b41',
@@ -1553,8 +1905,8 @@ function patternVisual(spec: MaterialTankSpec, patternId: MaterialPatternId): Ma
     // British desert pink (Caunter-family): stone-pink base under parallel
     // slate blue-grey + dark earth diagonals. Pink kept at sat ~0.25 so the
     // warm key lands on dusty stone, not salmon (the r3 salmon lesson).
-    o = { scheme: 'caunter', base: '#b49a7d', weather: '#c2a98a',
-      patches: ['#68757d', '#5c5442'] };
+    o = { scheme: 'caunter', base: '#b09989', weather: '#bba496',
+      patches: ['#727a79', '#5d574c'] };
   } else if (patternId === 'splinter') {
     // WWII German Splittertarn: green + red-brown hard wedges over tan.
     // Tones ride the calibrated Hinterhalt family (olivgruen '#4c5a3c'
@@ -1699,6 +2051,28 @@ function patternVisual(spec: MaterialTankSpec, patternId: MaterialPatternId): Ma
     // lesson). Style-only, no biome bonus.
     o = { scheme: 'spark', base: '#d8cbb5', weather: '#c6b8a0',
       patches: ['#b4593a', '#3a3733'] };
+  } else if (patternId === 'openai') {
+    o = { scheme: 'openai', base: '#b9bcb6', weather: '#aaafa8',
+      patches: ['#000000', '#737d77'], camoScale: 0.5 };
+  } else if (patternId === 'xai') {
+    // Saved xai selections retain their ID; the owner now requests X's mark.
+    o = { scheme: 'xai', base: '#2b2e34', weather: '#363b42',
+      patches: ['#ffffff', '#83909f'], camoScale: 0.5 };
+  } else if (patternId === 'gemini') {
+    o = { scheme: 'gemini', base: '#293348', weather: '#35415a',
+      patches: ['#9168c0', '#5684d1', '#1ba1e3'], camoScale: 0.5 };
+  } else if (patternId === 'gt') {
+    o = { scheme: 'gt', base: '#262626', weather: '#333333',
+      patches: ['#ffffff', '#888888'], camoScale: 0.5 };
+  } else if (patternId === 'mono') {
+    o = { scheme: 'mono', base: '#303236', weather: '#3c3f43',
+      patches: ['#dddcd5', '#899296'] };
+  } else if (patternId === 'carbon') {
+    o = { scheme: 'carbon', base: '#282a2e', weather: '#2f3136',
+      patches: ['#f0f0ee', '#8a94a3'] };
+  } else if (patternId === 'prism') {
+    o = { scheme: 'prism', base: '#2a3358', weather: '#303a62',
+      patches: ['#4f8cf0', '#a56ff0', '#ee82b0', '#eef0ff'] };
   } else if (patternId === 'ducky') {
     // camo r6 fun set: bath-toy gold on pond gray-blue, slate accents. All
     // ten r6 palettes respect the established ladders — light bases under
@@ -1742,7 +2116,7 @@ function patternVisual(spec: MaterialTankSpec, patternId: MaterialPatternId): Ma
     o = { scheme: 'star', base: '#57603f', weather: '#4e5738',
       patches: ['#ded8c8'] };
   } else if (patternId === 'berlin45') {
-    // Soviet 4BO with the white air-recognition band + tactical number.
+    // Soviet 4BO with the white air-recognition band.
     o = { scheme: 'idband', base: '#4a5138', weather: '#525a3e',
       patches: ['#e0dccb'] };
   } else if (patternId === 'ardennes44') {
@@ -1753,8 +2127,8 @@ function patternVisual(spec: MaterialTankSpec, patternId: MaterialPatternId): Ma
       patches: ['#4c5539', '#6e6f64'] };
   } else if (patternId === 'pacific45') {
     // camo r8: late-war USMC — forest green under hard-edged black wave
-    // bands, white hull number, coral-dust stipple. patches = [black band,
-    // coral dust, stencil white].
+    // bands, coral-dust stipple. patches = [black band, coral dust, stencil
+    // white].
     o = { scheme: 'usmc', base: '#46543d', weather: '#3e4b36',
       patches: ['#282e26', '#c2ab84', '#e3ded1'] };
   } else if (patternId === 'jungleops') {
@@ -1773,7 +2147,14 @@ function patternVisual(spec: MaterialTankSpec, patternId: MaterialPatternId): Ma
   };
   if (!o) selectHistoricalPattern();
   const selected = o as Partial<MaterialVisual> | null;
-  return selected ? { ...v, ...selected } : v;
+  // Round 35 (owner 2026-09-21): a built-in pattern's morphology belongs to the pattern, never to the hull it is
+  // worn on — the same reset the shared presets get in applySharedCamoVisual. Hull-relative COLOUR (winter
+  // whitewash over the authored coat) still follows the hull; patch density, cell pitch and band knobs do not.
+  if (!selected) return v;
+  const resolved = { ...v, ...NEUTRAL_PATTERN_MORPHOLOGY, ...selected };
+  const catalogPattern = catalogCamoArtId(patternId);
+  if (catalogPattern) resolved.catalogPattern = catalogPattern;
+  return resolved;
 }
 
 /** Resolved visual (spec.visual with the active pattern applied). */
@@ -1812,19 +2193,42 @@ const wheelToneOf = (v: MaterialVisual): Rgb => {
   let mr = 0, mg = 0, mb = 0;
   for (const p of pats) { mr += p[0]; mg += p[1]; mb += p[2]; }
   const mean = scale3([mr, mg, mb], 1 / pats.length);
-  const k = (v.scheme === 'digital' || v.scheme === 'fleck') ? 0.6 : 0.3;
+  const k = (v.scheme === 'digital' || v.scheme === 'fleck' || v.scheme === 'barracuda') ? 0.6 : 0.3;
   return mix(base, mean, k);
 };
+/**
+ * Round 4 (2026-10-07; wave 215 on the M60A1, then in the US desert service coat: "the running gear reads as
+ * brass-coloured, star-spoked toy rims"): a sand coat darkened into its gear tone turns bronze (the desert service
+ * coat's #b09466 lands at #806d4d, HSL saturation 0.25 at lightness 0.40). Painted gear in a warm tone (hue 15-60
+ * degrees: sand, khaki, brown) keeps at most this HSL saturation: dusty paint, not polished brass. Hue and HSL lightness
+ * are kept; the olive and green coats sit under it and are unchanged (9 of the 118 catalog coats move, all sand or
+ * khaki-brown).
+ */
+const WHEEL_WARM_MAX_SATURATION = 0.16;
+const capWarmWheelSaturation = (c: Rgb): Rgb => {
+  const max = Math.max(c[0], c[1], c[2]), min = Math.min(c[0], c[1], c[2]), d = (max - min) / 255;
+  if (d <= 0) return c;
+  const l = (max + min) / 510, s = d / (1 - Math.abs(2 * l - 1));
+  let h = max === c[0] ? ((c[1] - c[2]) / (max - min)) % 6 : max === c[1] ? (c[2] - c[0]) / (max - min) + 2
+    : (c[0] - c[1]) / (max - min) + 4;
+  h = h * 60 < 0 ? h * 60 + 360 : h * 60;
+  if (h < 15 || h > 60 || s <= WHEEL_WARM_MAX_SATURATION) return c;
+  const mid = (max + min) / 2, k = WHEEL_WARM_MAX_SATURATION / s;
+  return [mid + (c[0] - mid) * k, mid + (c[1] - mid) * k, mid + (c[2] - mid) * k];
+};
 const wheelRgbOf = (v: MaterialVisual): Rgb => {
-  // r3: dust-mix cut 0.22 -> 0.12 and darkened — painted gear leaned BEIGE
-  // under a warm key (the T-90M idler "beige rim" read); wheels now stay in
-  // the scheme's tonal family with only a hint of dust.
-  // camo_spotting r5: winter gear mixes toward cold slush-grey instead of
-  // warm road dust — whitewashed wheels rode the same tan drift as the hull.
+  // Launch night 2026-10-08 (wave 289, every critic in all four parts: "road wheels read as bare cream or beige
+  // plastic"; the coordinator: "wheel discs in the vehicle's base paint, hull hue and value"): the dishes take the
+  // hull's own tone (wheelToneOf: the base coat, toward the patch mean on pixel schemes) under a light grime (x0.94).
+  // The r3 road-dust mix (12 % of #766e56) and its extra darkening (x0.84) are gone. They had pulled every dark
+  // scheme's gear toward khaki, and the old dust-ward floor then landed it on one beige grey, #504e3c, for every
+  // hull. Winter and worn-wash gear keep their thinner, 15 % darker coat (camo_spotting r2).
   const wash = v.scheme === 'winter' || v.scheme === 'washworn'; // camo r8
-  const dust: Rgb = wash ? [102, 107, 110] : [118, 110, 86];
-  const c = scale3(mix(scale3(wheelToneOf(v), 0.92), dust, 0.12), 0.84);
-  return wash ? scale3(c, 0.85) : c;
+  const c = scale3(wheelToneOf(v), wash ? 0.94 * 0.85 : 0.94);
+  // 2026-09-14 owner: dark schemes pushed the dish paint down to the tire's value and the wheels
+  // read as one flat grey disc. The paint keeps the scheme's family but never drops below the
+  // fleet wheel-paint floor (wheelPaintFloor.ts), which now lifts it in its own hue.
+  return liftSrgbToWheelFloor(capWarmWheelSaturation(c));
 };
 // Recessed interleaved-row wheels bake their own occlusion: same scheme paint
 // dropped toward shadow so the Schachtellaufwerk rows separate (r5). Kept at
@@ -1842,25 +2246,41 @@ function repaintEntry(entry: SharedTextureEntry, patternId: MaterialPatternId): 
   const vis = { ...patternVisual(entry.spec, patternId), modernWelds: isPostwarVehicleEra(entry.spec.era) };
   // pattern-specific rng stream; the shared `feats` plan keeps panel lines,
   // welds and bolts aligned with the (unchanged) normal map.
-  let ph = 0;
-  for (const ch of patternId) ph = (ph * 31 + ch.charCodeAt(0)) | 0;
-  entryPaintState(entry).revision++;
-  paintCamo(entry.camoCanvas, vis, mulberry32(entry.seed ^ ph), feats, entry.seed);
-  exposureTrim(entry.camoCanvas);
-  camoTex.needsUpdate = true;
-  // camo_spotting r4: the roughness map follows the repaint so each pattern's
-  // per-patch paint response lands with it (albedo-only repaints read as
-  // printed vinyl — critic r4). Same `feats` plan keeps chips/lines aligned
-  // with the normal map; the stochastic dust layer redraws from a
-  // pattern-keyed stream, which is invisible at paint scale.
-  paintRoughness(entry.roughCanvas, mulberry32(entry.seed ^ ph ^ 0x9e37), feats);
-  paintPatchRoughness(entry.roughCanvas, entry.camoCanvas, vis);
-  roughTex.needsUpdate = true;
-  entry.patternId = patternId;
+  const ph = camoPatternIdHash(patternId);
+  // the paint owner (takeEntryPaint): a chunked repaint in flight stops at its next check instead of running its
+  // remaining passes (the exposure trim is a multiply) over this complete repaint
+  const token = takeEntryPaint(entry);
+  let completed: MaterialPatternId | null = null;
+  try {
+    // Round 32 (owner 2026-09-21: "when i switch tanks the camo seeding literally changes, which is wasteful"): the
+    // pattern stream is keyed by the pattern alone, so one camo lays out identically on every hull.
+    paintCamo(entry.camoCanvas, vis, mulberry32(camoPatternStreamSeed(vis, ph)), feats, entry.seed);
+    exposureTrim(entry.camoCanvas);
+    camoTex.needsUpdate = true;
+    // camo_spotting r4: the roughness map follows the repaint so each pattern's
+    // per-patch paint response lands with it (albedo-only repaints read as
+    // printed vinyl — critic r4). Same `feats` plan keeps chips/lines aligned
+    // with the normal map; the stochastic dust layer redraws from a
+    // pattern-keyed stream, which is invisible at paint scale.
+    paintRoughness(entry.roughCanvas, mulberry32(entry.seed ^ ph ^ 0x9e37), feats);
+    paintPatchRoughness(entry.roughCanvas, entry.camoCanvas, vis);
+    roughTex.needsUpdate = true;
+    completed = patternId;
+  } finally {
+    releaseEntryPaint(entry, token, completed);
+  }
   retintEntryFittings(entry, vis);
   // camo r4: memoize the finished bake — the next visit to this
   // (spec, pattern) pair restores in a couple of blits instead of repainting.
   snapshotBake(entry, patternId);
+}
+
+/** RUNNING-GEAR FINISH (owner 2026-09-22, runningGearFinish.ts): the scheme wheel paint records the hex it was
+ * tinted to, so the release audit (wheelQuality.ts) can tell a paint that still carries its scheme tone from one a
+ * profile retinted or cloned toward an arbitrary hex — the clone copies the stamp with the userData, the retint
+ * leaves the colour and the stamp disagreeing. The non-rendering material set (tankFactoryCore.ts) stamps too. */
+export function stampSchemeFinish(material: THREE.MeshStandardMaterial): void {
+  material.userData = { ...(material.userData || {}), schemeFinishHex: material.color.getHex() };
 }
 
 // Wheels, sprockets, fittings and the solid kit canvas follow every repaint
@@ -1871,11 +2291,36 @@ function retintEntryFittings(entry: SharedTextureEntry, vis: MaterialVisual): vo
       : rec.kind === 'wheelsDark' ? wheelDarkRgbOf(vis)
         : rec.kind === 'canvas' ? canvasRgbOf(vis) : detailRgbOf(vis);
     rec.m.color.set(cssRGB(c));
+    if (rec.kind === 'wheels' || rec.kind === 'wheelsDark') stampSchemeFinish(rec.m);
   }
   if (entry.kitCanvas && entry.kitTex) {
     paintKitCanvas(entry.kitCanvas, vis);
     entry.kitTex.needsUpdate = true;
   }
+  for (const follow of entry.schemeFollowers ?? []) follow(vis);
+}
+
+/**
+ * Round 5 (2026-10-08, the nets lane): equipment painted for the scheme its vehicle wears (a camouflage suit's net and
+ * garnish, the decor's nets: woodland, desert or snow) follows a pattern switch, which repaints the shared entry in
+ * place without rebuilding the tank. `follow` runs at once with the scheme the vehicle wears now and again on every
+ * repaint or restore of its entry until `owner` is disposed. The entry is the one `vehicle` (one of the vehicle's
+ * scheme-painted materials, such as its wheel paint) belongs to, or by spec id the first live entry of that vehicle.
+ * Returns false when there is none (a build without paint: node receipts, the non-rendering material set).
+ */
+export function followVehicleScheme(vehicle: THREE.Material | string, owner: THREE.Material,
+  follow: (vis: MaterialVisual) => void): boolean {
+  let entry: SharedTextureEntry | null = null;
+  for (const candidate of TEX_CACHE.values()) {
+    if (typeof vehicle === 'string' ? candidate.spec.id === vehicle && candidate.refs > 0
+      : [...candidate.paintable].some((rec) => rec.m === vehicle)) { entry = candidate; break; }
+  }
+  if (!entry) return false;
+  const followers = entry.schemeFollowers ?? (entry.schemeFollowers = new Set());
+  followers.add(follow);
+  owner.addEventListener('dispose', () => followers.delete(follow));
+  follow(patternVisual(entry.spec, entry.patternId));
+  return true;
 }
 
 // ---- camo r4: instant pattern switching (owner ask 2026-08-07) ------------
@@ -1953,7 +2398,7 @@ async function restoreBake(entry: SharedTextureEntry, patternId: MaterialPattern
     return false;
   }
   if (resolveCamoPattern(entry.spec.id) !== patternId
-    || entry.patternId === patternId) {
+    || (entry.patternId === patternId && !entryPaintDirty(entry))) {
     // superseded (or already landed) while the bitmaps decoded — the newer
     // selection's own restore/repaint owns the entry, don't fight it.
     cb.close(); rb.close();
@@ -1969,12 +2414,19 @@ async function restoreBake(entry: SharedTextureEntry, patternId: MaterialPattern
     c2.drawImage(bmp, 0, 0, canvas.width, canvas.height);
     c2.restore();
   };
-  entryPaintState(entry).revision++;
-  blit(entry.camoCanvas, cb); cb.close();
-  blit(entry.roughCanvas, rb); rb.close();
-  if (entry.camoTex) entry.camoTex.needsUpdate = true;
-  if (entry.roughTex) entry.roughTex.needsUpdate = true;
-  entry.patternId = patternId;
+  const token = takeEntryPaint(entry);
+  let completed: MaterialPatternId | null = null;
+  try {
+    blit(entry.camoCanvas, cb);
+    blit(entry.roughCanvas, rb);
+    if (entry.camoTex) entry.camoTex.needsUpdate = true;
+    if (entry.roughTex) entry.roughTex.needsUpdate = true;
+    completed = patternId;
+  } finally {
+    cb.close();
+    rb.close();
+    releaseEntryPaint(entry, token, completed);
+  }
   retintEntryFittings(entry, patternVisual(entry.spec, patternId));
   return true;
 }
@@ -1988,7 +2440,7 @@ export function applyCamoPatterns(onlySpecId: string | null = null): void {
   for (const entry of TEX_CACHE.values()) {
     if (entry.fixedPattern || (onlySpecId && entry.spec.id !== onlySpecId)) continue;
     const pid = resolveCamoPattern(entry.spec.id);
-    if (entry.patternId !== pid) repaintEntry(entry, pid);
+    if (entry.patternId !== pid || entryPaintDirty(entry)) repaintEntry(entry, pid);
   }
 }
 
@@ -2029,7 +2481,8 @@ function staleCamoEntry(key: string): StaleCamoEntry | null {
   const entry = TEX_CACHE.get(key);
   if (!entry || entry.fixedPattern) return null;
   const patternId = resolveCamoPattern(entry.spec.id);
-  return entry.patternId === patternId ? null : { entry, patternId };
+  // a dirty entry is stale whatever its recorded pattern: its canvases may hold an aborted repaint's partial work
+  return entry.patternId === patternId && !entryPaintDirty(entry) ? null : { entry, patternId };
 }
 
 async function yieldCamoSweep(delayMs: number, generation: number): Promise<boolean> {
@@ -2037,42 +2490,51 @@ async function yieldCamoSweep(delayMs: number, generation: number): Promise<bool
   return generation === _camoSweepGen;
 }
 
+/** How a chunked repaint ended: painted, superseded by a newer sweep, or the entry taken by another writer. */
+type ChunkedRepaintOutcome = 'painted' | 'swept' | 'taken';
+
 async function repaintCamoEntryChunked(
   entry: SharedTextureEntry,
   patternId: MaterialPatternId,
   generation: number,
-): Promise<boolean> {
+): Promise<ChunkedRepaintOutcome> {
   const visual = {
     ...patternVisual(entry.spec, patternId),
     modernWelds: isPostwarVehicleEra(entry.spec.era),
   };
-  let patternHash = 0;
-  for (const character of patternId) {
-    patternHash = (patternHash * 31 + character.charCodeAt(0)) | 0;
-  }
+  const patternHash = camoPatternIdHash(patternId);
   const { feats, camoTex, roughTex } = entry;
   if (!feats || !camoTex || !roughTex) {
     throw new Error(`vehicle material cache entry ${entry.cacheKey} is incomplete`);
   }
 
-  const paintState = beginEntryRepaint(entry);
+  const token = takeEntryPaint(entry);
+  let completed: MaterialPatternId | null = null;
+  // after each yield: a newer sweep owns the remainder, and a newer writer owns this entry (either way, no more writes)
+  const resume = async (): Promise<ChunkedRepaintOutcome | null> => {
+    if (!await yieldCamoSweep(16, generation)) return 'swept';
+    return ownsEntryPaint(token) ? null : 'taken';
+  };
   try {
-    paintCamo(entry.camoCanvas, visual, mulberry32(entry.seed ^ patternHash), feats, entry.seed);
-    if (!await yieldCamoSweep(16, generation)) return false;
+    paintCamo(entry.camoCanvas, visual, mulberry32(camoPatternStreamSeed(visual, patternHash)), feats, entry.seed);
+    let stopped = await resume();
+    if (stopped) return stopped;
     exposureTrim(entry.camoCanvas);
     camoTex.needsUpdate = true;
-    if (!await yieldCamoSweep(16, generation)) return false;
+    stopped = await resume();
+    if (stopped) return stopped;
     paintRoughness(entry.roughCanvas, mulberry32(entry.seed ^ patternHash ^ 0x9e37), feats);
-    if (!await yieldCamoSweep(16, generation)) return false;
+    stopped = await resume();
+    if (stopped) return stopped;
     paintPatchRoughness(entry.roughCanvas, entry.camoCanvas, visual);
     roughTex.needsUpdate = true;
-    entry.patternId = patternId;
-    retintEntryFittings(entry, visual);
-    snapshotBake(entry, patternId);
-    return true;
+    completed = patternId;
   } finally {
-    endEntryRepaint(paintState);
+    releaseEntryPaint(entry, token, completed);
   }
+  retintEntryFittings(entry, visual);
+  snapshotBake(entry, patternId);
+  return 'painted';
 }
 
 /**
@@ -2109,20 +2571,38 @@ export async function applyCamoPatternsChunked(opts: CamoApplyOptions | null = n
     // split the independent passes into paintable tasks. A superseding
     // sweep aborts between passes; its fresh albedo pass then owns the
     // same canvases from that point onward.
-    if (!await repaintCamoEntryChunked(pending.entry, pending.patternId, gen)) return;
+    let outcome = await repaintCamoEntryChunked(pending.entry, pending.patternId, gen);
+    // another writer took the entry mid-repaint (a synchronous repaint or promotion): look again, once, and repaint
+    // only if what it left is still not the selection
+    if (outcome === 'taken') {
+      const again = staleCamoEntry(key);
+      if (again && gen === _camoSweepGen) outcome = await repaintCamoEntryChunked(again.entry, again.patternId, gen);
+    }
+    if (outcome === 'swept') return;
   }
 }
 
 
 /**
- * Shared per-spec roughness map for external consumers (community GLB camo
- * hulls take it so big untextured CAD plates get micro roughness variation
+ * The shared entry a tank's own materials hold: its camo selection's key, as createTankMaterials acquires it. (2026-10-26)
+ * A multiplayer tank's selection keys its entry `specId::pattern`; a lookup by the bare spec id missed it and baked a
+ * whole default-pattern set in the kit's task (2.15 s of getImageData in a room entry, the perf lane's root-u profile).
+ * A cold lookup still acquires the entry, as before.
+ */
+function sharedEntryFor(spec: MaterialTankSpec, selection: string | null): SharedTextureEntry {
+  return TEX_CACHE.get(sharedTextureIdentity(spec.id, selection).key) || acquireSharedTextures(spec, 4, 'high', selection);
+}
+
+/**
+ * Shared per-spec roughness map for external consumers (camo overlay hulls
+ * take it so big untextured plates get micro roughness variation
  * instead of one waxy constant — r7 "waxy single-color scan" critique).
  * @param {object} spec TankSpec
+ * @param selection the tank's camo selection (createTank's camoPattern)
  * @returns {THREE.Texture}
  */
-export function getSharedRoughnessTexture(spec: MaterialTankSpec): THREE.Texture {
-  const entry = TEX_CACHE.get(spec.id) || acquireSharedTextures(spec, 4);
+export function getSharedRoughnessTexture(spec: MaterialTankSpec, selection: string | null = null): THREE.Texture {
+  const entry = sharedEntryFor(spec, selection);
   if (!entry.roughTex) throw new Error(`vehicle material cache entry ${entry.cacheKey} has no roughness texture`);
   return entry.roughTex;
 }
@@ -2156,8 +2636,8 @@ function paintKitCanvas(canvas: HTMLCanvasElement, vis: MaterialVisual): void {
  * @param {object} spec TankSpec
  * @returns {THREE.Texture}
  */
-export function getKitPaintTexture(spec: MaterialTankSpec): THREE.Texture {
-  const entry = TEX_CACHE.get(spec.id) || acquireSharedTextures(spec, 4);
+export function getKitPaintTexture(spec: MaterialTankSpec, selection: string | null = null): THREE.Texture {
+  const entry = sharedEntryFor(spec, selection);
   if (!entry.kitTex) {
     entry.kitCanvas = makeCanvas(64, 64);
     paintKitCanvas(entry.kitCanvas, patternVisual(spec, entry.patternId));
@@ -2202,6 +2682,192 @@ const VEHICLE_AMBIENT_FLOOR = 0.35;
 // lit response") — do not raise it back.
 const VEHICLE_VIEW_FILL = 0.55; // fill at full camera-facing (linear, ×albedo)
 const VEHICLE_VIEW_WRAP = 0.40; // fraction kept at grazing angles (wrap term)
+// Owner 2026-10-02 ("shadows on tanks make them look a lil flat"): both floors above set a shaded plate's light by
+// how squarely it faced the LENS alone, so every lens-facing plate in shade came out one tone, and a deck, fender
+// top or turret roof seen at a grazing angle took LESS fill than the flank below it: sky light upside down. The
+// form fill aims the floors by the plate's WORLD orientation as well: VEHICLE_FORM_BASE everywhere, + VEHICLE_FORM_SKY
+// as the plate turns to the sky (smoothstep over world normal y), + VEHICLE_FORM_SUN for a vertical face turned to the
+// sun's bearing (the bright ground and sky on that side), and keeps VEHICLE_FORM_LENS of the old lens-facing term so
+// the side a chase camera sees still lifts. Roofs and glacis read brightest in shade, flanks next, soffits and the
+// undersides of overhangs dark; the aerial pass adds the hull's cavity occlusion on top (engine/vehicleOcclusion.ts).
+const VEHICLE_FORM_BASE = 0.22;
+const VEHICLE_FORM_SKY = 0.6;
+const VEHICLE_FORM_SUN = 0.2;
+const VEHICLE_FORM_LENS = 0.28;
+// Ground occlusion: a hull's lower plates, running gear and track run see its own shadow on the ground and its own
+// bulk instead of open sky, so their indirect light falls to VEHICLE_GROUND_DARK at the ground and recovers by
+// VEHICLE_GROUND_H1 metres up the vehicle's own axis. Every vehicle material reads one reference (VEHICLE_GROUND);
+// each vehicle mesh points it at its own root just before it draws and releases it after (tankFactoryCore.ts
+// installVehicleGroundReference), so decorations, profile parts, clones and instanced gear all share it. Anything
+// drawn without a root (thumbnail stubs, tooling) sees the far-below idle ground: nothing changes there.
+// The deep-shade floor's paint reference: the last mip of a painted map is the tile's mean paint (a 2048 tile has
+// eleven levels; textureLod clamps to the last one).
+const VEHICLE_PAINT_MEAN_LOD = 16;
+// Fleet lane 2026-10-08 (the coordinator's ruling on the media lane's s13 sunset renders): the floor law above brought every
+// scheme's MEAN paint to the same luminance, so a dark scheme was lifted toward mid-grey in deep shade and its light patches
+// to near-white (sig_k2b on the K2 X: shaded front p50 57 display luma with the floors, 27 without, the ground 26). A paint
+// darker than this mid-olive mean takes a received-light floor instead: its texels land in proportion to their own albedo
+// against this reference, so a dark scheme stays darker in shade while staying readable; paints at or above it keep the law
+// exactly (gameplay_feel's calibrated dark olive, about 0.07, still lands near 0.12 inside its 0.115-0.21 band).
+const VEHICLE_FLOOR_PAINT_REF = 0.12;
+const VEHICLE_GROUND_DARK = 0.66;
+/**
+ * Fleet lane 2026-10-08 (the fleet audit: the T-90 X road wheels' lightening holes read as flat grey discs under the
+ * Garage key and fill): the share of an open face's direct and indirect light that reaches a wheel inset at the bottom
+ * of its hole or well (COT_GEAR_CAVITY, the insets' rubber).
+ */
+// round 2 (2026-10-08; waves 264-269: "lightening holes are painted grey circles with no depth"): a hole's floor keeps a
+// fifth of the direct light and a sixth of the sky, so it reads near-black behind the lit rim of its wall
+const GEAR_CAVITY_DIRECT = 0.2;
+const GEAR_CAVITY_INDIRECT = 0.16;
+/**
+ * (264, the ghillie render lane; Main's ruling on the critic's "no shadow under any laid net or drape") The share of a
+ * vertex's light a camouflage suit over it takes (suitOcclusion.ts bakes it; 0 everywhere else): its direct and its
+ * indirect light, at a full cover, keep 1 - these. Every vehicle program reads it (vehicleAmbientFloorHook), after the
+ * readability floors, so the shade under a net is not lifted back; a draw without it reads the material's default, 0.
+ */
+export const VEHICLE_SUIT_OCCLUSION_ATTRIBUTE = 'suitOcc';
+const SUIT_SHADE_DIRECT = 0.62;
+const SUIT_SHADE_INDIRECT = 0.72;
+type SuitShadeDefaults = { defaultAttributeValues?: Record<string, number[]> };
+/**
+ * Give a material that compiles vehicleAmbientFloorHook its suit-shade default (0: unoccluded), so a draw without the
+ * attribute never reads another program's generic value. Set where the material is made, before any later hook
+ * (applyBurnHook keeps and restores the defaults it finds).
+ */
+export function withSuitShadeDefault<T extends THREE.Material>(material: T): T {
+  const m = material as T & SuitShadeDefaults;
+  m.defaultAttributeValues = { ...(m.defaultAttributeValues ?? {}), [VEHICLE_SUIT_OCCLUSION_ATTRIBUTE]: [0] };
+  return material;
+}
+const VEHICLE_GROUND_H0 = 0.12;
+const VEHICLE_GROUND_H1 = 1.75;
+const VEHICLE_GROUND_IDLE_Y = -1e5;
+/** The ground reference every vehicle material's ground occlusion reads; set per draw by the drawn mesh. */
+const VEHICLE_GROUND = Object.freeze({
+  uVehGround: { value: new THREE.Vector4(0, VEHICLE_GROUND_IDLE_Y, 0, 0) },
+  uVehUp: { value: new THREE.Vector3(0, 1, 0) },
+});
+/** Point the ground occlusion at a vehicle root (its origin is the ground contact; its +Y the hull's up axis). */
+export function setVehicleGroundFromRoot(root: THREE.Object3D): void {
+  const e = root.matrixWorld.elements;
+  VEHICLE_GROUND.uVehGround.value.set(e[12], e[13], e[14], 1);
+  const n = Math.hypot(e[4], e[5], e[6]) || 1;
+  VEHICLE_GROUND.uVehUp.value.set(e[4] / n, e[5] / n, e[6] / n);
+}
+/** Release it: anything drawn without a vehicle root sees a far-below ground (no darkening). */
+export function resetVehicleGround(): void {
+  VEHICLE_GROUND.uVehGround.value.set(0, VEHICLE_GROUND_IDLE_Y, 0, 0);
+  VEHICLE_GROUND.uVehUp.value.set(0, 1, 0);
+}
+
+// Fleet lane 2026-10-08 (media lane: "in-game camo renders much lighter than the catalog swatches"; the K2 X in
+// sig_k2b, a dark digital, rendered as a blue-grey base with near-white blotches): every vehicle material authors its
+// share of the sky's image-based light (envMapIntensity: armour paint 0.5, barrel 0.45, fittings and wheel paint 0.25,
+// track steel 0.1 ...), the trims that keep matte field paint off the "milky pastel" wash. three never applied them: a
+// standard material without its own envMap reads the scene environment, and the renderer then overwrites the
+// material's envMapIntensity uniform with scene.environmentIntensity on every draw (WebGLRenderer setProgram), so every
+// vehicle took the full sky light, the largest light term on a sunlit plate in this engine (sky light off: the K2 X's
+// sunlit flank 187 -> 80 display luma, sun off: 187 -> 161; material envMapIntensity 0: no change at all). The hook
+// below scales the image-based light the material receives (diffuse irradiance, specular radiance and the clearcoat
+// lobe) by its own authored value on top of the scene's intensity, so time of day and weather still drive it.
+/** The live image-based-light scale of one vehicle material: its authored envMapIntensity, 1 where it authors none
+ * (or carries its own envMap, which three already scales by it). */
+function vehicleEnvScaleUniform(material: THREE.Material): { readonly value: number } {
+  const surface = material as THREE.Material & { envMap?: THREE.Texture | null; envMapIntensity?: number };
+  return {
+    get value(): number {
+      const v = surface.envMapIntensity;
+      return surface.envMap || typeof v !== 'number' || !Number.isFinite(v) ? 1 : Math.max(0, v);
+    },
+  };
+}
+
+// VH.05 field wear, redesigned (VEHICLES 227; three flat waves of baked wear textures, 240, 264 and 292, retired the old
+// design): ONE shader term on every vehicle material, the earth a hull carries. Its colour is the dry track dust the
+// hull itself kicks up (effects.ts' medium-ground wake, laid over the map's ground hue by mapPalette.ts), so a hull on a
+// red badland carries red-tan dust and one in a green field brown earth. Its weight is
+//  - kicked-up dust: full on the running gear and the lowest plates, gone by FIELD_DUST_H1 up the hull's own axis
+//    (the ground reference every vehicle mesh binds before it draws: setVehicleGroundFromRoot);
+//  - settled dust: a thinner film on faces turned to the sky (decks, roofs, the glacis top);
+//  - broken up by two octaves of value noise in the part's own frame, so it clings to a moving, turning hull.
+// Dust is dull: it takes the roughness toward FIELD_DUST_ROUGH and the metal out. Glass, rubber (its own grime maps,
+// rubberSurface.ts; owner 2026-10-21: rubber stays rubber) and the burnt wreck opt out (COT_NO_FIELD_DUST); anything
+// drawn without a vehicle root (uVehGround.w 0: thumbnails, tooling) keeps its paint.
+const FIELD_DUST_TABLE_HEX = 0xa8a189;
+// Blind critic round 1 (240, the Leclerc S2's close track, top and quarter): the first weights washed the track pale
+// cream, the road wheels tan and the lower plates in a milky haze, and big soft blotches greyed the deck's camo. Round 2:
+// the track iron opts out (the band textures carry their own dirt), the kicked-up dust ramps from the ground contact
+// itself, the cover and the settled film are lighter, and the breakup is twice as fine.
+/** Kicked-up dust: full at FIELD_DUST_H0 m above the ground contact, none above FIELD_DUST_H1. */
+const FIELD_DUST_H0 = 0.0;
+const FIELD_DUST_H1 = 1.2;
+/** The settled film's weight on a face turned straight up (0..1 of the kicked-up dust's). */
+const FIELD_DUST_SETTLED = 0.25;
+/** How far the dust colour covers the paint at full weight. */
+const FIELD_DUST_COVER = 0.3;
+/** The whole term's weight (uCotFieldDust.w): 0 ships every vehicle without field dust. */
+const FIELD_DUST_WEIGHT = 1;
+const FIELD_DUST_ROUGH = 0.96;
+const fieldDustColor = new THREE.Color();
+const fieldDustValue = new THREE.Vector4();
+let fieldDustHex = -1;
+/** uCotFieldDust: rgb the map's dust (linear), a the term's weight (0 removes it). */
+const FIELD_DUST_UNIFORM = Object.freeze({
+  get value(): THREE.Vector4 {
+    const hex = mapTintHex(FIELD_DUST_TABLE_HEX);
+    if (hex !== fieldDustHex) {
+      fieldDustHex = hex;
+      fieldDustColor.setHex(hex);
+      fieldDustValue.set(fieldDustColor.r, fieldDustColor.g, fieldDustColor.b, FIELD_DUST_WEIGHT);
+    }
+    return fieldDustValue;
+  },
+});
+// shader-text:begin rubber-tiles
+/**
+ * The rubber's tile, broken up (274, t80-skirts-274; Kevin, 2026-11-21: "the texture repeating is too jarring"). The
+ * rubber's detail maps (rubberSurface.ts) are one 0.4 m tile, so a 5.7 m skirt showed the same grime blotches fourteen
+ * times in a row. A material with COT_RUBBER_TILES samples each map twice: once on its own UVs and once on UVs turned
+ * 35 deg and scaled by 0.731, so the two tiles never line up. It blends the two by a value noise about 0.9 m across, and
+ * rescales the blend about the map's mean (its smallest mip), so the grain keeps its contrast where the two halves mix.
+ * The look up close is the tile's own. Only the repeat goes. Three more samples a map, so nine a fragment for the
+ * rubber's three maps, and no other program changes. vehicleAmbientFloorHook swaps the maps' sampler calls for
+ * cotRubberTexture around their three chunks; the chunks' include lines stay, so the hooks chained after it (the burn
+ * mask, the armour paint) still find them (the text they put before a chunk falls inside the swap and calls no texture2D).
+ */
+const RUBBER_TILES_GLSL = /* glsl */ `
+float cotRbHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+float cotRbNoise( vec2 p ) {
+	vec2 i = floor( p ), f = fract( p );
+	f = f * f * ( 3.0 - 2.0 * f );
+	return mix( mix( cotRbHash( i ), cotRbHash( i + vec2( 1.0, 0.0 ) ), f.x ),
+		mix( cotRbHash( i + vec2( 0.0, 1.0 ) ), cotRbHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+}
+vec4 cotRubberTexture( sampler2D t, vec2 uv ) {
+	float w = smoothstep( 0.2, 0.8, cotRbNoise( uv * 0.43 + 7.3 ) );
+	vec2 turned = mat2( 0.8192, 0.5736, -0.5736, 0.8192 ) * uv * 0.731 + vec2( 0.37, 0.19 );
+	vec4 a = texture( t, uv ), b = texture( t, turned ), mean = texture( t, uv, 16.0 );
+	return mean + ( mix( a, b, w ) - mean ) * inversesqrt( w * w + ( 1.0 - w ) * ( 1.0 - w ) );
+}`;
+/** The rubber's three map chunks, each between the sampler swap and its restore (RUBBER_TILES_GLSL). */
+const RUBBER_TILE_CHUNKS = ['#include <map_fragment>', '#include <roughnessmap_fragment>', '#include <normal_fragment_maps>'] as const;
+// shader-text:end rubber-tiles
+const FIELD_DUST_GLSL = /* glsl */ `
+float cotFdHash( vec3 p ) {
+	p = fract( p * 0.3183099 + 0.1 );
+	p *= 17.0;
+	return fract( p.x * p.y * p.z * ( p.x + p.y + p.z ) );
+}
+float cotFdNoise( vec3 x ) {
+	vec3 i = floor( x );
+	vec3 f = fract( x );
+	f = f * f * ( 3.0 - 2.0 * f );
+	return mix( mix( mix( cotFdHash( i ), cotFdHash( i + vec3( 1.0, 0.0, 0.0 ) ), f.x ),
+		mix( cotFdHash( i + vec3( 0.0, 1.0, 0.0 ) ), cotFdHash( i + vec3( 1.0, 1.0, 0.0 ) ), f.x ), f.y ),
+		mix( mix( cotFdHash( i + vec3( 0.0, 0.0, 1.0 ) ), cotFdHash( i + vec3( 1.0, 0.0, 1.0 ) ), f.x ),
+		mix( cotFdHash( i + vec3( 0.0, 1.0, 1.0 ) ), cotFdHash( i + vec3( 1.0, 1.0, 1.0 ) ), f.x ), f.y ), f.z );
+}`;
 
 /**
  * Shader hook: clamp `reflectedLight.indirectDiffuse` to an albedo-scaled,
@@ -2212,102 +2878,250 @@ const VEHICLE_VIEW_WRAP = 0.40; // fraction kept at grazing angles (wrap term)
  */
 export function vehicleAmbientFloorHook(shader: MaterialShader): void {
   bindVehicleReadabilityUniform(shader.uniforms);
-  shader.fragmentShader = `uniform float uVehicleReadabilityScale;\n${shader.fragmentShader}`;
+  shader.uniforms.uVehGround = VEHICLE_GROUND.uVehGround;
+  shader.uniforms.uVehUp = VEHICLE_GROUND.uVehUp;
+  // the material's image-based-light scale (vehicleEnvScaleUniform): createTankMaterials binds each material's own;
+  // anything compiled through the bare hook keeps the scene's full sky light, as before
+  shader.uniforms.uVehEnvScale ??= { value: 1 };
+  shader.uniforms.uCotFieldDust = FIELD_DUST_UNIFORM;
+  // shader-text:begin rubber-tiles
+  if (shader.defines?.COT_RUBBER_TILES !== undefined) {
+    let fragment = `${RUBBER_TILES_GLSL}\n${shader.fragmentShader}`;
+    for (const chunk of RUBBER_TILE_CHUNKS) {
+      fragment = fragment.replace(chunk,
+        `#undef texture2D\n#define texture2D cotRubberTexture\n${chunk}\n#undef texture2D\n#define texture2D texture`);
+    }
+    shader.fragmentShader = fragment;
+  }
+  // shader-text:end rubber-tiles
+  shader.fragmentShader = `uniform float uVehicleReadabilityScale;\nuniform vec4 uVehGround;\nuniform vec3 uVehUp;\nuniform float uVehEnvScale;\nuniform vec4 uCotFieldDust;\nvarying vec3 vCotFdPos;\nvarying float vCotSuitShade;\n${FIELD_DUST_GLSL}\n${shader.fragmentShader}`;
+  // VH.05 field dust: the part's own-frame position carries the dust's breakup (it clings as the hull moves); (264) the
+  // suit's shade passes through with it
+  shader.vertexShader = `varying vec3 vCotFdPos;\nattribute float ${VEHICLE_SUIT_OCCLUSION_ATTRIBUTE};\nvarying float vCotSuitShade;\n${shader.vertexShader}`.replace(
+    '#include <begin_vertex>', `#include <begin_vertex>\n\tvCotFdPos = transformed;\n\tvCotSuitShade = ${VEHICLE_SUIT_OCCLUSION_ATTRIBUTE};`);
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <emissivemap_fragment>',
+    `#include <emissivemap_fragment>
+#if defined( STANDARD ) && !defined( COT_NO_FIELD_DUST )
+	{
+		// VH.05 field dust (FIELD_DUST_*): kicked-up earth low on the hull, a settled film on sky-facing faces
+		vec3 fdWorld = cameraPosition + ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz;
+		float fdHeight = dot( fdWorld - uVehGround.xyz, uVehUp );
+		float fdUp = dot( inverseTransformDirection( normal, viewMatrix ), uVehUp );
+		float fdWeight = max( 1.0 - smoothstep( ${FIELD_DUST_H0.toFixed(3)}, ${FIELD_DUST_H1.toFixed(3)}, fdHeight ),
+			${FIELD_DUST_SETTLED.toFixed(3)} * smoothstep( 0.45, 0.95, fdUp ) );
+		float fdBreak = 0.62 * cotFdNoise( vCotFdPos * 4.6 ) + 0.38 * cotFdNoise( vCotFdPos * 18.0 + 7.0 );
+		float fd = saturate( fdWeight * ( 0.35 + 1.1 * fdBreak ) - 0.12 ) * uCotFieldDust.w * uVehGround.w;
+		diffuseColor.rgb = mix( diffuseColor.rgb, uCotFieldDust.rgb, fd * ${FIELD_DUST_COVER.toFixed(3)} );
+		roughnessFactor = mix( roughnessFactor, ${FIELD_DUST_ROUGH.toFixed(3)}, fd );
+		metalnessFactor *= 1.0 - fd;
+	}
+#endif`,
+  );
+  // CN-7 (2026-10-20, "the main-gun barrel seen from the front shows as a bright white glowing tube"): a vehicle's own
+  // lit lamps put none of their light on its own gun (nightLightingRuntime NIGHT_OWN_GUN_GLSL); the beams are unchanged
+  bindNightOwnGunUniforms(shader.uniforms);
+  shader.fragmentShader = shader.fragmentShader.replace('#include <lights_pars_begin>', `#include <lights_pars_begin>\n${NIGHT_OWN_GUN_GLSL}`);
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <lights_fragment_maps>',
+    `#include <lights_fragment_maps>
+#if defined( USE_ENVMAP ) && defined( STANDARD ) && defined( RE_IndirectDiffuse ) && defined( RE_IndirectSpecular )
+	iblIrradiance *= uVehEnvScale;
+	radiance *= uVehEnvScale;
+	#ifdef USE_CLEARCOAT
+	clearcoatRadiance *= uVehEnvScale;
+	#endif
+#endif`,
+  );
+  // Owner 2026-10-02 ("shadows on tanks make them look a lil flat"): vehicle pixels add VEHICLE_ALPHA_TAG to the lit
+  // materials' 2 + sun visibility in the scene target's alpha, so the aerial pass can give vehicles alone their
+  // cavity occlusion (engine/vehicleOcclusion.ts). Same guard as the lighting.ts write it extends.
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <opaque_fragment>',
+    `#include <opaque_fragment>
+#if defined( COT_SUN_VIS_CAPTURED ) && defined( OPAQUE ) && defined( USE_CSM )
+	gl_FragColor.a += ${VEHICLE_ALPHA_TAG.toFixed(1)};
+#endif`,
+  );
+  // The readability floors, the ground darkening and the gear cavity. (2026-10-18, the wheel-band lane, round 3: the
+  // notes on each piece are TypeScript comments between the pieces, out of the shader text every vehicle program and the
+  // game page's bundle carried — 6 KB; the GLSL itself is unchanged.)
   shader.fragmentShader = shader.fragmentShader.replace(
     '#include <lights_fragment_end>',
     `#include <lights_fragment_end>
+	#ifndef COT_VEHICLE_FLOORLESS
+	#ifdef COT_WHEEL_PAINT_READABILITY
+	{
+`
+    // Painted wheel bowls need their received-light differences: flooring
+    // every face to the same output erased the modeled hub/web recess.
+    // Add a bounded, paint-scaled bounce instead, using the lighting BEFORE
+    // that bounce to detect shade. The shared wheel-paint albedo floor and
+    // camouflage repainting remain independent of this lighting response.
+    + `		float wheelLuma = max( dot( material.diffuseColor, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.001 );
+		vec3 wheelReceived = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
+		float wheelIrrad = dot( wheelReceived, vec3( 0.2126, 0.7152, 0.0722 ) ) / wheelLuma;
+		float wheelShade = 1.0 - smoothstep( 0.10, 0.65, wheelIrrad );
+		float wheelFacing = saturate( dot( normal, geometryViewDir ) );
+		float wheelBounce = 0.20 * ( 0.40 + 0.60 * wheelFacing ) * wheelShade;
+		reflectedLight.indirectDiffuse += material.diffuseColor * wheelBounce * uVehicleReadabilityScale;
+	}
+	#else
 	{
 		float vehFacing = saturate( dot( normal, geometryViewDir ) );
+`
+    // owner 2026-10-02 form fill: aim the readability floors by the plate's world orientation (sky above, the sun's
+    // bearing) as well as by the lens, so roofs and glacis lift most, flanks less and soffits least
+    + `		vec3 vehWN = inverseTransformDirection( normal, viewMatrix );
+		float vehForm = ${VEHICLE_FORM_BASE.toFixed(3)} + ${VEHICLE_FORM_SKY.toFixed(3)} * smoothstep( -0.7, 0.85, vehWN.y );
+		#if defined( USE_CSM ) && defined( CSM_CASCADES )
+		{
+			float vehSunH = length( uCotBounceSun.xz );
+			float vehNH = length( vehWN.xz );
+			if ( vehSunH > 1e-3 && vehNH > 1e-3 ) {
+				vehForm += ${VEHICLE_FORM_SUN.toFixed(3)} * saturate( dot( vehWN.xz / vehNH, uCotBounceSun.xz / vehSunH ) ) * vehNH;
+			}
+		}
+		#endif
+		float vehAim = mix( saturate( vehForm ), vehFacing, ${VEHICLE_FORM_LENS.toFixed(3)} );
 		float vehFill = max( ${VEHICLE_AMBIENT_FLOOR.toFixed(3)},
-			${VEHICLE_VIEW_FILL.toFixed(3)} * ( ${VEHICLE_VIEW_WRAP.toFixed(3)} + ${(1 - VEHICLE_VIEW_WRAP).toFixed(3)} * vehFacing ) );
-		// tank_models r10: high-albedo rolloff — on light paints (winter wash,
-		// light greys) a flat albedo-scaled floor pushes the whole hull toward
-		// clip and flattens form ("unlit near-white clay"). Cap the fill so the
-		// resulting indirect floor never exceeds ~0.30 linear luminance.
-		float vehLuma = max( dot( material.diffuseColor, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.001 );
+			${VEHICLE_VIEW_FILL.toFixed(3)} * ( ${VEHICLE_VIEW_WRAP.toFixed(3)} + ${(1 - VEHICLE_VIEW_WRAP).toFixed(3)} * vehAim ) );
+`
+    // tank_models r10: high-albedo rolloff — on light paints (winter wash,
+    // light greys) a flat albedo-scaled floor pushes the whole hull toward
+    // clip and flattens form ("unlit near-white clay"). Cap the fill so the
+    // resulting indirect floor never exceeds ~0.30 linear luminance.
+    + `		float vehLuma = max( dot( material.diffuseColor, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.001 );
 		vehFill = min( vehFill, 0.30 / vehLuma );
-		// tank_models r5 (frosted/clay GLB major): the fill is a SHADE
-		// readability device, but it ran unconditionally — under the garage
-		// spots / field sun it stacked a 0.35-0.55×albedo ambient on top of the
-		// full direct response, washing every sourced-GLB tank toward flat
-		// pastel clay (light-grey Panzer III, frosted IS-3/Wei He, sandblasted
-		// Abrams decks, blown q_heavy turret) and erasing camo pattern contrast
-		// at pedestal range. Gate it by RECEIVED direct light, normalized by
-		// albedo so dark paint gates the same as light paint: fully lit
-		// surfaces keep only 12% of the fill, shaded surfaces (the calibrated
-		// gameplay_feel case) keep 100%. The deep-shade floors below are
-		// untouched.
-		float vehIrrad = dot( reflectedLight.directDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) ) / vehLuma;
+`
+    // tank_models r5 (frosted/clay major): the fill is a SHADE
+    // readability device, but it ran unconditionally — under the garage
+    // spots / field sun it stacked a 0.35-0.55×albedo ambient on top of the
+    // full direct response, washing every tank toward flat
+    // pastel clay (light-grey Panzer III, frosted IS-3/Wei He, sandblasted
+    // Abrams decks, blown q_heavy turret) and erasing camo pattern contrast
+    // at pedestal range. Gate it by RECEIVED direct light, normalized by
+    // albedo so dark paint gates the same as light paint: fully lit
+    // surfaces keep only 12% of the fill, shaded surfaces (the calibrated
+    // gameplay_feel case) keep 100%. The deep-shade floors below are
+    // untouched.
+    + `		float vehIrrad = dot( reflectedLight.directDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) ) / vehLuma;
 		vehFill *= mix( 1.0, 0.12, smoothstep( 0.10, 0.55, vehIrrad ) );
 		vehFill *= uVehicleReadabilityScale;
 		reflectedLight.indirectDiffuse = max( reflectedLight.indirectDiffuse, material.diffuseColor * vehFill );
-		// >>> gameplay_feel r4: shadow-band luminance floor. The albedo-scaled
-		// fill above still crushes to near-black when a dark-olive skin
-		// (~0.05-0.09 linear albedo) sits sun-opposed inside a terrain/cloud
-		// shadow band (r4 drive critique: the hull reads as an unreadable
-		// black blob in drive_aim/drive_turn/drive_stop). Clamp the OUTGOING
-		// diffuse luminance to a small normal-modulated floor applied along
-		// the albedo hue: plates at different angles keep different floors so
-		// hull attitude and plate separation survive full shade, and the
-		// lighting_post r4 directional-modeling fix is untouched — the floor
-		// sits ~4x under the lit response and only engages in deep shade.
-		vec3 vehDiff = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
+`
+    // >>> gameplay_feel r4: shadow-band luminance floor. The albedo-scaled
+    // fill above still crushes to near-black when a dark-olive skin
+    // (~0.05-0.09 linear albedo) sits sun-opposed inside a terrain/cloud
+    // shadow band (r4 drive critique: the hull reads as an unreadable
+    // black blob in drive_aim/drive_turn/drive_stop). Clamp the OUTGOING
+    // diffuse luminance to a small normal-modulated floor applied along
+    // the albedo hue: plates at different angles keep different floors so
+    // hull attitude and plate separation survive full shade, and the
+    // lighting_post r4 directional-modeling fix is untouched — the floor
+    // sits ~4x under the lit response and only engages in deep shade.
+    + `		vec3 vehDiff = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse;
 		float vehOutL = dot( vehDiff, vec3( 0.2126, 0.7152, 0.0722 ) );
-		// >>> gameplay_feel r5: adaptive deep-canopy lift. At the 0.115 floor a
-		// hull parked/driving in DENSE forest shade (direct term ~0) still read
-		// as a light-swallowing black silhouette against sunlit foliage at the
-		// 13 m chase distance (r5 drive critique, drive_a_uphill/drive_c_rough).
-		// Blend the floor toward 0.21 as the received direct light collapses —
-		// a camera-anchored hemispheric bounce, WoT-style: sunlit and dappled
-		// response (direct luminance > ~0.10) is completely untouched, so the
-		// lighting_post r4 directional-modeling calibration holds in the open.
-		float vehDirL = dot( reflectedLight.directDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );
-		// tank_models r5 (clay-lift root cause): the shade estimate compared
-		// REFLECTED luminance to an absolute 0.02-0.10 window, so dark paint
-		// (0.05-0.08 albedo: Panzergrau, 4BO green) tested as "deep shade" even
-		// in full sun/garage light, and the absolute 0.115-0.21 output floor
-		// then clamped the whole hull to flat light-grey clay, erasing texture
-		// contrast (light-grey Panzer III, frosted IS-3 / Wei He, washed GLB
-		// decks). Normalize by albedo (-> incident-irradiance estimate, same
-		// for dark and light paints) and fade the WHOLE floor out when lit —
-		// the deep-shade/canopy behavior gameplay_feel calibrated (direct ~ 0)
-		// keeps its 0.21 lift exactly; lit surfaces keep their real shading.
-		float vehShade = 1.0 - smoothstep( 0.10, 0.45, vehDirL / vehLuma );
-		// tank_models r1 (critic: "flat pale-green clay" GLB hulls, "bone-white
-		// chalk" T-90A gear, blue-tinted pastel track links). The r5 shade test
-		// only looked at DIRECT light, so every ordinary self-shadowed face of
-		// a sunlit/garage-lit tank counted as "deep canopy" and got floored to
-		// 0.13-0.21 with a 75%-desaturated tint — dark green washed to pale
-		// sage, near-black running gear to chalk. Deep shade means direct AND
-		// ambient are both low: fade the floor out as the ambient stack
-		// (hemi + IBL, already accumulated in indirectDiffuse) approaches a
-		// healthy irradiance, so the canopy case (dim ambient ~0.15-0.30 of
-		// albedo) keeps its lift and shadow sides under open sky keep their
-		// real shading.
-		float vehIndL = dot( reflectedLight.indirectDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );
+`
+    // >>> gameplay_feel r5: adaptive deep-canopy lift. At the 0.115 floor a
+    // hull parked/driving in DENSE forest shade (direct term ~0) still read
+    // as a light-swallowing black silhouette against sunlit foliage at the
+    // 13 m chase distance (r5 drive critique, drive_a_uphill/drive_c_rough).
+    // Blend the floor toward 0.21 as the received direct light collapses —
+    // a camera-anchored hemispheric bounce, WoT-style: sunlit and dappled
+    // response (direct luminance > ~0.10) is completely untouched, so the
+    // lighting_post r4 directional-modeling calibration holds in the open.
+    + `		float vehDirL = dot( reflectedLight.directDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );
+`
+    // tank_models r5 (clay-lift root cause): the shade estimate compared
+    // REFLECTED luminance to an absolute 0.02-0.10 window, so dark paint
+    // (0.05-0.08 albedo: Panzergrau, 4BO green) tested as "deep shade" even
+    // in full sun/garage light, and the absolute 0.115-0.21 output floor
+    // then clamped the whole hull to flat light-grey clay, erasing texture
+    // contrast (light-grey Panzer III, frosted IS-3 / Wei He, washed
+    // decks). Normalize by albedo (-> incident-irradiance estimate, same
+    // for dark and light paints) and fade the WHOLE floor out when lit —
+    // the deep-shade/canopy behavior gameplay_feel calibrated (direct ~ 0)
+    // keeps its 0.21 lift exactly; lit surfaces keep their real shading.
+    + `		float vehShade = 1.0 - smoothstep( 0.10, 0.45, vehDirL / vehLuma );
+`
+    // tank_models r1 (critic: "flat pale-green clay" hulls, "bone-white
+    // chalk" T-90A gear, blue-tinted pastel track links). The r5 shade test
+    // only looked at DIRECT light, so every ordinary self-shadowed face of
+    // a sunlit/garage-lit tank counted as "deep canopy" and got floored to
+    // 0.13-0.21 with a 75%-desaturated tint — dark green washed to pale
+    // sage, near-black running gear to chalk. Deep shade means direct AND
+    // ambient are both low: fade the floor out as the ambient stack
+    // (hemi + IBL, already accumulated in indirectDiffuse) approaches a
+    // healthy irradiance, so the canopy case (dim ambient ~0.15-0.30 of
+    // albedo) keeps its lift and shadow sides under open sky keep their
+    // real shading.
+    + `		float vehIndL = dot( reflectedLight.indirectDiffuse, vec3( 0.2126, 0.7152, 0.0722 ) );
 		vehShade *= 1.0 - smoothstep( 0.35, 0.75, vehIndL / vehLuma );
-		// gameplay_feel r1: shadow-side rim term — grazing plates in DEEP shade
-		// keep readable form (0.084 -> ~0.18 luma at vehShade=1) while the lit
-		// response and the tank_models r5 clay calibration stay untouched
-		// (at vehShade=0 the factor is identical).
-		float vehRim = pow( 1.0 - vehFacing, 2.0 );
+`
+    // gameplay_feel r1: shadow-side rim term — grazing plates in DEEP shade
+    // keep readable form (0.084 -> ~0.18 luma at vehShade=1) while the lit
+    // response and the tank_models r5 clay calibration stay untouched
+    // (at vehShade=0 the factor is identical).
+    + `		float vehRim = pow( 1.0 - vehFacing, 2.0 );
 		float vehFloorL = mix( 0.02, 0.21, vehShade )
-			* ( 0.40 + 0.60 * vehFacing + 0.45 * vehRim * vehShade );
-		// very dark hardware (rubber, track steel, oily fittings) must stay
-		// dark even in deep shade — scale the floor down below ~0.09 albedo
-		// luma so gear never lifts to chalk while dark-olive PAINT (the
-		// calibrated gameplay_feel case, ~0.05-0.09) keeps most of its lift.
-		vehFloorL *= mix( 0.30, 1.0, smoothstep( 0.025, 0.09, vehLuma ) );
+			* ( 0.40 + 0.60 * vehAim + 0.45 * vehRim * vehShade );
+`
+    // very dark hardware (rubber, track steel, oily fittings) must stay
+    // dark even in deep shade — scale the floor down below ~0.09 albedo
+    // luma so gear never lifts to chalk while dark-olive PAINT (the
+    // calibrated gameplay_feel case, ~0.05-0.09) keeps most of its lift.
+    + `		vehFloorL *= mix( 0.30, 1.0, smoothstep( 0.025, 0.09, vehLuma ) );
 		vehFloorL *= uVehicleReadabilityScale;
-		// <<< gameplay_feel r5
-		if ( vehOutL < vehFloorL ) {
-			vec3 vehTint = material.diffuseColor / vehLuma;
-			// r1: 0.75 -> 0.92 hue retention — the washed-white component of
-			// the lift is what read as clay/chalk on every GLB vehicle.
-			vehTint = mix( vec3( 1.0 ), vehTint, 0.92 );
-			reflectedLight.indirectDiffuse += vehTint * ( vehFloorL - vehOutL );
+`
+    // <<< gameplay_feel r5
+    // owner 2026-10-02 ("the camo and colours on the tank look so weird and not crisp"): the floor lifts the light a
+    // plate RECEIVES, not its output. It used to bring every texel to one luminance along its hue, so in deep shade the
+    // dark, base and pale tones of a camouflage converged into one muddy tone (desert 0.11 / 0.27 / 0.41 linear luma all
+    // to ~0.21). Now vehFloorL is where the paint's MEAN tone lands (the map's last mip is the tile's mean paint) and
+    // each texel lands in proportion to its own paint against it: the pattern keeps its light/dark contrast, solid
+    // coats (no map) land exactly where they did, dark hardware stays dark.
+    + `		float vehRefL = vehLuma;
+		#ifdef USE_MAP
+		vehRefL = max( dot( textureLod( map, vMapUv, ${VEHICLE_PAINT_MEAN_LOD.toFixed(1)} ).rgb * diffuse, vec3( 0.2126, 0.7152, 0.0722 ) ), 0.001 );
+		#endif
+`
+    // a paint darker than VEHICLE_FLOOR_PAINT_REF lands by its own albedo (a received-light floor): dark schemes stay dark
+    + `		float vehTargetL = vehFloorL * vehLuma / max( vehRefL, ${VEHICLE_FLOOR_PAINT_REF.toFixed(3)} );
+		if ( vehOutL < vehTargetL ) {
+			reflectedLight.indirectDiffuse += material.diffuseColor * ( ( vehTargetL - vehOutL ) / vehLuma );
 		}
-		// <<< gameplay_feel r4
+`
+    // <<< gameplay_feel r4
+    + `	}
+	#endif
+	{
+`
+    // owner 2026-10-02 ground occlusion (VEHICLE_GROUND_*): indirect light falls toward the ground along the vehicle's axis
+    + `		vec3 vehWorldPos = cameraPosition + ( vec4( -vViewPosition, 0.0 ) * viewMatrix ).xyz;
+		float vehHeight = dot( vehWorldPos - uVehGround.xyz, uVehUp );
+		reflectedLight.indirectDiffuse *= mix( ${VEHICLE_GROUND_DARK.toFixed(3)}, 1.0,
+			smoothstep( ${VEHICLE_GROUND_H0.toFixed(3)}, ${VEHICLE_GROUND_H1.toFixed(3)}, vehHeight ) );
+	}
+	#endif
+	#ifdef COT_GEAR_CAVITY
+	{
+`
+    // fleet lane 2026-10-08: a wheel inset sits at the bottom of a lightening hole or hub well, whose walls take most
+    // of the light that reaches an open face (GEAR_CAVITY_*), after every lift above
+    + `		reflectedLight.directDiffuse *= ${GEAR_CAVITY_DIRECT.toFixed(3)};
+		reflectedLight.directSpecular *= ${GEAR_CAVITY_DIRECT.toFixed(3)};
+		reflectedLight.indirectDiffuse *= ${GEAR_CAVITY_INDIRECT.toFixed(3)};
+		reflectedLight.indirectSpecular *= ${GEAR_CAVITY_INDIRECT.toFixed(3)};
+	}
+	#endif
+	{
+`
+    // (264) the camouflage suit over the armour takes its share of the light, after every lift above
+    + `		reflectedLight.directDiffuse *= 1.0 - ${SUIT_SHADE_DIRECT.toFixed(3)} * vCotSuitShade;
+		reflectedLight.directSpecular *= 1.0 - ${SUIT_SHADE_DIRECT.toFixed(3)} * vCotSuitShade;
+		reflectedLight.indirectDiffuse *= 1.0 - ${SUIT_SHADE_INDIRECT.toFixed(3)} * vCotSuitShade;
+		reflectedLight.indirectSpecular *= 1.0 - ${SUIT_SHADE_INDIRECT.toFixed(3)} * vCotSuitShade;
 	}`,
   );
 }
@@ -2316,7 +3130,7 @@ export function vehicleAmbientFloorHook(shader: MaterialShader): void {
 // Probe each context once so every material takes the correct registration
 // path without duplicating capability checks at material creation sites.
 const SHADOW_CONTEXT_SUPPORT = new WeakMap<object, boolean>();
-function supportsShadowHook(engineCtx: ShadowEngineContext | null | undefined): boolean {
+export function supportsShadowHook(engineCtx: ShadowEngineContext | null | undefined): boolean {
   if (!engineCtx || typeof engineCtx.setupShadowMaterial !== 'function') return false;
   const cached = SHADOW_CONTEXT_SUPPORT.get(engineCtx);
   if (cached !== undefined) return cached;
@@ -2336,6 +3150,391 @@ function supportsShadowHook(engineCtx: ShadowEngineContext | null | undefined): 
 }
 
 /**
+ * The registration each vehicle material was built with (vehicleMaterialSetup: createTankMaterials', the decorations'):
+ * the cascade setup with the readability hook through the engine context, or the hook alone in a renderer stub, and the
+ * shared program key.
+ * 2026-10-04 (the vehicle-look lane): Material.clone() keeps none of it — three's MeshStandardMaterial.copy resets
+ * `defines` to { STANDARD } (USE_CSM, CSM_CASCADES and CSM_FADE go) and Material.copy never copies onBeforeCompile or
+ * customProgramCacheKey — so a cloned vehicle material (the track shoes, the thrown track, a profile's band finish, an
+ * isolated gear role) fell back to three's plain directional loop: all four cascade suns at full intensity, each
+ * unshadowed outside its own cascade (about four times the sun on a lit face), with neither the sun state nor the
+ * vehicle tag the aerial pass reads (lighting.ts, vehicleOcclusion.ts). cloneVehicleMaterial joins a clone to exactly
+ * the registration its source has; the clone is disposed and released like any vehicle material.
+ * 2026-10-17 (the wheel-band lane; the owner: "in garage, on all tanks, i can see this weird shadow on wheels"): the
+ * Garage's dormant energy skin (juggernautVisual.ts, on every pedestal tank since 16f624704) still made raw clones, so
+ * every Garage tank pixel lost the vehicle tag, and since 045cdbed4 the ground occlusion (vehicleGroundOcclusion.ts)
+ * took the untagged road wheels for ground under the hull: a dark band below the belly line on every wheel. The skin
+ * now clones through here, and releases its clones through releaseVehicleMaterial.
+ */
+type VehicleMaterialSetup = <T extends THREE.Material>(material: T) => T;
+type MaterialCompileHook = THREE.Material['onBeforeCompile'];
+/** One registration family (vehicleMaterialSetup): its setup, the engine context it registers through and its release. */
+interface VehicleMaterialFamily {
+  readonly setup: VehicleMaterialSetup;
+  readonly engineCtx: ShadowEngineContext | null | undefined;
+  readonly cascaded: boolean;
+  readonly release: ((material: THREE.Material) => boolean) | null;
+}
+/**
+ * Each registered material's family (cloneVehicleMaterial re-registers its clones through the same setup,
+ * cloneRehookedVehicleMaterial through the same engine context, releaseVehicleMaterial takes it out of the cascade
+ * registry) and its own registration hook (the cascade hook with the readability hook chained after it).
+ */
+const VEHICLE_REGISTRATION = new WeakMap<THREE.Material, {
+  readonly family: VehicleMaterialFamily;
+  readonly hook: MaterialCompileHook;
+}>();
+/** The registered material a hook chain is compiling for, while runVehicleHookChain runs another material's chain. */
+let vehicleCompileTarget: THREE.Material | null = null;
+
+/**
+ * One registration for a family of vehicle materials: the readability hook each material compiles with (`hookFor`
+ * makes it per material) and the program key they share. Each material's registration hook compiles for the material
+ * it is compiling: inside runVehicleHookChain, a registered clone compiles through its own registration — its own
+ * cascade entry (three's CSM keys the shader it refreshes by the material in its hook's closure), its own sky-light
+ * scale — under the source's later wrappers (the burn mask, the weapon wear, a profile's lift), which it keeps.
+ */
+function vehicleMaterialSetup(
+  engineCtx: ShadowEngineContext | null | undefined,
+  programKey: string,
+  hookFor: (material: THREE.Material) => (shader: MaterialShader) => void,
+  cascaded: boolean = supportsShadowHook(engineCtx),
+): VehicleMaterialSetup {
+  const family: VehicleMaterialFamily = {
+    engineCtx,
+    cascaded,
+    release: cascaded && typeof engineCtx?.releaseShadowMaterial === 'function'
+      ? (material: THREE.Material): boolean => engineCtx.releaseShadowMaterial?.(material) ?? false
+      : null,
+    setup: <T extends THREE.Material>(material: T): T => {
+      const hook = hookFor(material);
+      withSuitShadeDefault(material);
+      if (cascaded && typeof engineCtx?.setupShadowMaterial === 'function') engineCtx.setupShadowMaterial(material, hook);
+      else material.onBeforeCompile = hook;
+      const registration = material.onBeforeCompile;
+      VEHICLE_REGISTRATION.set(material, { family, hook: registration });
+      material.onBeforeCompile = function (this: THREE.Material, shader, renderer) {
+        const target = vehicleCompileTarget;
+        const own = target && target !== material ? VEHICLE_REGISTRATION.get(target)?.hook : undefined;
+        if (own) own.call(target, shader, renderer);
+        else registration.call(this, shader, renderer);
+      };
+      material.customProgramCacheKey = () => programKey;
+      return material;
+    },
+  };
+  return family.setup;
+}
+
+/**
+ * Register a vehicle material built outside createTankMaterials (the decorations' kit materials, a profile's re-hook,
+ * the wreck's turret-ring well) with the bare readability hook, or the caller's `hook` built on it, and its program key,
+ * so its clones (cloneVehicleMaterial) keep the cascade registration too. `cascaded`: the caller's own verdict on the
+ * context (the decorations probe it once themselves), else probed here. (battle-retention-279) The one path a vehicle
+ * material takes into the shadow rig: vehicleMaterialRegistrationPath.selftest fails on a direct setupShadowMaterial
+ * call elsewhere under src/vehicles.
+ */
+export function registerVehicleMaterial<T extends THREE.Material>(
+  engineCtx: ShadowEngineContext | null | undefined,
+  material: T,
+  programKey: string,
+  cascaded: boolean = supportsShadowHook(engineCtx),
+  hook: (shader: MaterialShader) => void = vehicleAmbientFloorHook,
+): T {
+  return vehicleMaterialSetup(engineCtx, programKey, () => hook, cascaded)(material);
+}
+
+/** Take a registered vehicle material (a clone a visual owns) out of the cascade registry before it is disposed. */
+export function releaseVehicleMaterial(material: THREE.Material): boolean {
+  const release = VEHICLE_REGISTRATION.get(material)?.family.release;
+  VEHICLE_REGISTRATION.delete(material);
+  return release ? release(material) : false;
+}
+
+/**
+ * Run `source`'s whole compile hook chain for `target`, a clone drawing in its place (cloneVehicleMaterial): the
+ * source's wrappers apply, and the registration at the chain's root is the target's own (vehicleMaterialSetup).
+ */
+export function runVehicleHookChain(
+  source: THREE.Material,
+  target: THREE.Material,
+  shader: MaterialShader,
+  renderer: THREE.WebGLRenderer,
+): void {
+  const outer = vehicleCompileTarget;
+  vehicleCompileTarget = target;
+  try { source.onBeforeCompile.call(target, shader, renderer); }
+  finally { vehicleCompileTarget = outer; }
+}
+
+/** Whether a material holds its own vehicle registration (vehicleMaterialSetup; the fleet registration audit reads it). */
+export function isVehicleMaterialRegistered(material: THREE.Material): boolean {
+  return VEHICLE_REGISTRATION.has(programVariantOrigin(material));
+}
+
+/** What the bare readability hook binds (vehicleAmbientFloorHook): the scene's whole sky light. */
+const VEHICLE_WHOLE_SKY = { value: 1 } as const;
+
+/**
+ * Chain a profile's shader patch after a vehicle material's compile hook — its registration (the cascade, the readability
+ * hook and the vehicle tag) and every wrapper already on it — under the patch's own program key.
+ * 2026-10-17 (the wheel-band lane, round 2): profiles that assigned their patch as the whole hook (the Abrams' pad grime,
+ * the KF51's track ceiling, the Merkava's void pockets) dropped the cascade hook of a registered material: USE_CSM stayed
+ * defined and its uniforms never bound, so those tracks drew near-black in battle and, since the Garage's energy skin
+ * clones registered materials, on the Garage pedestal too.
+ * 2026-10-18 (round 3): the patch keeps the sky light the hook it replaced compiled — the bare readability hook's
+ * whole sky (or none of the hook's scale at all: the burnt wreck) — not the material's own trim, which the replaced
+ * hook never bound (the Abrams' track bands 1 -> 0.12, the KF51's 1 -> 0.06 otherwise): the cascade comes back and the
+ * sky light stays as it was.
+ */
+export function chainVehicleMaterialHook<T extends THREE.Material>(
+  material: T,
+  programKey: string,
+  patch: (shader: MaterialShader) => void,
+): T {
+  const compile = material.onBeforeCompile;
+  material.onBeforeCompile = function (this: THREE.Material, shader, renderer) {
+    compile.call(this, shader, renderer);
+    shader.uniforms.uVehEnvScale = VEHICLE_WHOLE_SKY;
+    patch(shader);
+  };
+  material.customProgramCacheKey = () => programKey;
+  return material;
+}
+
+/**
+ * The vehicle's own shader switches, which three's copy drops with the rest of the defines and a clone keeps (the wheel
+ * paint's floor). The cascade's defines (USE_CSM, CSM_*, COT_CLOUD_SHADE) belong to the registration and come back
+ * with it. COT_NO_FIELD_DUST (2026-10-24, transitions-249; the owner: rubber stays rubber): the tyres', tracks', mats'
+ * and glass's opt-out of the field dust, which the Garage hero's dormant energy skins (clones) dropped, dusting them.
+ * COT_RUBBER_TILES (274): the rubber's broken-up tile (RUBBER_TILES_GLSL), kept by the hull's rubber (tankFactoryCore
+ * separateHullRubber clones it), so skirts and flaps lose the repeat with the tyres. (279) A switch only a shader reads
+ * sits in a `shader-text` region here, in its hook and where a material sets it: the CPU steps' keys mask those
+ * (tools/changed-only/shader-text.mjs), so a shader-only edit re-runs only the GPU steps.
+ */
+const VEHICLE_SHADER_SWITCHES = ['COT_WHEEL_PAINT_READABILITY', 'COT_GEAR_CAVITY', 'COT_VEHICLE_FLOORLESS', 'COT_NO_FIELD_DUST',
+  // shader-text:begin rubber-tiles
+  'COT_RUBBER_TILES'
+  // shader-text:end rubber-tiles
+] as const;
+
+/**
+ * A clone of a cascade-registered material outside vehicleMaterialSetup: a dev build and the node receipts say so; the
+ * public build drops the check with its callers (each guarded by import.meta.env DEV).
+ */
+const UNREGISTERED_CASCADE_CLONES = new WeakSet<THREE.Material>();
+function reportUnregisteredCascadeClone(source: THREE.Material): void {
+  const defines = (source as { defines?: Record<string, unknown> }).defines;
+  if (!defines || !('USE_CSM' in defines) || UNREGISTERED_CASCADE_CLONES.has(source)) return;
+  UNREGISTERED_CASCADE_CLONES.add(source);
+  console.error('[vehicle material] a clone of a cascade-registered material outside vehicleMaterialSetup loses '
+    + 'USE_CSM: its pixels lose the sun state and the vehicle tag (register it with registerVehicleMaterial)', source.name || source.type);
+}
+
+/**
+ * Clone a vehicle material into its source's cascade registration, readability hook, program key and switches.
+ * `configure` runs on the clone before it is registered (2026-10-05, tank-accessories lane): an alpha-tested clone
+ * (an equipment leaf or net card) sets its map and alphaTest there, so the cascade setup builds the map's
+ * coverage-preserving mip chain exactly as it does for a foliage material.
+ */
+export function cloneVehicleMaterial<T extends THREE.Material>(source: T, configure?: (clone: T) => void): T {
+  const clone = source.clone() as T;
+  const sourceDefines = (source as { defines?: Record<string, unknown> }).defines;
+  for (const key of VEHICLE_SHADER_SWITCHES) {
+    if (!sourceDefines || !(key in sourceDefines)) continue;
+    const target = clone as { defines?: Record<string, unknown> };
+    target.defines = { ...target.defines, [key]: sourceDefines[key] };
+  }
+  configure?.(clone);
+  // a battle build's program-variant twin (engine/programVariants.ts) registers through its original
+  const setup = VEHICLE_REGISTRATION.get(programVariantOrigin(source))?.family.setup;
+  if (setup) return setup(clone);
+  // a material from outside vehicleMaterialSetup (a stub's, a receipt's, a profile's hook-only material): it keeps its
+  // hooks, which a plain clone drops; a cascade registration cannot follow it there
+  if (import.meta.env?.DEV !== false) reportUnregisteredCascadeClone(source);
+  clone.onBeforeCompile = source.onBeforeCompile;
+  clone.customProgramCacheKey = source.customProgramCacheKey;
+  return clone;
+}
+
+/**
+ * A cloned visual's own copy of one of its source's materials (cloneTankVisual): the same parameters, defines, maps and
+ * user data, joined to the source's registration family (its own cascade entry and sky-light scale) under the source's
+ * whole compile chain as it stands now (the profile patches, the night-lens mask, the unlit tag) and its program key,
+ * so the two draw with one program while every uniform, burn mask and dent stays the copy's own. The source must be
+ * pristine: a burn mask a wreck installed belongs to its own visual.
+ */
+export function copyVehicleMaterial<T extends THREE.Material>(source: T): T {
+  if (source.userData.__burnU) throw new Error('a burnt vehicle material cannot be copied for another visual');
+  if (programVariantOrigin(source) !== source) throw new Error('a program-variant twin cannot be copied for another visual');
+  return copyIntoRegistration(source, VEHICLE_REGISTRATION.get(source)?.family, { ownDefines: true });
+}
+
+/**
+ * (far-hull-273) The far hull's one material (farHullDraw.ts): a copy of `carrier`, one of the visual's own materials,
+ * joined to its registration family (its own cascade entry and sky-light scale) under the carrier's whole compile chain
+ * as it stands (the profile patches, the burn mask a battle's prewarm put on, the unlit tag) and then `patch`, under the
+ * carrier's program key and `keySuffix`. Unlike copyVehicleMaterial the carrier may carry its visual's disarmed burn
+ * hook: the copy belongs to the same visual and draws only while it is intact (the far LOD never shows on a wreck), so it
+ * takes the same burn driver (applyBurnHook then finds it owned, and wraps nothing again). (279) It keeps none of the
+ * carrier's own switches (the far program reads each piece's from its record). Null outside a family (a stub's material).
+ */
+export function farHullVehicleMaterial<T extends THREE.Material>(
+  carrier: T, patch: (shader: MaterialShader) => void, keySuffix: string,
+): T | null {
+  const source = programVariantOrigin(carrier) as T;
+  const family = VEHICLE_REGISTRATION.get(source)?.family;
+  if (!family) return null;
+  // (274) a paint whose searchlight lens is in its own mesh carries the night mask; the far draw lights that lens in its
+  // own emission slot, so the copy skips the mask (engine/nightEmissionMaterial.ts) and the lamps never drive it
+  return copyIntoRegistration(source, family, { ownDefines: false, carryBurn: true, patch, keySuffix,
+    configure: (clone) => { if (clone.userData.nightEmissionMask === true) clone.userData.nightEmissionMask = false; } });
+}
+
+/** (279) The one raw clone behind both copies above (vehicleMaterialRawClone): joined to `family` under the source's whole
+ *  chain, then `patch`, and its key + `keySuffix`; `ownDefines` keeps the source's defines, `carryBurn` its burn driver. */
+function copyIntoRegistration<T extends THREE.Material>(source: T, family: VehicleMaterialFamily | undefined,
+  options: { ownDefines: boolean; carryBurn?: boolean; configure?: (clone: T) => void; patch?: (shader: MaterialShader) => void;
+    keySuffix?: string }): T {
+  const burnU = source.userData.__burnU;
+  const clone = source.clone() as T;
+  delete clone.userData.__burnU;
+  options.configure?.(clone);
+  const defines = (source as { defines?: Record<string, unknown> }).defines;
+  if (defines && options.ownDefines) (clone as { defines?: Record<string, unknown> }).defines = { ...defines };
+  const chain = source.onBeforeCompile, key = `${source.customProgramCacheKey()}${options.keySuffix ?? ''}`, patch = options.patch;
+  if (family) {
+    family.setup(clone);
+    clone.onBeforeCompile = function (this: THREE.Material, shader, renderer) {
+      const outer = vehicleCompileTarget;
+      // the compile hook names its own material to the family's shared setup for the duration of the call (not an alias)
+      // oxlint-disable-next-line typescript/no-this-alias
+      vehicleCompileTarget = this;
+      try { chain.call(this, shader, renderer); }
+      finally { vehicleCompileTarget = outer; }
+      patch?.(shader);
+    };
+  } else {
+    // the cascade setup keys the shader it refreshes by the material in its hook's closure: outside a family a copy
+    // would take its source's entry over (reportUnregisteredCascadeClone)
+    if (defines && 'USE_CSM' in defines) throw new Error('an unregistered cascade material cannot be copied for another visual');
+    if (patch) throw new Error('a patched copy needs a registration family');
+    clone.onBeforeCompile = chain;
+  }
+  clone.customProgramCacheKey = () => key;
+  if (options.carryBurn && burnU) clone.userData.__burnU = burnU;
+  if (UNLIT_VEHICLE_TAGGED.has(source)) UNLIT_VEHICLE_TAGGED.add(clone);
+  return clone;
+}
+
+/** The image-based-light scale a vehicle material's own program applies (vehicleEnvScaleUniform's reading). */
+export function vehicleEnvScaleOf(material: THREE.Material): number {
+  return vehicleEnvScaleUniform(material).value;
+}
+
+/**
+ * A cloned visual's hold on its vehicle's shared camouflage textures (the entry createTankMaterials acquires): taken
+ * at the clone's texture quality, so a closer clone promotes the entry in place as a fresh build would, and released
+ * with the clone.
+ */
+export function acquireTankTextureLease(
+  spec: MaterialTankSpec,
+  engineCtx: ShadowEngineContext | null | undefined,
+  quality: string,
+  camoPattern: string | null,
+): { release(): void } {
+  const shared = acquireSharedTextures(spec, engineCtx?.anisotropy || 8, normalizeMaterialTextureQuality(quality), camoPattern);
+  let held = true;
+  return { release() { if (held) { held = false; releaseSharedTextures(shared); } } };
+}
+
+/** The program key of a material compiled through the bare readability hook (the decorations', a profile's re-hook). */
+const VEHICLE_BARE_HOOK_KEY = 'veh-ambient-floor-v2';
+
+/**
+ * A profile's re-hooked clone, registered: a clone of a vehicle material that compiles the bare readability hook under
+ * the program key 'veh-ambient-floor-v2' — what the profiles re-attached by hand after Material.clone() — through its
+ * source's cascade registration. Like the hand re-hook it keeps none of the source's shader switches and takes the
+ * scene's whole sky light (no per-material trim), so a renderer stub (the Gallery, the boards) compiles exactly what
+ * it did; under the cascades the clone now lights with its own cascade, takes the cascade shadows and writes the sun
+ * state and the vehicle tag.
+ * 2026-10-17 (the wheel-band lane, round 2; the owner: "in garage, on all tanks, i can see this weird shadow on
+ * wheels"): the hand re-hook left the cascade registration behind, so the Patton's camouflaged wheel discs, the KF51's
+ * tyres and the other re-hooked running gear drew untagged, and the ground occlusion (vehicleGroundOcclusion.ts) took
+ * them for ground under the hull: the dark band under the belly line, in the Garage and in battle.
+ */
+export function cloneRehookedVehicleMaterial<T extends THREE.Material>(source: T, configure?: (clone: T) => void): T {
+  const clone = source.clone() as T;
+  configure?.(clone);
+  const family = VEHICLE_REGISTRATION.get(programVariantOrigin(source))?.family;
+  if (!family && import.meta.env?.DEV !== false) reportUnregisteredCascadeClone(source);
+  return registerVehicleMaterial(family?.engineCtx, clone, VEHICLE_BARE_HOOK_KEY, !!family?.cascaded);
+}
+
+/**
+ * A profile's re-hook of a material it found on its own build (a retone by colour): a registered vehicle material keeps
+ * its registration — assigning it the bare hook dropped its cascade hook (USE_CSM defined, the cascade uniforms never
+ * bound) — and anything else takes the bare readability hook, as the hand re-hook did.
+ */
+export function rehookVehicleMaterial<T extends THREE.Material>(material: T): T {
+  return VEHICLE_REGISTRATION.has(material) ? material : registerVehicleMaterial(null, material, VEHICLE_BARE_HOOK_KEY, false);
+}
+
+/**
+ * Draw a vehicle material without the readability floors and the ground occlusion (COT_VEHICLE_FLOORLESS): the light it
+ * receives, as a hookless material draws it, under its registration — the cascade, the sun state and the vehicle tag
+ * stay. 2026-10-17 (the wheel-band lane, round 2): the profiles' void pockets, bores and deliberately floorless wheels
+ * were raw clones left without any hook (or a set material's hook emptied), so they drew untagged.
+ */
+export function setVehicleMaterialFloorless<T extends THREE.Material>(material: T): T {
+  const surface = material as T & { defines?: Record<string, unknown> };
+  surface.defines = { ...surface.defines, COT_VEHICLE_FLOORLESS: 1 };
+  material.needsUpdate = true;
+  return material;
+}
+
+/** A floorless re-hooked clone (cloneRehookedVehicleMaterial, setVehicleMaterialFloorless): what a profile's raw, hookless clone drew. */
+export function cloneFloorlessVehicleMaterial<T extends THREE.Material>(source: T, configure?: (clone: T) => void): T {
+  return cloneRehookedVehicleMaterial(source, (clone) => {
+    setVehicleMaterialFloorless(clone);
+    configure?.(clone);
+  });
+}
+
+/** The light-immune flat parts tagUnlitVehicleMaterials has tagged (a part shared by two builds takes the tag once). */
+const UNLIT_VEHICLE_TAGGED = new WeakSet<THREE.Material>();
+
+/**
+ * Tag the unlit parts a tank draws (the light-immune flat class: an opaque MeshBasicMaterial — the KF51's mud flaps and
+ * fender boards, the bore discs) wherever the cascades run: each writes the vehicle alpha an unshadowed lit vehicle pixel
+ * does (engine/vehicleOcclusion.ts tagUnlitVehiclePixels), its own colour untouched.
+ * 2026-10-18 (the wheel-band lane, round 3): such a part never takes the cascade setup, so it wrote a card's alpha (1),
+ * and the ground occlusion took the KF51's flaps for ground under the hull — a straight edge across them at the belly
+ * + 2 cm, the band the registered materials no longer draw.
+ */
+export function tagUnlitVehicleMaterials(engineCtx: ShadowEngineContext | null | undefined, root: THREE.Object3D): void {
+  if (!supportsShadowHook(engineCtx)) return;
+  root.traverse((object) => {
+    for (const material of ([] as THREE.Material[]).concat((object as THREE.Mesh).material ?? [])) {
+      // (battle-spikes-253) a material that writes no colour has no pixel to tag: the tanks' shared shadow-proxy material
+      // (tankFactoryCore PROC_SHADOW_MAT, colorWrite false, drawn only into the cascades through its depth material) took
+      // the hook from the first tank built, and the hook made every later tank's proxies inadmissible to their articulated
+      // shadow batch (engine/articulatedShadowBatch.ts: three's own onBeforeCompile only) — three proxy draws a tank a
+      // cascade in every battle instead of one
+      if (!(material instanceof THREE.MeshBasicMaterial) || material.transparent || material.colorWrite === false
+        || UNLIT_VEHICLE_TAGGED.has(material)) continue;
+      UNLIT_VEHICLE_TAGGED.add(material);
+      const compile = material.onBeforeCompile, programKey = `${material.customProgramCacheKey()}|veh-unlit-tag`;
+      material.onBeforeCompile = function (this: THREE.Material, shader, renderer) {
+        compile.call(this, shader, renderer);
+        tagUnlitVehiclePixels(shader);
+      };
+      material.customProgramCacheKey = () => programKey;
+    }
+  });
+}
+
+/**
  * Build the full material set for one tank.
  * @param {object} spec TankSpec (reads spec.visual palette hints)
  * @param {object} engineCtx EngineCtx (§2.8) — setupShadowMaterial + anisotropy
@@ -2346,18 +3545,19 @@ function supportsShadowHook(engineCtx: ShadowEngineContext | null | undefined): 
 export function createTankMaterials(
   spec: MaterialTankSpec,
   engineCtx: ShadowEngineContext | null | undefined,
-  camoSeed: number,
+  _camoSeed: number,
   quality: string = 'high',
   camoPattern: string | null = null,
 ) {
-  const shadowSetup = engineCtx?.setupShadowMaterial;
-  const shadowHookSupported = supportsShadowHook(engineCtx);
-  const setup = <T extends THREE.Material>(material: T): T => {
-    if (shadowHookSupported && shadowSetup) shadowSetup(material, vehicleAmbientFloorHook);
-    else material.onBeforeCompile = vehicleAmbientFloorHook;
-    material.customProgramCacheKey = () => 'veh-ambient-floor-v2';
-    return material;
-  };
+  const setup = vehicleMaterialSetup(engineCtx, 'veh-ambient-floor-v5', (material) => {
+    // each material (and each clone cloneVehicleMaterial registers here) scales the sky light by its own authored
+    // envMapIntensity, read live (vehicleEnvScaleUniform)
+    const envScale = vehicleEnvScaleUniform(material);
+    return (shader: MaterialShader): void => {
+      vehicleAmbientFloorHook(shader);
+      shader.uniforms.uVehEnvScale = envScale;
+    };
+  });
   const aniso = engineCtx?.anisotropy || 8;
 
   const disposables: Array<THREE.Material | THREE.Texture> = [];
@@ -2377,6 +3577,7 @@ export function createTankMaterials(
     normalizeMaterialTextureQuality(quality),
     camoPattern,
   );
+  let materialSetDisposed = false;
   const { camoTex, normalTex, roughTex } = shared;
   if (!camoTex || !normalTex || !roughTex) {
     throw new Error(`vehicle material cache entry ${shared.cacheKey} is incomplete`);
@@ -2386,7 +3587,7 @@ export function createTankMaterials(
   // welds / bolts / casting; a whisper of clearcoat lets sky light streak
   // across big plates; vertex colors carry the baked dust/AO gradient.
   // r8: envMapIntensity 0.55 across the painted set — full-strength IBL
-  // washed the procedural fleet a milky pastel next to the Abrams GLB
+  // washed the procedural fleet a milky pastel next to the Abrams
   // (whose composite runs at 0.6), the core of the "CAD clay" cohesion
   // critique. Clearcoat trimmed with it.
   // lighting_post r3 (round 3, major #1b): hulls rendered ~2 stops darker
@@ -2426,25 +3627,59 @@ export function createTankMaterials(
   // GGX to ~0.3 pockets, and envMapIntensity 0.55 mirrored the blue PMREM sky
   // off every dish in the wheel-bay shade. Painted road wheels are dusty
   // matte — roughness up, env cut to the trackLink level.
+  // Launch night 2026-10-08 (worldibl's shade read of the M1A2 with the trims live: the dishes at 0.25 fell 28 % to
+  // below the terrain's shade; the fleet wheel close-ups: at 0.25 an M1's shaded dishes sit at 0.69 of the skirt paint
+  // beside them, at 0.5 at 0.94): the dishes take the hull's own sky trim, 0.5, so painted wheels read as the hull's
+  // paint in the same light (the recessed rows 0.4, keeping their 0.8 share).
   const wheels = track(setup(new THREE.MeshStandardMaterial({
     color: new THREE.Color(cssRGB(wheelRgbOf(patVis))),
     roughness: 0.92, metalness: 0.08, roughnessMap: roughTex,
     normalMap: normalTex, normalScale: new THREE.Vector2(0.4, 0.4),
-    envMapIntensity: 0.25,
+    envMapIntensity: 0.5,
   })));
+  wheels.defines = { ...wheels.defines, COT_WHEEL_PAINT_READABILITY: 1 };
+  stampSchemeFinish(wheels);
   // Recessed rows of an interleaved (Schachtellaufwerk) wheel stack: same
   // scheme paint pushed into shadow so the layers separate visually (r5).
   const wheelsRecessed = track(setup(new THREE.MeshStandardMaterial({
     color: new THREE.Color(cssRGB(wheelDarkRgbOf(patVis))),
     roughness: 0.94, metalness: 0.06, roughnessMap: roughTex,
     normalMap: normalTex, normalScale: new THREE.Vector2(0.4, 0.4),
-    envMapIntensity: 0.2,
+    envMapIntensity: 0.4,
   })));
+  wheelsRecessed.defines = { ...wheelsRecessed.defines, COT_WHEEL_PAINT_READABILITY: 1 };
+  stampSchemeFinish(wheelsRecessed);
   // camo_spotting r3: lifted off near-black so lighting models tire rings
   // instead of silhouetting them (Tiger bullseye critique).
+  // Launch night 2026-10-08 (wave 289: "no rubber tyres"; the coordinator: "real road-wheel tyres are near-black under
+  // dust, so dusty dark grey is right and pale grey is not"): the tyres had three's default sky reflection (1), which
+  // mirrored the sky round every tread and read pale grey. Dusty rubber takes 0.3 of it.
+  // Art fixes 230 (owner 2026-10-21: "rubber all over the place, including for flaps, mudguards, and tyres, need proper
+  // textures"): the tyres, flaps, mudguards, mats and skirts drawn in this rubber carry rubberSurface.ts's detail maps over
+  // the palette tone (grime and dust, glazed wear, pebble grain), on UVs in metres (tankFactoryCore applyRubberSurfaceUVs).
+  const rubberMaps = rubberSurfaceMaps();
   const rubber = track(setup(new THREE.MeshStandardMaterial({
-    color: 0x292a28, roughness: 0.96, metalness: 0.0,
+    color: 0x292a28, roughness: 1.0, metalness: 0.0, envMapIntensity: 0.3,
+    map: track(canvasTex(rubberMaps.albedo, { srgb: false, aniso, repeat: true })),
+    roughnessMap: track(canvasTex(rubberMaps.roughness, { srgb: false, aniso, repeat: true })),
+    normalMap: track(canvasTex(rubberMaps.normal, { srgb: false, aniso, repeat: true })),
+    normalScale: new THREE.Vector2(0.65, 0.65),
   })));
+  rubber.userData.rubberSurface = true;
+  // VH.05 (240; owner 2026-10-21, "rubber all over the place ... need proper textures"): the rubber carries its own grime
+  // and dust in rubberSurface.ts's maps, so the field-dust term leaves it out; a second dust film would wash the tyres
+  // pale grey (launch night 2026-10-08: "dusty dark grey is right and pale grey is not").
+  rubber.defines = { ...rubber.defines, COT_NO_FIELD_DUST: 1 };
+  // shader-text:begin rubber-tiles
+  // 274 (t80-skirts-274; Kevin: "the texture repeating is too jarring"): its 0.4 m tile, broken up (RUBBER_TILES_GLSL)
+  rubber.defines.COT_RUBBER_TILES = 1;
+  // shader-text:end rubber-tiles
+  // Fleet lane 2026-10-08: the wheel insets (lightening holes, hub wells, bolt heads in the well) take the rubber's paint
+  // with a cavity's light (COT_GEAR_CAVITY) and little of the sky, so a hole reads as a hole in the Garage and the field.
+  const rubberCavity = track(setup(new THREE.MeshStandardMaterial({
+    color: 0x292a28, roughness: 0.98, metalness: 0.0, envMapIntensity: 0.15,
+  })));
+  rubberCavity.defines = { ...rubberCavity.defines, COT_GEAR_CAVITY: 1 };
   // Accessories must never read as raw #000 blockout: scheme-tinted fittings
   // and gunmetal hardware, both with roughness variation.
   // r9 (camo white-deck major): the old 0.66-roughness/0.28-metalness combo
@@ -2512,9 +3747,12 @@ export function createTankMaterials(
   // elsewhere on the same vehicle"): 0x46423a link pads bounced to pale sand
   // under direct sun while the band texture stayed near-black — one run read
   // as two materials. Pads pulled down into the band's own tonal family.
+  // Round 5 per-material surfaces (2026-10-08): worn iron rather than painted plastic, a quarter metallic and a step
+  // smoother (0.84 x the map; was 0.95 / 0.08), so links, ribs and sprocket teeth take a dull steel sheen where the
+  // sun rakes them; the sky response stays cut (0.1) for the r10 / tank_models r1 blue-tint reasons above.
   const trackLink = track(setup(new THREE.MeshStandardMaterial({
-    color: 0x353634, roughness: 0.95, metalness: 0.08, roughnessMap: roughTex,
-    envMapIntensity: 0.08,
+    color: 0x353634, roughness: 0.84, metalness: 0.22, roughnessMap: roughTex,
+    envMapIntensity: 0.1,
   })));
   // Spare track links carried as stowage/armor: dark oily track steel — the
   // light-grey trackLink shade read as unpainted plastic sprue racked on the
@@ -2523,13 +3761,34 @@ export function createTankMaterials(
     // r3: roughness floor raised / metalness cut — with the multiplying
     // roughnessMap the 0.85 base dipped to sparkling flecks on idler/sprocket
     // recess faces (the T-90M "navy sparkle" read under the closeup key).
-    color: 0x353634, roughness: 0.94, metalness: 0.08, roughnessMap: roughTex,
+    // Round 5 (2026-10-08): the same worn iron as the live links (0.84 / 0.22 / 0.1, was 0.94 / 0.08 / 0.06), still
+    // well above the 0.85 base whose map dips sparkled.
+    color: 0x353634, roughness: 0.84, metalness: 0.22, roughnessMap: roughTex,
+    envMapIntensity: 0.1,
+  })));
+  // VEH-13 (2026-10-15; blind critics m1: spare links read as "flat untextured grey blocks with no grousers, pins,
+  // paint or rust"): the stowed spare links, and only they (the live run, the running gear and the other track-steel
+  // dressing keep `spareTrack`), take a weathered map over the same dark oily steel: rust bloom in the hollows, oil
+  // darkening, steel worn bright at every face's edges, so the shoe plates, barrels and grousers read apart.
+  const spareLink = track(setup(new THREE.MeshStandardMaterial({
+    color: 0xffffff, map: track(spareLinkWearTexture(aniso)), roughness: 0.93, metalness: 0.1, roughnessMap: roughTex,
     envMapIntensity: 0.06,
   })));
-  // Optics / headlight lenses: smooth glass with a dark blue-grey tint.
+  // Optics / headlight lenses: smoked dark-olive glass (round 3, 2026-10-07). The old smooth blue-grey MIRROR
+  // (0x2a3540, metalness 0.85, full env) fired the PMREM sky as the most saturated blue on the vehicle. Critics:
+  // T-90M "the optics are flat, saturated royal-blue patches", Oplot "the saturated blue box on the turret roof",
+  // Type 99A "flat cyan/blue rectangular patches ... leftover UI or placeholder texture". The Pershing, Challenger
+  // and Leopard families had each patched it locally (the 'glass calm-down' lineage). The shared lens now takes
+  // that smoked tint fleet-wide: a dark faintly green body, a soft sheen at close range, and almost no sky mirror.
+  // Round 4 (2026-10-07; wave 215 on the Type 99A turret top: "the periscope or sight housings beside the machine gun
+  // show perfectly flat blue glass with no reflection", on its broad forward windows seen from above): at grazing
+  // incidence the round-3 pane still mirrored about twice as much sky as it showed paint (three's DFG terms at N.V
+  // 0.1-0.2: sky 0.058-0.068 against paint 0.029), one flat patch of sky blue. Matte smoked glass: rougher, almost
+  // dielectric, a quarter of the sky (sky:paint 0.43 at grazing, 0.12 face-on), the same smoked tint.
   const glass = track(setup(new THREE.MeshStandardMaterial({
-    color: 0x2a3540, roughness: 0.12, metalness: 0.85,
+    color: 0x343b34, roughness: 0.58, metalness: 0.08, envMapIntensity: 0.16,
   })));
+  glass.defines = { ...glass.defines, COT_NO_FIELD_DUST: 1 }; // VH.05: lenses and vision blocks stay clear
   // Gun tube: painted in the vehicle scheme like the hull — crews paint the
   // tube, only the muzzle brake stays bare steel (routed to the dark bucket).
   // Uses the same box-projected camo map as the shell so it never reads as an
@@ -2547,13 +3806,20 @@ export function createTankMaterials(
   // under the ~4.5x warm key + ACES it tonemapped to flat CREAM while the
   // hull camo stayed green, so every canvas bundle read as an unpainted
   // placeholder primitive. OD canvas is duller, darker and green-biased.
-  const usesSchemeTintedCanvas = spec.id === 't72b3m' || spec.id === 'bmpt_terminator2';
+  const usesSchemeTintedCanvas = spec.id === 't72b3m_2022' || spec.id === 'bmpt_terminator2';
   const canvasCloth = track(setup(new THREE.MeshStandardMaterial({
     color: usesSchemeTintedCanvas
       ? new THREE.Color(cssRGB(canvasRgbOf(patVis)))
       : 0x42452f,
+    // Round 5 per-material surfaces (2026-10-08; wave 264: "no material difference between rubber, steel and canvas"):
+    // woven cotton duck scatters light and mirrors none of the sky, so cloth keeps a tenth of it (0.1, was 0.25, the
+    // painted fittings' own response): bags, tarps and bedrolls go dead matte beside the paint's soft grazing sheen.
     roughness: 0.97, metalness: 0.0,
-    bumpMap: roughTex, bumpScale: 0.5, envMapIntensity: 0.25,
+    bumpMap: roughTex, bumpScale: 0.5, envMapIntensity: 0.1,
+    // sealed check 2026-09-13: cloth is thin and seen from both sides —
+    // single-sided ghillie strips, tarps and aprons vanished from behind and
+    // exposed the hull through the suit as the camera orbited.
+    side: THREE.DoubleSide,
   })));
   // The T-72B3M family uses broad modeled canvas aprons and bustle packs.
   // Keep those surfaces map-free (the profile owns that rule), but tint the
@@ -2564,10 +3830,31 @@ export function createTankMaterials(
   if (usesSchemeTintedCanvas) {
     paintableRecs.push({ m: canvasCloth, kind: 'canvas' });
   }
+  // FSP-06 (owner 2026-09-25, material roles): pale sand-khaki canvas for desert / IDF soft kit — the
+  // Merkava family's "pale kit" tarps, bustle packs, shelf cloth and rolled loads had ridden the hull camo
+  // because the only cloth in the vocabulary was the OD canvas above (their author's note: "pale sand kit
+  // + strap seams instead"). Fixed tone, never repainted: real IDF kit stays khaki under any scheme. Kept
+  // under the hull's value on Sinai Grey (#6f7566) so it reads as kit, not as a lit hull face.
+  const canvasPale = track(setup(new THREE.MeshStandardMaterial({
+    color: 0x66604a, roughness: 0.97, metalness: 0.0,
+    bumpMap: roughTex, bumpScale: 0.5, envMapIntensity: 0.1, // round 5: dead-matte cloth, as the OD canvas above
+    side: THREE.DoubleSide,
+  })));
   for (const rec of paintableRecs) shared.paintable.add(rec);
   const wood = track(setup(new THREE.MeshStandardMaterial({
-    color: 0x6b543a, roughness: 0.88, metalness: 0.0,
+    // round 4 (2026-10-07; wave 215 on the M60A1: "the crate reads as varnished mahogany furniture"): matte, greyer,
+    // weathered issue-crate wood (was 0x6b543a, a warm stain at roughness 0.88 under the full sky env)
+    color: 0x5f5648, roughness: 0.95, metalness: 0.0, envMapIntensity: 0.12,
     bumpMap: roughTex, bumpScale: 0.3,
+  })));
+  // Unditching logs (2026-10-07, tank-accessories round 4; wave 214 on the T-90M: "a smooth orange or peach tube. Give
+  // it bark, end grain and a darker brown"; wave 216 on the PT-91: "a smooth brown tub"): the plain wood tone above lit
+  // to peach under the warm key and could not tell bark from end grain. Logs carry their own linear wood colours in
+  // the vertex colour (accessoryPrimitives.barkLog `tinted`: grey-brown furrowed bark, pale sapwood round a warmer
+  // heart, darker rings), over a white, fully matte, sky-blind base; sawn ends, rings and bark share this one draw.
+  const bark = track(setup(new THREE.MeshStandardMaterial({
+    color: 0xffffff, vertexColors: true, roughness: 0.97, metalness: 0.0,
+    bumpMap: roughTex, bumpScale: 0.6, envMapIntensity: 0.18,
   })));
   // Charred wreck: a baked scorched variant of the CAMO map (soot blotches +
   // rising streaks over the darkened pattern) instead of the r2 flat clay
@@ -2583,6 +3870,7 @@ export function createTankMaterials(
     normalMap: normalTex, normalScale: new THREE.Vector2(0.9, 0.9),
     emissive: 0xff5a18, emissiveIntensity: 0.018, emissiveMap: null,
   })));
+  burnt.defines = { ...burnt.defines, COT_NO_FIELD_DUST: 1 }; // VH.05: the wreck keeps its char
   const prepareBurnt = () => {
     ensureBurntTextures(shared, aniso);
     if (!shared.burntTex || !shared.emberTex) {
@@ -2606,13 +3894,17 @@ export function createTankMaterials(
   // family as the shader burn mask (real wrecks char DARK).
   burnt.color.setScalar(0.72);
   // r5 WORLD-SPACE TRIPLANAR charred sampling: the burnt swap must work on
-  // ANY mesh, including sourced GLBs whose palette-atlas UVs collapse whole
+  // ANY mesh, including meshes whose palette-atlas UVs collapse whole
   // faces to a few texels — with plain UV sampling those wrecks rendered as
   // a featureless black slab with the ember pockets magnified into giant
   // soft red "spotlight" blobs (r4 wreck-closeup major). Triplanar in world
   // space gives every wreck the same soot/char frequency regardless of UV
   // layout or model unit scale; wrecks are static, so no texture swim.
-  burnt.onBeforeCompile = (shader) => {
+  // 2026-10-17 (the wheel-band lane, round 2): chained after the registration with the floors off, as the hook it replaced
+  // drew it — assigned as the whole hook it dropped the cascade hook (USE_CSM defined, the cascade uniforms never bound)
+  // and the vehicle tag of every fallback-burnt wreck panel.
+  setVehicleMaterialFloorless(burnt);
+  chainVehicleMaterialHook(burnt, 'burnt-triplanar-r6', (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vBwPos;\nvarying vec3 vBwNrm;')
       .replace('#include <begin_vertex>', `#include <begin_vertex>
@@ -2650,8 +3942,7 @@ vec4 burntTri( sampler2D m, vec3 p, vec3 n, float sc ) {
   // while staying far below the sun-lit side's response.
   totalEmissiveRadiance += diffuseColor.rgb * 0.125; // r5: shadow-side floor up
 }`);
-  };
-  burnt.customProgramCacheKey = () => 'burnt-triplanar-r6';
+  });
 
   // Independent L/R UV transforms share the immutable image Source, so Three
   // can retain one GPU texture without coupling either side's scrolling.
@@ -2664,22 +3955,40 @@ vec4 burntTri( sampler2D m, vec3 p, vec3 n, float sc ) {
     map: trackTexL, bumpMap: trackTexL, bumpScale: 0.5, ...trackMatOpts })));
   const trackR = track(setup(new THREE.MeshStandardMaterial({
     map: trackTexR, bumpMap: trackTexR, bumpScale: 0.5, ...trackMatOpts })));
+  // VH.05 round 2 (240 blind critic): the track iron keeps its own dirt; the field-dust term washed it pale cream
+  for (const iron of [trackL, trackR, trackLink, spareTrack, spareLink]) iron.defines = { ...iron.defines, COT_NO_FIELD_DUST: 1 };
 
   const marking = vehicleMarkingRecord(spec);
   const decalCache = new Map<string, THREE.MeshStandardMaterial>();
   const decalTextureLeases: SootTextureLease[] = [];
+  /** A provisional decal's one wait (PaintedDecal): when 'Cot UI' loads, redraw its canvas and upload it in the same
+   *  callback; a load that brings no face drops it. A final decal waits for nothing. The set's dispose does not drop it
+   *  (fix-up r1): a copy of the decal's material (cloneTankVisual) draws this texture after the set is gone, and a
+   *  texture nothing draws is never uploaded, so the re-bake costs it one canvas redraw. */
+  const rebakeWhenUiFaceLoads = (painted: PaintedDecal, texture: THREE.CanvasTexture): void => {
+    const redraw = painted.redraw;
+    if (!painted.needsUiFace || !redraw || !document.fonts || document.fonts.check(MARKING_UI_FACE)) return;
+    document.fonts.load(MARKING_UI_FACE).then((faces) => {
+      if (!faces.length) return;
+      redraw();
+      texture.needsUpdate = true;
+    }).catch(() => {});
+  };
   const decal = (kind: string, text?: string | null): THREE.MeshStandardMaterial => {
     const key = `${marking.markingCode}:${kind}:${text || ''}`;
     if (!decalCache.has(key)) {
+      // (the soot is drawn, never lettered: its shared texture is final at once)
       const lease = kind === 'soot' && engineCtx
-        ? acquireSootTexture(engineCtx, aniso, () => canvasTex(paintDecal(kind, text, marking), { aniso }))
+        ? acquireSootTexture(engineCtx, aniso, () => canvasTex(paintDecal(kind, text, marking).canvas, { aniso }))
         : null;
-      if (lease) decalTextureLeases.push(lease);
-      const t = lease?.texture ?? track(canvasTex(paintDecal(kind, text, marking), { aniso }));
-      // number decals re-bake on fonts.ready (paintDecal registered first, so
-      // its redraw runs before this) — push the fresh canvas to the GPU.
-      if (document.fonts && !document.fonts.check("bold 16px 'ABC Monument Grotesk'")) {
-        document.fonts.ready.then(() => { t.needsUpdate = true; }).catch(() => {});
+      let t: THREE.CanvasTexture;
+      if (lease) {
+        decalTextureLeases.push(lease);
+        t = lease.texture;
+      } else {
+        const painted = paintDecal(kind, text, marking);
+        t = track(canvasTex(painted.canvas, { aniso }));
+        rebakeWhenUiFaceLoads(painted, t);
       }
       const m = track(setup(new THREE.MeshStandardMaterial({
         map: t, transparent: true, roughness: 0.8, metalness: 0.1,
@@ -2701,27 +4010,33 @@ vec4 burntTri( sampler2D m, vec3 p, vec3 n, float sc ) {
   tagVehicleMaterial(wheels, 'wheelPaint', 'wheel-paint');
   tagVehicleMaterial(wheelsRecessed, 'wheelPaint', 'wheel-paint-recessed');
   tagVehicleMaterial(rubber, 'tireRubber', 'tire-rubber');
+  tagVehicleMaterial(rubberCavity, 'tireRubber', 'tire-rubber-cavity');
   tagVehicleMaterial(detail, 'fittingPaint', 'fitting-paint');
   tagVehicleMaterial(dark, 'gunmetal', 'gunmetal');
   tagVehicleMaterial(shadow, 'gearShadow', 'gear-shadow');
   tagVehicleMaterial(trackLink, 'trackSteel', 'track-steel');
   tagVehicleMaterial(spareTrack, 'trackSteel', 'spare-track-steel');
+  tagVehicleMaterial(spareLink, 'trackSteel', 'spare-link-steel');
   tagVehicleMaterial(glass, 'opticGlass', 'optic-glass');
   tagVehicleMaterial(barrel, 'armorPaint', 'barrel-paint');
   tagVehicleMaterial(canvasCloth, 'canvas', 'canvas');
+  tagVehicleMaterial(canvasPale, 'canvasPale', 'canvas-pale');
   tagVehicleMaterial(wood, 'wood', 'wood');
+  tagVehicleMaterial(bark, 'wood', 'bark');
   tagVehicleMaterial(burnt, 'burnt', 'burnt');
   tagVehicleMaterial(trackL, 'trackBand', 'track-band-left');
   tagVehicleMaterial(trackR, 'trackBand', 'track-band-right');
 
   // Fittings are assembled after the material set is created, outside the
-  // main hull/turret merge that normally owns boxUV(). Publish the authored
+  // main hull/turret merge that normally owns boxUV(). Publish the fleet
   // repeats-per-metre density on every mapped paint material so a fitting can
   // project one continuous, physically scaled camouflage field over its
   // complete merged shell. Without this contract each primitive retained its
   // stock 0..1 UV island, squeezing the entire camouflage atlas onto every
-  // roof-tower plate, fork arm and bearing drum.
-  const camoUvScale = spec.visual.camoScale ?? 0.34;
+  // roof-tower plate, fork arm and bearing drum. Round 35: the density is the
+  // same constant every hull projects with (camoWorldScale.ts), so a pattern
+  // reads at one world size on hull, turret and fittings alike.
+  const camoUvScale = CAMO_UV_REPEATS_PER_M;
   for (const material of [hull, barrel]) {
     material.userData = {
       ...(material.userData || {}),
@@ -2731,13 +4046,16 @@ vec4 burntTri( sampler2D m, vec3 p, vec3 n, float sc ) {
   }
 
   return {
-    hull, wheels, wheelsRecessed, rubber, detail, dark, shadow, trackLink, spareTrack, glass, barrel,
-    canvasCloth, wood, burnt,
+    hull, wheels, wheelsRecessed, rubber, rubberCavity, detail, dark, shadow, trackLink, spareTrack, spareLink, glass, barrel,
+    canvasCloth, canvasPale, wood, bark, burnt,
     trackL, trackR, trackTexL, trackTexR,
     trackLinkM: 0.165 * 4, // meters of track per full texture repeat (4 links)
     prepareBurnt,
     decal,
     dispose() {
+      // once (2026-11-02 audit R5): a second dispose released the shared entry's ref again
+      if (materialSetDisposed) return;
+      materialSetDisposed = true;
       for (const rec of paintableRecs) shared.paintable.delete(rec);
       for (const resource of disposables) {
         if ('isMaterial' in resource && resource.isMaterial) {
@@ -2776,10 +4094,17 @@ vec4 burntTri( sampler2D m, vec3 p, vec3 n, float sc ) {
 //    wreck ember timer in tankFactory.syncFromState).
 // One shared uniforms object per tank drives every clone, so the whole wreck
 // animates in lockstep and stepped/frozen captures land mid-sweep correctly.
+// (fx 8p, 2026-10-10, wave 356: "a material swap, not fire damage") the front no
+// longer sweeps the vehicle top-down in ~2 s: it spreads out of the fire (the
+// turret ring) by distance over seconds once the fire has taken hold, behind a
+// grey soot edge, glowing only near the fire in its first second; the gun's
+// overhang chars last and least; the finished wreck is r7's.
 
 const BURN_COMMON_GLSL = `
 uniform float uBurnT;
 uniform float uBurnSeed;
+uniform vec3 uBurnO;
+uniform vec4 uBurnK;
 uniform float uBurnLo;
 uniform float uBurnHi;
 uniform float uBurnGlow;
@@ -2806,29 +4131,47 @@ const BURN_DIFFUSE_GLSL = `
 float brnM = 0.0;
 float brnBand = 0.0;
 float brnKeep = 0.0;
+float brnNear = 0.0;
+float brnAge = -1.0;
 if ( uBurnT >= 0.0 ) {
   vec3 bp = vBrnW * 1.9 + vec3( uBurnSeed );
   float brnN = brnNoise( bp ) * 0.62 + brnNoise( bp * 2.9 + 11.3 ) * 0.38;
-  // 0 at the turret roof -> 1 at the tracks: fire starts topside (the blast
-  // and the rack cook-off live there) and eats DOWN the hull
-  float brnH = clamp( ( uBurnHi - vBrnW.y ) / max( uBurnHi - uBurnLo, 0.5 ), 0.0, 1.0 );
-  // sweep tune (r6 verify): /2.1 with a 0.60 height span charred the whole
-  // deck by 0.6 s and put half the hull inside the glow band at once — the
-  // staged explosion showed BLEACHED pale flanks. /2.4 + 0.80 span keeps the
-  // front spatially tight: deck chars under the fireball, flanks follow over
-  // ~1.5 s, running gear last (~3 s).
-  float brnProg = uBurnT / 2.4;
-  float brnX = brnProg - ( brnH * 0.80 + brnN * 0.50 - 0.12 );
+  // (fx 8p, wave 356: "a blotchy dissolve ... orange patches over the camouflage, gun included ... uniformly rust by
+  // 2 s ... a material swap"; r6/r7 swept one top-down front over the whole vehicle in 2.4 s from the kill) the char
+  // spreads out of the fire: from the turret ring (uBurnO, where a kill's fire burns) across the hull by distance,
+  // ragged with the noise, a little sooner upward (fire and soot climb) and later down the running gear; it starts once
+  // the fire has taken hold (uBurnK.y s: the kill and a cook-off's toss read in the vehicle's own paint) and reaches the
+  // hull's far end (uBurnK.x m out) over uBurnK.z s (~5 s a cook-off, ~8 s a plain kill or a burn-out)
+  vec3 brnV = vBrnW - uBurnO;
+  float brnR = max( uBurnK.x, 0.5 );
+  float brnD01 = length( vec3( brnV.x, brnV.y * ( brnV.y > 0.0 ? 0.6 : 1.4 ), brnV.z ) ) / brnR;
+  // what reaches out past the hull's footprint at and above the deck (the gun's overhang) chars last and least
+  float brnLimb = smoothstep( 1.0, 1.3, length( brnV.xz ) / brnR ) * smoothstep( -0.6, 0.0, brnV.y );
+  // the front: quick round the fire, slowing as it reaches across the hull (all of it by uBurnK.z s after the fire takes
+  // hold); a coherent front with a ragged edge (the noise a quarter of the reach: r6's half of a 0.8 span made the char a
+  // blotchy dissolve), the soot's lead (0.2) keeping everything in its own paint until the fire takes hold. (fx 9, wave
+  // 405: "char comes late and all at once") its reach grows as the root of the time, so the charred AREA grows steadily
+  // from the fire's first moment rather than sweeping most of the hull in its last second and a half
+  float brnTau = max( uBurnT - uBurnK.y, 0.0 ) / max( uBurnK.z, 0.5 );
+  float brnThr = brnD01 + brnN * 0.25 + 0.2 + 0.3 * brnLimb;
+  float brnX = 1.7 * sqrt( brnTau ) - brnThr;
   brnM = smoothstep( 0.0, 0.24, brnX );
-  // the ignition FRONT: a NARROW ragged glowing edge right where the sweep
-  // is eating (wide band + flat gain was the pale-flank wash)
+  // the char follows a grey soot edge: the paint greys and darkens ahead of it, never an orange line across the paint
+  float brnSoot = smoothstep( 0.0, 0.24, brnX + 0.2 );
+  // seconds since the char reached this point (< 0: not yet): an ember crack's own clock
+  brnAge = ( brnTau - ( brnThr / 1.7 ) * ( brnThr / 1.7 ) ) * uBurnK.z;
+  // the fire's own neighbourhood, the only place the front glows
+  brnNear = 1.0 - smoothstep( 0.8, 2.6, length( brnV ) );
+  // the ignition FRONT: a NARROW ragged edge right where the char is eating (it glows only near the fire: the emissive)
   brnBand = smoothstep( -0.035, 0.005, brnX ) * ( 1.0 - smoothstep( 0.02, 0.14, brnX ) )
     * ( 0.25 + 0.75 * smoothstep( 0.35, 0.78, brnNoise( vBrnW * 5.7 + vec3( uBurnSeed * 2.9 ) ) ) );
   // ~30% survivor panels: low-frequency noise caps the char so patches of
-  // desaturated scorched paint survive the full burn (WoT wreck read)
+  // desaturated scorched paint survive the full burn (WoT wreck read); (fx 8p) the overhang keeps half its paint
   brnKeep = smoothstep( 0.60, 0.86, brnNoise( vBrnW * 0.85 + vec3( uBurnSeed * 1.7 + 5.1 ) ) );
-  brnM *= 1.0 - 0.46 * brnKeep;
-  if ( brnM > 0.001 ) {
+  float brnCap = ( 1.0 - 0.46 * brnKeep ) * ( 1.0 - 0.5 * brnLimb );
+  brnM *= brnCap;
+  brnSoot *= brnCap;
+  if ( brnSoot > 0.001 ) {
     float brnLum = dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) );
     // r7 char rework (critic: "real wrecks char DARK while retaining surface
     // detail"): the char MULTIPLIES the panel's own albedo toward charcoal
@@ -2842,7 +4185,10 @@ if ( uBurnT >= 0.0 ) {
     float brnTone = brnNoise( vBrnW * 3.1 + vec3( uBurnSeed * 2.3 ) );
     vec3 brnChar = diffuseColor.rgb * mix( vec3( 0.105, 0.090, 0.078 ), vec3( 0.27, 0.235, 0.20 ), brnTone )
       + vec3( 0.021, 0.018, 0.015 );
-    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( brnLum ) * 0.62, brnM * 0.55 );
+    // (fx 8p) the soot greys the paint ahead of the char (to the same scorched grey the char always passed through) and
+    // darkens it in the band where the soot leads (gone once the char catches up: the finished wreck is r7's exactly)
+    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( brnLum ) * 0.62, max( brnM, brnSoot ) * 0.55 );
+    diffuseColor.rgb *= 1.0 - 0.35 * max( brnSoot - brnM, 0.0 );
     diffuseColor.rgb = mix( diffuseColor.rgb, brnChar, brnM );
   }
 }
@@ -2850,8 +4196,13 @@ if ( uBurnT >= 0.0 ) {
 
 const BURN_EMISSIVE_GLSL = `
 if ( uBurnT >= 0.0 ) {
-  // sweeping ignition edge: ember-hot rim light on the panel being eaten
-  totalEmissiveRadiance += vec3( 1.35, 0.38, 0.065 ) * brnBand * uBurnGlow
+  // sweeping ignition edge: ember-hot rim light on the panel being eaten; (fx 8p, wave 356: "orange patches over the
+  // camouflage") only near the fire (brnNear) and only in the fire's first second (from the char's start there, brnT0:
+  // the front reaching the threshold 0.2, (0.2 / 1.7)^2 of the spread after the fire takes hold); everywhere else the
+  // front is the soot edge
+  float brnT0 = uBurnK.y + 0.0138 * uBurnK.z;
+  float brnFire = smoothstep( brnT0 - 0.25, brnT0, uBurnT ) * exp( -max( uBurnT - brnT0, 0.0 ) );
+  totalEmissiveRadiance += vec3( 1.35, 0.38, 0.065 ) * brnBand * brnNear * brnFire * 1.2
     * ( 0.45 + 0.55 * brnNoise( vBrnW * 6.3 + vec3( uBurnSeed * 3.1 ) ) );
   // fireball wash: while the blast burns, charred surfaces carry a warm fill
   // so the popped turret / fresh wreck reads fire-lit, never a black cutout.
@@ -2861,16 +4212,31 @@ if ( uBurnT >= 0.0 ) {
   // fully-charred faces at ~0.26 luminance (clearly fire-lit orange, under
   // bloom threshold) and reaches partially-charred panels early, while
   // staying exactly zero on unburned paint (keep it a brnM product — a
-  // brnM-independent base term regressed a GLB deck to black).
+  // brnM-independent base term regressed a deck to black).
   // r7: 0.62 -> 0.34 — against the darker multiply-char albedo the old gain
   // FLOODED the whole wreck uniform orange for seconds (probe destroy_2_5s);
   // the wash must fire-light the toss beat, then hand the surface back to
   // the charred diffuse (uBurnGlow also decays 1.5 s -> 0.9 s, tankFactory).
-  totalEmissiveRadiance += vec3( 0.95, 0.34, 0.10 ) * uBurnGlow * 0.34 * pow( brnM, 0.4 );
+  // fx 8g (the killcam critics after FX 7d/7e: "a flat salmon wash over the tank at 0.6-1.8 s"): the wash follows the
+  // fireball's own heat — the square of the glow, so it lights the toss beat (~1.3 at +0.2 s) and is gone by ~1 s instead
+  // of holding a salmon coat to ~1.8 s — and it flickers across the panels as fire light does (never one flat tone)
+  totalEmissiveRadiance += vec3( 1.0, 0.42, 0.12 ) * uBurnGlow * uBurnGlow * 0.26 * pow( brnM, 0.4 )
+    * ( 0.3 + 0.7 * brnNoise( vBrnW * 1.3 + vec3( uBurnSeed * 0.7 + uBurnT * 1.7 ) ) );
   // ember pockets smoldering in seams of the finished char (throb + cool)
   // r7: tighter pocket gate + ~half gain — pockets are seams, not a coat
-  float brnPk = smoothstep( 0.80, 0.97, brnNoise( vBrnW * 4.7 + vec3( uBurnSeed * 4.9 + 3.7 ) ) );
-  totalEmissiveRadiance += vec3( 0.72, 0.16, 0.028 ) * brnPk * brnM * uBurnEmber * ( 1.0 - brnKeep );
+  // fx 8i (wave 334a killcam: "flat orange polka-dot embers on the hull"): the pockets are cracks, not dots — the product
+  // of two noises at different scales (ragged, elongated), gated tighter, deep red in their thin parts, and each one
+  // breathing on its own phase rather than the whole hull pulsing as one
+  float brnPkA = brnNoise( vBrnW * 4.7 + vec3( uBurnSeed * 4.9 + 3.7 ) );
+  float brnPkB = brnNoise( vBrnW * vec3( 11.0, 3.1, 11.0 ) + vec3( uBurnSeed * 2.3 + 9.1 ) );
+  float brnPk = smoothstep( 0.62, 0.9, brnPkA * brnPkB * 1.35 );
+  float brnPkLive = 0.55 + 0.45 * sin( uBurnT * 2.1 + brnPkA * 19.0 );
+  // (fx 8p, carrying dcore's wave 350 fix: "embers should glow and fade, not sit as static dots") a crack flares as the
+  // char reaches it and cools over ~2.2 s, over a dull seam glow, all while the hull is hot (uBurnEmber: nothing before
+  // the fire takes hold, cooling to nothing): a cold wreck has no glowing specks
+  float brnPkGlow = brnAge > 0.0 ? smoothstep( 0.0, 0.25, brnAge ) * exp( -brnAge / 2.2 ) : 0.0;
+  totalEmissiveRadiance += mix( vec3( 0.42, 0.05, 0.01 ), vec3( 0.8, 0.22, 0.04 ), brnPk ) * brnPk * brnM * uBurnEmber
+    * brnPkLive * ( 1.0 - brnKeep ) * ( 0.35 + 1.6 * brnPkGlow );
   // shadow-side albedo floor: charred flanks keep their soot/panel gradients
   // readable from any angle (matches the old burnt material's wreck floor)
   // r7: 0.11 -> 0.19 — with the darker multiply-char albedo the shaded side
@@ -2890,20 +4256,384 @@ export function makeBurnUniforms(seed: number) {
   return {
     uBurnT: { value: -1 },
     uBurnSeed: { value: (seed % 1000) * 0.37 + 3.1 },
+    // (fx 8p) the fire's place (world m, the turret ring at the kill) and the char's clock: x the hull's reach from it
+    // (m), y the seconds before the fire takes hold, z the seconds its front takes to reach the hull's far end
+    // (tankFactoryCore.ts startWreckPresentation sets both at the kill)
+    uBurnO: { value: new THREE.Vector3() },
+    uBurnK: { value: new THREE.Vector4(5, 1, 8, 0) },
     uBurnLo: { value: 0 },
     uBurnHi: { value: 2.6 },
     uBurnGlow: { value: 0 },
     uBurnEmber: { value: 0 },
+    // the wreck's dents (destruction core, 2026-10-09; tankFactoryCore.ts planLiveCrumple): off until the kill plans them;
+    // the hull's and the turret's frames are the rig groups' world matrices, by reference, and a dent is (centre, R²) and
+    // (inward direction, depth) in that part's frame
+    uCrOn: { value: 0 },
+    uCrHullW: { value: new THREE.Matrix4() },
+    uCrTurW: { value: new THREE.Matrix4() },
+    uCrHull: { value: Array.from({ length: LIVE_HULL_DENTS }, () => new THREE.Vector4()) },
+    uCrHullDir: { value: Array.from({ length: LIVE_HULL_DENTS }, () => new THREE.Vector4()) },
+    uCrTur: { value: Array.from({ length: LIVE_TURRET_DENTS }, () => new THREE.Vector4()) },
+    uCrTurDir: { value: Array.from({ length: LIVE_TURRET_DENTS }, () => new THREE.Vector4()) },
+    // the scoped armour paint (262; game/armorAimOverlay.ts drives it): off (0) until the player scopes this vehicle
+    // with the flashlight on; world → hull and world → turret combat frames; the turret frame's envelope (a point inside
+    // it is the turret's); the counts (hull zones, turret zones, mantlet footprints) and their table
+    uApOn: { value: 0 },
+    uApHullInv: { value: new THREE.Matrix4() },
+    uApTurInv: { value: new THREE.Matrix4() },
+    uApTurMin: { value: new THREE.Vector3(1, 1, 1) },
+    uApTurMax: { value: new THREE.Vector3(-1, -1, -1) },
+    // each frame's cells' bounds (centre, half extents): their rounded box stands in for the cells' smooth surface
+    uApHullC: { value: new THREE.Vector3() },
+    uApTurC: { value: new THREE.Vector3() },
+    uApHullH: { value: new THREE.Vector3() },
+    uApTurH: { value: new THREE.Vector3() },
+    // world → the gun's frame (its trunnion, +z along the barrel), and the barrel: from (x) gun-frame z, radius (y); 0 none
+    uApGunInv: { value: new THREE.Matrix4() },
+    uApGun: { value: new THREE.Vector2(0, 0) },
+    uApCounts: { value: new THREE.Vector3(0, 0, 0) },
+    uApZones: { value: null as THREE.DataTexture | null },
   };
 }
 
 /**
+ * The scoped armour paint's zone table (262): a zone a run of this many RGBA float texels — its plate's plane (normal,
+ * offset), six outline edge planes (unused: 0, 0, 0, -1) and its colour (rgb; a = 1 when sampled); after the zones, a
+ * mantlet footprint two texels — its box's min (w: its zone) and max.
+ */
+export const ARMOR_PAINT_ZONE_TEXELS = 8;
+export const ARMOR_PAINT_ZONE_EDGES = 6;
+/** (267) Zone sets after the footprints, a texel each (up to four zones; -1 unused): a panel split between them names its
+ * set. */
+export const ARMOR_PAINT_SET_SLOTS = 64;
+/** (267) Whole panels a spec's paint table holds (game/armorPaintPanels.ts, game/armorAimOverlay.ts): a panel some level eye
+ * meets through another plate than its zone's reads its row, which the overlay sets to the plate along the current view. */
+export const ARMOR_PAINT_PANEL_SLOTS = 1024;
+
+/**
+ * How the armour paint colours a material: 0 not at all (the barrel's paint, running gear, glass, the tyres' rubber,
+ * wood), 1 the armour paint by its surface's way leaned on the cells' (plates), 2 fittings, the dark steel (grilles,
+ * recesses, lights), canvas and the hull's rubber (skirts, flaps, mats: tankFactoryCore separateHullRubber) by where
+ * they sit — the cells' rounded box there — so a box or a rim takes its place's zone, never one a face; 3 weapon steel the same, but only within the turret's cells or over its mantlet (a dark mantlet casting),
+ * so a roof gun stays as bare as the main gun's barrel; 4 the hull's rubber as 2, its grain flattened under the colour
+ * (its detail maps read as speckle through a tint: the blind critic, 262).
+ */
+export function armorPaintMode(mat: THREE.Material): number {
+  const role = mat.userData?.appearanceRole;
+  if (role === 'armorPaint') return mat.name === 'cot:barrel-paint' ? 0 : 1;
+  // (263) canvas (a mantlet's boot, a tarp on the deck) by where it sits, as fittings: a boot over the mantlet left the
+  // aim point untinted (the blind critics)
+  if (role === 'fittingPaint' || role === 'canvas' || role === 'canvasPale') return 2;
+  if (role === 'hullRubber') return 4;
+  if (role === 'gunmetal') return mat.name === 'cot:weapon-steel' ? 3 : 2;
+  return 0;
+}
+
+/**
+ * The scoped armour flashlight as paint (262; owner, 2026-10-27: "check how camos apply ... that camo changes colour
+ * depending on where the tank part is"): every fragment of the vehicle's own armour paint takes the colour of the armour
+ * zone it lies in — the authored plate (glacis, lower plate, cheek, mantlet, side, roof, rear) as combatAnatomy's
+ * nearestPlate judges a cell face, per point (sim/armorZones.ts zoneAt, the score zone plates trace with), in the hull's
+ * or the turret's combat frame (the turret's where the point is inside the turret's envelope). The score is linear
+ * between planes, so borders are straight. Only what is
+ * seen is painted: no shell over the cells, nothing hidden behind skirts or ERA. Zone borders draw as anti-aliased
+ * lines where the two best scores meet.
+ */
+const ARMOR_PAINT_COMMON_GLSL = `
+uniform float uApOn;
+uniform float uApPaint;
+uniform mat4 uApHullInv;
+uniform mat4 uApTurInv;
+uniform vec3 uApTurMin;
+uniform vec3 uApTurMax;
+uniform vec3 uApHullC;
+uniform vec3 uApTurC;
+uniform vec3 uApHullH;
+uniform vec3 uApTurH;
+uniform mat4 uApGunInv;
+uniform vec2 uApGun;
+uniform vec3 uApCounts;
+uniform sampler2D uApZones;
+varying vec3 vApW;
+varying vec3 vApN;
+varying float vApZone;
+`;
+
+/**
+ * (263) The vertex attribute a painted draw's panels carry (game/armorPaintPanels.ts): each connected triangle cluster's
+ * one zone + 1, ARMOR_PAINT_PANEL_BARE for gear left bare, 0 for the per-point score. A draw without it reads 0 (the
+ * hook's defaultAttributeValues).
+ */
+export const ARMOR_PAINT_ZONE_ATTRIBUTE = 'apZone';
+export const ARMOR_PAINT_PANEL_BARE = -1;
+
+const ARMOR_PAINT_VERTEX_GLSL = `
+{
+  vec4 apV = vec4( transformed, 1.0 );
+  vec3 apNo = objectNormal;
+  #ifdef USE_BATCHING
+    apV = batchingMatrix * apV;
+    apNo = mat3( batchingMatrix ) * apNo;
+  #endif
+  #ifdef USE_INSTANCING
+    apV = instanceMatrix * apV;
+    apNo = mat3( instanceMatrix ) * apNo;
+  #endif
+  vApW = ( modelMatrix * apV ).xyz;
+  vApN = mat3( modelMatrix ) * apNo;
+  vApZone = ${ARMOR_PAINT_ZONE_ATTRIBUTE};
+}
+`;
+
+/**
+ * The paint, per fragment (the notes in order of the code, kept out of the shader string, which ships in the boot chunk):
+ * - (263) a baked panel (game/armorPaintPanels.ts) takes its cluster's one zone, so a border falls on a part's edge;
+ *   below 0 a bare panel; 0 the per-point score. One value a triangle, so the branch is the same across a pixel quad.
+ *   (267) A baked panel only reads its colour: none of the per-point terms below runs for it. A panel the bake found split
+ *   between up to four zones (below ARMOR_PAINT_PANEL_BARE: its set, after the footprints in the table) keeps the
+ *   per-point score and its borders, scoring those zones alone instead of every zone of its frame, in their frame.
+ *   (267) A whole panel (below the sets' codes: its row after the sets) reads its row: its zone, and (274) the colour of
+ *   the reticle's verdict at its centre for the current view and shell (game/armorAimOverlay.ts), its zone's colour
+ *   until it has one. Then it is a baked panel.
+ *   (267) A split panel whose scored zone does not face the eye takes the zone among its set the eye's line crosses,
+ *   nearest the point (zoneAlongShot among its members): a casting split between the front and the roof at the front's
+ *   top edge, seen level, reads the front across it. Its other zones only: a piece's cover is one of its own.
+ * - The turret's frame: inside its envelope, or over its mantlet's footprint (a gun shield standing ahead of the cells).
+ * - The part's own normal in the frame (the face's where it carries none; a face seen from behind, an open part's
+ *   inside, faces the eye), leaned on the cells' smooth surface: the frame's cell bounds as a rounded box, whose normal
+ *   is the gradient of the sum of q^4 (q the point's place in the bounds), so an ERA brick's facets, a skirt panel's thin
+ *   edges or a curved casting take the zone the cells there face, never one a facet; a fitting's, the box's alone.
+ * - Gear the armour does not cover takes no zone: the gun's barrel (a cylinder along the gun from just ahead of the turret
+ *   and its mantlet, in the gun's own frame, so at any elevation) and, outside the turret, what stands above the hull's
+ *   cells or past their ends (roof guns, antennas, tow gear).
+ * - The mantlet's footprint first (Main's ruling, 262; sim/armorZones.ts zoneAt): a forward surface (n.z > 0.2) over a
+ *   mantlet or gun-notch plate's footprint is that plate's, whatever the score; its border is the box's. apFootIn is how
+ *   deep the point lies inside the footprint it lies deepest in (negative: how far outside the nearest).
+ * - The border lines' margins, their derivatives taken outside the branches: a border is where the margin falls to 0
+ *   across pixels; two plates tied over a whole area (one plane, one outline) draw none. Across a score border the
+ *   colours meet half and half, so the edge is smooth, never a stair of pixels; inside a footprint only its border is a
+ *   border. (264) A border draws its dark line only as far as the two zones' colours differ: two plates of one verdict
+ *   meet without a seam (the blind critics' thin dark lines across one casting).
+ * - The hull's rubber (mode 4) takes most of the way to a flat tone of its own darkness first: its grain maps showed
+ *   through the colour as speckle, and a lighter tone read pastel beside the painted steel (three blind rounds). (263) The
+ *   camo keeps a quarter of its light and shade (its blotches read as zone borders; every round preferred less of it),
+ *   and its hue gives way, so a zone reads its own colour, never olive or salmon.
+ */
+const ARMOR_PAINT_DIFFUSE_GLSL = `
+vec3 apColor = vec3( 0.0 );
+float apMix = 0.0;
+float apLine = 0.0;
+float apFlat = 0.0;
+int apBaked = int( floor( vApZone + 0.5 ) );
+bool apWholePanel = apBaked <= ${ARMOR_PAINT_PANEL_BARE - 1 - ARMOR_PAINT_SET_SLOTS};
+bool apPanel = apBaked > 0 || apWholePanel;
+vec4 apRowT = vec4( -1.0 );
+if ( uApOn > 0.5 && uApPaint > 0.5 && apBaked != ${ARMOR_PAINT_PANEL_BARE} ) {
+  int apZone = apBaked - 1;
+  if ( apWholePanel ) {
+    int apRow = int( uApCounts.x + uApCounts.y + 0.5 ) * ${ARMOR_PAINT_ZONE_TEXELS} + 2 * int( uApCounts.z + 0.5 )
+      + ${ARMOR_PAINT_SET_SLOTS} + ${ARMOR_PAINT_PANEL_BARE - 1 - ARMOR_PAINT_SET_SLOTS} - apBaked;
+    apRowT = texelFetch( uApZones, ivec2( apRow, 0 ), 0 );
+    apZone = int( apRowT.x + 0.5 );
+  }
+  int apOther = -1;
+  float apPx = 1e3;
+  float apBlendPx = 1e3;
+  if ( !apPanel ) {
+    int apHullN = int( uApCounts.x + 0.5 );
+    int apZoneN = int( uApCounts.x + uApCounts.y + 0.5 );
+    int apFootN = int( uApCounts.z + 0.5 );
+    int apFoot0 = apZoneN * ${ARMOR_PAINT_ZONE_TEXELS};
+    bool apSetted = apBaked < ${ARMOR_PAINT_PANEL_BARE};
+    vec4 apSet = apSetted ? texelFetch( uApZones, ivec2( apFoot0 + 2 * apFootN - apBaked - 2, 0 ), 0 ) : vec4( -1.0 );
+    vec3 apT = ( uApTurInv * vec4( vApW, 1.0 ) ).xyz;
+    bool apTurret = uApCounts.y > 0.5 && all( greaterThanEqual( apT, uApTurMin ) ) && all( lessThanEqual( apT, uApTurMax ) );
+    bool apOverFoot = false;
+    for ( int f = 0; f < apFootN; f++ ) {
+      vec4 apFa = texelFetch( uApZones, ivec2( apFoot0 + 2 * f, 0 ), 0 );
+      vec3 apFb = texelFetch( uApZones, ivec2( apFoot0 + 2 * f + 1, 0 ), 0 ).xyz;
+      if ( int( apFa.w + 0.5 ) >= apHullN && all( greaterThanEqual( apT, apFa.xyz ) ) && all( lessThanEqual( apT, apFb ) ) ) apOverFoot = true;
+    }
+    apTurret = apSetted ? int( apSet.x + 0.5 ) >= apHullN : apTurret || apOverFoot;
+    mat4 apInv = apTurret ? uApTurInv : uApHullInv;
+    vec3 apP = apTurret ? apT : ( uApHullInv * vec4( vApW, 1.0 ) ).xyz;
+    vec3 apEye = ( apInv * vec4( cameraPosition, 1.0 ) ).xyz;
+    vec3 apNs = mat3( apInv ) * vApN;
+    vec3 apN = dot( apNs, apNs ) > 1e-8 ? normalize( apNs ) : normalize( cross( dFdx( apP ), dFdy( apP ) ) );
+    if ( dot( apN, apEye - apP ) < 0.0 ) apN = -apN;
+    vec3 apH = max( apTurret ? uApTurH : uApHullH, vec3( 0.05 ) );
+    vec3 apQ = ( apP - ( apTurret ? uApTurC : uApHullC ) ) / apH;
+    vec3 apBox = apQ * apQ * apQ / apH;
+    apBox = dot( apBox, apBox ) > 1e-12 ? normalize( apBox ) : vec3( 0.0, 1.0, 0.0 );
+    vec3 apLean = apN + 3.0 * apBox;
+    apN = uApPaint > 1.5 || dot( apLean, apLean ) < 1e-6 ? apBox : normalize( apLean );
+    vec3 apG = ( uApGunInv * vec4( vApW, 1.0 ) ).xyz;
+    bool apGear = uApGun.y > 0.0 && apG.z > uApGun.x && dot( apG.xy, apG.xy ) < uApGun.y * uApGun.y
+      || abs( uApPaint - 3.0 ) < 0.5 && apTurret && !apOverFoot && any( greaterThan( abs( apT - uApTurC ), uApTurH + 0.05 ) )
+      || !apTurret && uApHullH.y > 0.0
+        && ( apP.y > uApHullC.y + uApHullH.y + 0.1 || abs( apP.z - uApHullC.z ) > uApHullH.z + 0.1 );
+    int apFrom = apTurret ? apHullN : 0;
+    int apTo = apGear ? apFrom : apTurret ? apZoneN : apHullN;
+    int apCount = apGear ? 0 : apSetted ? 4 : apTo - apFrom;
+    float apBest = -1e9;
+    float apSecond = -1e9;
+    int apBestK = -1;
+    int apSecondK = -1;
+    for ( int i = 0; i < apCount; i++ ) {
+      int k = apSetted ? int( floor( ( i == 0 ? apSet.x : i == 1 ? apSet.y : i == 2 ? apSet.z : apSet.w ) + 0.5 ) ) : apFrom + i;
+      if ( k < 0 ) continue;
+      vec4 apPl = texelFetch( uApZones, ivec2( k * ${ARMOR_PAINT_ZONE_TEXELS}, 0 ), 0 );
+      float apFacing = dot( apPl.xyz, apN );
+      if ( apFacing < ${ZONE_FACING_MIN.toFixed(4)} ) continue;
+      float apGapOut = 0.0;
+      for ( int e = 1; e <= ${ARMOR_PAINT_ZONE_EDGES}; e++ ) {
+        vec4 apEd = texelFetch( uApZones, ivec2( k * ${ARMOR_PAINT_ZONE_TEXELS} + e, 0 ), 0 );
+        apGapOut += max( 0.0, dot( apEd.xyz, apP ) + apEd.w );
+      }
+      float apScore = -abs( dot( apPl.xyz, apP ) + apPl.w ) - ${ZONE_OUTSIDE_WEIGHT.toFixed(4)} * apGapOut
+        - ${ZONE_FACING_WEIGHT.toFixed(4)} * ( 1.0 - apFacing );
+      if ( apScore > apBest ) {
+        apSecond = apBest;
+        apSecondK = apBestK;
+        apBest = apScore;
+        apBestK = k;
+      } else if ( apScore > apSecond ) {
+        apSecond = apScore;
+        apSecondK = k;
+      }
+    }
+    int apFootK = -1;
+    float apFootIn = -1e3;
+    for ( int f = 0; f < apFootN; f++ ) {
+      vec4 apFa = texelFetch( uApZones, ivec2( apFoot0 + 2 * f, 0 ), 0 );
+      int apFk = int( apFa.w + 0.5 );
+      if ( apFk < apFrom || apFk >= apTo ) continue;
+      vec3 apFb = texelFetch( uApZones, ivec2( apFoot0 + 2 * f + 1, 0 ), 0 ).xyz;
+      vec3 apIn3 = min( apP - apFa.xyz, apFb - apP );
+      float apIn = min( min( apIn3.x, apIn3.y ), min( apIn3.z, apN.z - ${MANTLET_FORWARD_NZ.toFixed(4)} ) );
+      if ( apIn > apFootIn ) { apFootIn = apIn; apFootK = apFk; }
+    }
+    bool apForced = apFootK >= 0 && apFootIn > 0.0;
+    apZone = apForced ? apFootK : apBestK;
+    float apMargin = apSecond > -1e8 ? apBest - apSecond : 1e3;
+    float apFootEdge = clamp( apFootIn, -1.0, 1.0 );
+    float apMarginW = fwidth( apMargin );
+    float apMarginPx = apMarginW > 1e-6 ? apMargin / apMarginW : 1e3;
+    float apFootPx = abs( apFootEdge ) / max( fwidth( apFootEdge ), 1e-5 );
+    apOther = apForced ? apBestK : apSecondK;
+    apPx = apForced ? 1e3 : apMarginPx;
+    if ( apFootK >= 0 && apFootK != apBestK && apFootPx < apPx ) { apPx = apFootPx; apOther = apForced ? apBestK : apFootK; }
+    if ( !apForced && apSecondK >= 0 ) apBlendPx = apMarginPx;
+    if ( apSetted && !apForced && apZone >= 0 ) {
+      vec3 apD = normalize( apP - apEye );
+      if ( -dot( texelFetch( uApZones, ivec2( apZone * ${ARMOR_PAINT_ZONE_TEXELS}, 0 ), 0 ).xyz, apD ) < ${ZONE_FACING_MIN.toFixed(4)} ) {
+        float apReach = 1e9;
+        int apCover = -1;
+        for ( int i = 0; i < 4; i++ ) {
+          int k = int( floor( ( i == 0 ? apSet.x : i == 1 ? apSet.y : i == 2 ? apSet.z : apSet.w ) + 0.5 ) );
+          if ( k < 0 || k == apZone ) continue;
+          vec4 apPl = texelFetch( uApZones, ivec2( k * ${ARMOR_PAINT_ZONE_TEXELS}, 0 ), 0 );
+          float apAlong = dot( apPl.xyz, apD );
+          if ( -apAlong < ${ZONE_FACING_MIN.toFixed(4)} ) continue;
+          float apS = -( dot( apPl.xyz, apP ) + apPl.w ) / apAlong;
+          vec3 apX = apP + apS * apD;
+          bool apIn = true;
+          for ( int e = 1; e <= ${ARMOR_PAINT_ZONE_EDGES}; e++ ) {
+            vec4 apEd = texelFetch( uApZones, ivec2( k * ${ARMOR_PAINT_ZONE_TEXELS} + e, 0 ), 0 );
+            if ( dot( apEd.xyz, apX ) + apEd.w > 0.001 ) { apIn = false; break; }
+          }
+          if ( apIn && abs( apS ) < apReach ) { apReach = abs( apS ); apCover = k; }
+        }
+        if ( apCover >= 0 ) { apOther = -1; apZone = apCover; apPx = 1e3; apBlendPx = 1e3; }
+      }
+    }
+  }
+  if ( apZone >= 0 ) {
+    vec4 apPick = apRowT.y >= 0.0 ? vec4( apRowT.yzw, 1.0 )
+      : texelFetch( uApZones, ivec2( apZone * ${ARMOR_PAINT_ZONE_TEXELS} + ${ARMOR_PAINT_ZONE_TEXELS} - 1, 0 ), 0 );
+    vec3 apOwn = apPick.a > 0.5 ? apPick.rgb : vec3( 0.40, 0.45, 0.50 );
+    apColor = apOwn;
+    if ( apOther >= 0 ) {
+      vec4 apNext = texelFetch( uApZones, ivec2( apOther * ${ARMOR_PAINT_ZONE_TEXELS} + ${ARMOR_PAINT_ZONE_TEXELS} - 1, 0 ), 0 );
+      vec3 apNextC = apNext.a > 0.5 ? apNext.rgb : vec3( 0.40, 0.45, 0.50 );
+      if ( apBlendPx < 1.5 ) apColor = mix( apNextC, apOwn, 0.5 + 0.5 * smoothstep( 0.0, 1.5, apBlendPx ) );
+      apLine = ( 1.0 - smoothstep( 0.6, 1.8, apPx ) ) * clamp( 6.0 * distance( apNextC, apOwn ), 0.0, 1.0 );
+    }
+    apFlat = step( 3.5, uApPaint );
+    apMix = 0.45;
+    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.05 ), 0.85 * apFlat );
+    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( 0.1 ), 0.75 * ( 1.0 - apFlat ) );
+    diffuseColor.rgb = mix( diffuseColor.rgb, vec3( dot( diffuseColor.rgb, vec3( 0.299, 0.587, 0.114 ) ) ), 0.7 );
+    diffuseColor.rgb = mix( diffuseColor.rgb, apColor, apMix );
+    diffuseColor.rgb = mix( diffuseColor.rgb, apColor * 0.42, apLine * 0.8 );
+  }
+}
+`;
+
+const ARMOR_PAINT_EMISSIVE_GLSL = `
+totalEmissiveRadiance += apColor * apMix * 0.08 * ( 1.0 - apLine );
+`;
+
+/** The dents a live wreck's hull and turret carry in the burn hook (wreckDents.ts plans them). */
+export const LIVE_HULL_DENTS = 6;
+export const LIVE_TURRET_DENTS = 4;
+
+/**
+ * The wreck's crumple in the vertex stage (destruction core, 2026-10-09; the owner: "destroyed vehicles should be crumpled
+ * not just turn rusty"): a mesh drawn in the hull's or the turret's own frame (its world matrix is the rig group's — the
+ * plates and fittings authored in that frame) takes that part's impact dents, (1 − r²/R²)² · depth along the dent's inward
+ * direction, growing in over the blast's first 0.35 s; its normal follows the field's Jacobian so a dent reads in the light.
+ * Instanced gear and meshes in frames of their own (wheels, track bands) are left as they are; the gun is bent on the CPU.
+ */
+const CRUMPLE_COMMON_GLSL = `
+uniform float uBurnT;
+uniform float uCrOn;
+uniform mat4 uCrHullW;
+uniform mat4 uCrTurW;
+uniform vec4 uCrHull[ ${LIVE_HULL_DENTS} ];
+uniform vec4 uCrHullDir[ ${LIVE_HULL_DENTS} ];
+uniform vec4 uCrTur[ ${LIVE_TURRET_DENTS} ];
+uniform vec4 uCrTurDir[ ${LIVE_TURRET_DENTS} ];
+bool crSameFrame( mat4 a, mat4 b ) {
+  vec4 d = abs( a[ 0 ] - b[ 0 ] ) + abs( a[ 1 ] - b[ 1 ] ) + abs( a[ 2 ] - b[ 2 ] ) + abs( a[ 3 ] - b[ 3 ] );
+  return max( max( d.x, d.y ), max( d.z, d.w ) ) < 1e-4;
+}
+`;
+
+const CRUMPLE_NORMAL_GLSL = `
+vec3 crD = vec3( 0.0 );
+#ifndef USE_INSTANCING
+if ( uBurnT >= 0.0 && uCrOn > 0.5 ) {
+  bool crHull = crSameFrame( modelMatrix, uCrHullW );
+  bool crTur = !crHull && crSameFrame( modelMatrix, uCrTurW );
+  if ( crHull || crTur ) {
+    float crK = smoothstep( 0.0, 0.35, uBurnT );
+    mat3 crJ = mat3( 0.0 );
+    for ( int i = 0; i < ${LIVE_HULL_DENTS}; i++ ) {
+      vec4 c = crHull ? uCrHull[ i ] : ( i < ${LIVE_TURRET_DENTS} ? uCrTur[ i ] : vec4( 0.0 ) );
+      if ( c.w <= 0.0 ) continue;
+      vec4 dd = crHull ? uCrHullDir[ i ] : uCrTurDir[ min( i, ${LIVE_TURRET_DENTS - 1} ) ];
+      vec3 e = position - c.xyz;
+      float r2 = dot( e, e );
+      if ( r2 >= c.w ) continue;
+      float q = 1.0 - r2 / c.w;
+      crD += dd.xyz * ( q * q * dd.w );
+      crJ += outerProduct( dd.xyz * dd.w, e * ( -4.0 * q / c.w ) );
+    }
+    crD *= crK;
+    objectNormal = normalize( transpose( inverse( mat3( 1.0 ) + crJ * crK ) ) * objectNormal );
+  }
+}
+#endif
+`;
+
+/**
  * Wrap `mat` IN PLACE with the burn mask, chaining its existing
- * onBeforeCompile stack (CSM cascade patch, GLB camo overlay, ambient-floor
+ * onBeforeCompile stack (CSM cascade patch, camo overlay, ambient-floor
  * hook) so the material keeps its full live look until uBurnT rises past 0.
  *
  * In place, not a clone: vehicle materials are built per visual (procedural
- * set + per-tank GLB camo clones), the GLB camo overlay exists only as a
+ * set + per-tank camo clones), the camo overlay exists only as a
  * shader hook (a clone loses the paint — r6 verify: pale raw-bake M1A2
  * wreck), and three's CSM keys its uniform registry by the material captured
  * in the hook closure, so only the original object can chain it safely. The
@@ -2916,11 +4646,47 @@ export function makeBurnUniforms(seed: number) {
  *   driver; false when not patchable (or owned by another visual's driver —
  *   caller falls back to the shared burnt material)
  */
+/** The hook and program key a material had before applyBurnHook wrapped them (removeBurnHook puts them back). */
+const BURN_HOOK_PRIOR = new WeakMap<THREE.Material, {
+  hook: THREE.Material['onBeforeCompile']; key: THREE.Material['customProgramCacheKey'];
+  wrapper: THREE.Material['onBeforeCompile']; ownHook: boolean; ownKey: boolean;
+  defaults: Record<string, number[]> | undefined; ownDefaults: boolean;
+}>();
+type AttributeDefaults = { defaultAttributeValues?: Record<string, number[]> };
+
+/**
+ * Take this visual's disarmed burn hook off a material (2026-10-24, transitions-249): a surviving battle hero the Garage
+ * adopts goes back to the hook chain and program key its Garage build compiled, so the first Return to Garage links
+ * no burn-keyed variant of every Garage paint program (23-26 programs, 3-6 s desktop, 7-12 s on a 4x phone). The next
+ * battle's prewarmBurn hooks it again (its burn programs stay with the material). A hook another visual's driver owns,
+ * or a hook wrapped again since, is left alone.
+ * @returns {boolean} true when the hook came off
+ */
+export function removeBurnHook(mat: THREE.Material | null | undefined, burnU: BurnUniforms): boolean {
+  if (!mat) return false;
+  mat = programVariantOrigin(mat);
+  const prior = BURN_HOOK_PRIOR.get(mat);
+  if (!prior || mat.userData.__burnU !== burnU || mat.onBeforeCompile !== prior.wrapper) return false;
+  BURN_HOOK_PRIOR.delete(mat);
+  if (prior.ownHook) mat.onBeforeCompile = prior.hook;
+  else delete (mat as { onBeforeCompile?: unknown }).onBeforeCompile;
+  if (prior.ownKey) mat.customProgramCacheKey = prior.key;
+  else delete (mat as { customProgramCacheKey?: unknown }).customProgramCacheKey;
+  if (prior.ownDefaults) (mat as AttributeDefaults).defaultAttributeValues = prior.defaults;
+  else delete (mat as AttributeDefaults).defaultAttributeValues;
+  delete mat.userData.__burnU;
+  mat.needsUpdate = true;
+  return true;
+}
+
 export function applyBurnHook(
   mat: THREE.Material | null | undefined,
   burnU: BurnUniforms,
 ): boolean {
   if (!mat || !('isMeshStandardMaterial' in mat) || mat.isMeshStandardMaterial !== true) return false;
+  // a program-variant twin (engine/programVariants.ts) burns through its original: the hook, the key and the version
+  // reach the twin from there, whichever of the two the wreck pass meets first
+  mat = programVariantOrigin(mat);
   // shared-material guard: if some cache path ever hands two visuals the
   // same material instance, only the first owns the burn driver — the
   // second visual must not hijack it (its wreck falls back to mats.burnt).
@@ -2928,33 +4694,55 @@ export function applyBurnHook(
   mat.userData.__burnU = burnU;
   const prevHook = typeof mat.onBeforeCompile === 'function' ? mat.onBeforeCompile : null;
   const prevKey = mat.customProgramCacheKey;
+  const prior = {
+    hook: mat.onBeforeCompile, key: prevKey, wrapper: mat.onBeforeCompile,
+    ownHook: Object.prototype.hasOwnProperty.call(mat, 'onBeforeCompile'),
+    ownKey: Object.prototype.hasOwnProperty.call(mat, 'customProgramCacheKey'),
+    defaults: (mat as AttributeDefaults).defaultAttributeValues,
+    ownDefaults: Object.prototype.hasOwnProperty.call(mat, 'defaultAttributeValues'),
+  };
+  BURN_HOOK_PRIOR.set(mat, prior);
+  // (263) a draw whose geometry carries no panels reads 0, the per-point score, never another program's generic value
+  (mat as AttributeDefaults).defaultAttributeValues = { ...(prior.defaults ?? {}), [ARMOR_PAINT_ZONE_ATTRIBUTE]: [0] };
+  const paints = armorPaintMode(mat);
   mat.onBeforeCompile = function (shader, renderer) {
     if (prevHook) prevHook.call(this, shader, renderer);
     Object.assign(shader.uniforms, burnU);
+    shader.uniforms.uApPaint = { value: paints };
+    // (mode-sheen-perf-243) one mask a program: an energy skin compiles through its paint's live chain
+    // (game/juggernautVisual.ts runVehicleHookChain) and outlives a kill, so the sweep can hook the skin and later its
+    // paint (a detail mesh still wearing it): the inner mask stands, the outer adds only its (the same visual's) uniforms
+    if (shader.vertexShader.includes('varying vec3 vBrnW;')) return;
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vBrnW;')
+      .replace('#include <common>', `#include <common>\nvarying vec3 vBrnW;\nattribute float ${ARMOR_PAINT_ZONE_ATTRIBUTE};\n${CRUMPLE_COMMON_GLSL}\n${ARMOR_PAINT_COMMON_GLSL}`)
+      .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>\n${CRUMPLE_NORMAL_GLSL}`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
+transformed += crD;
 {
   vec4 brnP = vec4( transformed, 1.0 );
   #ifdef USE_INSTANCING
     brnP = instanceMatrix * brnP;
   #endif
   vBrnW = ( modelMatrix * brnP ).xyz;
-}`);
+}
+${ARMOR_PAINT_VERTEX_GLSL}`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\n${BURN_COMMON_GLSL}`)
+      .replace('#include <common>', `#include <common>\n${BURN_COMMON_GLSL}\n${ARMOR_PAINT_COMMON_GLSL}`)
       .replace('#include <roughnessmap_fragment>',
-        `${BURN_DIFFUSE_GLSL}\n#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.95, brnM );`)
+        `${BURN_DIFFUSE_GLSL}\n${ARMOR_PAINT_DIFFUSE_GLSL}\n#include <roughnessmap_fragment>\nroughnessFactor = mix( roughnessFactor, 0.95, brnM );\nroughnessFactor = mix( roughnessFactor, 0.85, apFlat );`)
+      .replace('#include <normal_fragment_maps>',
+        '#include <normal_fragment_maps>\nnormal = normalize( mix( normal, nonPerturbedNormal, 0.6 * apFlat ) );')
       .replace('#include <metalnessmap_fragment>',
         '#include <metalnessmap_fragment>\nmetalnessFactor = mix( metalnessFactor, 0.06, brnM );')
       .replace('#include <emissivemap_fragment>',
-        `#include <emissivemap_fragment>\n${BURN_EMISSIVE_GLSL}`);
+        `#include <emissivemap_fragment>\n${BURN_EMISSIVE_GLSL}\n${ARMOR_PAINT_EMISSIVE_GLSL}`);
   };
   // the wrapped shader string differs from unwrapped materials sharing the
   // old cache key — suffix it so the program cache never aliases them
   mat.customProgramCacheKey = function () {
-    return (typeof prevKey === 'function' ? prevKey.call(this) : '') + '|burn-r6';
+    return (typeof prevKey === 'function' ? prevKey.call(this) : '') + '|burn-r8';
   };
+  prior.wrapper = mat.onBeforeCompile;
   mat.needsUpdate = true;
   return true;
 }

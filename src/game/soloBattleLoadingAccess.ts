@@ -1,4 +1,4 @@
-import { createLazyRuntimeOwner } from '../app/lazyRuntimeOwner.ts';
+import { createLazyRuntimeOwner } from '../lazy/lazyRuntimeOwner.ts';
 import type {
   SoloBattleLoadingRuntime,
   SoloBattleLoadingRuntimeOptions,
@@ -10,7 +10,7 @@ type LoadingModule = Pick<
   'createSoloBattleLoadingRuntime'
 >;
 
-export interface SoloBattleLoadingAccess extends SoloBattleLoadingRuntime {
+interface SoloBattleLoadingAccess extends SoloBattleLoadingRuntime {
   preload(): Promise<SoloBattleLoadingRuntime>;
   readonly current: SoloBattleLoadingRuntime | null;
 }

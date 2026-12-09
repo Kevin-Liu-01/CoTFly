@@ -1,13 +1,17 @@
 // Independent first-party AMX-30 B X. Source geometry is a private comparison
 // instrument only. These are authored solids, not a donor or mesh conversion.
 import * as THREE from 'three';
+import { antennaPart } from './antennaPart.ts';
 import { markVehicleNightLens } from '../vehicleNightLighting.ts';
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
 import {roundedTrackContact} from './roundedTrackContact.ts';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { KIT } from './kit.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 import { sourceMachineGun } from './sourceMachineGun.ts';
+import { libraryStationGun } from './libraryRoofMg.ts';
+import { stationFromDrawnGun } from './auxiliaryStation.ts';
 import { blindTube } from './measuredPrimitives.ts';
 import { addAmx30XAftReturn } from './amx30XAftReturn.ts';
 
@@ -17,7 +21,7 @@ const YAW_Z = .285;
 const GUN_X = -.011;
 const GUN_Y = 1.87565;
 const GUN_Z = 1.60;
-export const AMX30_X_DATUMS = Object.freeze({
+const AMX30_X_DATUMS = Object.freeze({
   dims: { hullLengthM: 6.30289, overallLengthM: 9.54869, widthM: 3.11322, heightM: 2.284 },
   turretPivot: [0, YAW_Y, YAW_Z] as const,
   trunnion: [GUN_X, GUN_Y, GUN_Z] as const,
@@ -91,12 +95,15 @@ function hull(P: TankBuilderPort): void {
     equipment(P, 'hullDark', cylZ(.05556, 1.1523, 24), s * 1.2011, 1.4758, -2.4740);
     for (let i = 0; i < 16; i++) equipment(P, 'hullDetail', box(.017, .160, .020), s * 1.421, 1.447, -2.96 + i * .07, 0, 0, s * .68);
     // Paired bow lamps sit on two legs, under their own open guard.
+    // 2026-10-19 (owner float sweep): the inner lamp's legs ended 74 mm over the falling glacis and the guard posts 19 mm;
+    // both now reach it.
     for (const [x,r,y] of [[.83167,.05973,1.39096],[1.02767,.07356,1.39702]]) {
-      equipment(P, 'hullDetail', box(.024, .120, .038), s * x, 1.329, 2.654);
+      if (x < .9) equipment(P, 'hullDetail', box(.024, .219, .038), s * x, 1.2795, 2.654);
+      else equipment(P, 'hullDetail', box(.024, .120, .038), s * x, 1.329, 2.654);
       equipment(P, 'hullDark', cylZ(r, .100, 20), s * x, y, 2.650);
       equipment(P, 'hullGlass', markVehicleNightLens(cylZ(r*.83, .006, 24), 'headlight'), s * x, y, 2.704);
     }
-    for (const x of [.737, 1.108]) equipment(P, 'hullDetail', box(.018, .196, .024), s * x, 1.373, 2.733);
+    for (const x of [.737, 1.108]) equipment(P, 'hullDetail', box(.018, .218, .024), s * x, 1.362, 2.733);
     equipment(P, 'hullDetail', box(.390, .018, .022), s * .9226, 1.471, 2.733);
     equipment(P, 'hullDetail', box(.0846,.0334,.0801),s*.83167,1.4297,2.7407);
   }
@@ -110,7 +117,7 @@ function hull(P: TankBuilderPort): void {
   for (const x of [.1430, .6552]) equipment(P, 'hullDetail', box(.491, .3745, .1977), x, 1.4249, -3.2204);
   // Central drawbar reaches beyond the rear boxes, leaving its pinned throat
   // open. The barrel-inclusive vehicle length includes this actual fitting.
-  equipment(P, 'hullDetail', box(.067, .065, .205), -.0015, .669, -3.2815);
+  equipment(P, 'hullDetail', box(.067, .065, .236), -.0015, .669, -3.2655);     // 2026-10-19 (owner float sweep): reaches the plate (was 28 mm short)
   for (const x of [-.027, .027]) equipment(P, 'hullDetail', box(.014, .178, .173), x, .6635, -3.4678);
   equipment(P, 'hullDark', cylX(.022, .080, 16), -.001, .67, -3.504);
   for (const x of [-.54, .54]) {
@@ -144,7 +151,7 @@ function castSection([z, low, high, foot, lower, middle, upper, roofLeft, roofRi
   return { z: z - YAW_Z, ring: ring.map(([x, y]) => [x, y - YAW_Y]) };
 }
 
-function casting(P: TankBuilderPort): void {
+export function buildAmx30Casting(P: Pick<TankBuilderPort, 'add'>): void {
   const rows: CastRow[] = [
     [-1.861, 1.684, 1.738, .185, .223, .213, .202, .19, .19],
     [-1.60, 1.684, 1.9753, .704, .717, .615, .349, .2765, .2742],
@@ -185,6 +192,15 @@ function roof(P: TankBuilderPort): void {
   const guard = new THREE.ExtrudeGeometry(arc, {depth:.176,bevelEnabled:false,steps:1}).rotateX(Math.PI / 2);
   equipment(P, 'turretDetail', guard, -.553, 2.794, -.235);
   equipment(P, 'turretDetail', cylY(.390, .390, .021, 32), -.553, 2.628, -.235);
+  // 2026-10-19 (owner float sweep): three vision blocks on the 0.43 m circle stood 64 mm over the 0.39 m ring; a low
+  // collar under the circle carries all ten.
+  // 2026-10-21 (float-gaps 230): the collar is an annulus (r .400-.445) standing on the plinth, not a solid disc: the
+  // disc buried the recessed hatch and filled the cupola's open space (amx30X.selftest). Its top stays at 2.707.
+  const collar = new THREE.LatheGeometry([
+    new THREE.Vector2(.400, 0), new THREE.Vector2(.445, 0), new THREE.Vector2(.445, .096),
+    new THREE.Vector2(.400, .096), new THREE.Vector2(.400, 0),
+  ], 32);
+  equipment(P, 'turretDetail', collar, -.553, 2.611, -.235);
   for (const [x,w,z,depth] of [[-.55787,.24894,.03597,.12208],[-.73657,.10847,.03338,.17865]]) {
     equipment(P, 'turretDetail', box(w,.2578,depth),x,2.74327,z);
   }
@@ -209,19 +225,20 @@ function roof(P: TankBuilderPort): void {
   for (const [x,z,seat,base,stem,tip] of [[.65449,-1.18238,1.74097,2.33332,2.51256,3.31302],
     [.79306,.44951,2.283,2.41889,2.59952,3.42382]]) {
     equipment(P, 'turretDetail', cylY(.0413, .0413, base - seat, 20), x, (base + seat) / 2, z);
-    equipment(P, 'turretDark', cylY(.0161, .0161, stem - base + .025, 12), x, (stem + base - .025) / 2, z);
-    equipment(P, 'turretDark', cylY(.0056, .0068, tip - stem + .025, 8), x, (tip + stem - .025) / 2, z);
+    equipment(P, 'turretDark', antennaPart(cylY(.0161, .0161, stem - base + .025, 12)), x, (stem + base - .025) / 2, z);
+    equipment(P, 'turretDark', antennaPart(cylY(.0056, .0068, tip - stem + .025, 8)), x, (tip + stem - .025) / 2, z);
   }
   // Source has an exposed coaxial/AA station attached to the command cupola.
   // The gun body and barrel share this straight axis, supported at the cradle.
   const mg = sourceMachineGun(P, [0, YAW_Y, YAW_Z]);
   mg.add('turretDetail', box(.024, .108, .1437), -1.1258, 2.6484, .0727);
-  mg.add('turretDark', box(.0686, .0772, .3982), -1.1252, 2.7403, .1410);
-  mg.add('turretDark', cylZ(.0255, .512, 16), -1.1255, 2.7551, .5923);
-  mg.add('turretDark', cylZ(.01045, .174, 16), -1.1255, 2.7551, .9345);
-  mg.add('turretDark', box(.09, .027, .15), -1.1252, 2.784, .123);
+  // Owner 2026-10-28 ("... show actual machine guns that need to be actual machine guns of current dimensions"): the
+  // cupola gun is the fleet's 7.62 mm construction at true length (libraryRoofMg.ts libraryStationGun, remote: the
+  // commander fires it from under armour) on the drawn bore, in place of the drawn receiver, rods and cover
+  libraryStationGun(mg, { cls: 'mag', x: -1.1255, boreY: 2.7551, pivotZ: .221 });
   mg.add('turretDetail', box(.262, .0201, .448), -.9464, 2.783, .0921);
-  mg.finish();
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): the exact gun is a working station (auxiliaryStation.ts)
+  stationFromDrawnGun(mg.finish(), { name: 'amx30XRoofGpmg', caliberMm: 7.62 });
   // Round night sight: actual forward-facing aperture, with its support leg.
   equipment(P, 'turretDetail', box(.050, .180, .08), -.894, 2.725, .49);
   equipment(P, 'turretDetail', blindTube(.14165,.119,.249,.135,28), -.89409, 2.86170, .435735);
@@ -248,8 +265,11 @@ function basket(P: TankBuilderPort): void {
       // The lower rail is genuinely inset under the flared upper hoop.
       rail(new THREE.Vector3(side*x*.934,1.811,z*.91),new THREE.Vector3(side*nx*.934,1.811,nz*.91));
       if(i%2===0) {
-        rail(new THREE.Vector3(side*x*.934,1.62,z*.91),new THREE.Vector3(side*x,2.006,z));
-        rail(new THREE.Vector3(side*x*.934,1.62,z*.91),new THREE.Vector3(side*(x-.20),1.68,z*.91));
+        // (release 240: the aft foot, behind the casting over the engine grilles, stands 10 cm higher, over their bars
+        // as the turret turns; it sat 2.5 cm in them at rest)
+        const footY=i>=10?1.72:1.62, kneeY=i>=10?1.75:1.68;
+        rail(new THREE.Vector3(side*x*.934,footY,z*.91),new THREE.Vector3(side*x,2.006,z));
+        rail(new THREE.Vector3(side*x*.934,footY,z*.91),new THREE.Vector3(side*(x-.20),kneeY,z*.91));
       }
     }
   }
@@ -266,10 +286,13 @@ function basket(P: TankBuilderPort): void {
   equipment(P,'turretDetail',box(.974,.027,.697),0,2.130,-1.879,-.226);
   for(const x of[-.468,0,.468])equipment(P,'turretDetail',box(.012,.022,.814),x,2.110,-1.885,-.217);
   for(const x of[-.482,.482])equipment(P,'turretDark',box(.016,.284,.057),x,1.900,-2.280,-.10);
-  for (const side of [-1, 1]) for (let i = 0; i < 2; i++) {
+  // 2026-10-19 (owner float sweep): the inner left discharger stood 42 mm off the casting; each one seats.
+  // 271 (Main: the salvo is the drawn mouths, no decor pair): the 80 mm dischargers are marked launchers, their mouths
+  // (+Y, the narrow end) raked forward and up as the AMX-30B's fire (they leaned aft at -0.65, which no launch allows)
+  for (const side of [-1, 1]) for (let i = 0; i < 2; i++) P.snapGroup(`amx30-discharger-${side}-${i}`, () => {
     equipment(P, 'turretDetail', box(.065, .10, .065), side * (.85 - i * .15), 1.948, -1.41 - i * .17);
-    equipment(P, 'turretDetail', cylY(.050, .056, .255, 16), side * (.85 - i * .15), 2.033, -1.43 - i * .17, -.65, side * .2);
-  }
+    equipment(P, 'turretDetail', markSmokeTube(cylY(.050, .056, .255, 16), [0, 1, 0]), side * (.85 - i * .15), 2.033, -1.43 - i * .17, .65, side * .2);
+  }, { reachM: .05 });
 }
 
 function gun(P: TankBuilderPort): void {
@@ -290,7 +313,12 @@ function gun(P: TankBuilderPort): void {
   for (const x of [.839, 1.317]) add('gunMount', box(.027, .529, .25), x, 2.061, 1.657);
   for (const y of [1.810, 2.320]) add('gunMount', box(.501, .025, .25), 1.078, y, 1.657);
   add('gunMount', box(.501, .529, .024), 1.078, 2.061, 1.521);
-  add('gunMountDark', box(.451, .469, .009), 1.078, 2.062, 1.665);
+  // 2026-10-19 (owner float sweep): the hood stood 174 mm outboard of the mantlet and its window panel only met the
+  // walls edge-on; a bracket arm carries the hood and the panel runs into the walls.
+  add('gunMount', box(.27, .12, .16), .715, 1.95, 1.60);
+  // 2026-10-21 (float-gaps 230): the glass keeps its source surface (z 1.680, amx30X.selftest); the dark panel behind
+  // it grows 7.5 mm forward from its unchanged back face so the glass sits 1 mm into it instead of 6.5 mm clear.
+  add('gunMountDark', box(.46, .469, .0165), 1.078, 2.062, 1.66875);
   add('gunMountGlass', box(.421, .430, .004), 1.078, 2.062, 1.678);
   // Separate coax tube and its through-mantlet socket.
   add('gunMountDark', cylZ(.054, .23, 20), .412, 1.859, 1.919);
@@ -300,9 +328,15 @@ function gun(P: TankBuilderPort): void {
   // Source has a long tapered rear jacket, a step at4.22m, and a separate
   // terminal collar. Circular construction uses the area-equivalent radius
   // of the slightly elliptical source sections, without warping the oracle.
+  // Owner 2026-09-22 ("the point of adding holes instead of carving them into
+  // the barrel is that we save on triangles"): the jacket is closed at the
+  // source tip. Until then it turned into the blind 105 mm bore (radius .0525)
+  // down to the floor at 5.680, a 0.3144 m recess that sat entirely behind the
+  // factory's dark mouth disc; the depth stays recorded here and in
+  // amx30X.selftest.mjs.
   const rows = [[2.12637,.15665],[4.216,.13070],[4.23,.11710],
     [5.775,.10160],[5.795,.11330],[5.827,.11300],[5.868,.08160],
-    [5.99439,.08160],[5.99439,.0525],[5.680,.0525],[5.680,0],[2.12637,0]];
+    [5.99439,.08160],[5.99439,0],[2.12637,0]];
   const jacket = new THREE.LatheGeometry(rows.map(([z,r]) => new THREE.Vector2(r,z - GUN_Z)),32).rotateX(Math.PI / 2);
   P.add('gun', jacket);
   P.muzzleZ = AMX30_X_DATUMS.muzzleZ - GUN_Z;
@@ -313,21 +347,21 @@ export function buildAmx30X(P: TankBuilderPort): void {
   P.turretG.position.set(0, YAW_Y, YAW_Z);
   P.gunG.position.set(GUN_X, GUN_Y - YAW_Y, GUN_Z - YAW_Z);
   hull(P);
+  // 2026-09-17 ground datum: the flat run stands the shoe soles on hull y = 0 for the fleet-standard band
+  // (KIT.groundSeatBotY) — the loop, its rounded contact and cfg.botY share one datum.
+  const shoeDims = { padHeight: .035, grouserHeight: .008, webHeight: .014, hornHeight: .085, pinRadius: .007, pinCentreY: 0 };
+  const botY = KIT.groundSeatBotY(P.spec, { trackTh: .024, trackShoeDimensions: shoeDims });
   P.gear = KIT.buildRunningGear(P, {
-    style: 'rubber', wheelR: .36545, wheelW: .4005, wheelY: .41638,
-    // Native decorative hubs otherwise protrude96mm past the independently
-    // measured400.5mm road-wheel envelope. Keep the rubber and axle fixed.
-    wheelFaceDepthScale: .6751,
-    // A finite tire ring exposes the recessed painted dish. A capped rubber
-    // cylinder covers it completely after the measured face-depth correction.
-    // The 314 mm opening overlaps the 328.9 mm steel rim without changing
-    // the axle, rolling radius or dish position.
-    wheelTireInnerRadiusM: .314,
-    wheelZs: [...AMX30_X_DATUMS.wheelStations], xc: 1.2548, trackW: .5715, trackTh: .010,
+    // owner 2026-09-22 ("standardize our wheels across NATIONS"): the road-wheel face is the France cold-war
+    // construction (AMX-40 donor, nationWheelSets.ts), fitted by the running-gear builder into this hull's own wheel envelope.
+    // Tire width .395 (round 40 axial fit): the AMX-40 face is 0.94 x its radius wide; the .4005 lower bound
+    // stretched it to 1.16 of its proportion, just past the 1.15 window.
+    style: 'rubber', wheelR: .36545, wheelW: .395, wheelY: .41638,
+    wheelZs: [...AMX30_X_DATUMS.wheelStations], xc: 1.2548, trackW: .5715, trackTh: .024, // fleet track standard 2026-09-12 (owner: apply everywhere)
     // Object_6/8 has a 75 mm lower shell, intersecting the measured wheel
     // bottoms by 25 mm. The seated 43 mm outer shoe plus 4 mm projecting
     // web fits below those axles; the separate source guide rises 85 mm.
-    trackShoeDimensions: { padHeight: .035, grouserHeight: .008, webHeight: .008, hornHeight: .085, pinRadius: .007, pinCentreY: 0 },
+    trackShoeDimensions: shoeDims,
     // Physical wheel casting radii are unchanged. trackR is the native
     // engagement datum before its fixed wrap allowance, not a smaller wheel.
     sprocket: { z: -2.90252, y: .78493, r: .36207, trackR: .304,
@@ -341,16 +375,17 @@ export function buildAmx30X(P: TankBuilderPort): void {
     rollerR: .16434, returnRollerWidthM: .1873, returnRollerInsetM: .0982, shoeWidthScale: .9346,
     loopPoints: roundedTrackContact(KIT.trackLoopPoints({
       idler:{z:2.86334,y:.77268,r:.314},sprocket:{z:-2.90252,y:.78493,r:.304},
-      botY:.0425,topY:1.129,sag:.022,
+      botY,topY:1.129,sag:.022,
       contact:KIT.runningGearContactPatch(AMX30_X_DATUMS.wheelStations,.36545),
+      endWheels:KIT.endRoadWheels(AMX30_X_DATUMS.wheelStations,KIT.seatedWheelY(botY,.024,.36545),.36545),
       supports:[-2.21193,-1.33211,-.35206,.62792,1.60837].map(z=>({z,y:1.11289})),
-    }),.0425,.37388),
+    }),botY,.37388),
     rigidLinkChords:true,
-    topY: 1.129, botY: .0425, paintedEnds: true, arms: true, coveredTop: false,
+    topY: 1.129, botY, paintedEnds: true, arms: true, coveredTop: false,
   });
-  casting(P); roof(P); basket(P); gun(P);
+  buildAmx30Casting(P); roof(P); basket(P); gun(P);
   P.topY = AMX30_X_DATUMS.overallHeightM - YAW_Y;
-  P.hullG.userData.xRebuild = { candidate: 'amx30_x', independent: true, datumVersion: 1, sourceLocalOnly: true };
+  P.hullG.userData.xRebuild = { candidate: 'amx30b', independent: true, datumVersion: 1, sourceLocalOnly: true };
 }
 
-export const AMX30_X_PROFILES = { amx30_x: { build: buildAmx30X } } as const;
+export const AMX30_X_PROFILES = { amx30b: { build: buildAmx30X } } as const;

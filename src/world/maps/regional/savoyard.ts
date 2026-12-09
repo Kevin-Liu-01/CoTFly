@@ -1,0 +1,918 @@
+// src/world/maps/regional/savoyard.ts — the Savoyard kit (Glacier Pass: the Col du Mont-Cenis, April 1945; map-revival
+// lane 2, 2026-10-05). The high Maurienne and the pass: houses of grey gneiss rubble bedded in lime, the window and
+// door openings framed in a band of whitewash, under broad low roofs of lauzes (thick split stone slabs) on heavy
+// larch frames that reach far out over the gable; the hayloft's gable boarded in larch with gaps for the air; a larch
+// gallery across the gable front at the upper floor; small deep windows with plank shutters; the stone stacks capped
+// with a slab. The mazots — log granaries on stone mushrooms — and the open woodsheds; the long barns with their earth
+// ramp up to the hayloft door; the chapels with their stone bell turrets and porches; the parish church with its
+// tin-clad bulb; the old hospice of the pass, three storeys under a hipped roof; the Italian frontier guard's barracks
+// (the plateau was Italian until 1947: rendered in ochre, regular windows, grey shutters); and the works of the 1930s
+// Alpine line (the Vallo Alpino) — concrete blockhouses with their slit embrasures and observation cupolas. Some
+// houses stand roofless after the April 1945 fighting.
+import { logWork } from './goral.ts';
+import {
+  LocalFrame, PartSink, faceBox, facePoint, pick, rgb, shade,
+  type Face, type Rgb, type Vec3,
+} from './geometry.ts';
+import {
+  buildHouse, emitRoof, holedBox, holedPolygon, recordShaft, roofCrown, roofGeometry, wallPolygon, windowRhythm,
+  type HouseDialect, type HouseFrame, type Opening, type RoofSpec,
+} from './house.ts';
+import { doorUnit, gateUnit, windowUnit, type WindowStyle } from './openings.ts';
+import { woodpile } from './dressing.ts';
+import { openShed } from './outbuildings.ts';
+import type { ArchitectureStyle, RegionalBuildContext, RegionalBuilder } from './types.ts';
+import { valloBlockhaus } from '../fortKit.ts'; // the tower plot's blockhouse (props census #5, lane B)
+
+/** Larch weathered silver-brown, a darker larch, the old red and green paints, the barracks' grey-green. */
+const JOINERY: readonly Rgb[] = [0x6b5a44, 0x56483a, 0x4f5f4a, 0x6e3428, 0x5f6a66].map(rgb);
+const LARCH = rgb(0x5e4b38), LARCH_DARK = rgb(0x3f3328), IRON = rgb(0x26282a), TIN = rgb(0x8a9090), BELL = rgb(0x6a5a3a);
+const SHINGLE = rgb(0x3e3a36);
+
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+/**
+ * Where the walls stand: the base geometry's measured box (ctx.bounds) less the kit's own overhang on its x and z sides
+ * (the coordinator's rule, 2026-10-05: a kit building fills the base's bounds, so no gap opens between two buildings).
+ */
+function wallsIn(ctx: RegionalBuildContext, ex: number, ez: number): { cx: number; cz: number; w: number; d: number } {
+  const b = ctx.bounds;
+  return { cx: (b.minX + b.maxX) / 2, cz: (b.minZ + b.maxZ) / 2, w: b.maxX - b.minX - 2 * ex, d: b.maxZ - b.minZ - 2 * ez };
+}
+const uvOffset = (ctx: RegionalBuildContext): [number, number] => [ctx.rng() * 7.31, ctx.rng() * 5.17];
+
+interface SavoyardState {
+  rng: () => number;
+  window: WindowStyle;
+  joinery: Rgb;
+  door: Rgb;
+  litShare: number;
+  mobile: boolean;
+}
+
+function stateFor(ctx: RegionalBuildContext): SavoyardState {
+  const rng = ctx.rng;
+  const joinery = pick(rng, JOINERY);
+  return {
+    rng, joinery, door: shade(pick(rng, [LARCH, LARCH_DARK, joinery]), 0.9 + rng() * 0.15),
+    window: {
+      frame: shade(LARCH, 0.9), frameWidth: 0.06, frameOut: 0.04, bars: rng() < 0.7 ? 'six' : 'cross',
+      // the whitewashed band round the openings of the grey stone houses (Bessans, Bonneval)
+      surround: { bucket: 'plaster', width: 0.16, out: 0.012, lintel: 0.2 },
+      sill: { bucket: 'stone', out: 0.08 },
+      shutters: { colour: joinery, kind: 'plank', closed: 0.3 },
+    },
+    litShare: 0.3,
+    mobile: ctx.tier === 'mobile',
+  };
+}
+
+/**
+ * The patron saint's fresco over a door (props census #5, lane B 2026-10-15): its ochre frame and the painting in faded
+ * earth pigments, never the dark (a dark panel on the render read as an opening painted on the wall).
+ */
+const FRESCO: Rgb = rgb(0xd6c6a2);
+function fresco(sink: PartSink, f: Face, y: number, w: number, h: number): void {
+  faceBox(sink, 'plaster2', f, 0, y, 0.012, w + 0.3, h + 0.28, 0.02, { decor: true });
+  faceBox(sink, 'structureMetal', f, 0, y, 0.024, w, h, 0.01, { decor: true, colour: FRESCO });
+  faceBox(sink, 'structureMetal', f, 0, y + h * 0.08, 0.03, w * 0.34, h * 0.62, 0.004, { decor: true, colour: shade(FRESCO, 0.82) });
+  // (props census r2 sweep, Lane C 2026-10-16: the fresco read as a plate painted flat on the render) its moulded frame,
+  // an aedicule's jambs, sill and head standing 14 cm proud round it, the head a little deeper (its drip)
+  const fo = { decor: true, shade: 0.94 };
+  faceBox(sink, 'plaster2', f, 0, y - h / 2 - 0.06, 0.07, w + 0.24, 0.12, 0.14, fo);
+  faceBox(sink, 'plaster2', f, 0, y + h / 2 + 0.07, 0.08, w + 0.32, 0.14, 0.16, fo);
+  for (const s of [-1, 1]) faceBox(sink, 'plaster2', f, s * (w / 2 + 0.06), y, 0.07, 0.12, h, 0.14, fo);
+}
+
+function dialect(st: SavoyardState): HouseDialect {
+  return {
+    window: (sink, face, o, y0) => windowUnit(sink, face, o.u, y0 + o.y0, o.w, o.h,
+      o.kind === 'loft' ? { ...st.window, shutters: null, bars: 'none', surround: null } : st.window, st.rng, o.kind === 'loft' ? 0 : st.litShare),
+    door: (sink, face, o, y0, frame) => {
+      if (o.kind === 'gate') {
+        gateUnit(sink, face, o.u, y0 + o.y0, o.w, o.h, shade(st.door, 0.9), { bucket: 'stone', width: 0.24, out: 0.06 });
+        return;
+      }
+      // an upper door opens onto its gallery or its ramp: no steps up to it from the ground
+      doorUnit(sink, face, o.u, y0 + o.y0, o.w, o.h, {
+        leaf: st.door, frame: { bucket: 'plaster', width: 0.2, out: 0.012, arch: o.w > 1.25 },
+        steps: o.storey === 0 ? { bucket: 'stone' } : null, leafKind: 'plank', transom: false,
+      }, frame.floors[o.storey] + o.y0);
+    },
+  };
+}
+
+/** A lauze roof: thick split slabs on a heavy frame, low, reaching far out over the gables. */
+const lauze = (pitch: number, eave: number, verge: number, kind: RoofSpec['kind'] = 'gable'): RoofSpec =>
+  ({ kind, pitchDeg: pitch, eave, verge: kind === 'hip' ? eave : verge, thickness: 0.34, bucket: 'roof', ridge: 'saddle' });
+
+/** The purlin ends and the ridge beam showing under a deep verge (the frame that carries the lauzes). */
+function purlins(sink: PartSink, frame: HouseFrame, colour: Rgb): void {
+  const rg = frame.roof, spec = frame.spec;
+  if (rg.kind !== 'gable') return;
+  const verge = spec.roof.verge;
+  if (verge < 0.4) return;
+  const z1 = rg.halfD + verge - 0.06;
+  for (const t of [0, 0.5, 0.92]) {
+    const x = rg.s * t;
+    const y = rg.ridgeY - x * rg.tanP - 0.18;
+    for (const side of t === 0 ? [0] : [-1, 1]) {
+      sink.span('structureWood', side * x - 0.11, y - 0.2, -z1, side * x + 0.11, y, z1, { colour, decor: true, shadow: true });
+    }
+  }
+}
+
+/**
+ * April's snow against a house (round 2, gauntlet wave 109b: "walls meeting the snow on a hard line with no drift or
+ * path"): a bank along each wall of the ground storey, deeper where the wind piled it, run past the corners so the
+ * banks meet there, and cut away before every ground-floor door and gate (the trodden way out); the props' snow cap
+ * whitens its slope. Its foot runs 0.35 m under the floor, so on a gentle slope it meets the ground. Dressing, built
+ * only on a snowbound map.
+ */
+function drifts(sink: PartSink, frame: HouseFrame, openings: readonly Opening[], look: () => number): void {
+  const foot = -0.35;
+  for (const name of ['front', 'back', 'left', 'right'] as const) {
+    const face = frame.faces[name], half = face.width / 2;
+    const out = 0.7 + look() * 0.3;
+    const cuts = openings.filter((o) => o.face === name && o.storey === 0 && (o.kind === 'door' || o.kind === 'gate'))
+      .map((o) => [o.u - o.w / 2 - 0.45, o.u + o.w / 2 + 0.45] as const).sort((a, b) => a[0] - b[0]);
+    let u = -half - out * 0.8;
+    const runs: Array<[number, number]> = [];
+    for (const [c0, c1] of cuts) { if (c0 > u) runs.push([u, c0]); u = Math.max(u, c1); }
+    if (half + out * 0.8 > u) runs.push([u, half + out * 0.8]);
+    for (const [u0, u1] of runs) {
+      if (u1 - u0 < 0.6) continue;
+      const h0 = 0.3 + look() * 0.35, h1 = 0.3 + look() * 0.35;
+      const a = facePoint(face, u0, h0, 0.01), b = facePoint(face, u1, h1, 0.01);
+      const c = facePoint(face, u1, foot, out), d = facePoint(face, u0, foot, out);
+      const opts = { decor: true } as const;
+      sink.polygon('plaster', [a, d, c, b], opts);
+      sink.polygon('plaster', [a, facePoint(face, u0, foot, 0.01), d], opts);
+      sink.polygon('plaster', [b, c, facePoint(face, u1, foot, 0.01)], opts);
+      // (the buildings stream, 2026-10-13, the integrity check: a drift runs on past the wall's ends, where no wall stands
+      // behind it, so from beside the corner its open back showed) its back closed beyond each end of the wall, facing in
+      const hAt = (uu: number): number => h0 + (h1 - h0) * (uu - u0) / (u1 - u0);
+      for (const [ua, ub] of [[u0, Math.min(u1, -half)], [Math.max(u0, half), u1]]) {
+        if (ub - ua < 0.02) continue;
+        sink.polygon('plaster', [facePoint(face, ub, foot, 0.01), facePoint(face, ua, foot, 0.01), facePoint(face, ua, hAt(ua), 0.01),
+          facePoint(face, ub, hAt(ub), 0.01)], opts);
+      }
+    }
+  }
+}
+
+/**
+ * The larch gallery across a gable at the upper floor: the deck on beam ends, a railing of sawn boards, the corner
+ * posts carrying it to the verge.
+ */
+function gallery(sink: PartSink, face: Face, floorY: number, w: number, depth: number, roofY: number, colour: Rgb, fine: boolean): void {
+  const c = { colour, decor: true } as const;
+  faceBox(sink, 'structureWood', face, 0, floorY - 0.06, depth / 2, w, 0.12, depth, { ...c, shadow: true });
+  for (const u of [-w / 2 + 0.15, 0, w / 2 - 0.15]) faceBox(sink, 'structureWood', face, u, floorY - 0.24, depth / 2, 0.16, 0.22, depth, c);
+  faceBox(sink, 'structureWood', face, 0, floorY + 0.95, depth - 0.05, w, 0.09, 0.09, c);
+  for (const s of [-1, 1]) {
+    faceBox(sink, 'structureWood', face, s * (w / 2 - 0.05), floorY + 0.95, depth / 2, 0.09, 0.09, depth, c);
+    faceBox(sink, 'structureWood', face, s * (w / 2 - 0.06), (floorY + roofY) / 2, depth - 0.06, 0.12, roofY - floorY, 0.12, c);
+  }
+  // the boards of the railing, each 12 cm, a gap between
+  const n = Math.max(6, Math.round(w / 0.2));
+  for (let k = 0; k < n; k++) {
+    faceBox(sink, 'structureWood', face, -w / 2 + (k + 0.5) * w / n, floorY + 0.5, depth - 0.05, 0.12, 0.84, 0.025,
+      { ...c, ...(fine ? { fine: true } : {}) }, 'caps');
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ the houses
+
+/**
+ * The Maurienne house (the base alpine house's plot): two storeys of rubble, the openings framed in whitewash, the
+ * hayloft's gable boarded in larch, the lauze roof deep over the gables, a larch gallery across the front gable,
+ * a slab-capped stack, firewood under the eaves.
+ */
+const maison: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const rng = st.rng, look = ctx.variant;
+  const fit = wallsIn(ctx, 0.62, 0.8);
+  const W = clamp(fit.w, 6.0, 9.4), D = clamp(fit.d, 7.6, 12);
+  sink.placed(0, fit.cx, 0, fit.cz, () => {
+    const openings: Opening[] = [
+      { face: 'front', storey: 0, kind: 'door', u: (rng() - 0.5) * W * 0.3, w: 1.1, y0: 0, h: 2.05 },
+      { face: 'front', storey: 1, kind: 'door', u: (rng() - 0.5) * W * 0.25, w: 0.9, y0: 0, h: 1.95 },
+    ];
+    for (const face of ['right', 'left'] as const) {
+      for (const o of windowRhythm(face, 0, D, { w: 0.6, h: 0.75, sill: 1.0, spacing: 2.6, margin: 1.3, max: 3 })) if (rng() < 0.8) openings.push(o);
+      for (const o of windowRhythm(face, 1, D, { w: 0.65, h: 0.8, sill: 0.8, spacing: 2.6, margin: 1.3, max: 3 })) if (rng() < 0.75) openings.push(o);
+    }
+    for (const o of windowRhythm('front', 0, W, { w: 0.6, h: 0.75, sill: 1.0, spacing: 2.2, margin: 1.0, max: 2,
+      avoid: [[openings[0].u - 0.6, openings[0].u + 0.6]] })) openings.push(o);
+    for (const o of windowRhythm('front', 1, W, { w: 0.65, h: 0.8, sill: 0.8, spacing: 2.2, margin: 1.0, max: 2,
+      avoid: [[openings[1].u - 0.5, openings[1].u + 0.5]] })) openings.push(o);
+    // the hayloft's ventilation slits in the boarded gables
+    openings.push({ face: 'back', storey: 1, kind: 'loft', u: 0, w: 1.0, y0: 1.2, h: 0.6 });
+    const frame = buildHouse(sink, {
+      w: W, d: D, plinth: { h: 0.2, out: 0.06, bucket: 'stone' }, storeys: [{ h: 2.55, wall: 'stone' }, { h: 2.35, wall: 'stone' }],
+      roof: lauze(23 + rng() * 4, 0.7, 0.95), gableBucket: 'wood', openings,
+      chimneys: [{ x: (rng() - 0.5) * W * 0.3, z: (rng() < 0.5 ? -1 : 1) * D * 0.18, sx: 0.7, sz: 0.7, above: 0.9, bucket: 'stone', cap: 'slab' }],
+      gutters: null, verge: null, reveal: 0.42, spall: null,
+    }, dialect(st));
+    purlins(sink, frame, LARCH_DARK);
+    if (ctx.snowCap) drifts(sink, frame, openings, look);
+    const f = frame.faces.front;
+    gallery(sink, f, frame.floors[1], W - 0.4, 0.95, frame.eaveY + 0.2, shade(LARCH, 0.95), true);
+    sink.dressing(st.mobile, () => {
+      const side = rng() < 0.5 ? frame.faces.right : frame.faces.left;
+      woodpile(sink, side, -side.width / 2 + 0.6, side.width / 2 - 0.6, 1.3 + look() * 0.4, look);
+    });
+  });
+  return sink.finish();
+};
+
+/**
+ * The grange (the base log cabin's plot): a byre and hayloft of rubble under a lauze roof, the gable boarded in larch,
+ * the stable door under a heavy lintel; on some, the log hayloft set on the stone byre (the mazot-built upper floor).
+ */
+const grange: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const rng = st.rng, look = ctx.variant;
+  const fit = wallsIn(ctx, 0.42, 0.55);
+  const W = clamp(fit.w, 4.6, 6.6), D = clamp(fit.d, 5.4, 7.6);
+  sink.placed(0, fit.cx, 0, fit.cz, () => {
+    const logs = rng() < 0.45;
+    const openings: Opening[] = [
+      { face: 'front', storey: 0, kind: 'door', u: (rng() - 0.5) * W * 0.25, w: 1.05, y0: 0, h: 1.85 },
+      { face: 'right', storey: 0, kind: 'window', u: (rng() - 0.5) * D * 0.3, w: 0.45, h: 0.5, y0: 1.2 },
+    ];
+    if (!logs) openings.push({ face: 'front', storey: 0, kind: 'loft', u: 0, w: 0.8, h: 0.7, y0: 2.0 });
+    // (the building census's world pass, 227: on a slope a corner stood 5 cm over the ground) the walls' rubble footing
+    // under them, down into the slope, its course showing a hand over the ground (a ground-contact solid stands to 6 cm:
+    // the grange's collision down with it)
+    sink.span('stone', -W / 2 - 0.04, -0.5, -D / 2 - 0.04, W / 2 + 0.04, 0.08, D / 2 + 0.04);
+    const frame = buildHouse(sink, {
+      w: W, d: D, plinth: null, storeys: logs ? [{ h: 2.1, wall: 'stone' }, { h: 1.7, wall: 'wood' }] : [{ h: 2.9, wall: 'stone' }],
+      roof: lauze(25 + rng() * 4, 0.5, 0.7), gableBucket: 'wood', openings,
+      chimneys: [], gutters: null, verge: null, reveal: 0.38, spall: null,
+    }, dialect({ ...st, litShare: 0.1 }));
+    purlins(sink, frame, LARCH_DARK);
+    if (ctx.snowCap) drifts(sink, frame, openings, look);
+    // (props census #15, Lane C 2026-10-16: "the log hayloft is a flat wood-print face with 0.44 m square boxes stacked
+    // at the corners") the hayloft laid in hewn larch courses, saddle-notched, their ends running past the corners
+    if (logs) logWork(sink, frame, [1], look, MAZOT_LIGHT, ctx.tier === 'mobile', 0.26);
+  });
+  return sink.finish();
+};
+
+/** What the mazot's log courses stop at round its door (goral.ts logWork reads only a door's frame). */
+const MAZOT_LIGHT: WindowStyle = { frame: LARCH_DARK, frameWidth: 0.05, frameOut: 0.03, bars: 'none', surround: null, sill: null, shutters: null };
+
+/**
+ * The mazot (granary): a box of larch logs raised on stone mushrooms (a post and a flat cap slab against the rats),
+ * a heavy plank door with iron strap hinges, a lauze roof with deep verges.
+ */
+const mazot: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const look = ctx.variant;
+  const fit0 = wallsIn(ctx, 0.36, 0.5), fit = { ...fit0, cz: fit0.cz - 0.35 };
+  const W = clamp(fit.w, 3.0, 4.4), D = clamp(fit0.d - 0.7, 3.6, 5.4);
+  sink.placed(0, fit.cx, 0, fit.cz, () => {
+    const lift = 0.85;
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      const x = sx * (W / 2 - 0.3), z = sz * (D / 2 - 0.3);
+      sink.cylinder('stone', [x, -0.3, z], 'y', lift + 0.15, 0.2, 7, {}, 0.17);
+      sink.cylinder('stone', [x, lift - 0.15, z], 'y', 0.15, 0.42, 9, {}, 0.38);
+    }
+    sink.placed(0, 0, lift, 0, () => {
+      const frame = buildHouse(sink, {
+        w: W, d: D, plinth: null, storeys: [{ h: 2.0, wall: 'wood' }],
+        roof: lauze(26, 0.4, 0.7), gableBucket: 'wood', openings: [{ face: 'front', storey: 0, kind: 'door', u: 0, w: 0.85, y0: 0, h: 1.55 }],
+        chimneys: [], gutters: null, verge: null, reveal: 0.12,
+      }, {
+        window: () => {},
+        door: (s, face, o, y0) => {
+          doorUnit(s, face, o.u, y0 + o.y0, o.w, o.h, { leaf: shade(LARCH_DARK, 0.9), frame: { bucket: 'structureWood', width: 0.12, out: 0.05, colour: LARCH_DARK }, steps: null, leafKind: 'plank' });
+          for (const t of [0.25, 0.75]) faceBox(s, 'structureMetal', face, o.u - 0.12, y0 + o.y0 + o.h * t, 0.03, 0.55, 0.05, 0.015, { colour: IRON, decor: true, fine: true });
+        },
+      });
+      purlins(sink, frame, LARCH_DARK);
+      // (props census #22, Lane C 2026-10-16: "between the corner stubs every wall is a flat larch print") the walls laid
+      // in hewn larch courses, saddle-notched, their ends running past the corners, cut at the door (goral.ts logWork)
+      logWork(sink, frame, [0], look, MAZOT_LIGHT, ctx.tier === 'mobile', 0.24);
+    });
+    // the step up to the door: a stone block
+    sink.span('stone', -0.5, -0.3, D / 2 + 0.05, 0.5, lift - 0.25, D / 2 + 0.7);
+  });
+  return sink.finish();
+};
+
+/**
+ * The open woodshed (bûcher; the props census #17, 2026-10-15, the judges: "larch posts on stone pads with knee braces,
+ * a sill and wall plate, vertical larch boards with gaps as separate members on three sides, rafters, and a lauze roof
+ * of thick stone slabs in courses with a ridge; keep the woodpile"): built member by member (outbuildings.ts openShed)
+ * on stone pads, the larch boards standing with an air gap, the lauzes laid in thick irregular courses; open to +x.
+ */
+function bucher(ctx: RegionalBuildContext, yard = false): ReturnType<RegionalBuilder> {
+  const sink = new PartSink(uvOffset(ctx));
+  const look = ctx.variant;
+  // a yard's shed opens to its +z (the yard): built in a frame turned a quarter, its plot's sides swapped
+  if (yard) sink.placed(-Math.PI / 2, 0, 0, 0, () => bucherBody(sink, ctx, look, ctx.info.d, ctx.info.w));
+  else bucherBody(sink, ctx, look, ctx.info.w, ctx.info.d);
+  return sink.finish();
+}
+
+function bucherBody(sink: PartSink, ctx: RegionalBuildContext, look: () => number, pw: number, pd: number): void {
+  const W = clamp(pw - 0.6, 2.2, 4.4), D = clamp(pd - 0.6, 2.4, 5.4);
+  const pile = 1.4 + look() * 0.4;
+  openShed(sink, { W, D, hLo: 2.05, pitchDeg: 20, back: true, ends: true, pile, block: look() < 0.5, mobile: ctx.tier === 'mobile' }, {
+    timber: LARCH, post: 0.18, pad: { bucket: 'stone', size: 0.38, top: 0.24 },
+    cladding: 'gapped', boards: [shade(LARCH, 0.9), shade(LARCH, 1.08), shade(LARCH_DARK, 1.2)], boardW: 0.22, gap: 0.03, trim: LARCH_DARK,
+    covering: 'lauze', roofBucket: 'roof', eave: 0.4, verge: 0.3,
+  }, look);
+}
+
+// ------------------------------------------------------------------------------------------------ the pass's buildings
+
+/**
+ * The chapel: rubble under white render, a lauze roof, the stone bell turret over the front gable (four piers and a
+ * pyramid of lauzes, its bell), a porch on two larch posts before the door, a painted panel over it.
+ */
+const chapelle: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const fit = wallsIn(ctx, 0.48, 0.1);
+  const W = clamp(fit.w, 4.4, 6.4), porch = 1.6, D = clamp(fit.d - porch, 5.6, 9.0);
+  const zc = -porch / 2;
+  sink.placed(0, fit.cx, 0, fit.cz, () => {
+    const H = 4.3;
+    sink.placed(0, 0, 0, zc, () => {
+      const frame = buildHouse(sink, {
+        w: W, d: D, plinth: { h: 0.3, out: 0.06, bucket: 'stone' }, storeys: [{ h: H, wall: 'plaster' }],
+        roof: lauze(30, 0.45, 0.5), gableBucket: 'plaster',
+        openings: [{ face: 'front', storey: 0, kind: 'door', u: 0, w: 1.25, y0: 0, h: 2.4 },
+          { face: 'right', storey: 0, kind: 'window', u: 0, w: 0.6, h: 1.0, y0: 2.0 }, { face: 'left', storey: 0, kind: 'window', u: 0, w: 0.6, h: 1.0, y0: 2.0 }],
+        chimneys: [], gutters: null, verge: null, reveal: 0.4,
+      }, {
+        ...dialect(st),
+        // (a chapel's small lights unshuttered: open shutters laid on the render read as plates)
+        window: (s, face, o, y0) => windowUnit(s, face, o.u, y0 + o.y0, o.w, o.h, { ...st.window, shutters: null }, st.rng, 0.2),
+        door: (s, face, o, y0) => doorUnit(s, face, o.u, y0 + o.y0, o.w, o.h, {
+          leaf: LARCH_DARK, frame: { bucket: 'stone', width: 0.24, out: 0.06, arch: true }, steps: { bucket: 'stone' }, leafKind: 'plank',
+        }, y0 + o.y0),
+      });
+      if (ctx.snowCap) drifts(sink, frame, frame.spec.openings, ctx.variant);
+      const f = frame.faces.front;
+      // the painted panel over the door (the patron saint), its ochre frame
+      fresco(sink, f, 3.55, 1.2, 0.72);
+      // the bell turret on the front gable's apex: four stone piers, its bell, a lauze pyramid
+      const ridge = frame.roof.ridgeY, tz = D / 2 - 0.65, b = 0.48;
+      // (props census #5: the turret a crown of the roof in the house's plan: it falls with its roof section)
+      const capTop = ridge + 1.62 + (b + 0.16) * Math.tan(40 * Math.PI / 180) + 0.12 + 0.8;
+      roofCrown(sink, frame, { kind: 'belfry', x0: -b - 0.16, x1: b + 0.16, z0: tz - b - 0.16, z1: tz + b + 0.16, y0: ridge - 0.6, y1: capTop, bucket: 'stone' }, () => {
+        sink.span('stone', -b - 0.1, ridge - 0.6, tz - b - 0.1, b + 0.1, ridge + 0.25, tz + b + 0.1);
+        for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+          sink.span('stone', sx * b - 0.14, ridge + 0.25, tz + sz * b - 0.14, sx * b + 0.14, ridge + 1.45, tz + sz * b + 0.14);
+        }
+        sink.span('stone', -b - 0.16, ridge + 1.45, tz - b - 0.16, b + 0.16, ridge + 1.62, tz + b + 0.16);
+        sink.cylinder('structureMetal', [0, ridge + 0.55, tz], 'y', 0.5, 0.26, 8, { colour: BELL, decor: true }, 0.13);
+        // (the bell hung 5 cm under nothing, props census #5: its headstock beam across two bearers, each from pier to pier)
+        for (const sx of [-1, 1]) sink.span('structureWood', sx * b - 0.06, ridge + 1.15, tz - b - 0.1, sx * b + 0.06, ridge + 1.25, tz + b + 0.1, { colour: LARCH_DARK, decor: true });
+        sink.span('structureWood', -b, ridge + 1.05, tz - 0.05, b, ridge + 1.15, tz + 0.05, { colour: LARCH_DARK, decor: true });
+        const cap: RoofSpec = { kind: 'hip', pitchDeg: 40, eave: 0.12, verge: 0.12, thickness: 0.12, bucket: 'roof', ridge: null };
+        sink.placed(0, 0, 0, tz, () => emitRoof(sink, roofGeometry(2 * b + 0.32, 2 * b + 0.32, ridge + 1.62, cap), cap));
+        const tip = ridge + 1.62 + (b + 0.16) * Math.tan(40 * Math.PI / 180) + 0.12;
+        sink.span('structureMetal', -0.03, tip - 0.05, tz - 0.03, 0.03, tip + 0.8, tz + 0.03, { colour: IRON, decor: true });
+        sink.span('structureMetal', -0.22, tip + 0.5, tz - 0.03, 0.22, tip + 0.56, tz + 0.03, { colour: IRON, decor: true });
+      });
+    });
+    // the porch: two larch posts and a lauze lean-to from the front wall
+    const fz = zc + D / 2, pz = fz + porch;
+    for (const s of [-1, 1]) {
+      sink.span('stone', s * 1.2 - 0.22, -0.3, pz - 0.42, s * 1.2 + 0.22, 0.35, pz + 0.02);
+      sink.span('structureWood', s * 1.2 - 0.1, 0.35, pz - 0.3, s * 1.2 + 0.1, 2.75, pz - 0.1, { colour: LARCH });
+    }
+    sink.span('structureWood', -1.4, 2.6, pz - 0.32, 1.4, 2.8, pz - 0.08, { colour: LARCH_DARK, decor: true });
+    const lean: RoofSpec = { kind: 'shed', pitchDeg: 18, eave: 0.25, verge: 0.3, thickness: 0.18, bucket: 'roof' };
+    sink.placed(-Math.PI / 2, 0, 0, fz + porch / 2, () => emitRoof(sink, roofGeometry(porch, 2.8, 2.8, lean), lean));
+    sink.span('stone', -1.5, -0.3, fz, 1.5, 0.12, pz + 0.1, { decor: true });
+  });
+  return sink.finish();
+};
+
+/**
+ * The parish church (the base onion church's plot): a rendered nave under lauzes, a stone tower over the entrance
+ * with dressed quoins and the bell stage's openings, the baroque bulb clad in tin over it, its lantern, a smaller bulb
+ * and the cross (the Savoyard clocher à bulbe).
+ */
+const eglise: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const bb = ctx.bounds;
+  const W = clamp(bb.maxX - bb.minX - 0.8, 5.6, 7.6), tower = 3.0;
+  const zFront = bb.maxZ - 0.1;
+  const tz = zFront - tower / 2;
+  const D = clamp(zFront - tower + 0.3 - (bb.minZ + 0.35), 6.0, 9.5);
+  const nz1 = zFront - tower + 0.3, nzc = nz1 - D / 2;
+  const openings: Opening[] = [];
+  for (const face of ['right', 'left'] as const) for (const o of windowRhythm(face, 0, D, { w: 0.7, h: 1.6, sill: 2.2, spacing: 2.4, margin: 1.2, max: 3 })) openings.push(o);
+  sink.placed(0, 0, 0, nzc, () => {
+    buildHouse(sink, {
+      w: W, d: D, plinth: { h: 0.35, out: 0.06, bucket: 'stone' }, storeys: [{ h: 5.0, wall: 'plaster' }],
+      roof: lauze(32, 0.4, 0.35), gableBucket: 'plaster', openings, chimneys: [], gutters: null, verge: null, reveal: 0.45,
+    }, { ...dialect(st), window: (s, face, o, y0) => windowUnit(s, face, o.u, y0 + o.y0, o.w, o.h, {
+      frame: LARCH_DARK, frameWidth: 0.05, frameOut: 0.03, bars: 'six', surround: { bucket: 'stone', width: 0.18, out: 0.05, lintel: 0.22 },
+      sill: { bucket: 'stone', out: 0.1 }, shutters: null,
+    }, st.rng, 0.2) });
+  });
+  // the tower: shaft, quoins, the bell stage, the bulb
+  const half = tower / 2, shaft = 9.2;
+  sink.span('stone', -half - 0.1, -0.4, tz - half - 0.1, half + 0.1, 0.5, tz + half + 0.1);
+  // (props census #5) the shaft's door and its bell stage's openings cut through it (the leaf and the openings were laid
+  // on a solid span), the leaf at the back of the door's reveal, a bell in each opening's dark; the tower recorded as a
+  // shaft body (it topples in its courses, the bulb its crown)
+  const tRev = 0.34, bellHole = { u0: -0.4, u1: 0.4, y0: shaft - 2.2, y1: shaft - 0.8 };
+  holedBox(sink, 'plaster', -half, tz - half, half, tz + half, 0.5, shaft,
+    { front: [{ u0: -0.65, u1: 0.65, y0: 0.5, y1: 3.1 }, bellHole], right: [bellHole], back: [bellHole], left: [bellHole] }, 0.4, tRev);
+  recordShaft(sink, 0, tz, tower, shaft + 6.2, 'plaster');
+  for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+    for (let y = 0.6, k = 0; y < shaft - 0.4; y += 0.52, k++) {
+      const lx = k % 2 ? 0.5 : 0.28, lz = k % 2 ? 0.28 : 0.5;
+      sink.quoin('stone', sx * half - sx * lx, y, tz + sz * half - sz * lz, sx * half + sx * 0.03, y + 0.46, tz + sz * half + sz * 0.03, sx, sz, { decor: true });
+    }
+  }
+  const tf: Face = { origin: [0, 0, tz + half], u: [1, 0, 0], out: [0, 0, 1], width: tower };
+  sink.recess = tRev;
+  try {
+    doorUnit(sink, tf, 0, 0.5, 1.3, 2.6, { leaf: LARCH_DARK, frame: { bucket: 'stone', width: 0.28, out: 0.1, arch: true }, steps: { bucket: 'stone' }, leafKind: 'plank' }, 0.5);
+  } finally { sink.recess = 0; }
+  fresco(sink, tf, 4.4, 0.8, 1.0);
+  // the bell stage: an opening on each face with its bell, a cornice over it
+  const faces: Face[] = [
+    { origin: [0, 0, tz + half], u: [1, 0, 0], out: [0, 0, 1], width: tower }, { origin: [0, 0, tz - half], u: [-1, 0, 0], out: [0, 0, -1], width: tower },
+    { origin: [half, 0, tz], u: [0, 0, -1], out: [1, 0, 0], width: tower }, { origin: [-half, 0, tz], u: [0, 0, 1], out: [-1, 0, 0], width: tower },
+  ];
+  for (const fc of faces) {
+    sink.cylinder('structureMetal', facePoint(fc, 0, shaft - 1.75, -0.34 + 0.2), 'y', 0.5, 0.24, 8, { colour: rgb(0x7a6340), decor: true }, 0.12);
+    faceBox(sink, 'stone', fc, 0, shaft - 0.72, 0.04, 1.1, 0.16, 0.08, { decor: true });
+  }
+  sink.band('stone', -half - 0.15, shaft, tz - half - 0.15, half + 0.15, shaft + 0.3, tz + half + 0.15, { decor: true, shadow: true });
+  // the bulb: a neck, the swelling bulb, the lantern, the small bulb, the spike and the cross (tin, frustum rings)
+  // (round 2, wave 109b: the tin read as "a salmon-pink onion dome" under the low April sun) clad in larch shingles
+  // (tavaillons), dark with age, as many of the Maurienne's bulbs are
+  const ring = (y: number, h: number, r0: number, r1: number, colour: Rgb) => sink.cylinder('structureWood', [0, y, tz], 'y', h, r0, 12, { colour }, r1);
+  let y = shaft + 0.3;
+  const profile: Array<[number, number, number]> = [[0.4, 1.45, 1.2], [0.45, 1.2, 1.55], [0.5, 1.55, 1.62], [0.5, 1.62, 1.42], [0.45, 1.42, 0.95],
+    [0.4, 0.95, 0.42], [0.5, 0.42, 0.42]];
+  for (const [h, r0, r1] of profile) { ring(y, h, r0, r1, SHINGLE); y += h; }
+  // the lantern: four little openings round a drum (props census #5: they were dark plates on it): its sill and head
+  // rings, the dark drum set back between them, four posts between the openings
+  sink.cylinder('structureWood', [0, y, tz], 'y', 0.12, 0.5, 8, { colour: shade(SHINGLE, 0.9) }, 0.5);
+  sink.cylinder('structureWood', [0, y + 0.6, tz], 'y', 0.15, 0.5, 8, { colour: shade(SHINGLE, 0.9) }, 0.5);
+  sink.cylinder('dark', [0, y + 0.12, tz], 'y', 0.48, 0.36, 8, { decor: true }, 0.36, false);
+  for (let k = 0; k < 4; k++) {
+    const a = Math.PI / 4 + k * Math.PI / 2, px = Math.cos(a) * 0.4, pz = tz + Math.sin(a) * 0.4;
+    sink.span('structureWood', px - 0.09, y + 0.12, pz - 0.09, px + 0.09, y + 0.6, pz + 0.09, { colour: shade(SHINGLE, 0.86) });
+  }
+  y += 0.75;
+  for (const [h, r0, r1] of [[0.3, 0.62, 0.72], [0.35, 0.72, 0.52], [0.35, 0.52, 0.12]] as const) { ring(y, h, r0, r1, SHINGLE); y += h; }
+  sink.span('structureMetal', -0.03, y - 0.05, tz - 0.03, 0.03, y + 0.95, tz + 0.03, { colour: IRON, decor: true });
+  sink.span('structureMetal', -0.24, y + 0.62, tz - 0.03, 0.24, y + 0.68, tz + 0.03, { colour: IRON, decor: true });
+  sink.cylinder('structureMetal', [0, y + 0.2, tz], 'y', 0.16, 0.09, 8, { colour: rgb(0xb8933e), decor: true }, 0.09);
+  return sink.finish();
+};
+
+/**
+ * The hospice of the pass (the inn's plot on the north shore): three storeys of rubble under white render on a stone
+ * plinth, dressed quoins, a hipped lauze roof with two stacks, rows of shuttered windows, the door in a stone frame
+ * under an inscribed panel, a small bell turret on the ridge (the hospice's bell for travellers in the fog).
+ */
+const hospice: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const fit = wallsIn(ctx, 0.6, 0.6);
+  const W = clamp(fit.w, 8.0, 11), D = clamp(fit.d, 11, 16);
+  sink.placed(0, fit.cx, 0, fit.cz, () => {
+    const openings: Opening[] = [{ face: 'front', storey: 0, kind: 'door', u: 0, w: 1.6, y0: 0, h: 2.7 }];
+    for (let i = 0; i < 3; i++) {
+      for (const o of windowRhythm('front', i, W, { w: 0.85, h: i ? 1.3 : 1.2, sill: i ? 0.8 : 1.1, spacing: 2.2, margin: 1.1, avoid: i ? [] : [[-1.1, 1.1]] })) openings.push(o);
+      for (const face of ['right', 'left'] as const) for (const o of windowRhythm(face, i, D, { w: 0.85, h: i ? 1.3 : 1.15, sill: i ? 0.8 : 1.15, spacing: 2.4, margin: 1.2 })) openings.push(o);
+      for (const o of windowRhythm('back', i, W, { w: 0.8, h: 1.2, sill: 0.9, spacing: 2.6, margin: 1.2 })) openings.push(o);
+    }
+    const frame = buildHouse(sink, {
+      w: W, d: D, plinth: { h: 0.6, out: 0.08, bucket: 'stone' },
+      // (round 2, wave 109b: "an isolated three-storey box with tan speckle ... no whitewashed reveals") the pass's grey
+      // rubble, every opening banded in whitewash, as the village's houses
+      storeys: [{ h: 3.2, wall: 'stone' }, { h: 2.9, wall: 'stone' }, { h: 2.7, wall: 'stone' }],
+      roof: lauze(26, 0.55, 0.55, 'hip'), openings, gutters: null, verge: null, reveal: 0.45, spall: null,
+      chimneys: [{ x: -W * 0.22, z: -D * 0.25, sx: 0.8, sz: 0.8, above: 1.0, bucket: 'stone', cap: 'slab' },
+        { x: W * 0.22, z: D * 0.22, sx: 0.8, sz: 0.8, above: 1.0, bucket: 'stone', cap: 'slab' }],
+    }, { ...dialect(st), window: (s, face, o, y0) => windowUnit(s, face, o.u, y0 + o.y0, o.w, o.h, {
+      ...st.window, surround: { bucket: 'plaster', width: 0.18, out: 0.02, lintel: 0.24 }, shutters: { colour: rgb(0x6a7270), kind: 'louvred', closed: 0.35 },
+    }, st.rng, 0.35) });
+    if (ctx.snowCap) drifts(sink, frame, openings, ctx.variant);
+    // the way to the door: a flagged apron swept clear before it, out to the road
+    const fa = frame.faces.front;
+    faceBox(sink, 'stone', fa, 0, -0.12, 1.9, 3.4, 0.3, 3.4, { decor: true });
+    const b0 = frame.bodies[0];
+    for (const [cx, cz] of [[b0.x0, b0.z0], [b0.x1, b0.z0], [b0.x0, b0.z1], [b0.x1, b0.z1]] as const) {
+      const sx = cx > 0 ? 1 : -1, sz = cz > 0 ? 1 : -1;
+      for (let y = 0.7, k = 0; y < frame.eaveY - 0.5; y += 0.6, k++) {
+        const lx = k % 2 ? 0.62 : 0.34, lz = k % 2 ? 0.34 : 0.62;
+        sink.quoin('stone', cx - sx * lx, y, cz - sz * lz, cx + sx * 0.03, y + 0.52, cz + sz * 0.03, sx, sz, { decor: true });
+      }
+    }
+    const f = frame.faces.front;
+    faceBox(sink, 'stone', f, 0, frame.floors[0] + 3.0, 0.05, 2.0, 0.42, 0.1, { decor: true, shadow: true });
+    faceBox(sink, 'dark', f, 0, frame.floors[0] + 3.0, 0.105, 1.7, 0.16, 0.01, { decor: true });
+    // the bell turret astride the ridge
+    const ry = frame.roof.ridgeY;
+    sink.span('stone', -0.45, ry - 0.5, -0.45, 0.45, ry + 0.4, 0.45);
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) sink.span('stone', sx * 0.36 - 0.1, ry + 0.4, sz * 0.36 - 0.1, sx * 0.36 + 0.1, ry + 1.3, sz * 0.36 + 0.1);
+    sink.cylinder('structureMetal', [0, ry + 0.55, 0], 'y', 0.45, 0.24, 8, { colour: BELL, decor: true }, 0.12);
+    const cap: RoofSpec = { kind: 'hip', pitchDeg: 38, eave: 0.1, verge: 0.1, thickness: 0.1, bucket: 'roof', ridge: null };
+    emitRoof(sink, roofGeometry(1.0, 1.0, ry + 1.3, cap), cap);
+  });
+  return sink.finish();
+};
+
+/**
+ * The hospice of the Mont-Cenis on its own plot (round 4; gauntlet wave 182: "a small hut where the stone hospice
+ * should read"; the coordinator approved a planned site with a hospice-sized plot): the pass's long hospice block — four
+ * storeys of rubble under white render on a stone plinth, dressed quoins, rows of shuttered windows, the door to the
+ * road under its inscribed panel, a hipped lauze roof with three stacks — and its chapel at the far end, lower, gabled,
+ * a bell turret on its front gable over the arched door. On the warehouse's plot (16 x 24 m): the block 15 m across and
+ * some 16 m along the road, the chapel closing the plot's +z end; the block's long front and door on the plot's -x (the road).
+ */
+const hospiceGrand: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const fit = wallsIn(ctx, 0.42, 0.42);
+  // the whole measured box (the base's reach, regionalArchitecture's footprint coverage): 16.8 x 28.2 m on Glacier Pass
+  const W = clamp(fit.w, 9, 17), all = clamp(fit.d, 16, 29);
+  const chapelD = clamp(all * 0.3, 5.5, 7.2), D = all - chapelD;
+  const zb = fit.cz - all / 2 + D / 2, zc = fit.cz + all / 2 - chapelD / 2;
+  const win = (s: PartSink, face: Face, o: Opening, y0: number) => windowUnit(s, face, o.u, y0 + o.y0, o.w, o.h, {
+    ...st.window, surround: { bucket: 'plaster', width: 0.18, out: 0.02, lintel: 0.24 }, shutters: { colour: rgb(0x6a7270), kind: 'louvred', closed: 0.35 },
+  }, st.rng, 0.35);
+  // the block: its ridge along the plot (a hip roof's ridge runs along its house frame's z), the door and the long front
+  // on its left face, the plot's -x, to the road; its +z end against the chapel
+  sink.placed(0, fit.cx, 0, zb, () => {
+    const w = W, d = D;
+    const openings: Opening[] = [{ face: 'left', storey: 0, kind: 'door', u: 0, w: 1.8, y0: 0, h: 2.9 }];
+    for (let i = 0; i < 4; i++) {
+      // (the hospice's rows wide-set on the lake side and the far end: the kit's 12 000-triangle building budget; the lake
+      // side's rows 4.3 m apart and the far end's 4.0 since the PR head's facade craft added its surrounds' triangles,
+      // 2026-10-07: three windows a storey on each)
+      for (const o of windowRhythm('left', i, d, { w: 0.9, h: i ? 1.35 : 1.2, sill: i ? 0.8 : 1.1, spacing: 2.5, margin: 1.2, avoid: i ? [] : [[-1.4, 1.4]] })) openings.push(o);
+      for (const o of windowRhythm('right', i, d, { w: 0.85, h: 1.25, sill: 0.9, spacing: 4.3, margin: 1.4 })) openings.push(o);
+      for (const o of windowRhythm('back', i, w, { w: 0.85, h: 1.25, sill: 0.9, spacing: 4.0, margin: 1.6 })) openings.push(o);
+      // the chapel's end: windows only above the chapel's roof
+      if (i === 3) for (const o of windowRhythm('front', i, w, { w: 0.85, h: 1.2, sill: 0.9, spacing: 3.4, margin: 2.4 })) openings.push(o);
+    }
+    const frame = buildHouse(sink, {
+      w, d, plinth: { h: 0.7, out: 0.08, bucket: 'stone' },
+      storeys: [{ h: 3.3, wall: 'stone' }, { h: 2.9, wall: 'stone' }, { h: 2.8, wall: 'stone' }, { h: 2.6, wall: 'stone' }],
+      roof: lauze(27, 0.6, 0.6, 'hip'), openings, gutters: null, verge: null, reveal: 0.45, spall: null,
+      chimneys: [{ x: -w * 0.2, z: -d * 0.3, sx: 0.8, sz: 0.8, above: 1.1, bucket: 'stone', cap: 'slab' },
+        { x: w * 0.18, z: 0, sx: 0.8, sz: 0.8, above: 1.1, bucket: 'stone', cap: 'slab' },
+        { x: -w * 0.2, z: d * 0.3, sx: 0.8, sz: 0.8, above: 1.1, bucket: 'stone', cap: 'slab' }],
+    }, { ...dialect(st), window: win });
+    if (ctx.snowCap) drifts(sink, frame, openings, ctx.variant);
+    const fa = frame.faces.left;
+    // the swept flags before the door, the inscribed panel over it
+    faceBox(sink, 'stone', fa, 0, -0.12, 1.9, 3.8, 0.3, 3.4, { decor: true });
+    faceBox(sink, 'stone', fa, 0, frame.floors[0] + 3.2, 0.05, 2.4, 0.46, 0.1, { decor: true, shadow: true });
+    // (the r2 sweep: a black strip painted on the tablet) the inscription cut into it, its letters' shadowed grooves
+    faceBox(sink, 'stone', fa, 0, frame.floors[0] + 3.2, 0.103, 2.1, 0.18, 0.008, { decor: true, shade: 0.74 });
+    const b0 = frame.bodies[0];
+    for (const [cx, cz] of [[b0.x0, b0.z0], [b0.x1, b0.z0], [b0.x0, b0.z1], [b0.x1, b0.z1]] as const) {
+      const sx = cx > 0 ? 1 : -1, sz = cz > 0 ? 1 : -1;
+      for (let y = 0.8, k = 0; y < frame.eaveY - 0.5; y += 0.6, k++) {
+        const lx = k % 2 ? 0.64 : 0.36, lz = k % 2 ? 0.36 : 0.64;
+        sink.quoin('stone', cx - sx * lx, y, cz - sz * lz, cx + sx * 0.03, y + 0.52, cz + sz * 0.03, sx, sz, { decor: true });
+      }
+    }
+  });
+  // the chapel: its back against the block's end, its front and door to the plot's +z
+  sink.placed(0, fit.cx, 0, zc, () => {
+    const cw = clamp(W * 0.58, 6.5, 9.0), H = 5.6;
+    const frame = buildHouse(sink, {
+      w: cw, d: chapelD + 0.3, plinth: { h: 0.4, out: 0.06, bucket: 'stone' }, storeys: [{ h: H, wall: 'plaster' }],
+      roof: lauze(36, 0.45, 0.5), gableBucket: 'plaster',
+      openings: [{ face: 'front', storey: 0, kind: 'door', u: 0, w: 1.4, y0: 0, h: 2.7 },
+        { face: 'right', storey: 0, kind: 'window', u: 0, w: 0.7, h: 1.4, y0: 2.4 }, { face: 'left', storey: 0, kind: 'window', u: 0, w: 0.7, h: 1.4, y0: 2.4 }],
+      chimneys: [], gutters: null, verge: null, reveal: 0.4,
+    }, { ...dialect(st), door: (s, face, o, y0) => doorUnit(s, face, o.u, y0 + o.y0, o.w, o.h, {
+      leaf: LARCH_DARK, frame: { bucket: 'stone', width: 0.26, out: 0.06, arch: true }, steps: { bucket: 'stone' }, leafKind: 'plank',
+    }, y0 + o.y0) });
+    if (ctx.snowCap) drifts(sink, frame, frame.spec.openings, ctx.variant);
+    const f = frame.faces.front;
+    // (the r2 sweep: the panel over the door was a dark plate on the render) the saint's fresco in its frame
+    fresco(sink, f, 3.6, 1.1, 0.64);
+    // the bell turret on the front gable's apex
+    const ridge = frame.roof.ridgeY, tz = (chapelD + 0.3) / 2 - 0.7, b = 0.55;
+    sink.span('stone', -b - 0.1, ridge - 0.6, tz - b - 0.1, b + 0.1, ridge + 0.25, tz + b + 0.1);
+    for (const [sx, sz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]] as const) {
+      sink.span('stone', sx * b - 0.15, ridge + 0.25, tz + sz * b - 0.15, sx * b + 0.15, ridge + 1.55, tz + sz * b + 0.15);
+    }
+    sink.span('stone', -b - 0.17, ridge + 1.55, tz - b - 0.17, b + 0.17, ridge + 1.72, tz + b + 0.17);
+    sink.cylinder('structureMetal', [0, ridge + 0.6, tz], 'y', 0.55, 0.28, 8, { colour: BELL, decor: true }, 0.14);
+    // (the connectivity sweep, 217: the bell hung in air between the piers) its crown's iron stem up to the turret's slab
+    sink.span('structureMetal', -0.04, ridge + 1.1, tz - 0.04, 0.04, ridge + 1.57, tz + 0.04, { colour: shade(BELL, 0.6), decor: true });
+    const cap: RoofSpec = { kind: 'hip', pitchDeg: 40, eave: 0.12, verge: 0.12, thickness: 0.12, bucket: 'roof', ridge: null };
+    sink.placed(0, 0, 0, tz, () => emitRoof(sink, roofGeometry(2 * b + 0.34, 2 * b + 0.34, ridge + 1.72, cap), cap));
+  });
+  return sink.finish();
+};
+
+/**
+ * The frontier guard's barracks (the base lodge's plot): the Italian casermetta of the 1930s — two storeys rendered in
+ * ochre on a grey stone plinth, a grey band at the floor and under the eaves, regular windows with grey shutters, a
+ * concrete canopy on two piers over the door with the inscription band above it, a hipped lauze roof, a flag mast.
+ */
+const caserma: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const bb = ctx.bounds;
+  const W = clamp(bb.maxX - bb.minX - 1.0, 9, 12.5), D = clamp(bb.maxZ - bb.minZ - 2.6, 11, 16);
+  const openings: Opening[] = [{ face: 'front', storey: 0, kind: 'door', u: 0, w: 1.8, y0: 0, h: 2.6 }];
+  for (const i of [0, 1]) {
+    for (const o of windowRhythm('front', i, W, { w: 1.0, h: 1.4, sill: 0.95, spacing: 2.0, margin: 1.0, avoid: i ? [] : [[-1.3, 1.3]] })) openings.push(o);
+    for (const face of ['right', 'left'] as const) for (const o of windowRhythm(face, i, D, { w: 1.0, h: 1.4, sill: 0.95, spacing: 2.2, margin: 1.1 })) openings.push(o);
+    for (const o of windowRhythm('back', i, W, { w: 1.0, h: 1.3, sill: 1.0, spacing: 2.4, margin: 1.2 })) openings.push(o);
+  }
+  const zc = bb.minZ + 0.5 + D / 2;
+  sink.placed(0, (bb.minX + bb.maxX) / 2, 0, zc, () => {
+    const frame = buildHouse(sink, {
+      // (round 4, wave 188: "no plinth, drift or contact shade"): the gneiss plinth to the sills' foot, proud of the render
+      w: W, d: D, plinth: { h: 0.95, out: 0.1, bucket: 'stone' }, storeys: [{ h: 3.4, wall: 'plaster2' }, { h: 3.2, wall: 'plaster2' }],
+      roof: lauze(22, 0.5, 0.5, 'hip'), openings, gutters: { colour: rgb(0x55595a) }, verge: null, reveal: 0.3, spall: 'stone',
+      chimneys: [{ x: 0, z: -D * 0.2, sx: 0.7, sz: 0.7, above: 0.9, bucket: 'plaster2', cap: 'slab' }],
+    }, { ...dialect(st), window: (s, face, o, y0) => windowUnit(s, face, o.u, y0 + o.y0, o.w, o.h, {
+      frame: rgb(0xd8d4c8), frameWidth: 0.06, frameOut: 0.04, bars: 'cross', surround: { bucket: 'plaster3', width: 0.14, out: 0.02, lintel: 0.18 },
+      sill: { bucket: 'stone', out: 0.08 }, shutters: { colour: rgb(0x5f6a66), kind: 'louvred', closed: 0.4 },
+    }, st.rng, 0.4) });
+    if (ctx.snowCap) drifts(sink, frame, openings, ctx.variant);
+    const b = frame.bodies[0];
+    for (const yb of [frame.floors[1], frame.eaveY - 0.25]) sink.band('plaster3', b.x0 - 0.05, yb - 0.12, b.z0 - 0.05, b.x1 + 0.05, yb + 0.12, b.z1 + 0.05, { decor: true });
+    const f = frame.faces.front;
+    // the canopy over the door on two piers, the inscription band over it; the piers stand at the canopy's lip, their
+    // outer faces within half a metre of the plot's front (the base's reach, regionalArchitecture's footprint coverage)
+    for (const s of [-1, 1]) faceBox(sink, 'plaster3', f, s * 1.45, 1.5, 1.45, 0.35, 3.0, 0.35, {});
+    faceBox(sink, 'plaster3', f, 0, 3.05, 0.85, 3.6, 0.22, 1.7, { decor: true, shadow: true });
+    faceBox(sink, 'plaster3', f, 0, frame.floors[1] + 0.05 + 0.6, 0.015, 4.2, 0.5, 0.03, { decor: true });
+    faceBox(sink, 'dark', f, 0, frame.floors[1] + 0.05 + 0.6, 0.03, 3.6, 0.16, 0.01, { decor: true });
+    // the flag mast on its iron bracket over the canopy
+    faceBox(sink, 'structureMetal', f, 1.9, frame.floors[1] + 1.4, 0.35, 0.05, 0.05, 0.7, { colour: IRON, decor: true });
+    sink.member('structureMetal', facePoint(f, 1.9, frame.floors[1] + 0.9, 0.12), facePoint(f, 1.9, frame.floors[1] + 4.2, 1.5), 0.06, 0.06, f.out,
+      { colour: shade(TIN, 0.8), decor: true, exposed: true }, 0);
+  });
+  return sink.finish();
+};
+
+/**
+ * The long barn (the base depot's plot): the stone byre below with its doors and slit windows, the hayloft above
+ * boarded in larch, the earth ramp walled in rubble up to the hayloft's cart door on the long side, a lauze roof.
+ */
+const grangeLongue: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const st = stateFor(ctx);
+  const bb = ctx.bounds;
+  const W = clamp(bb.maxX - bb.minX - 3.9, 6.0, 8.0), D = clamp(bb.maxZ - bb.minZ - 1.1, 13, 21);
+  const cx = bb.minX + 0.6 + W / 2;
+  // the hayloft's cart door near the -z end of the right face (face u runs to -z: the door's u is -zd)
+  const zd = -D * 0.25;
+  const openings: Opening[] = [
+    { face: 'front', storey: 0, kind: 'gate', u: 0, w: 2.2, y0: 0, h: 2.3 },
+    { face: 'right', storey: 1, kind: 'gate', u: -zd, w: 2.6, y0: 0, h: 2.4 },
+  ];
+  for (const o of windowRhythm('left', 0, D, { w: 0.35, h: 0.6, sill: 1.3, spacing: 2.2, margin: 1.4, kind: 'loft' })) openings.push(o);
+  for (const o of windowRhythm('right', 0, D, { w: 1.0, h: 1.85, sill: 0, spacing: 4.2, margin: 1.6, kind: 'door' })) {
+    if (Math.abs(-o.u - zd) > 2.2 && -o.u < zd + 1.5) openings.push(o);
+  }
+  openings.push({ face: 'back', storey: 1, kind: 'loft', u: 0, w: 1.2, y0: 1.4, h: 0.6 });
+  sink.placed(0, cx, 0, 0, () => {
+    const frame = buildHouse(sink, {
+      w: W, d: D, plinth: null, storeys: [{ h: 2.7, wall: 'stone' }, { h: 2.6, wall: 'wood' }],
+      roof: lauze(22, 0.6, 0.55), gableBucket: 'wood', openings, chimneys: [], gutters: null, verge: null, reveal: 0.4, spall: null,
+    }, dialect({ ...st, litShare: 0.05 }));
+    purlins(sink, frame, LARCH_DARK);
+    if (ctx.snowCap) drifts(sink, frame, openings, ctx.variant);
+    // the landing before the hayloft door and the earth ramp down to the lane, both walled in rubble
+    const floorY = frame.floors[1], reach = 3.2, run = clamp(D / 2 - zd - 1.9, 4, 8.5);
+    sink.span('stone', W / 2 - 0.02, -0.4, zd - 1.5, W / 2 + reach, floorY - 0.05, zd + 1.5);
+    const zc = zd + 1.5 + run / 2;
+    const ramp: Face = { origin: [W / 2 + reach, 0, zc], u: [0, 0, -1], out: [1, 0, 0], width: run };
+    wallPolygon(sink, 'stone', ramp, [[-run / 2, -0.4], [run / 2, -0.4], [run / 2, floorY - 0.05], [-run / 2, 0.1]], reach + 0.02);
+  });
+  return sink.finish();
+};
+
+/**
+ * A house shelled in April 1945: the rubble shell standing to broken heads, charred beams fallen in, its lauzes heaped.
+ * (Round 2, gauntlet wave 109b: "the saw-tooth zigzag ruin reads as a cardboard stage flat ... it needs rubble heaps,
+ * fallen lauze, charred larch and an interior".) The walls break course by course — level steps with a ragged breach,
+ * not a sloped zigzag — over a slumped heap of their own rubble inside and out; the floor of the room and its hearth
+ * on the gable wall show through, the lauzes lie fallen and slid against the walls, and the larch frame lies charred
+ * across the heaps, a rafter or two still leaning from a wall head.
+ */
+const ruine: RegionalBuilder = (ctx) => {
+  const sink = new PartSink(uvOffset(ctx));
+  const rng = ctx.rng, look = ctx.variant;
+  const fit = wallsIn(ctx, 0.05, 0.05);
+  const W = clamp(fit.w, 5.0, 7.6), D = clamp(fit.d, 6.0, 9.6);
+  const char = rgb(0x2a2420), charred = rgb(0x3b3029);
+  sink.placed(0, fit.cx, 0, fit.cz, () => {
+    const t = 0.55, H1 = 4.6;
+    const faces: Array<{ face: Face; gable: boolean }> = [
+      { face: { origin: [0, 0, D / 2], u: [1, 0, 0], out: [0, 0, 1], width: W }, gable: true },
+      { face: { origin: [0, 0, -D / 2], u: [-1, 0, 0], out: [0, 0, -1], width: W }, gable: true },
+      { face: { origin: [W / 2, 0, 0], u: [0, 0, -1], out: [1, 0, 0], width: D - 2 * t }, gable: false },
+      { face: { origin: [-W / 2, 0, 0], u: [0, 0, 1], out: [-1, 0, 0], width: D - 2 * t }, gable: false },
+    ];
+    const heads: number[] = [];
+    const walls: Array<{ face: Face; tops: number[] }> = [];
+    for (const { face, gable } of faces) {
+      // (round 3, gauntlet wave 127: "crenellated stepped cuts ... a toy brick wall"): the heads fall from the corners,
+      // where the quoins stand longest, to the breach the shell made, never up and down again like battlements; a wall
+      // the shell missed only sags. The broken head is ragged and sloping — its height taken at the ends of n strips and
+      // jittered by half a metre — not cut in level courses (level steps under their snow read as merlons in pair10)
+      const L = face.width, n = 9;
+      const tops: number[] = [];
+      const crown = Math.min(H1 * (0.7 + rng() * 0.3) + (gable ? W * 0.1 : 0), H1 + (gable ? W * 0.12 : 0));
+      const dip = 0.22 + rng() * 0.6, at = 1 + rng() * (n - 2);
+      for (let k = 0; k <= n; k++) {
+        const d = Math.min(1, Math.abs(k - at) / Math.max(at, n - at));
+        const h = crown * (dip + (1 - dip) * Math.pow(d, 0.85)) + (rng() - 0.5) * 0.5;
+        tops.push(Math.max(0.64, h));
+      }
+      walls.push({ face, tops });
+      for (let k = 0; k < n; k++) {
+        const a = -L / 2 + L * k / n, b = -L / 2 + L * (k + 1) / n;
+        wallPolygon(sink, 'stone', face, [[a, -0.3], [b, -0.3], [b, tops[k + 1]], [a, tops[k]]], t);
+        // the head's broken stones: a few blocks proud of the break
+        if (look() < 0.4) faceBox(sink, 'stone', face, a + (b - a) * (0.25 + look() * 0.5), Math.min(tops[k], tops[k + 1]) + 0.05, -t / 2, 0.3 + look() * 0.3, 0.18, t * 0.8, { decor: true });
+      }
+      heads.push(Math.max(...tops));
+    }
+    // the room's floor (beaten earth and the charred boards) and the hearth on the back gable
+    sink.span('structureWood', -W / 2 + t, -0.05, -D / 2 + t, W / 2 - t, 0.06, D / 2 - t, { colour: char, decor: true });
+    // (on the back gable's inner face, looking into the room: placed off the outer face, its room side was the face a
+    // wall-mounted box leaves out, open to a breach)
+    const hearthWall: Face = { origin: [0, 0, -D / 2 + t], u: [1, 0, 0], out: [0, 0, 1], width: W - 2 * t };
+    // (props census #7, lane B 2026-10-14: the firebox was a dark plate on the hearth's face) the hearth's back against
+    // the wall, its front cut by the firebox through its depth, the soot-dark back of the box behind
+    faceBox(sink, 'stone', hearthWall, -0.6, 0.9, 0.075, 1.5, 1.8, 0.15, { decor: true });
+    const hearthFront: Face = { origin: facePoint(hearthWall, -0.6, 0, 0.6), u: hearthWall.u, out: hearthWall.out, width: 1.5 };
+    holedPolygon(sink, 'stone', hearthFront, [[-0.75, 0], [0.75, 0], [0.75, 1.8], [-0.75, 1.8]], [{ u0: -0.45, u1: 0.45, y0: 0.1, y1: 1.0 }], 0.45, 0.4, { decor: true });
+    // the rubble: a slumped heap inside, heaps along the walls' feet outside where their heads fell
+    const heaps: Array<[number, number, number, number]> = [];
+    const heap = (x: number, z: number, r: number, hgt: number) => {
+      heaps.push([x, z, r, hgt]);
+      sink.cylinder('stone', [x, -0.25, z], 'y', hgt + 0.25, r, 7, { decor: true, shadow: true }, r * 0.28, true, look() * 3);
+    };
+    heap(-W * 0.12, D * 0.08, Math.min(W, D) * 0.3, 1.1 + look() * 0.4);
+    heap(W * 0.18, -D * 0.22, Math.min(W, D) * 0.2, 0.7 + look() * 0.3);
+    for (const { face } of faces) {
+      if (look() < 0.45) continue;
+      const p = facePoint(face, (look() - 0.5) * face.width * 0.6, 0, 0.9);
+      heap(p[0], p[2], 0.9 + look() * 0.6, 0.45 + look() * 0.35);
+    }
+    // (the buildings stream, 2026-10-12, the integrity check: the slabs and beams hung at drawn heights over the bare
+    // floor) what lies here rests on what is under it: the floor's boards, or a heap's slope
+    const restOn = (x: number, z: number): number => {
+      let y = 0.06;
+      for (const [hx, hz, r, hgt] of heaps) {
+        const rho = Math.hypot(x - hx, z - hz), top = r * 0.28;
+        if (rho < r) y = Math.max(y, rho <= top ? hgt : -0.25 + (hgt + 0.25) * (r - rho) / (r - top));
+      }
+      return y;
+    };
+    // the lauzes fallen: slabs slid against the walls and lying on the heaps
+    for (let k = 0; k < 7; k++) {
+      const x = (look() - 0.5) * (W - 1.6), z = (look() - 0.5) * (D - 1.6); look();
+      const lw = 0.7 + look() * 0.5, ld = 0.5 + look() * 0.4, tilt = 0.25 + look() * 0.6, th = look() * 6.28;
+      // its low edge on the floor or the heap there, its high edge raised by its tilt
+      const y = restOn(x, z) + (ld / 2) * Math.sin(tilt) + 0.05 * Math.cos(tilt) - 0.03;
+      // the slab's frame: along a heading, tipped about it (ax, ay and az orthonormal)
+      const c = Math.cos(th), sn = Math.sin(th), ct = Math.cos(tilt), st = Math.sin(tilt);
+      const frame = new LocalFrame([c, 0, sn], [-sn * st, ct, c * st], [-sn * ct, -st, c * ct], [x, y, z]);
+      sink.box('roof', [x, y, z], [lw / 2, 0.05, ld / 2], { decor: true, shadow: true }, frame);
+    }
+    // the larch frame burnt: beams across the heaps, a rafter or two leaning from a wall head
+    for (let k = 0; k < 6; k++) {
+      const ax = (rng() - 0.5) * W * 0.8; rng(); const az = (rng() - 0.5) * D * 0.7;
+      const bx = ax + (rng() - 0.5) * 3.2; rng(); const bz = az + (rng() - 0.5) * 3.2;
+      // each end on the floor or a heap (the member stands on its line, 2 cm into what bears it)
+      const a: Vec3 = [ax, restOn(ax, az) + 0.02, az], b: Vec3 = [bx, restOn(bx, bz) + 0.02, bz];
+      sink.member('structureWood', a, b, 0.2, 0.2, [0, 1, 0], { colour: k % 2 ? char : charred, decor: true, exposed: true });
+    }
+    for (const sx of [-1, 1]) {
+      if (look() < 0.35) continue;
+      const top: Vec3 = [sx * (W / 2 - t / 2), heads[sx > 0 ? 2 : 3] - 0.2, (look() - 0.5) * D * 0.4];
+      const foot: Vec3 = [sx * (W / 2 - 1.9), 0.2, top[2] + (look() - 0.5) * 1.2];
+      sink.member('structureWood', foot, top, 0.16, 0.18, [0, 1, 0], { colour: char, decor: true, exposed: true });
+    }
+    // (round 3, gauntlet wave 127: "no rubble ... no snow on its wall heads"; the heaps alone read as snow mounds) the
+    // wall's own stones out on every heap, tipped every way, their faces too steep to hold the snow; and April's snow
+    // lying along every broken head, a ridged cap past both faces of the wall
+    for (const [hx, hz, r, hgt] of heaps) {
+      const count = Math.round(4 + r * 4);
+      for (let k = 0; k < count; k++) {
+        const a = look() * Math.PI * 2, rho = r * (0.25 + look() * 0.75), s = 0.13 + look() * 0.17;
+        const x = hx + Math.cos(a) * rho, z = hz + Math.sin(a) * rho;
+        const y = -0.25 + (hgt + 0.25) * (1 - rho / r) * 0.85 + s * 0.3;
+        const th = look() * 6.28, tilt = look() * 0.9, c = Math.cos(th), sn = Math.sin(th), ct = Math.cos(tilt), st = Math.sin(tilt);
+        const frame = new LocalFrame([c, 0, sn], [-sn * st, ct, c * st], [-sn * ct, -st, c * ct], [x, y, z]);
+        sink.box('stone', [x, y, z], [s * (1 + look() * 0.6), s * (0.55 + look() * 0.35), s * (0.7 + look() * 0.5)], { decor: true }, frame);
+      }
+    }
+    if (ctx.snowCap) {
+      for (const { face, tops } of walls) {
+        const L = face.width, n = tops.length - 1;
+        // one ridge the length of the wall following its broken head, its foot a hand past each face, closed at the ends
+        // (a hip inset on a steep end strip turned its slope's normal into the wall: regionalArchitecture's inverted faces)
+        const depth = tops.map(() => 0.12 + look() * 0.1);
+        const opts = { decor: true } as const;
+        for (let k = 0; k < n; k++) {
+          const a = -L / 2 + L * k / n, b = -L / 2 + L * (k + 1) / n, ya = tops[k], yb = tops[k + 1];
+          const fa = facePoint(face, a, ya, 0.05), fb = facePoint(face, b, yb, 0.05);
+          const ba = facePoint(face, a, ya, -t - 0.05), bb = facePoint(face, b, yb, -t - 0.05);
+          const ra = facePoint(face, a, ya + depth[k], -t / 2), rb = facePoint(face, b, yb + depth[k + 1], -t / 2);
+          sink.polygon('plaster', [fa, fb, rb, ra], opts);
+          sink.polygon('plaster', [bb, ba, ra, rb], opts);
+          if (k === 0) sink.polygon('plaster', [ba, fa, ra], opts);
+          if (k === n - 1) sink.polygon('plaster', [fb, bb, rb], opts);
+        }
+      }
+    }
+  });
+  return sink.finish();
+};
+
+const SAVOYARD_BUILDERS: Readonly<Record<string, RegionalBuilder>> = Object.freeze({
+  alpine: maison,
+  logcabin: grange,
+  granary: mazot,
+  woodshed: (ctx) => bucher(ctx),
+  // the yards' outbuilding: the woodshed opening into the yard
+  yardshed: (ctx) => bucher(ctx, true),
+  chapel: chapelle,
+  onionchurch: eglise,
+  tavern: hospice,
+  // (round 4) the pass's hospice on its own planned plot (the warehouse's footprint)
+  warehouse: hospiceGrand,
+  rangerlodge: caserma,
+  depot: grangeLongue,
+  ruin: ruine,
+  // (props census #5, lane B 2026-10-15) the Vallo Alpino blockhouse, rebuilt in fortKit.ts
+  tower: (ctx) => valloBlockhaus(ctx),
+});
+
+/** the roughcast of the Maurienne: a grey-white lime, not a southern whitewash */
+const crepi = (_h: number, s: number, l: number): readonly [number, number, number] => [0.1, Math.min(1, s * 0.08), Math.min(1, l * 1.08 + 0.08)];
+
+export const SAVOYARD_STYLE: ArchitectureStyle = Object.freeze<ArchitectureStyle>({
+  id: 'savoyard',
+  region: 'Haute-Maurienne and the Col du Mont-Cenis (Savoie), 1945: gneiss rubble under lauze roofs, larch galleries and mazots, the Vallo Alpino blockhouses',
+  surfaces: {
+    // lauzes: thick split slabs of the valley's schist and gneiss, grey with a brown cast
+    // (round 2, wave 109b: "thin beige roofs") the schist's blue-grey
+    roof: { kind: 'slate', tint: [0.38, 0.39, 0.41] },
+    // the grey gneiss rubble bedded in lime
+    // (round 2, wave 109b: "one warm tan texture on every box") grey gneiss rubble in a dark lime mortar
+    // (round 3, wave 127: the shelled house still "a clean tan, regularly brick-tiled wall"): the stones laid as rubble,
+    // split and pillowed in uneven courses, not as coursed greywacke; a cool blue-grey under the low April sun
+    // (round 4, wave 188: the ruin and a house base still "a regular tiling tan ashlar with pale joints" — the rubble
+    // recipe's warm lime mortar grid): the gneiss kind, flat foliated slabs in dark raked joints, a mid grey
+    stone: { kind: 'gneiss', tint: [0.5, 0.51, 0.54] },
+    sourced: { plaster: false, wood: true },
+    // (round 4, wave 188: the barracks' "coarse sponge-noise render"): the roughcast and the render finer and shallower
+    // than the shared tile
+    relief: { plasterUv: 1.6, normal: 0.4, ao: 0.5 },
+    tones: {
+      plaster: crepi,
+      // the frontier guard's ochre
+      // (round 2, wave 109b: "saturated mustard reads plastic") a lime ochre, sun-faded
+      // (round 4, wave 188: still "a saturated mustard box with coarse sponge-noise render"): a faded lime render, the
+      // ochre washed to a pale chalky buff and its light and dark pressed together (the render's noise half as strong)
+      plaster2: (_h, s, l) => [0.11, Math.min(1, 0.1 + s * 0.12), Math.min(1, l * 0.62 + 0.3)],
+      // the Vallo Alpino's concrete
+      plaster3: (_h, s, l) => [0.11, Math.min(1, 0.04 + s * 0.1), Math.min(1, l * 0.72 + 0.1)],
+      // larch weathered silver-brown
+      wood: (h, s, l) => [h, Math.min(1, s * 0.75), Math.min(1, l * 0.82)],
+    },
+  },
+  builders: SAVOYARD_BUILDERS,
+  // the long winters: damp at the wall foot, lichen on the lauzes
+  weather: {
+    // (round 4, wave 188: "facades showroom-fresh, with no grime"): a third of the renders and the stones smoke- and
+    // weather-grimed, a shade or two down (one pick a building, as before: the stream draws the same)
+    plaster: [[1, 1, 1], [0.97, 0.96, 0.94], [0.94, 0.94, 0.93], [1.0, 0.98, 0.95], [0.88, 0.86, 0.82], [0.91, 0.9, 0.87]],
+    // (round 3) the stone's weathering cool: the gneiss greys and blues, never the warm sandstone's buffs
+    stone: [[1, 1, 1], [0.92, 0.94, 0.97], [0.97, 0.98, 1.0], [0.86, 0.88, 0.91], [0.8, 0.82, 0.84], [0.84, 0.85, 0.87]],
+    roof: [[1, 1, 1], [0.9, 0.88, 0.84], [1.06, 1.03, 0.98], [0.84, 0.83, 0.82]],
+    // (round 4, wave 188: "showroom-fresh, no grime"): the wall foot's splash and rising damp near full
+    mossTint: [0.96, 0.94, 0.8],
+  },
+  // the yards: a fence of split larch round the woodshed (no kitchen garden under the April snow)
+  yard: { kinds: ['alpine', 'logcabin'], fence: 'fenceplank', gate: 'gate', shed: 'yardshed', shedSize: [3.6, 3.0], garden: false },
+});

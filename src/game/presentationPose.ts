@@ -29,7 +29,7 @@ interface PoseSpring {
   rv?: number;
 }
 
-export interface TankPoseSource {
+interface TankPoseSource {
   pos?: PoseVector;
   yaw?: number;
   speed?: number;
@@ -43,7 +43,6 @@ export interface TankPoseSource {
   trackScroll?: PoseTrackScroll;
   _swayEst?: number;
   _susp?: PoseSpring;
-  _flinch?: PoseSpring;
 }
 
 interface MutableTrackScroll {
@@ -58,7 +57,7 @@ interface MutableSpring {
   rv: number;
 }
 
-export interface TankPresentationSample {
+interface TankPresentationSample {
   pos: Vector3;
   yaw: number;
   speed: number;
@@ -72,7 +71,6 @@ export interface TankPresentationSample {
   trackScroll: MutableTrackScroll;
   _swayEst: number;
   _susp: MutableSpring;
-  _flinch: MutableSpring;
 }
 
 export interface TankPresentationTracker {
@@ -108,7 +106,6 @@ function createSample(): TankPresentationSample {
     trackScroll: { l: 0, r: 0 },
     _swayEst: 0,
     _susp: { p: 0, r: 0, pv: 0, rv: 0 },
-    _flinch: { p: 0, r: 0, pv: 0, rv: 0 },
   };
 }
 
@@ -135,10 +132,6 @@ function readSample(
   out._susp.r = finite(state?._susp?.r);
   out._susp.pv = finite(state?._susp?.pv);
   out._susp.rv = finite(state?._susp?.rv);
-  out._flinch.p = finite(state?._flinch?.p);
-  out._flinch.r = finite(state?._flinch?.r);
-  out._flinch.pv = finite(state?._flinch?.pv);
-  out._flinch.rv = finite(state?._flinch?.rv);
   return out;
 }
 
@@ -165,10 +158,6 @@ function copySample(
   out._susp.r = source._susp.r;
   out._susp.pv = source._susp.pv;
   out._susp.rv = source._susp.rv;
-  out._flinch.p = source._flinch.p;
-  out._flinch.r = source._flinch.r;
-  out._flinch.pv = source._flinch.pv;
-  out._flinch.rv = source._flinch.rv;
   return out;
 }
 
@@ -191,8 +180,10 @@ function lerpSample(
   out.verticalSpeed = lerp(previous.verticalSpeed, current.verticalSpeed, t);
   out.grounded = t < 0.5 ? previous.grounded : current.grounded;
   out.yawRate = lerp(previous.yawRate, current.yawRate, t);
-  out.visualPitch = lerp(previous.visualPitch, current.visualPitch, t);
-  out.visualRoll = lerp(previous.visualRoll, current.visualRoll, t);
+  // along the short arc (thrust-flips-277): a flip or roll crosses the attitude's ±π wrap between two ticks, and a straight
+  // lerp drew the hull near level for a frame mid-turn
+  out.visualPitch = previous.visualPitch + angleDelta(previous.visualPitch, current.visualPitch) * t;
+  out.visualRoll = previous.visualRoll + angleDelta(previous.visualRoll, current.visualRoll) * t;
   out.turretYaw = previous.turretYaw + angleDelta(previous.turretYaw, current.turretYaw) * t;
   out.gunPitch = lerp(previous.gunPitch, current.gunPitch, t);
   out.trackScroll.l = lerp(previous.trackScroll.l, current.trackScroll.l, t);
@@ -202,10 +193,6 @@ function lerpSample(
   out._susp.r = lerp(previous._susp.r, current._susp.r, t);
   out._susp.pv = lerp(previous._susp.pv, current._susp.pv, t);
   out._susp.rv = lerp(previous._susp.rv, current._susp.rv, t);
-  out._flinch.p = lerp(previous._flinch.p, current._flinch.p, t);
-  out._flinch.r = lerp(previous._flinch.r, current._flinch.r, t);
-  out._flinch.pv = lerp(previous._flinch.pv, current._flinch.pv, t);
-  out._flinch.rv = lerp(previous._flinch.rv, current._flinch.rv, t);
   return out;
 }
 

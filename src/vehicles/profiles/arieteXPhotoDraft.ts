@@ -1,3 +1,4 @@
+import {inwardBoreWall} from '../physicalMuzzleBore.ts';
 // HISTORICAL PHOTO DRAFT — test-only, not a playable registry entry or current
 // X acceptance target. Superseded by the owner's supplied-file instruction.
 // First-party C1 Ariete reconstruction. Envelope: original CIO technical sheet;
@@ -7,9 +8,9 @@ import * as THREE from 'three';
 import { KIT } from './kit.ts';
 import { sectionSolid, type SolidSection } from './sectionSolid.ts';
 import { sourceMachineGun } from './sourceMachineGun.ts';
+import { stationFromDrawnGun } from './auxiliaryStation.ts';
 import { addArieteXLaunchers, addArieteXRearStowage } from './arieteXEquipment.ts';
-import { arietePhotoWheelSolids } from './primaryPhotoWheelSolids.ts';
-import { addArieteXOpticalHead, addArieteXRoofFurniture, addArieteXWheelFasteners } from './arieteXPhotoDetails.ts';
+import { addArieteXOpticalHead, addArieteXRoofFurniture } from './arieteXPhotoDetails.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 
 const { box, cylX, cylY, cylZ, torus } = KIT;
@@ -17,7 +18,7 @@ type Point = readonly [number, number, number];
 type Row = readonly [z: number, halfWidth: number, bottom: number, shoulder: number, roof: number];
 
 export const ARIETE_X_DATUMS = Object.freeze({
-  ariete_c1_x: {
+  c1_ariete: {
     dims: { hullLengthM: 7.99, overallLengthM: 9.87, widthM: 3.61, heightM: 2.50 },
     structuralRoofY: 2.50, fixedOpticHeightM: 2.86, highestFittingM: 3.92,
     // Photo-estimated mechanical stations, not extracted AI object origins.
@@ -26,7 +27,7 @@ export const ARIETE_X_DATUMS = Object.freeze({
     muzzleZ: 5.875,
   },
 });
-const D = ARIETE_X_DATUMS.ariete_c1_x;
+const D = ARIETE_X_DATUMS.c1_ariete;
 
 function local(geometry: THREE.BufferGeometry, point: Point): THREE.BufferGeometry {
   return geometry.translate(-point[0], -point[1], -point[2]);
@@ -59,13 +60,8 @@ function hull(P: TankBuilderPort): void {
 }
 
 function runningGear(P: TankBuilderPort): void {
-  const wheel = arietePhotoWheelSolids();
   P.gear = KIT.buildRunningGear(P, {
     style: 'rubber', wheelR: .347, wheelW: .39, wheelY: .423,
-    wheelTireInnerRadiusM: .314,
-    wheelCoreGeometry: { disc: addArieteXWheelFasteners(wheel.core) },
-    wheelFaceLayers: [{ geometry: wheel.shoulder, material: P.mats.rubber,
-      name: 'arietePhotoWheelRubberShoulders', appearanceRole: 'wheelTire' }],
     wheelZs: [-2.57, -1.73, -.89, -.05, .79, 1.63, 2.47],
     xc: 1.425, trackW: .57, trackTh: .025, topY: 1.22, botY: .058,
     trackShoeDimensions: { padHeight: .030, grouserHeight: .014, webHeight: .029, hornHeight: .095 },
@@ -210,7 +206,8 @@ function machineGun(P: TankBuilderPort): void {
   mg.add('turretDark', cylZ(.024, .54, 16), x, 2.813, z + .49);
   mg.add('turretDetail', box(.11, .13, .16), x - .10, 2.78, z + .06);
   mg.add('turretDark', box(.09, .07, .16), x, 2.775, z - .16);
-  mg.finish();
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): the exact gun is a working station (auxiliaryStation.ts)
+  stationFromDrawnGun(mg.finish(), { name: 'arieteXRoofMg', caliberMm: 7.62 });
 }
 
 function gun(P: TankBuilderPort): void {
@@ -228,13 +225,13 @@ function gun(P: TankBuilderPort): void {
     const r = z < 3.45 ? .122 : z < 4.12 ? .164 : .104;
     P.add('gun', torus(r, .008, 20, 6), 0, 0, z - D.trunnion[2], Math.PI / 2);
   }
-  const bore = new THREE.CylinderGeometry(.060, .060, .28, 40, 1, true);
-  bore.rotateX(Math.PI / 2);
+  const bore = inwardBoreWall(.060, .28, 40);
   P.add('gunDark', bore, 0, 0, D.muzzleZ - .14 - D.trunnion[2]);
   P.add('gun', new THREE.RingGeometry(.060, .085, 40), 0, 0, D.muzzleZ - D.trunnion[2]);
   P.add('gunDark', cylZ(.061, .003, 32), 0, 0, D.muzzleZ - .281 - D.trunnion[2]);
   P.add('gun', box(.082, .089, .065), -.073, .092, 5.69 - D.trunnion[2]);
   P.muzzleZ = D.muzzleZ - D.trunnion[2];
+  P.physicalMuzzleBore = { outerRadiusM: 0.085, innerRadiusM: .060, depthM: 0.2795 };
 }
 
 export function buildArieteX(P: TankBuilderPort): void {
@@ -255,4 +252,4 @@ export function buildArieteX(P: TankBuilderPort): void {
   gun(P);
 }
 
-export const ARIETE_X_PROFILES = Object.freeze({ ariete_c1_x: { build: buildArieteX } });
+export const ARIETE_X_PROFILES = Object.freeze({ c1_ariete: { build: buildArieteX } });

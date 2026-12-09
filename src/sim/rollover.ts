@@ -7,8 +7,17 @@
  * mates can physically right the vehicle before assisted recovery begins.
  */
 
-export const ROLLOVER_AUTO_RIGHT_S = 15;
+import * as detMath from './detMath.ts';
+import { OVERTURN_EXIT_UP_Y, hullBodyMode, setHullGrounded, startHullRighting } from './hullBodyMode.ts';
+/**
+ * Bots right themselves after this long on their side or roof (owner 2026-09-20: "bots should automatically right
+ * themselves after like 5 seconds being upside down"; 15 s until then). Only bots run the lifecycle — a player
+ * keeps the self-right key.
+ */
+export const ROLLOVER_AUTO_RIGHT_S = 5;
 export const SELF_RIGHT_LAUNCH_MPS = 2.8;
+/** The launch lifts the ride just clear of its contact line (movement.ts RIDE_DETACH_CLEARANCE_M + 5 mm). */
+const SELF_RIGHT_CLEARANCE_M = 0.02;
 export const SELF_RIGHT_ANGULAR_MPS = 2.05;
 
 interface RolloverState {
@@ -22,14 +31,15 @@ interface RolloverState {
   _spring?: { pitchV?: number; rollV?: number };
   _body?: { tumbling?: boolean; autoRighting?: boolean };
   _terr?: { pitch?: number; roll?: number };
-  _ride?: { y?: number; v?: number; airTime?: number };
+  _ride?: { y?: number; v?: number; airTime?: number; grounded?: boolean };
   _rollover?: { elapsedS: number; expired: boolean };
 }
 
 const LINEAR_RESET_MPS = 0.45;
 const VERTICAL_RESET_MPS = 0.35;
 const ANGULAR_RESET_RAD_S = 0.25;
-const SIDE_UP_Y = 0.48;
+/** On its side: the overturn's own exit (hullBodyMode.ts). */
+const SIDE_UP_Y = OVERTURN_EXIT_UP_Y;
 
 function wrapAngle(value: number): number {
   let angle = value;
@@ -38,10 +48,10 @@ function wrapAngle(value: number): number {
   return angle;
 }
 
-/** True only while a living movement state can accept one self-right edge. */
+/** True only while a living movement state can accept one self-right edge: grounded, overturned and tumbling (not
+ * already under the righting torque). */
 export function canSelfRightTank(state: RolloverState | null | undefined): boolean {
-  return !!state && state.overturned === true && state.grounded !== false &&
-    state._body?.tumbling === true && state._body.autoRighting !== true;
+  return !!state && state.overturned === true && state.grounded !== false && hullBodyMode(state) === 'tumbling';
 }
 
 /**
@@ -50,9 +60,12 @@ export function canSelfRightTank(state: RolloverState | null | undefined): boole
  * while the vertical ride gets enough separation for the hull to visibly
  * bounce before the existing critically damped righting torque takes over.
  */
-export function requestTankSelfRight(state: RolloverState | null | undefined): boolean {
+/**
+ * `gravityScale` (physics lane, 2026-10-03): the hop keeps one height in every gravity world — the 1 g launch at the
+ * Moon's 0.17 g threw a righting hull 2.3 m up and three seconds into the air.
+ */
+export function requestTankSelfRight(state: RolloverState | null | undefined, gravityScale = 1): boolean {
   if (!state || !canSelfRightTank(state)) return false;
-  const body = state._body!;
   const spring = state._spring;
   if (!spring) return false;
 
@@ -68,13 +81,17 @@ export function requestTankSelfRight(state: RolloverState | null | undefined): b
   }
 
   state.speed = (state.speed || 0) * 0.2;
-  state.verticalSpeed = Math.max(state.verticalSpeed || 0, SELF_RIGHT_LAUNCH_MPS);
+  const launch = SELF_RIGHT_LAUNCH_MPS * Math.sqrt(Math.min(3, Math.max(0.1, Number.isFinite(gravityScale) ? gravityScale : 1)));
+  state.verticalSpeed = Math.max(state.verticalSpeed || 0, launch);
   if (state._ride) {
-    state._ride.v = Math.max(state._ride.v || 0, SELF_RIGHT_LAUNCH_MPS);
+    state._ride.v = Math.max(state._ride.v || 0, launch);
     state._ride.airTime = 0;
+    // the launch leaves the ground as a jump does (movement.ts liftTankRide): a ride still loaded on its support took
+    // the kick back into its suspension spring and the hull never left the roof it was rolling over (physics lane)
+    if (Number.isFinite(state._ride.y)) state._ride.y = (state._ride.y as number) + SELF_RIGHT_CLEARANCE_M;
   }
-  body.tumbling = true;
-  body.autoRighting = true;
+  setHullGrounded(state, false);
+  startHullRighting(state);
   state.rolloverCountdownS = 0;
   if (state._rollover) {
     state._rollover.elapsedS = 0;
@@ -83,13 +100,29 @@ export function requestTankSelfRight(state: RolloverState | null | undefined): b
   return true;
 }
 
+/**
+ * Every bot's rollover this step (268: one rule for both drivers): a hull its controller drives (aiCtl) rights itself on
+ * the lifecycle's timer, and `righted` hears each start of the assisted recovery; a human (the player, a seat) presses
+ * SELF_RIGHT instead (sim/hullActions.ts). An inactive hull and a wreck are left alone.
+ */
+export function stepBotRollovers<Hull extends { aiCtl?: unknown; modeActive?: boolean; combat: { destroyed?: boolean }; state: RolloverState }>(
+  hulls: readonly Hull[],
+  dt: number,
+  righted: (entity: Hull) => void,
+): void {
+  for (const entity of hulls) {
+    if (entity.modeActive === false || entity.combat.destroyed || !entity.aiCtl) continue;
+    if (stepRolloverLifecycle(entity.state, dt)) righted(entity);
+  }
+}
+
 /** Returns true exactly once when a settled rollover starts assisted recovery. */
 export function stepRolloverLifecycle(state: RolloverState, dt: number): boolean {
   const rollover = state._rollover ||
     (state._rollover = { elapsedS: 0, expired: false });
   if (!(dt > 0) || !Number.isFinite(dt)) return false;
 
-  const upY = Math.cos(state.visualPitch || 0) * Math.cos(state.visualRoll || 0);
+  const upY = detMath.cos(state.visualPitch || 0) * detMath.cos(state.visualRoll || 0);
   const trapped = state.overturned === true ||
     (state._body?.tumbling === true && upY < SIDE_UP_Y);
   if (!trapped) {
@@ -121,7 +154,9 @@ export function stepRolloverLifecycle(state: RolloverState, dt: number): boolean
     : nextElapsedS;
   state.rolloverCountdownS = Math.max(0, ROLLOVER_AUTO_RIGHT_S - rollover.elapsedS);
   if (rollover.elapsedS < ROLLOVER_AUTO_RIGHT_S || rollover.expired) return false;
+  // the righting torque runs in the rigid phase only (hullBodyMode.ts); a trapped hull is always in it, and a refused
+  // start leaves the window to try again rather than a latch nothing would clear
+  if (!startHullRighting(state)) return false;
   rollover.expired = true;
-  if (state._body) state._body.autoRighting = true;
   return true;
 }

@@ -44,7 +44,7 @@ export interface OffscreenSceneWarmer {
   dispose(): void;
 }
 
-export interface OffscreenWarmBatchOptions {
+interface OffscreenWarmBatchOptions {
   scale?: number;
   maxObjects?: number;
   maxWeight?: number;
@@ -53,6 +53,33 @@ export interface OffscreenWarmBatchOptions {
   prepareObjects?: ((objects: readonly Object3D[]) => Promise<void>) | null;
   /** Synchronous, caller-owned offscreen render; never disposed by this helper. */
   renderBatch?: (() => void) | null;
+  /**
+   * Draw each batch whatever the camera frames (2026-10-24, perf-245): its objects' frustum culling is off for that one
+   * private render. A warm that culled to the deployment camera left everything outside it to its first live draw —
+   * a camera thrown into the far side of the map (a Watch hop, the killcam, spectating) met those draws all at once.
+   */
+  uncull?: boolean;
+  /** The owned warmer's target samples (OffscreenSceneWarmerOptions.samples): the live scene pass's MSAA count. */
+  samples?: (() => number) | null;
+  /**
+   * (mobile-gpu-reset-278) A byte budget per presented frame for the batches' first uploads: once the batches drawn
+   * since the last frame hold `budget` bytes of vertex, index and instance data this warm has not drawn yet, the next
+   * batch waits for `nextFrame`. The 6 ms time budget alone let tens of MB of buffer copies land in one frame on a phone
+   * (+68 MB in a quarter second at "Preparing shadows"). A batch over the budget on its own still goes in one frame.
+   */
+  frameBytes?: { budget: number; nextFrame(): Promise<void> } | null;
+}
+
+/** Options of a scene warmer's private target. */
+interface OffscreenSceneWarmerOptions {
+  /**
+   * The live scene target's MSAA sample count (post.msaaSamples), read at each render (2026-10-24, perf-245). A GPU
+   * pipeline is made per program, vertex layout and attachment set — sample count included — so a single-sample warm
+   * target bound the programs but left the multisampled scene pass's pipelines to the first live frame that drew them.
+   */
+  samples?: (() => number) | null;
+  /** The clock the program steps slice their compile and readiness polls on (performance.now; a receipt passes the thread's CPU clock). */
+  now?: () => number;
 }
 
 interface WarmBatchSelection {
@@ -73,6 +100,7 @@ export function createOffscreenSceneWarmer(
   scene: Scene,
   camera: Camera,
   scale = 0.25,
+  { samples = null, now }: OffscreenSceneWarmerOptions = {},
 ): OffscreenSceneWarmer {
   const size = new Vector2();
   let target: WebGLRenderTarget | null = null;
@@ -81,12 +109,19 @@ export function createOffscreenSceneWarmer(
     renderer.getDrawingBufferSize(size);
     const width = Math.max(8, Math.floor(size.x * scale));
     const height = Math.max(8, Math.floor(size.y * scale));
+    const wantSamples = samples ? Math.max(0, Math.floor(samples() || 0)) : 0;
 
+    if (target && target.samples !== wantSamples) {
+      // (perf-245) the live scene target's sample count changed (a preset or the guard's H3): a new attachment set
+      target.dispose();
+      target = null;
+    }
     if (!target) {
       target = new WebGLRenderTarget(width, height, {
         type: HalfFloatType,
         depthBuffer: true,
         stencilBuffer: false,
+        samples: wantSamples,
       });
       target.texture.name = 'CombatWarm.color';
       target.texture.colorSpace = LinearSRGBColorSpace;
@@ -118,7 +153,7 @@ export function createOffscreenSceneWarmer(
 
   let programWarm: ForwardProgramWarmOwner | undefined;
   warmSceneOffscreen.prepareProgramsSteps = (objects, timing) => {
-    programWarm ??= createForwardProgramWarmOwner({ renderer, scene, camera, getTarget: ensureTarget });
+    programWarm ??= createForwardProgramWarmOwner({ renderer, scene, camera, getTarget: ensureTarget, now });
     return programWarm.prepareSceneSteps({ objects, timing, strict: true });
   };
 
@@ -176,25 +211,76 @@ export async function warmSceneOffscreenBatched(
   yieldBeforeBatch = null,
   prepareObjects = null,
   renderBatch = null,
+  uncull = false,
+  samples = null,
+  frameBytes = null,
   }: OffscreenWarmBatchOptions = {},
 ): Promise<number[]> {
-  const ownedWarmer = renderBatch ? null : createOffscreenSceneWarmer(renderer, scene, camera, scale);
+  const ownedWarmer = renderBatch ? null : createOffscreenSceneWarmer(renderer, scene, camera, scale, { samples });
   const warmer = renderBatch ?? ownedWarmer!;
   const { renderables, lods } = collectWarmBatchSelection(scene, camera);
   const batches = splitWarmBatches(renderables, maxObjects, maxWeight);
   const timings: number[] = [];
   try {
     if (prepareObjects) await prepareObjects(renderables.map(({ object }) => object));
+    const counted = new WeakSet<object>();
+    let frameBytesSoFar = 0;
     for (let index = 0; index < batches.length; index++) {
       if (yieldBeforeBatch) await yieldBeforeBatch(index);
+      if (frameBytes) {
+        const bytes = warmBatchUploadBytes(batches[index]!, counted);
+        if (frameBytesSoFar > 0 && frameBytesSoFar + bytes > frameBytes.budget) {
+          await frameBytes.nextFrame();
+          frameBytesSoFar = 0;
+        }
+        frameBytesSoFar += bytes;
+      }
       const startedAt = performance.now();
-      renderSelectedWarmBatch(renderables, batches[index]!, lods, warmer);
+      renderSelectedWarmBatch(renderables, batches[index]!, lods, warmer, uncull);
       timings.push(Math.round(performance.now() - startedAt));
     }
   } finally {
     ownedWarmer?.dispose();
   }
   return timings;
+}
+
+/**
+ * Render `batch` alone through `render` (2026-10-24, perf-245; cameraDestinationWarm.ts): every other renderable of
+ * `scene` masked by its layers, the LODs frozen and the batch's frustum culling off for this one synchronous call — the
+ * batched warm's isolation for a caller that chose its objects itself. Nothing survives the call.
+ */
+export function renderBatchAlone(scene: Scene, camera: Camera, batch: readonly Object3D[], render: () => void): void {
+  const { renderables, lods } = collectWarmBatchSelection(scene, camera);
+  renderSelectedWarmBatch(renderables, batch as WarmRenderable[], lods, render, true);
+}
+
+/**
+ * (mobile-gpu-reset-278) The vertex, index and instance bytes a batch's draw may upload: each array once per warm (shared
+ * geometry, interleaved buffers and instance attributes are counted where first met).
+ */
+export function warmBatchUploadBytes(batch: readonly Object3D[], counted: WeakSet<object>): number {
+  let bytes = 0;
+  const add = (array: ArrayBufferView | undefined | null): void => {
+    if (!array || counted.has(array)) return;
+    counted.add(array);
+    bytes += array.byteLength;
+  };
+  for (const object of batch) {
+    const renderable = object as Object3D & {
+      geometry?: { attributes?: Record<string, { array?: ArrayBufferView; data?: { array?: ArrayBufferView } }>;
+        index?: { array?: ArrayBufferView } | null };
+      instanceMatrix?: { array?: ArrayBufferView }; instanceColor?: { array?: ArrayBufferView } | null;
+    };
+    const geometry = renderable.geometry;
+    if (geometry) {
+      for (const attribute of Object.values(geometry.attributes ?? {})) add(attribute?.array ?? attribute?.data?.array);
+      add(geometry.index?.array);
+    }
+    add(renderable.instanceMatrix?.array);
+    add(renderable.instanceColor?.array);
+  }
+  return bytes;
 }
 
 function collectWarmBatchSelection(scene: Scene, camera: Camera): WarmBatchSelection {
@@ -242,7 +328,7 @@ function splitWarmBatches(
 
 function renderSelectedWarmBatch(
   renderables: WarmBatchSelection['renderables'], batch: WarmRenderable[],
-  lods: WarmBatchSelection['lods'], render: () => void,
+  lods: WarmBatchSelection['lods'], render: () => void, uncull = false,
 ): void {
   // Layers gate a renderable without pruning its descendants. Toggling
   // `visible` would accidentally hide a child batch whenever a renderable
@@ -250,11 +336,14 @@ function renderSelectedWarmBatch(
   const layerMasks = renderables.map(({ object }) => ({ object, mask: object.layers.mask }));
   const selected = new Set(batch);
   const lodStates = lods.map(object => ({ object, autoUpdate: object.autoUpdate }));
+  const culled = uncull ? batch.filter((object) => object.frustumCulled) : [];
   try {
     for (const { object } of lodStates) object.autoUpdate = false;
     for (const { object } of layerMasks) if (!selected.has(object)) object.layers.mask = 0;
+    for (const object of culled) object.frustumCulled = false;
     render();
   } finally {
+    for (const object of culled) object.frustumCulled = true;
     for (const { object, autoUpdate } of lodStates) object.autoUpdate = autoUpdate;
     for (const state of layerMasks) state.object.layers.mask = state.mask;
   }

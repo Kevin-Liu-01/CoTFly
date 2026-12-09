@@ -13,16 +13,18 @@
  * createParticleSystem().
  */
 import * as THREE from 'three';
+import { LOCAL_LIGHT_GLSL, localLightUniforms, registerLocalLightMaterial } from './localLights.ts';
 import { LATE_FX_LAYER } from './layers.ts';
+import { shooterCarryDrag } from './effectAttachments.ts';
 
 type Rng = () => number;
 type Noise2D = (x: number, y: number) => number;
 type FlipbookStyle = 'smoke' | 'dust' | 'fire' | 'prop';
 type Vec3Tuple = readonly [number, number, number];
 type ParticlePoolName = 'smoke' | 'fire' | 'billow' | 'psmoke' | 'dust'
-  | 'flash' | 'jet' | 'sparks' | 'debris';
+  | 'flash' | 'jet' | 'sparks' | 'debris' | 'screen';
 
-export interface ParticleTextureWarmOptions {
+interface ParticleTextureWarmOptions {
   /** Default preloads assets; ready-only never waits on or starts asset requests. */
   assets?: 'preload' | 'ready-only';
 }
@@ -48,6 +50,12 @@ interface PuffOptions {
   readonly rot?: number;
   readonly rotVel?: number;
   readonly grav?: number;
+  /**
+   * the emitter's own world velocity the puff is born with (m/s; a moving muzzle's smoke), from now (the emit): a pool
+   * that sheds it on its own clock (psmoke, at shooterCarryDrag('muzzleSmoke')) keeps it apart from `vel` and carries a
+   * pre-aged card from now; any other pool adds it to `vel`, where the pool's drag slows it from the card's birth
+   */
+  readonly carry?: Vec3Tuple;
 }
 
 interface StreakOptions {
@@ -87,6 +95,8 @@ interface JetOptions {
   readonly alpha: number;
   readonly birthOffset?: number;
   readonly seed?: number;
+  /** the emitter's own world velocity at birth (m/s): a moving muzzle's jets leave with it */
+  readonly carry?: Vec3Tuple;
 }
 
 interface ParticleOptionsByPool {
@@ -94,6 +104,7 @@ interface ParticleOptionsByPool {
   fire: PuffOptions;
   billow: PuffOptions;
   psmoke: PuffOptions;
+  screen: PuffOptions;
   dust: PuffOptions;
   flash: PuffOptions;
   jet: JetOptions;
@@ -114,7 +125,7 @@ export { LATE_FX_LAYER };
 export function mulberry32(a: number): Rng {return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);
   t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
 
-const POOL_SIZES = { smoke: 2048, fire: 1024, billow: 256, psmoke: 384, dust: 1024, sparks: 512, debris: 256, flash: 128, jet: 64 };
+const POOL_SIZES = { smoke: 2048, fire: 1024, billow: 256, psmoke: 384, screen: 768, dust: 1024, sparks: 512, debris: 256, flash: 128, jet: 64 };
 const PARTICLE_TEXTURE_ASSETS = Object.freeze({
   smoke: '/fx/particles-smoke.png',
   fire: '/fx/particles-fire.png',
@@ -222,6 +233,39 @@ vec3 toneCap( vec3 c ) {
 }
 `;
 
+// Scene Studio light response (FX_LIGHT_TINT is never defined in battle):
+// normal-blended media multiply by the scene's ambient tint, and a puff
+// flagged self-lit (negative peak alpha, see PUFF_VERT) adds its fading
+// emission — fire-lit smoke undersides and flare-lit trails keep glowing in a
+// dark night tint. Without the define the helper is exactly the historical
+// `color * light` expression and no varying or uniform is declared.
+/** (FX lane 2026-10-17) the dark puffs' night floor: the share of the sky's light (the tint's luminance) a smoke puff's
+ *  light never falls under at night (fxLit). Calibrated on the night takes (s63, s169, s214). */
+export const NIGHT_SMOKE_FLOOR = 0.14;
+const LIGHT_TINT_PARS = `
+#ifdef FX_LIGHT_TINT
+uniform vec3 uLightTint;
+uniform float uNightFloor;
+#endif
+`;
+// (FX lane 2026-10-17, the media critics' "flat black plume" on ~15 night takes) under a dim sky a dark smoke's shape
+// stays readable: its light never falls under a share of the sky's own (the tint's luminance, neutral grey), shaded
+// light on its sun-and-moon side and darker at its heart, so a night plume is a dark grey body with a form against the
+// sky, never a flat black cut-out. By day (the tint over ~0.6) the floor is gone: the judged day looks keep every bit.
+const LIGHT_TINT_PUFF_F = `
+${LIGHT_TINT_PARS}
+#ifdef FX_LIGHT_TINT
+varying vec3 vEmit;
+vec3 fxLit( vec3 color, float light ) {
+  float L = dot( uLightTint, vec3( 0.2126, 0.7152, 0.0722 ) );
+  float floorL = L * uNightFloor * ( 1.0 - smoothstep( 0.3, 0.6, L ) ) * ( 0.3 + 0.6 * clamp( light - 0.45, 0.0, 1.15 ) );
+  return max( color * light * uLightTint, vec3( floorL ) ) + vEmit;
+}
+#else
+vec3 fxLit( vec3 color, float light ) { return color * light; }
+#endif
+`;
+
 // --- puff (smoke / fire / dust) --------------------------------------------
 
 const PUFF_VERT = `
@@ -230,6 +274,10 @@ attribute vec4 aVL;   // vel.xyz, life
 attribute vec4 aSR;   // size0, size1, rot0, rotVel
 attribute vec4 aC0;   // color0.rgb, gravity (+up)
 attribute vec4 aC1;   // color1.rgb, peakAlpha
+#ifdef FX_CARRY
+attribute vec4 aCV;   // carried velocity: the emitter's motion (m/s), shed at uCarryDrag from the age aCV.w (the shot)
+uniform float uCarryDrag;
+#endif
 uniform float uTime;
 uniform float uDrag;
 uniform float uTiles;
@@ -242,6 +290,14 @@ varying vec4 vColor;
 varying float vT;
 varying vec2 vShade;
 varying float vParticleDepth;
+varying float vSeed;
+varying float vAge;
+#ifdef FX_LIGHT_TINT
+varying vec3 vEmit;
+#endif
+#ifdef FX_LOCAL_LIGHTS
+${LOCAL_LIGHT_GLSL}
+#endif
 ${FOG_PARS_V}
 ${DISPLACE_GLSL}
 ${NEARFADE_GLSL}
@@ -250,20 +306,41 @@ void main() {
   float age = uTime - aPB.w;
   if ( life <= 0.0 || age < 0.0 || age > life ) {
     vUv = uv; vUvA = uv; vUvB = uv; vFMix = 0.0;
-    vColor = vec4( 0.0 ); vT = 0.0; vShade = vec2( 0.0 );
+    vColor = vec4( 0.0 ); vT = 0.0; vShade = vec2( 0.0 ); vSeed = 0.0; vAge = 0.0;
     vParticleDepth = 1e9;
+    #ifdef FX_LIGHT_TINT
+      vEmit = vec3( 0.0 );
+    #endif
     gl_Position = vec4( 0.0, 0.0, 2.0, 1.0 );
     ${FOG_V.replace('-mvPosition.z','1.0')}
     return;
   }
   float t = age / life;
   vT = t;
+  // (HE look v2) each puff's own place in the silhouette noise, and its age in seconds (the billow's fire)
+  vSeed = fract( aPB.w * 1.6180339 + aPB.x * 0.0713 + aPB.z * 0.1131 );
+  vAge = age;
   vec3 wpos = aPB.xyz + particleDisplace( aVL.xyz, aC0.w, age, uDrag );
-  float size = mix( aSR.x, aSR.y, t );
-  float ang = aSR.z + aSR.w * age;
+  #ifdef FX_CARRY
+    // a moving muzzle's smoke leaves with the bore's motion and sheds it to still air, then trails (muzzleSmoke policy);
+    // a card born pre-aged (a cloud already formed at the shot) takes the motion from the shot, not from its early birth
+    float carriedAge = max( age - aCV.w, 0.0 );
+    wpos += aCV.xyz * ( ( 1.0 - exp( -uCarryDrag * carriedAge ) ) / uCarryDrag );
+  #endif
+  // (the car-wreck lane, 233: "fire is round flame sprites") a flame tongue, flagged by a negative end size: it stands
+  // upright from its foot, aSR.z times as tall as it is wide, narrowing to its tip, the tip swaying at aSR.w rad/s
+  float tongue = step( aSR.y, -1e-6 );
+  float size = mix( aSR.x, abs( aSR.y ), t );
+  float ang = ( aSR.z + aSR.w * age ) * ( 1.0 - tongue );
   float ca = cos( ang ), sa = sin( ang );
   vec2 corner = vec2( position.x * ca - position.y * sa,
                       position.x * sa + position.y * ca ) * size;
+  if ( tongue > 0.5 ) {
+    float up = position.y + 0.5;
+    float tall = size * aSR.z;
+    corner = vec2( position.x * size * ( 1.0 - 0.5 * up ) + sin( age * aSR.w + vSeed * 6.2832 ) * 0.32 * size * up * up,
+                   ( up - 0.22 ) * tall );
+  }
   vec3 camRight = vec3( viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0] );
   vec3 camUp    = vec3( viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1] );
   wpos += camRight * corner.x + camUp * corner.y;
@@ -277,12 +354,34 @@ void main() {
   float f0 = floor( ff );
   float f1 = min( f0 + 1.0, frames - 1.0 );
   vFMix = ff - f0;
-  vUvA = ( vec2( mod( f0, uTiles ), floor( f0 / uTiles ) ) + uv ) / uTiles;
-  vUvB = ( vec2( mod( f1, uTiles ), floor( f1 / uTiles ) ) + uv ) / uTiles;
+  // the atlas paints frame 0 top-left on a canvas and the CanvasTexture uploads it with flipY, so canvas row 0 is the
+  // texture's TOP band: a frame's row counts down from v = 1 (counting up played the rows last-first: 12-15, 8-11, ...)
+  vUvA = ( vec2( mod( f0, uTiles ), uTiles - 1.0 - floor( f0 / uTiles ) ) + uv ) / uTiles;
+  vUvB = ( vec2( mod( f1, uTiles ), uTiles - 1.0 - floor( f1 / uTiles ) ) + uv ) / uTiles;
+  float peak = aC1.w;
+  #ifdef FX_LIGHT_TINT
+    // Studio self-lit puff: a negative peak alpha flags col0 as emission that
+    // fades over life above the constant col1 albedo (never sent in battle).
+    float selfLit = step( peak, 0.0 );
+    peak = abs( peak );
+    // (HE look v2, the coordinator: "still orange 1-2 s later ... nothing peach or orange after ~0.3 s except embers") a
+    // self-lit puff's fire glow fades in its first third of a second, whatever its life (it faded over the whole life: a
+    // 4 s fire-lit smoke puff still glowed peach at 1-2 s); the flames keep their undersides lit by the fresh puffs they
+    // feed, the smoke above them goes dark
+    vEmit = selfLit * aC0.rgb * exp( -3.2 * age );
+  #endif
   // tier-1 soft handling: alpha-in at birth, long fade-out (+ lens fade)
-  float alpha = aC1.w * smoothstep( 0.0, 0.12, t ) * ( 1.0 - smoothstep( 0.5, 1.0, t ) )
+  float alpha = peak * smoothstep( 0.0, 0.12, t ) * ( 1.0 - smoothstep( 0.5, 1.0, t ) )
     * nearFade( wpos );
   vColor = vec4( mix( aC0.rgb, aC1.rgb, smoothstep( 0.0, 1.0, t ) ), alpha );
+  #ifdef FX_LIGHT_TINT
+    if ( selfLit > 0.5 ) vColor.rgb = aC1.rgb;
+    // (EF.10) the local lights (headlights, the muzzle, bursts, burning wrecks) on the puff's own colour (compiled out
+    // on Low and Ultra Low)
+    #ifdef FX_LOCAL_LIGHTS
+      vEmit += vColor.rgb * localLightAt( wpos, 0.0 );
+    #endif
+  #endif
   vUv = uv;
   vec4 mvPosition = viewMatrix * vec4( wpos, 1.0 );
   vParticleDepth = -mvPosition.z;
@@ -293,6 +392,7 @@ void main() {
 
 const PUFF_FRAG_NORMAL = `
 uniform sampler2D uMap;
+uniform float uHeatSmoke;
 varying vec2 vUv;
 varying vec2 vUvA;
 varying vec2 vUvB;
@@ -300,12 +400,27 @@ varying float vFMix;
 varying vec4 vColor;
 varying float vT;
 varying vec2 vShade;
+varying float vSeed;
 ${FOG_PARS_F}
 ${SOFT_DEPTH_GLSL}
+${LIGHT_TINT_PUFF_F}
+float pHash( vec2 p ) { p = fract( p * vec2( 0.1031, 0.1030 ) ); p += dot( p, p.yx + 33.33 ); return fract( ( p.x + p.y ) * p.x ); }
+float pNoise( vec2 p ) {
+  vec2 i = floor( p ), f = fract( p );
+  f = f * f * ( 3.0 - 2.0 * f );
+  return mix( mix( pHash( i ), pHash( i + vec2( 1.0, 0.0 ) ), f.x ), mix( pHash( i + vec2( 0.0, 1.0 ) ), pHash( i + vec2( 1.0, 1.0 ) ), f.x ), f.y );
+}
 void main() {
   float tex = mix( texture2D( uMap, vUvA ).a, texture2D( uMap, vUvB ).a, vFMix );
   // edges thin out with age so old puffs wisp away instead of popping
-  float a = pow( tex, 1.0 + vT * 1.2 ) * vColor.a * softDepthFade();
+  // (245) a heat-imaging camera sees through a cold puff (uHeatSmoke: its share of the opacity it keeps)
+  float a = pow( tex, 1.0 + vT * 1.2 ) * vColor.a * softDepthFade() * uHeatSmoke;
+  // (HE look v2, the coordinator: "no spheres. Break the silhouette with noise-eroded edges") the thin half of the card
+  // is torn by a two-octave noise riding the puff's own seed and drifting as it ages: where the noise is low the rim is
+  // cut away, so a puff's outline is ragged lobes, never a soft round ball; its dense body is untouched
+  float rim = 1.0 - smoothstep( 0.3, 0.9, tex );
+  float en = pNoise( vUv * 3.3 + vSeed * 23.0 ) * 0.62 + pNoise( vUv * 7.1 - vSeed * 13.0 + vec2( 0.0, vT * 1.4 ) ) * 0.38;
+  a *= mix( 1.0, smoothstep( 0.28 + 0.12 * vT, 0.62 + 0.12 * vT, en ), rim );
   if ( a < 0.004 ) discard;
   // fake directional lighting: sun-facing side of the billboard brightens,
   // opposite side falls into shadow — smoke reads volumetric, not flat.
@@ -314,7 +429,7 @@ void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float sun = clamp( 0.5 + 0.8 * dot( p, vShade ), 0.0, 1.0 );
   float light = 0.52 + 0.72 * sun + 0.35 * sun * ( 1.0 - tex );
-  vec3 col = vColor.rgb * light;
+  vec3 col = fxLit( vColor.rgb, light );
   ${FOG_SCALE_F}
   #ifdef USE_FOG
     col = mix( col, fogColor, fogFactor );
@@ -411,8 +526,10 @@ varying float vFMix;
 varying vec4 vColor;
 varying float vT;
 varying vec2 vShade;
+varying float vAge;
 ${FOG_PARS_F}
 ${SOFT_DEPTH_GLSL}
+${LIGHT_TINT_PUFF_F}
 void main() {
   float tex = mix( texture2D( uMap, vUvA ).a, texture2D( uMap, vUvB ).a, vFMix );
   // r2 anti-static: screen-space hash jitter removed (see PUFF_FRAG_ADDITIVE
@@ -441,7 +558,10 @@ void main() {
   // the tight 0.30-0.72 orange gate left a hard red ring where it met the
   // 0.06-0.32 band (r4 "hard red banding at the rim"). The overlapping
   // gates now walk soot -> ember -> orange -> near-white as one gradient.
-  float h2 = heat * ( 1.0 - vT * 0.95 );
+  // (HE look v2, the coordinator: the bursts "still orange 1-2 s later ... nothing peach or orange after ~0.3 s except
+  // embers") the blackbody interior burns out by the card's AGE, not its life fraction: a 2-3 s fireball lobe held its
+  // orange heart for 1-1.5 s; now its heat falls to a quarter by 0.2 s and leaves only a dim ember red by ~0.35 s
+  float h2 = heat * ( 1.0 - vT * 0.95 ) * exp( -7.0 * vAge );
   vec3 col = mix( vColor.rgb, vec3( 0.46, 0.10, 0.03 ), smoothstep( 0.04, 0.40, h2 ) );
   col = mix( col, vec3( 1.0, 0.44, 0.07 ), smoothstep( 0.25, 0.85, h2 ) );
   col = mix( col, vec3( 1.28, 1.08, 0.80 ), smoothstep( 0.80, 0.99, h2 ) );
@@ -459,6 +579,9 @@ void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float sun = clamp( 0.5 + 0.8 * dot( p, vShade ), 0.0, 1.0 );
   col *= mix( 0.58 + 0.62 * sun, 1.0, smoothstep( 0.12, 0.5, h2 ) );
+  #ifdef FX_LIGHT_TINT
+    col = mix( col * uLightTint, col, smoothstep( 0.12, 0.5, h2 ) );
+  #endif
   ${FOG_SCALE_F}
   #ifdef USE_FOG
     col = mix( col, fogColor, fogFactor );
@@ -487,6 +610,7 @@ varying float vT;
 varying vec2 vShade;
 ${FOG_PARS_F}
 ${SOFT_DEPTH_GLSL}
+${LIGHT_TINT_PUFF_F}
 void main() {
   float tex = mix( texture2D( uMap, vUvA ).a, texture2D( uMap, vUvB ).a, vFMix );
   // erosion dissolve: threshold rises with age, band widens so late edges go
@@ -500,7 +624,7 @@ void main() {
   vec2 p = vUv * 2.0 - 1.0;
   float sun = clamp( 0.5 + 0.8 * dot( p, vShade ), 0.0, 1.0 );
   float light = 0.46 + 0.60 * sun + 0.28 * sun * ( 1.0 - tex );
-  vec3 col = vColor.rgb * light;
+  vec3 col = fxLit( vColor.rgb, light );
   ${FOG_SCALE_F}
   #ifdef USE_FOG
     col = mix( col, fogColor, fogFactor );
@@ -508,6 +632,42 @@ void main() {
   gl_FragColor = vec4( col, a );
 }
 `;
+
+// Screening smoke uses the same depth/erosion contract with broad internal
+// shading. Continuous local-space noise is stable under camera motion: no
+// screen hash, dithering, ray marching, or extra texture allocation.
+const PUFF_FRAG_SCREEN = PUFF_FRAG_PROP.replace('void main() {', `
+float screenHash(vec2 p) {return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float screenNoise(vec2 p) {
+  vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);
+  return mix(mix(screenHash(i),screenHash(i+vec2(1,0)),f.x),
+             mix(screenHash(i+vec2(0,1)),screenHash(i+vec2(1,1)),f.x),f.y);
+}
+// (HE look v2 follow-up, the coordinator 2026-10-14: the wall stays as approved, with "no hard cotton edge within ~8 m
+// of the lens") a screen card near the lens loses its edge: the erosion threshold relaxes and its band widens into a long
+// soft falloff (to 10 m), the contact feather with the ground and the hulls lengthens to 2.5 m (from 16 m in: the wall's
+// foot was a hard cotton line at 8-12 m), and the medium thins toward the lens, so a wall rolling over the camera reads
+// as fog, never a cut-out. Past 16 m the card is exactly the approved one.
+float screenContact( float minFeather ) {
+  vec2 suv = gl_FragCoord.xy / max( uSoftViewport, vec2( 1.0 ) );
+  float sceneDepthM = -perspectiveDepthToViewZSoft( texture2D( uSceneDepth, suv ).x, uCameraNear, uCameraFar );
+  return smoothstep( 0.0, max( clamp( vParticleDepth * 0.005, 0.65, 3.5 ), minFeather ), sceneDepthM - vParticleDepth );
+}
+void main() {`).replace(
+  // single-line anchors: the build's GLSL minifier (tools/viteGlslMinify.ts) strips line-start indentation from the
+  // program, so an anchor spanning an indented line break never matches the built shader
+  'float er = vT * 0.36;',
+  `float lensK = smoothstep( 1.5, 10.0, vParticleDepth );
+  float er = vT * 0.36 * lensK;`,
+).replace(
+  'float a = smoothstep( er, er + 0.44 + 0.50 * vT, tex ) * vColor.a * softDepthFade();',
+  `float a = smoothstep( er, er + 0.44 + 0.50 * vT + 0.55 * ( 1.0 - lensK ), tex ) * vColor.a
+    * screenContact( mix( 2.5, 0.65, smoothstep( 6.0, 16.0, vParticleDepth ) ) ) * ( 0.35 + 0.65 * lensK );`,
+).replace(
+  'vec3 col = fxLit( vColor.rgb, light );',
+  `float folds=.65*screenNoise(p*3.8+vT*.25)+.35*screenNoise(p*8.3-vT*.18);
+   vec3 col=fxLit(vColor.rgb,(.54+.40*sun-.16*tex+.32*(folds-.5)));`,
+);
 
 // --- streak (sparks / ricochet) --------------------------------------------
 
@@ -545,7 +705,8 @@ void main() {
   vec3 side = cross( axis, viewDir );
   float sl = length( side );
   side = sl > 1e-4 ? side / sl : vec3( viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0] );
-  wpos += axis * ( position.x * 2.0 * halfLen ) + side * ( position.y * 2.0 * aWS.x );
+  // (fx 9b) a cooling grain shrinks as it dims: its glow is its temperature
+  wpos += axis * ( position.x * 2.0 * halfLen ) + side * ( position.y * 2.0 * aWS.x * ( 1.0 - 0.45 * t ) );
   float alpha = aC.w * ( 1.0 - smoothstep( 0.55, 1.0, t ) ) * nearFade( wpos );
   vColor = vec4( aC.rgb, alpha );
   vUv = uv;
@@ -575,10 +736,18 @@ void main() {
   float a = profile * vColor.a * ( 0.38 + 0.62 * head );
   if ( a < 0.004 ) discard;
   ${FOG_SCALE_F}
-  // incandescent cooling ramp: white-hot core -> orange -> deep red over life
-  vec3 base = mix( vColor.rgb, vec3( 1.0, 0.30, 0.04 ), clamp( vT * 1.5, 0.0, 0.92 ) );
+  // (fx 9b, the owner: "sparks ... look better"; the critics: "pure-white puffy blobs") hot metal on a blackbody ramp: the
+  // grain is born white-yellow (tinted by its own colour), cools through orange to a deep ember red, and its radiance
+  // falls with its temperature (a cooled grain is a dim red speck, never a white blob); only a newborn grain's leading
+  // end burns white, and only thinly
+  float T = clamp( vT, 0.0, 1.0 );
+  vec3 hot = mix( vec3( 1.0, 0.9, 0.66 ), vColor.rgb, 0.35 );
+  vec3 base = mix( hot, vec3( 1.0, 0.46, 0.09 ), smoothstep( 0.0, 0.38, T ) );
+  base = mix( base, vec3( 0.72, 0.1, 0.015 ), smoothstep( 0.32, 0.88, T ) );
+  float glowK = 1.0 - 0.78 * smoothstep( 0.0, 1.0, T );
+  glowK *= glowK;
   vec3 col = toneCap( ( base * ( 0.55 + 0.45 * head )
-    + vec3( core ) * ( 0.35 + 0.55 * head ) * ( 1.0 - vT * 0.85 ) ) * uIntensity );
+    + vec3( core ) * 0.45 * head * ( 1.0 - smoothstep( 0.0, 0.22, T ) ) ) * glowK * uIntensity );
   gl_FragColor = vec4( col * ( 1.0 - fogFactor ), a );
 }
 `;
@@ -590,6 +759,7 @@ attribute vec4 aPB;   // origin.xyz, birth
 attribute vec4 aAL;   // axis.xyz (unit), life
 attribute vec4 aWL;   // width, len0, len1, seed
 attribute vec4 aC;    // color.rgb, peakAlpha
+attribute vec3 aCV;   // carried velocity: the emitting muzzle's motion (m/s)
 uniform float uTime;
 varying vec2 vUv;
 varying vec4 vColor;
@@ -613,7 +783,7 @@ void main() {
   // fast initial expansion, then hold while alpha decays (sub-100ms flash)
   float len = mix( aWL.y, aWL.z, pow( t, 0.3 ) );
   float u = position.x + 0.5;               // 0 at muzzle -> 1 at tip
-  vec3 tipPos = aPB.xyz + axis * ( u * len );
+  vec3 tipPos = aPB.xyz + aCV * age + axis * ( u * len );
   vec3 viewDir = normalize( cameraPosition - tipPos );
   vec3 side = cross( axis, viewDir );
   float sl = length( side );
@@ -715,18 +885,25 @@ void main() {
   // wider anisotropy than r6 (plates vs lumps) + stronger shear: with the
   // torn-plate composite base this yields shard/scrap silhouettes, never the
   // r7 "flat orange boxes"
-  vec3 lp = position * vec3( 0.62 + h1 * 0.85, 0.42 + h2 * 0.95, 0.62 + h3 * 0.85 );
-  lp.x += lp.y * ( h2 - 0.5 ) * 0.7;
-  lp.z += lp.y * ( h1 - 0.5 ) * 0.55;
+  // (HE look v2 follow-up, the coordinator 2026-10-14: "flat cardboard shards with bright faces") the anisotropy is
+  // held to about 2:1 and the thinnest axis to 0.62 of the widest, so no chunk turns a single flat face to the lens
+  vec3 lp = position * vec3( 0.70 + h1 * 0.60, 0.62 + h2 * 0.60, 0.70 + h3 * 0.60 );
+  lp.x += lp.y * ( h2 - 0.5 ) * 0.45;
+  lp.z += lp.y * ( h1 - 0.5 ) * 0.40;
   vec3 off = rot * ( lp * aSG.x * fade );
   // r5 motion cue: velocity-aligned stretch on fast airborne chunks — a
   // tumbling slab frozen against the sky read as a static 2D card; smearing
   // the silhouette along the flight path reads as speed in every still.
+  // (HE look v2 follow-up) a small chip smears as the camera's 1/45 s exposure films it (debrisChunks' law: the smear
+  // against the piece's own size, to 4x), so a thrown chip reads as a streak of motion, never a frozen flake; the big
+  // pieces keep the mild cue
   vec3 vcur = aVL.xyz * exp( -0.12 * age ) + vec3( 0.0, -21.6 * age, 0.0 );
   float spd = length( vcur );
   if ( spd > 1.0 && grounded < 0.5 ) {
     vec3 vdir = vcur / spd;
-    off += vdir * dot( off, vdir ) * clamp( spd * 0.045, 0.0, 0.85 );
+    float smear = mix( min( spd * 0.022 / max( aSG.x, 0.02 ), 3.0 ), clamp( spd * 0.045, 0.0, 0.85 ),
+      smoothstep( 0.14, 0.30, aSG.x ) );
+    off += vdir * dot( off, vdir ) * smear;
   }
   vec3 wpos = center + off;
   vNormalW = rot * normal;
@@ -738,7 +915,16 @@ void main() {
   // blast light, tone-mapped to salmon confetti on the grass. The range now
   // tops out at dark gunmetal-brown so lit chunks stay wreckage-dark; the
   // ember pockets supply all the orange.
-  vTint = mix( vec3( 0.055, 0.052, 0.048 ), vec3( 0.115, 0.092, 0.070 ), h3 );
+  // (HE look v2 follow-up, the coordinator: the flying chunks "read as flat cardboard shards with bright faces, especially
+  // in the upper half") a piece flagged earth (hot -1: the Studio's clods and grit) is dark soil, the rest charred
+  // wreckage; both darken toward soot as they fly out from the core (the blast's soot coats them, and a piece far out
+  // against the sky is a dark speck, never a lit card)
+  float dCore = length( center - aPB.xyz );
+  float outK = smoothstep( 1.5, 7.0, dCore );
+  vec3 base = aSG.z < -0.5
+    ? mix( vec3( 0.046, 0.037, 0.028 ), vec3( 0.080, 0.062, 0.045 ), h3 )
+    : mix( vec3( 0.055, 0.052, 0.048 ), vec3( 0.115, 0.092, 0.070 ), h3 );
+  vTint = mix( base, base * vec3( 0.40, 0.38, 0.36 ) + vec3( 0.010, 0.009, 0.008 ), outK );
   // ember glow: airborne wreckage leaves the fireball HOT — near-full glow
   // through the first ~0.5 s (the r5 "flat matte-black slabs against sky"
   // window), then cools fast so grounded chunks never read orange popcorn.
@@ -750,8 +936,10 @@ void main() {
   // frames breathe) + a hard glow cut once grounded so landed chips read
   // as dying embers, never painted-on orange dots.
   float flick = 0.70 + 0.30 * sin( uTime * ( 12.0 + h1 * 11.0 ) + aSG.w * 61.0 );
-  vHot = aSG.z * exp( -max( age - 0.55, 0.0 ) * ( 2.6 + grounded * 2.4 ) )
-    * ( 0.40 + h2 * 0.60 ) * flick * mix( 1.0, 0.45, grounded );
+  // (HE look v2 follow-up) the ember glow stays with the pieces near the fire: a hot piece cools as it flies out, so
+  // no glowing flake hangs against the sky metres from the blast
+  vHot = max( aSG.z, 0.0 ) * exp( -max( age - 0.55, 0.0 ) * ( 2.6 + grounded * 2.4 ) )
+    * ( 0.40 + h2 * 0.60 ) * flick * mix( 1.0, 0.45, grounded ) * ( 1.0 - 0.9 * smoothstep( 2.0, 6.5, dCore ) );
   vFade = fade;
   vec4 mvPosition = viewMatrix * vec4( wpos, 1.0 );
   ${FOG_V}
@@ -772,6 +960,7 @@ varying vec3 vLocal;
 varying float vSeed;
 varying vec3 vWorldPos;
 ${FOG_PARS_F}
+${LIGHT_TINT_PARS}
 void main() {
   if ( vFade <= 0.001 ) discard;
   vec3 n = normalize( vNormalW );
@@ -794,6 +983,9 @@ void main() {
   // orange pockets and cold chips keep only a whisper of sky rim.
   col += vec3( 0.30, 0.32, 0.35 ) * rim * ( 0.10 + 0.16 * ( n.y * 0.5 + 0.5 ) )
     * ( 1.0 - clamp( vHot * 2.0, 0.0, 0.85 ) );
+  #ifdef FX_LIGHT_TINT
+    col *= uLightTint;
+  #endif
   // cooling ember glow (bloom feed): NOT a flat face tint — SMOOTH seeded
   // noise blotches so irregular PATCHES of the scorched chunk glow orange
   // while the rest stays charred black. r1: the old floor()-cell hash read as
@@ -1192,7 +1384,9 @@ function makeChunkGeometry(count: number, rng: Rng): CapacityGeometry {
       let m = disp.get(key);
       if (m === undefined) { m = 0.55 + rng() * 0.9; disp.set(key, m); }
       // flatten to a plate, then offset/tilt off the chunk's flank
-      pos.setXYZ(i, x * m * 1.25, y * m * 0.16, z * m * 0.95);
+      // (HE look v2 follow-up) a bent plate with body (0.30 of its width, was 0.16): face-on, the 0.16 plate was a flat
+      // card catching the sun or the ember glow edge to edge
+      pos.setXYZ(i, x * m * 1.15, y * m * 0.30, z * m * 0.90);
     }
     plate.rotateZ(0.55);
     plate.rotateX(-0.35);
@@ -1284,6 +1478,7 @@ class Pool {
     }
     this.geometry = geometry;
     this.mesh = new THREE.Mesh(geometry, material);
+    this.mesh.name = `particles:${name}`;
     this.mesh.frustumCulled = false;
     this.mesh.matrixAutoUpdate = false;
     this.mesh.castShadow = false;
@@ -1370,6 +1565,34 @@ class Pool {
 // Public factory
 // ---------------------------------------------------------------------------
 
+/** Clock, soft-depth uniforms and sprite sheets a companion system can share. */
+interface ParticleSharing {
+  readonly uTime: { value: number };
+  readonly uSceneDepth: { value: THREE.DepthTexture | null };
+  readonly uSoftViewport: { value: THREE.Vector2 };
+  readonly uCameraNear: { value: number };
+  readonly uCameraFar: { value: number };
+  /** Ambient tint for FX_LIGHT_TINT shading (Studio only; white otherwise). */
+  readonly uLightTint: { value: THREE.Color };
+  /** (FX lane 10-17) the dark puffs' night floor: a share of the tint's luminance their light never falls under. */
+  readonly uNightFloor: { value: number };
+  /** (245) the share of its opacity a cold puff of smoke or dust keeps to this frame's camera (1; less under a heat lens) */
+  readonly uHeatSmoke: { value: number };
+  readonly textures: Readonly<Record<'smoke' | 'fire' | 'prop' | 'dust' | 'flash' | 'jet', THREE.Texture>>;
+}
+
+interface ParticleSystemOptions {
+  seed?: number;
+  /**
+   * Scene Studio companion pools (src/fx/cinematicFx.ts): age on the battle
+   * system's clock, read its copied scene depth and sample its sprite sheets.
+   * A companion never advances, freezes or bakes anything itself.
+   */
+  share?: ParticleSharing;
+  /** Per-pool capacity overrides for a companion system. */
+  poolSizes?: Partial<Record<ParticlePoolName, number>>;
+}
+
 /**
  * Create the pooled instanced particle system.
  * @param {object} engineCtx render bundle (§2.8)
@@ -1378,18 +1601,26 @@ class Pool {
  */
 export function createParticleSystem(
   engineCtx: ParticleEngineContext,
-  { seed = 5000 }: { seed?: number } = {},
+  { seed = 5000, share, poolSizes }: ParticleSystemOptions = {},
 ) {
   const texRng = mulberry32(seed);
   const group = new THREE.Group();
   group.name = 'fx-particles';
   group.matrixAutoUpdate = false;
+  const sizes = poolSizes ? { ...POOL_SIZES, ...poolSizes } : POOL_SIZES;
 
-  const uTime = { value: 0 };
-  const uSceneDepth = { value: null };
-  const uSoftViewport = { value: new THREE.Vector2(1, 1) };
-  const uCameraNear = { value: 0.5 };
-  const uCameraFar = { value: 4000 };
+  const uTime = share ? share.uTime : { value: 0 };
+  const uSceneDepth: { value: THREE.DepthTexture | null } = share ? share.uSceneDepth : { value: null };
+  const uSoftViewport = share ? share.uSoftViewport : { value: new THREE.Vector2(1, 1) };
+  const uCameraNear = share ? share.uCameraNear : { value: 0.5 };
+  const uCameraFar = share ? share.uCameraFar : { value: 4000 };
+  const uLightTint = share ? share.uLightTint : { value: new THREE.Color(1, 1, 1) };
+  // (FX lane 10-17) the dark puffs' night floor (fxLit): one shared value, the Studio's companion pools read the same
+  const uNightFloor = share?.uNightFloor ?? { value: NIGHT_SMOKE_FLOOR };
+  // (245) a heat lens sees through cold smoke and dust (effects.ts THERMAL_SMOKE_ALPHA); a smoke screen's own uniform stays 1
+  const uHeatSmoke = share?.uHeatSmoke ?? { value: 1 };
+  // Normal-blended media that honour FX_LIGHT_TINT (setLightTintShading).
+  const tintMaterials: THREE.ShaderMaterial[] = [];
   let lateFxUntil = -Infinity;
   let frozen = false;
 
@@ -1425,18 +1656,19 @@ export function createParticleSystem(
     tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
     return tex;
   };
-  const smokeTex = lazyTex();
-  const fireTex = lazyTex();
-  const propTex = lazyTex();
-  const dustTex = lazyTex();
-  const flashTex = lazyTex();
-  const jetTex = lazyTex();
-  let texturesBaked = false;
+  const smokeTex = share ? share.textures.smoke : lazyTex();
+  const fireTex = share ? share.textures.fire : lazyTex();
+  const propTex = share ? share.textures.prop : lazyTex();
+  const dustTex = share ? share.textures.dust : lazyTex();
+  const flashTex = share ? share.textures.flash : lazyTex();
+  const jetTex = share ? share.textures.jet : lazyTex();
+  // A companion samples the owner's sheets; the owner alone bakes them.
+  let texturesBaked = !!share;
   let textureBakeGen: Generator<void, void, void> | null = null;
   let textureAssetImages: Record<keyof typeof PARTICLE_TEXTURE_ASSETS, HTMLImageElement> | null = null;
   let textureAssetPromise: Promise<boolean> | null = null;
 
-  function installBakedTexture(tex: THREE.CanvasTexture, baked: THREE.CanvasTexture): void {
+  function installBakedTexture(tex: THREE.Texture, baked: THREE.CanvasTexture): void {
     // STUDIO selftest fix: the 4×4 placeholder HAS usually been uploaded by
     // now — pool meshes render every frame at instanceCount 0, and a zero-
     // instance draw still binds the material and allocates the sampler's GL
@@ -1509,7 +1741,7 @@ export function createParticleSystem(
 
   function* warmTextureSteps(): Generator<void, void, void> {
     // Exact original bake order — the shared RNG stream must not shift.
-    const flipbookJobs: ReadonlyArray<readonly [THREE.CanvasTexture, FlipbookStyle]> = [
+    const flipbookJobs: ReadonlyArray<readonly [THREE.Texture, FlipbookStyle]> = [
       [smokeTex, 'smoke'],
       [fireTex, 'fire'],
       [propTex, 'prop'],
@@ -1605,52 +1837,71 @@ export function createParticleSystem(
         uSoftViewport,
         uCameraNear,
         uCameraFar,
-      }),
+        uLightTint,
+        uNightFloor,
+        uHeatSmoke,
+      }, localLightUniforms),
       transparent: true,
       depthWrite: false,
       depthTest: true,
       blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
       fog: true,
     });
+    if (!additive) { tintMaterials.push(mat); registerLocalLightMaterial(mat); }
     return mat;
   }
 
   const PUFF_LAYOUT = { aPB: 4, aVL: 4, aSR: 4, aC0: 4, aC1: 4 };
+  /** a puff pool that sheds a carried velocity on its own clock (FX_CARRY): aCV, the emitter's motion and the age it
+   *  starts at */
+  const PUFF_CARRY_LAYOUT = { ...PUFF_LAYOUT, aCV: 4 };
+  const PSMOKE_DRAG = 0.9;
   const STREAK_LAYOUT = { aPB: 4, aVL: 4, aWS: 4, aC: 4 };
   const DEBRIS_LAYOUT = { aPB: 4, aVL: 4, aAR: 4, aSG: 4 };
-  const JET_LAYOUT = { aPB: 4, aAL: 4, aWL: 4, aC: 4 };
+  const JET_LAYOUT = { aPB: 4, aAL: 4, aWL: 4, aC: 4, aCV: 3 };
 
   const pools: Record<ParticlePoolName, Pool> = {
-    smoke: new Pool('smoke', makeQuadGeometry(POOL_SIZES.smoke),
-      puffMaterial(smokeTex, false, 0.9, 1, 4), PUFF_LAYOUT, POOL_SIZES.smoke, 'aVL', 3),
-    fire: new Pool('fire', makeQuadGeometry(POOL_SIZES.fire),
+    smoke: new Pool('smoke', makeQuadGeometry(sizes.smoke),
+      puffMaterial(smokeTex, false, 0.9, 1, 4), PUFF_LAYOUT, sizes.smoke, 'aVL', 3),
+    fire: new Pool('fire', makeQuadGeometry(sizes.fire),
       // intensity 1.05: hot enough to bloom where sprites overlap without the
       // stacked-additive HDR clipping the fireball core to a featureless sheet.
       // Additive pools carry a longer lens fade (r7 scope flood): a fire card
       // 3 m from the eye is a screen-filling wash, not feedback.
-      puffMaterial(fireTex, true, 1.6, 0.66, 4, [1.2, 4.6]), PUFF_LAYOUT, POOL_SIZES.fire, 'aVL', 3),
-    billow: new Pool('billow', makeQuadGeometry(POOL_SIZES.billow),
+      puffMaterial(fireTex, true, 1.6, 0.66, 4, [1.2, 4.6]), PUFF_LAYOUT, sizes.fire, 'aVL', 3),
+    billow: new Pool('billow', makeQuadGeometry(sizes.billow),
       // normal-blended fireball body (see PUFF_FRAG_BILLOW): occluding
       // fire-in-smoke lobes that give the blast a rolling silhouette
       (() => {
         const m = puffMaterial(fireTex, false, 1.4, 1.0, 4, [1.2, 4.6]);
         m.fragmentShader = PUFF_FRAG_BILLOW;
         return m;
-      })(), PUFF_LAYOUT, POOL_SIZES.billow, 'aVL', 3),
-    psmoke: new Pool('psmoke', makeQuadGeometry(POOL_SIZES.psmoke),
+      })(), PUFF_LAYOUT, sizes.billow, 'aVL', 3),
+    psmoke: new Pool('psmoke', makeQuadGeometry(sizes.psmoke),
       // muzzle propellant mass (see PUFF_FRAG_PROP): erosion-masked cold grey
       // powder smoke — torn billow structure instead of gaussian cotton balls
       (() => {
-        const m = puffMaterial(propTex, false, 0.9, 1.0, 4, [0.8, 3.0]);
+        const m = puffMaterial(propTex, false, PSMOKE_DRAG, 1.0, 4, [0.8, 3.0]);
         m.fragmentShader = PUFF_FRAG_PROP;
+        // a moving muzzle's propellant sheds the bore's velocity faster than this pool's drag would (muzzleSmoke)
+        m.defines = { ...(m.defines ?? {}), FX_CARRY: '' };
+        m.uniforms.uCarryDrag = { value: shooterCarryDrag('muzzleSmoke', PSMOKE_DRAG) };
         return m;
-      })(), PUFF_LAYOUT, POOL_SIZES.psmoke, 'aVL', 3),
-    dust: new Pool('dust', makeQuadGeometry(POOL_SIZES.dust),
-      puffMaterial(dustTex, false, 1.4, 1, 4), PUFF_LAYOUT, POOL_SIZES.dust, 'aVL', 3),
-    flash: new Pool('flash', makeQuadGeometry(POOL_SIZES.flash),
+      })(), PUFF_CARRY_LAYOUT, sizes.psmoke, 'aVL', 3),
+    // Dedicated obscurant budget: the cloud cannot evict cannon smoke or fire.
+    // Eroded flipbook lobes carry stable billow detail, without screen-space noise.
+    screen: new Pool('screen', makeQuadGeometry(sizes.screen),
+      (() => {
+        const m = puffMaterial(propTex, false, .35, 1.0, 4, [.35,1.5]);
+        m.fragmentShader = PUFF_FRAG_SCREEN;
+        return m;
+      })(), PUFF_LAYOUT, sizes.screen, 'aVL', 3),
+    dust: new Pool('dust', makeQuadGeometry(sizes.dust),
+      puffMaterial(dustTex, false, 1.4, 1, 4), PUFF_LAYOUT, sizes.dust, 'aVL', 3),
+    flash: new Pool('flash', makeQuadGeometry(sizes.flash),
       // 1.7: bright enough to bloom without clipping to a featureless sheet
-      puffMaterial(flashTex, true, 0.6, 1.7, 1, [1.2, 4.6]), PUFF_LAYOUT, POOL_SIZES.flash, 'aVL', 3),
-    jet: new Pool('jet', makeQuadGeometry(POOL_SIZES.jet),
+      puffMaterial(flashTex, true, 0.6, 1.7, 1, [1.2, 4.6]), PUFF_LAYOUT, sizes.flash, 'aVL', 3),
+    jet: new Pool('jet', makeQuadGeometry(sizes.jet),
       new THREE.ShaderMaterial({
         vertexShader: JET_VERT,
         fragmentShader: JET_FRAG,
@@ -1663,8 +1914,8 @@ export function createParticleSystem(
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,   // cone quad winding flips with view direction
         fog: true,
-      }), JET_LAYOUT, POOL_SIZES.jet, 'aAL', 3),
-    sparks: new Pool('sparks', makeQuadGeometry(POOL_SIZES.sparks),
+      }), JET_LAYOUT, sizes.jet, 'aAL', 3),
+    sparks: new Pool('sparks', makeQuadGeometry(sizes.sparks),
       new THREE.ShaderMaterial({
         vertexShader: STREAK_VERT,
         fragmentShader: STREAK_FRAG,
@@ -1679,7 +1930,7 @@ export function createParticleSystem(
         blending: THREE.AdditiveBlending,
         side: THREE.DoubleSide,   // streak ribbon winding flips with view direction
         fog: true,
-      }), STREAK_LAYOUT, POOL_SIZES.sparks, 'aVL', 3),
+      }), STREAK_LAYOUT, sizes.sparks, 'aVL', 3),
     // LOADING PERF (boot r9): the chunk shards get a DEDICATED stream — they
     // used to pull texRng AFTER the six texture bakes, and with those bakes
     // deferred (warmTextures) this call would otherwise consume texRng FIRST
@@ -1687,18 +1938,35 @@ export function createParticleSystem(
     // deferred bakes read the exact values the old boot-path bakes read
     // (textures ran first, values 1..K); only the shard silhouettes re-roll
     // once, at identical distribution/quality.
-    debris: new Pool('debris', makeChunkGeometry(POOL_SIZES.debris, mulberry32((seed ^ 0x51ed) | 0)),
+    debris: new Pool('debris', makeChunkGeometry(sizes.debris, mulberry32((seed ^ 0x51ed) | 0)),
       new THREE.ShaderMaterial({
         vertexShader: DEBRIS_VERT,
         fragmentShader: DEBRIS_FRAG,
         uniforms: Object.assign(fogUniforms(), {
           uTime,
           uSunDir: { value: sunDirW },
+          uLightTint,
         }),
         fog: true,
-      }), DEBRIS_LAYOUT, POOL_SIZES.debris, 'aVL', 3),
+      }), DEBRIS_LAYOUT, sizes.debris, 'aVL', 3),
   };
   const poolList = Object.values(pools);
+  tintMaterials.push(pools.debris.mesh.material as THREE.ShaderMaterial);
+
+  /** Studio cinematic shading: toggle FX_LIGHT_TINT on the normal-blended media. */
+  function setLightTintShading(on: boolean): void {
+    for (const mat of tintMaterials) {
+      const has = mat.defines !== undefined && 'FX_LIGHT_TINT' in mat.defines;
+      if (has === on) continue;
+      if (on) mat.defines = { ...(mat.defines ?? {}), FX_LIGHT_TINT: '' };
+      else if (mat.defines) {
+        const next: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(mat.defines)) if (key !== 'FX_LIGHT_TINT') next[key] = value;
+        mat.defines = next;
+      }
+      mat.needsUpdate = true;
+    }
+  }
 
   // Draw order: opaque debris first (default), then dust → smoke → billow →
   // fire → sparks (the occluding billow body draws over the smoke mass; the
@@ -1706,6 +1974,7 @@ export function createParticleSystem(
   pools.debris.mesh.renderOrder = 0;
   pools.dust.mesh.renderOrder = 20;
   pools.smoke.mesh.renderOrder = 21;
+  pools.screen.mesh.renderOrder = 21.1;
   pools.psmoke.mesh.renderOrder = 21.2; // propellant mass rides over the wake
   pools.billow.mesh.renderOrder = 21.5;
   pools.fire.mesh.renderOrder = 22;
@@ -1734,6 +2003,22 @@ export function createParticleSystem(
     sr[j] = o.size0; sr[j + 1] = o.size1; sr[j + 2] = o.rot || 0; sr[j + 3] = o.rotVel || 0;
     c0[j] = o.col0[0]; c0[j + 1] = o.col0[1]; c0[j + 2] = o.col0[2]; c0[j + 3] = o.grav || 0;
     c1[j] = o.col1[0]; c1[j + 1] = o.col1[1]; c1[j + 2] = o.col1[2]; c1[j + 3] = o.alpha;
+    // a carried velocity (a moving muzzle's smoke): kept apart where the pool sheds it on its own clock, else in vel.
+    // The emitter moves from now: a card born later leaves from where the emitter will be, and one born pre-aged (a
+    // cloud already formed at the shot) takes the motion from now. Every slot of a carrying pool is rewritten, so a
+    // reused slot never keeps an earlier shot's motion.
+    const carry = o.carry, carried = A.aCV as THREE.InstancedBufferAttribute | undefined;
+    const bo = o.birthOffset || 0;
+    if (carry && bo > 0) {
+      pb[j] += carry[0] * bo; pb[j + 1] += carry[1] * bo; pb[j + 2] += carry[2] * bo;
+    }
+    if (carried) {
+      const cv = carried.array;
+      cv[j] = carry ? carry[0] : 0; cv[j + 1] = carry ? carry[1] : 0; cv[j + 2] = carry ? carry[2] : 0;
+      cv[j + 3] = carry ? Math.max(0, -bo) : 0;
+    } else if (carry) {
+      vl[j] += carry[0]; vl[j + 1] += carry[1]; vl[j + 2] += carry[2];
+    }
     lateFxUntil = Math.max(lateFxUntil, birth + Math.max(0, o.life || 0));
     pool.dirty(i);
   }
@@ -1763,7 +2048,8 @@ export function createParticleSystem(
     vl[j] = o.vel[0]; vl[j + 1] = o.vel[1]; vl[j + 2] = o.vel[2]; vl[j + 3] = o.life;
     ar[j] = o.axis[0]; ar[j + 1] = o.axis[1]; ar[j + 2] = o.axis[2]; ar[j + 3] = o.spin;
     // hot accepts a float (0..1) — fractional heat lets blast wreckage carry
-    // a faint fire-rim glow so airborne chunks never read matte-black cards
+    // a faint fire-rim glow so airborne chunks never read matte-black cards;
+    // -1 flags a cold piece of thrown earth (dark soil, not charred metal)
     sg[j] = o.scale; sg[j + 1] = o.groundY;
     sg[j + 2] = typeof o.hot === 'number' ? o.hot : (o.hot ? 1 : 0);
     sg[j + 3] = o.seed || 0;
@@ -1774,12 +2060,14 @@ export function createParticleSystem(
     const i = pool.claim();
     const birth = uTime.value + (o.birthOffset || 0);
     const A = pool.attrs;
-    const pb = A.aPB.array, al = A.aAL.array, wl = A.aWL.array, c = A.aC.array;
+    const pb = A.aPB.array, al = A.aAL.array, wl = A.aWL.array, c = A.aC.array, cv = A.aCV.array;
     const j = i * 4;
     pb[j] = o.pos[0]; pb[j + 1] = o.pos[1]; pb[j + 2] = o.pos[2]; pb[j + 3] = birth;
     al[j] = o.axis[0]; al[j + 1] = o.axis[1]; al[j + 2] = o.axis[2]; al[j + 3] = o.life;
     wl[j] = o.width; wl[j + 1] = o.len0; wl[j + 2] = o.len1; wl[j + 3] = o.seed || 0;
     c[j] = o.col[0]; c[j + 1] = o.col[1]; c[j + 2] = o.col[2]; c[j + 3] = o.alpha;
+    const k = i * 3, carry = o.carry;
+    cv[k] = carry ? carry[0] : 0; cv[k + 1] = carry ? carry[1] : 0; cv[k + 2] = carry ? carry[2] : 0;
     lateFxUntil = Math.max(lateFxUntil, birth + Math.max(0, o.life || 0));
     pool.dirty(i);
   }
@@ -1789,6 +2077,7 @@ export function createParticleSystem(
     fire: (o: PuffOptions) => emitPuff(pools.fire, o),
     billow: (o: PuffOptions) => emitPuff(pools.billow, o),
     psmoke: (o: PuffOptions) => emitPuff(pools.psmoke, o),
+    screen: (o: PuffOptions) => emitPuff(pools.screen, o),
     dust: (o: PuffOptions) => emitPuff(pools.dust, o),
     flash: (o: PuffOptions) => emitPuff(pools.flash, o),
     jet: (o: JetOptions) => emitJet(pools.jet, o),
@@ -1796,10 +2085,21 @@ export function createParticleSystem(
     debris: (o: DebrisOptions) => emitDebris(pools.debris, o),
   };
 
+  // Studio companion seam (see ParticleSystemOptions.share): the exact
+  // uniform objects and sprite sheets, never copies.
+  const sharing: ParticleSharing = Object.freeze({
+    uTime, uSceneDepth, uSoftViewport, uCameraNear, uCameraFar, uLightTint, uNightFloor, uHeatSmoke,
+    textures: Object.freeze({
+      smoke: smokeTex, fire: fireTex, prop: propTex, dust: dustTex, flash: flashTex, jet: jetTex,
+    }),
+  });
+
   return {
     group,
     pools,
     softParticles,
+    sharing,
+    setLightTintShading,
 
     /**
      * Bake the real sprite sheets into the placeholder textures (idempotent).
@@ -1818,7 +2118,8 @@ export function createParticleSystem(
      * @param {number} dt seconds
      */
     update(dt: number): void {
-      if (!frozen) uTime.value += dt;
+      // A companion ages on the owner's clock; only the owner advances it.
+      if (!frozen && !share) uTime.value += dt;
       const liveSun = engineCtx?.scene?.userData?.sunDirWorld;
       if (liveSun && liveSun.lengthSq() > 1e-8) sunDirW.copy(liveSun).normalize();
       for (const pool of poolList) pool.flush();

@@ -1,16 +1,17 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import * as THREE from 'three';
-import {readFileSync} from 'node:fs';
 import { createTank } from '../tankFactory.ts';
 import { addChieftain10XServiceFrame } from './chieftain10XServiceFrame.ts';
-import {assertPublishedChieftainFoundationSources, PRE_FOUNDATION_HISTORY}
-  from './chieftain10XPublishedFoundation.test-support.mjs';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
+
+// The published-foundation source-byte contract and the frozen successor / non-track vertex multisets
+// (docs/references/tanks/chieftain_mk10_x.published-foundation-preservation.json) are retired: whole-tank
+// change detection of chieftain_mk10 is the fleet geometry ledger's. Kept: source crowns and air, real
+// rail gaps, seated folded feet, every service-frame vertex actually drawn by the factory, hull ownership.
 
 const ray = (meshes, p, d, far = 8) => new THREE.Raycaster(new THREE.Vector3(...p),
   new THREE.Vector3(...d), 0, far).intersectObjects(meshes, false)[0];
-const near = (a, b, tolerance, label) => assert.ok(Number.isFinite(a) && Math.abs(a - b) <= tolerance,
-  `${label}: ${a} versus independent source ${b}`);
 
 function fixtures() {
   const group = new THREE.Group(), material = new THREE.MeshBasicMaterial();
@@ -99,65 +100,33 @@ function counts(root) {
   }); return map;
 }
 
-function preservation(tank, fixture, expectedCount, expectedHash) {
+function wiredRows(tank, fixture) {
   const actual = counts(tank.root), added = counts(fixture.group);
   for (const [key, n] of added) {
     assert.ok(actual.get(key) >= n, `every added draw vertex exists with exact multiplicity: ${key}`);
     actual.set(key, actual.get(key) - n);
   }
-  const rows = [...actual].filter(([, n]) => n).sort(([a], [b]) => a.localeCompare(b));
-  assert.equal(rows.reduce((sum, [, n]) => sum + n, 0), expectedCount);
-  assert.equal(createHash('sha256').update(JSON.stringify(rows)).digest('hex'), expectedHash,
-    'subtracting only the service helper preserves the published099 post-foundation physical vertices, including all gear and turret');
 }
 
-function negativeControls(tank, fixture, count, hash) {
-  const p = tank.root.getObjectByName('turret').geometry.attributes.position;
-  const oldX = p.getX(0);
-  try {
-    p.setX(0, oldX + .001);
-    assert.throws(() => preservation(tank, fixture, count, hash),
-      /published099 post-foundation physical vertices/, 'A 1 mm actual unrelated turret change must fail');
-  } finally { p.setX(0, oldX); }
-  let wheel;
-  tank.root.traverse(m => { if (!wheel && m.isInstancedMesh && m.userData.runningGear) wheel = m; });
-  assert.ok(wheel, 'A native moving-gear instance participates in the control');
-  const original = new THREE.Matrix4(); wheel.getMatrixAt(0, original);
-  try {
-    const changed = original.clone(); changed.elements[12] += .001; wheel.setMatrixAt(0, changed);
-    assert.throws(() => preservation(tank, fixture, count, hash),
-      /published099 post-foundation physical vertices/, 'A moved actual gear instance must fail');
-  } finally { wheel.setMatrixAt(0, original); }
+function wiringNegativeControl(tank, fixture) {
   const part = fixture.parts[0].geometry.attributes.position, x = part.getX(0);
   try {
     part.setX(0, x + .001);
-    assert.throws(() => preservation(tank, fixture, count, hash),
+    assert.throws(() => wiredRows(tank, fixture),
       /every added draw vertex exists/, 'An invented service-frame subtraction must fail');
   } finally { part.setX(0, x); }
-  preservation(tank, fixture, count, hash);
 }
 
-// The old pre-foundation receipt remains explicit history, not an active claim
-// that the later owner-requested casting never changed. The successor values
-// were captured independently from immutable published099, not this candidate.
-const published = assertPublishedChieftainFoundationSources();
-for (const mutated of ['src/vehicles/profiles/chieftain10X.ts',
-  'src/vehicles/profiles/chieftain10XBowLights.ts']) {
-  assert.throws(() => assertPublishedChieftainFoundationSources(file => {
-    const source = readFileSync(new URL(`../../../${file}`, import.meta.url), 'utf8');
-    return file === mutated ? source + '\n// unauthorized source mutation' : source;
-  }), /source contract|annotation source/, 'Family source mutations cannot silently replace the published contract');
-}
-for (const [quality] of PRE_FOUNDATION_HISTORY) {
-  const {count, sha256:hash} = published[quality];
-  const tank = createTank('chieftain_mk10_x', null, { quality, proceduralOnly: true,
+for (const quality of ['high', 'low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('chieftain_mk10', null, { quality, proceduralOnly: true,
     geometryReceipt: true, batchStatic: false }), fixture = fixtures();
   try {
     tank.root.updateMatrixWorld(true);
     const all = []; tank.root.traverse(m => { if (m.isMesh && !m.userData.vehicleMarking
       && !m.name.startsWith('procShadow_')) all.push(m); });
-    sourceSurfaces(all); contacts(fixture.parts, all); preservation(tank, fixture, count, hash);
-    negativeControls(tank, fixture, count, hash);
+    sourceSurfaces(all); contacts(fixture.parts, all);
+    wiredRows(tank, fixture); wiringNegativeControl(tank, fixture);
     const hull = all.filter(m => m.name === 'hull' || m.name.startsWith('hull'));
     const matrices = hull.map(m => m.matrixWorld.clone()), buffers = hull.map(m => m.geometry);
     for (const yaw of [-.71, .63, 0]) {
@@ -167,4 +136,4 @@ for (const [quality] of PRE_FOUNDATION_HISTORY) {
     }
   } finally { tank.dispose(); fixture.dispose(); }
 }
-console.log('chieftain10XServiceFrame: high/low source crowns/web underside, five real rail gaps, supported folded feet, published099 successor preservation, rejection controls and hull ownership pass; pre-foundation receipt retained as history');
+console.log('chieftain10XServiceFrame: high/low source crowns/web underside, five real rail gaps, supported folded feet, factory-drawn service frame (+ invented-subtraction control) and hull ownership pass');

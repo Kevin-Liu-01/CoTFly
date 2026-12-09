@@ -20,7 +20,7 @@ interface ViewportEnvironment {
   clearInterval: typeof globalThis.clearInterval;
 }
 
-export interface ViewportRuntime {
+interface ViewportRuntime {
   apply(): void;
   /** Repair a silent density change before a visible frame; inert otherwise. */
   syncPixelRatio(): boolean;
@@ -28,7 +28,7 @@ export interface ViewportRuntime {
   isRecovering(): boolean;
 }
 
-export interface ViewportRuntimeOptions {
+interface ViewportRuntimeOptions {
   container: HTMLElement;
   renderer: WebGLRenderer;
   camera: PerspectiveCamera;
@@ -37,6 +37,15 @@ export interface ViewportRuntimeOptions {
   environment?: ViewportEnvironment;
   resizeRenderer?: (renderer: WebGLRenderer, camera: PerspectiveCamera) => void;
 }
+
+/**
+ * (2026-10-19, black-screen-228 RC2) the smallest layout the renderer follows, in CSS px. A momentary smaller report (a
+ * window restore, Stage Manager, a display change, a capture's clipped screenshot reporting a 1 x 1 window for ~90 ms)
+ * made every composer target a fraction of a pixel at a fractional render ratio (0.8 x 0.8 at Ultra Low):
+ * glTexStorage2D refused it and the scene, aerial and late-FX renders drew into incomplete framebuffers. Such a size
+ * keeps the last good one and is read again on the next resize event or recovery tick.
+ */
+export const MIN_VIEWPORT_CSS_PX = 16;
 
 function browserEnvironment(): ViewportEnvironment {
   return {
@@ -75,10 +84,26 @@ export function createViewportRuntime({
     height: container.clientHeight || win.innerHeight,
   });
 
+  const tiny = (size: { width: number; height: number }): boolean =>
+    !(size.width >= MIN_VIEWPORT_CSS_PX && size.height >= MIN_VIEWPORT_CSS_PX);
+
+  // (2026-11-02 audit R4) one test for "the layout is not ready" (the container or the canvas's parent too small),
+  // shared by apply() and the recovery's own check: the recovery checked the container only, so a tiny parent under a
+  // normal container rebuilt the ResizeObserver and the interval on every 250 ms tick (stop, apply, start again)
+  const layoutTiny = (): boolean => {
+    if (tiny(dimensions())) return true;
+    const parent = renderer.domElement.parentElement;
+    return !!parent && tiny({ width: parent.clientWidth || win.innerWidth, height: parent.clientHeight || win.innerHeight });
+  };
+
   const apply = () => {
     if (disposed) return;
-    resizeRenderer(renderer, camera);
     const { width, height } = dimensions();
+    if (layoutTiny()) {
+      startRecovery();
+      return;
+    }
+    resizeRenderer(renderer, camera);
     post.setSize(width, height);
     lighting.updateFrustums();
     lastAppliedPixelRatio = win.devicePixelRatio ?? 1;
@@ -89,7 +114,7 @@ export function createViewportRuntime({
   function onViewportChange(): void {
     if (disposed) return;
     const { width, height } = dimensions();
-    if (width <= 0 || height <= 0) {
+    if (tiny({ width, height })) {
       watchPixelRatio();
       return;
     }
@@ -111,7 +136,7 @@ export function createViewportRuntime({
     // no layout reads, objects, query allocation, timers or scheduling.
     if (disposed || (win.devicePixelRatio ?? 1) === lastAppliedPixelRatio) return false;
     const { width, height } = dimensions();
-    if (width <= 0 || height <= 0) {
+    if (tiny({ width, height })) {
       watchPixelRatio();
       return false;
     }
@@ -141,27 +166,14 @@ export function createViewportRuntime({
   };
 
   const tryRecover = () => {
-    const { width, height } = dimensions();
-    if (disposed || width <= 0 || height <= 0) return false;
-    apply();
+    if (disposed || layoutTiny()) return false;
     stopRecovery();
-    return true;
+    apply();
+    return !observer && interval === null;
   };
 
-  win.addEventListener('resize', onViewportChange);
-  // responsiveLayout.ts follows window.visualViewport directly because iOS
-  // third-party browsers can change the visible height without dispatching a
-  // window resize. Its event fires after #app has the corrected CSS size.
-  win.addEventListener('cot:layoutchange', onViewportChange);
-  watchPixelRatio();
-
-  const initial = dimensions();
-  if (
-    initial.width <= 0 ||
-    initial.height <= 0 ||
-    renderer.domElement.width <= 0 ||
-    renderer.domElement.height <= 0
-  ) {
+  function startRecovery(): void {
+    if (disposed || observer || interval !== null) return;
     const Observer = environment.ResizeObserver;
     if (typeof Observer === 'function') {
       observer = new Observer(tryRecover);
@@ -169,6 +181,20 @@ export function createViewportRuntime({
       observer.observe(environment.documentElement);
     }
     interval = environment.setInterval(tryRecover, 250);
+  }
+
+  win.addEventListener('resize', onViewportChange);
+  // responsiveLayout.ts follows window.visualViewport directly because iOS
+  // third-party browsers can change the visible height without dispatching a
+  // window resize. Its event fires after #app has the corrected CSS size. A
+  // pinch zoom is not a size change: that measurement ignores the pinch scale,
+  // so it neither fires this event nor moves #app, and the canvas keeps its
+  // backing store while the browser magnifies it.
+  win.addEventListener('cot:layoutchange', onViewportChange);
+  watchPixelRatio();
+
+  if (tiny(dimensions()) || renderer.domElement.width <= 0 || renderer.domElement.height <= 0) {
+    startRecovery();
     tryRecover();
   } else {
     // Renderer construction precedes awaited boot work. A resize in that gap

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { createBattleEntryAcquisition } from '../game/battleEntryAcquisition.ts';
 import { renderCoveredComposerWarm } from '../engine/coveredComposerWarm.ts';
+import { renderWithoutShadowUpdates } from '../engine/deploymentWarm.ts';
 
 const main = await readFile(new URL('../main.ts', import.meta.url), 'utf8');
 const debugBattleEntry = await readFile(
@@ -52,8 +53,8 @@ const playerFrameInput = await readFile(
 const battlePresentation = await readFile(
   new URL('../game/battlePresentationRuntime.ts', import.meta.url), 'utf8',
 );
-const networkBattlePresentation = await readFile(
-  new URL('../net/networkBattlePresentationRuntime.ts', import.meta.url), 'utf8',
+const browserComposition = await readFile(
+  new URL('../mp/session/browserComposition.ts', import.meta.url), 'utf8',
 );
 
 if (/import\s*\{\s*createFx\s*\}\s*from\s*['"]\.\/fx\/effects\.ts['"]/.test(main)) {
@@ -67,11 +68,14 @@ if (!/createFxRuntimeAccess(?:<[^>]+>)?\(\{[\s\S]{0,260}loadModule:\s*\(\)\s*=>\
     || !/const ensureFxRuntime = fxRuntimeAccess\.ensureRuntime/.test(main)) {
   throw new Error('the composition root must delegate FX import and construction ownership');
 }
-if (!/if \(modulePromise === request\) modulePromise = null/.test(fxRuntimeAccess)
+// (2026-11-02 audit R6, round 2 U35) the module stage is one lazy/lazyChunk.ts chunk (a failure is asked again under the
+// one policy), and the runtime stage, an initialization over it, is made again after a failure
+if (!/const moduleChunk = createLazyChunk\(\(\) => Promise\.resolve\(\)\.then\(loadModule\)\);/.test(fxRuntimeAccess)
     || !/if \(runtimePromise === request\) runtimePromise = null/.test(fxRuntimeAccess)) {
   throw new Error('FX module and runtime failures must remain independently retryable');
 }
-if (!/post\.attachLateFxState\(live\.group\.userData\.softParticles\)/.test(main)
+// (the map's air, 2026-10-22) the pools' soft state goes to the live pass with the ambience keeping it running
+if (!/const softParticles = live\.group\.userData\.softParticles\b[\s\S]{0,120}post\.attachLateFxState\(softParticles \?[\s\S]{0,40}\.\.\.softParticles,[\s\S]{0,80}mapAmbience\.isActive\(\)/.test(main)
     || !/activate:\s*\(live\)\s*=>\s*\{[\s\S]{0,120}scene\.add\(live\.group\)/.test(main)
     || !/suspend:\s*\(live\)\s*=>\s*\{[\s\S]{0,180}live\.group\.removeFromParent\(\)[\s\S]{0,320}releaseObject3DGpuResources\(live\.group/.test(main)) {
   throw new Error('demand-loaded FX must register with the already-live late composite pass');
@@ -104,7 +108,7 @@ if (!/createKillcamAccess\(\{[\s\S]{0,300}loadModule:\s*\(\)\s*=>\s*import\(['"]
     || !/const ensureKillcamRuntime = killcamAccess\.ensureRuntime/.test(main)) {
   throw new Error('the composition root must delegate killcam import and runtime ownership');
 }
-if (!/if \(modulePromise === request\) modulePromise = null/.test(killcamAccess)
+if (!/const moduleChunk = createLazyChunk\(\(\) => Promise\.resolve\(\)\.then\(loadModule\)\);/.test(killcamAccess)
     || !/if \(runtimePromise === request\) runtimePromise = null/.test(killcamAccess)) {
   throw new Error('killcam module and runtime failures must remain independently retryable');
 }
@@ -126,28 +130,28 @@ if (/from\s+['"]three['"]/.test(playerFrameInput)
     || /document\.|window\.|setTimeout\(/.test(playerFrameInput)) {
   throw new Error('frame input must remain allocation-free and independent from browser presentation');
 }
-const networkCompositionAt = main.indexOf('function loadNetworkComposition()');
+const networkCompositionAt = main.indexOf('function loadMultiplayerV2Composition()');
 const networkBattleAdapters = main.slice(
   networkCompositionAt,
-  main.indexOf("bus.on('phase:change'", networkCompositionAt),
+  main.indexOf('function beginLocalBattleEntry(', networkCompositionAt),
 );
 if (!/loadModules:[\s\S]{0,700}ensureFxRuntime\(\)/.test(networkBattleAdapters)
-    || !/entry\.acquire\(\{[\s\S]{0,220}Promise\.all\(\[entry\.loadModules\(\), load\.ensureBattleVisuals\(\)\]\)/.test(networkBattlePresentation)) {
+    || !/await Promise\.all\(\[\s*load\.loadModules\(\),\s*load\.ensureBattleVisuals\(\),/.test(browserComposition)) {
   throw new Error('network battle can enter without the live effects runtime');
 }
 // Execute the network-only acquisition callback from the composition root.
 // Optional image work overlaps world construction but never owns entry success.
 const loadModulesBody = networkBattleAdapters.match(
-  /loadModules: \(\) => (Promise\.all\(\[[\s\S]*?\]\)\.then\(\(\[modules\]\) => modules\)),/,
+  /loadModules: \(\) => (Promise\.all\(\[[\s\S]*?audio\.warmBattleEvents\(\),\s*\]\)),/,
 )?.[1];
 assert.ok(loadModulesBody, 'network entry retains its explicit module acquisition barrier');
 const acquireNetworkModules = new Function(
-  'preloadNetworkBattleModules', 'preloadBattleClientRuntime', 'ensureBattleHud',
+  'preloadBattleClientRuntime', 'ensureBattleHud',
   'ensureTouchControls', 'garageReturn', 'armorAimOverlay', 'ensureFxRuntime', 'ensureKillcamRuntime',
   'battleWarm', 'audio', `return ${loadModulesBody};`,
 );
 const acquireWithFx = (ensureFx, preloadGarageReturn = () => Promise.resolve()) => acquireNetworkModules(
-  () => Promise.resolve('network-modules'), () => Promise.resolve(),
+  () => Promise.resolve('battle-client'),
   () => Promise.resolve(), () => Promise.resolve(),
   { preload: preloadGarageReturn },
   { preload: () => Promise.resolve() }, ensureFx, () => Promise.resolve(),
@@ -182,7 +186,7 @@ for (const preloadResult of ['pending', 'throw', 'reject', 'ready']) {
     'the real network callback starts the optional download before world completion');
   assert.equal(modulesReady, true, `${preloadResult} optional atlas must not delay modules`);
   releaseWorld('world');
-  assert.equal((await entry).modules, 'network-modules');
+  assert.equal((await entry).modules[0], 'battle-client', 'the barrier resolves with every acquired module');
   releaseDownload();
 }
 // The demand-loaded return owner is essential, unlike optional image work.
@@ -220,7 +224,7 @@ for (const returnResult of ['pending', 'reject', 'throw']) {
   assert.equal(modulesReady, false, `${returnResult} return owner must not release the essential barrier`);
   if (returnResult === 'pending') {
     releaseReturn();
-    assert.equal(await modules, 'network-modules');
+    assert.equal((await modules)[0], 'battle-client');
     assert.equal(modulesReady, true, 'return readiness releases the original module result');
   }
 }
@@ -241,8 +245,8 @@ if (!(plannedRosterAt >= 0
   throw new Error('explicit Battle intent must transfer the exact next roster and FX atlases');
 }
 assert.match(main,
-  /onBattleIntent:\s*\(options\)\s*=>\s*\{\s*(?:\/\/[^\n]*\n\s*)*if \(!currentNetworkRoom\(\)\?\.prepareLobby\(\)\) battleIntent\.preload\(options\);\s*\},\s*onTankIntent:/,
-  'Garage intent keeps its existing room-aware adapter: prepare the authoritative lobby or forward exact Solo options');
+  /onBattleIntent:\s*\(options\)\s*=>\s*\{\s*(?:\/\/[^\n]*\n\s*)*if \(!multiplayerLobby\?\.prepareLobby\(\)\) battleIntent\.preload\(options\);\s*\},\s*onTankIntent:/,
+  'Garage intent keeps its existing room-aware adapter: prepare the joined room or forward exact Solo options');
 if (!/image\.onload = async[\s\S]{0,260}image\.decode/.test(particles)) {
   throw new Error('particle preload must finish PNG decode before texture upload');
 }
@@ -286,7 +290,12 @@ const networkWarmBody = networkWarmPort.match(/warmRender: \(\) => \{([\s\S]*?)\
 assert.ok(networkWarmBody, 'network entry supplies the covered post-composer warm callback');
 // Execute only the fixed local repository source read above, never room/user input.
 const renderNetworkWarm = new Function('post', 'renderer', 'timing',
-  'renderCoveredComposerWarm', networkWarmBody);
+  'renderCoveredComposerWarm', 'renderWithoutShadowUpdates', 'lighting', networkWarmBody);
+// (battle-spikes-253) the cascades' shadow updates are off for the warm's draw and back after it: its shadow pass made
+// every far caster's depth program in one task ahead of the shadow prime's batches (nav-perf's root-r room)
+const cascades = [{ shadow: { autoUpdate: true, needsUpdate: true } }, { shadow: { autoUpdate: false, needsUpdate: true } }];
+const cascadesBefore = cascades.map(({ shadow }) => ({ ...shadow }));
+const shadowsOff = () => cascades.every(({ shadow }) => !shadow.autoUpdate && !shadow.needsUpdate);
 
 function withWarmClock(clock, run) {
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'performance');
@@ -312,6 +321,7 @@ for (const initial of [true, false]) {
     setRenderTarget: (...state) => { restoredTarget = state; } };
   const pass = { render() { clock += 7; } };
   const composer = { renderer, passes: [pass], renderToScreen: initial, render(dt) {
+    assert.ok(shadowsOff(), 'the covered warm draws no shadow pass');
     assert.equal(this.renderToScreen, false, 'warm effects never reach the default framebuffer');
     assert.equal(dt, 0, 'covered submission does not advance presentation time');
     renderer.setRenderTarget(coveredTarget, 0, 0);
@@ -319,8 +329,10 @@ for (const initial of [true, false]) {
     pass.render();
   } };
   const runWarm = (output, clockSource = performance) => withWarmClock(clockSource, () =>
-    renderNetworkWarm({ composer }, renderer, output, renderCoveredComposerWarm));
+    renderNetworkWarm({ composer }, renderer, output, renderCoveredComposerWarm, renderWithoutShadowUpdates,
+      { csm: { lights: cascades } }));
   runWarm(timing);
+  assert.deepEqual(cascades.map(({ shadow }) => shadow), cascadesBefore, 'the cascades\' shadow flags restored');
   assert.equal(draws, 1, 'the actual post pipeline submits one covered frame');
   assert.equal(timing.openingRenderMs, 7, 'retain the actual compositor cost separately from scar preparation');
   assert.equal(timing.openingPasses.length, 1, 'the actual timing helper records the submitted pass');
@@ -368,7 +380,7 @@ if (!(enemyAt >= 0 && openingAt > enemyAt && navigationAt > openingAt
     && terrainAt > navigationAt && rareAt > terrainAt)) {
   throw new Error('hidden enemy receipts and fallback opening/rare work must retain countdown order');
 }
-if (!/const fxTexture = ensureFx\(\)\.then[\s\S]{0,420}live\.preloadTextures[\s\S]{0,120}live\.warmTextures[\s\S]{0,220}battleVisuals\.stageRootTextureUploads\(live\.group, fxUploadYield\)[\s\S]{0,1100}\(\) => fxTexture/.test(soloLoading)
+if (!/const fxTexture = ensureFx\(\)\.then[\s\S]{0,420}live\.preloadTextures[\s\S]{0,120}live\.warmTextures[\s\S]{0,220}battleVisuals\.stageRootTextureUploads\(live\.group, fxUploadYield\)[\s\S]{0,3200}\(\) => fxTexture/.test(soloLoading)
     || !/const fxUploadYield = async[\s\S]{0,100}assertFxPreparationCurrent\(\);[\s\S]{0,80}await loadYield\(\);[\s\S]{0,80}assertFxPreparationCurrent\(\)/.test(soloLoading)
     || !/ensureFx:\s*ensureFxRuntime/.test(main)) {
   throw new Error('solo entry must overlap exact FX atlas decode/install/upload with world construction');
@@ -381,11 +393,14 @@ if (!/function\* prebakeDestroyedVariantSteps\([\s\S]*prebakeBurntSteps/.test(ba
   || !/function warmDestroyedVisual\([\s\S]*setDestroyed/.test(battleWarm)
   || !/function\* warmDestroyedRosterVariantsSteps\([\s\S]*prebakeDestroyedVariantSteps[\s\S]*warmDestroyedVisual/.test(battleWarm)
   || !/function\* warmCombatDestructionEffectSteps\([\s\S]*fx\.destruction[\s\S]*fx\.propBreak[\s\S]*fx\.propCrush/.test(battleWarm)
-  || !/function\* createCombatRareWarmSteps\([\s\S]*yield\* warmCombatDestructionEffectSteps\(context\)[\s\S]*compileHiddenVariantsSteps/.test(battleWarm)) {
+  || !/function\* createCombatRareWarmSteps\([\s\S]*yield\* warmCombatDestructionEffectSteps\(context(?:, execution)?\)[\s\S]*compileHiddenVariantsSteps/.test(battleWarm)) {
   throw new Error('deferred warm lost a full-quality wreck/destruction/hidden-variant family');
 }
 if (!/finishedAtPreBattleS[\s\S]*doneBeforeRollout[\s\S]*setPending\(false\)/.test(deferredWarm)
-    || !/setPending:\s*\(pending(?::\s*boolean)?\)[\s\S]{0,80}battleWarmPending = pending/.test(main)) {
+    // (2026-11-02 audit F2) the hold is one generation-scoped owner (game/battleWarmHold.ts)
+    || !/setPending:\s*releaseWarmHold/.test(main)
+    // (round 2 U20) and it releases the caller's generation, never the current one in its place
+    || !/const releaseWarmHold = \(pending: boolean, generation: number = battleWarmHold\.generation\): void => \{ if \(!pending\) battleWarmHold\.release\(generation\); \};/.test(main)) {
   throw new Error('deferred warm must retain the one-second rollout hold and record completion');
 }
 if (!/round\.setupBattle\(game, specId, activeWorld,[\s\S]{0,500}round\.combatWarm\.reset\(\)/.test(soloStart)

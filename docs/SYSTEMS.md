@@ -28,7 +28,7 @@ ARCHITECTURE.md wherever the two disagree.
       +---- reliable one-shot events ----------------+ |
                                                      | |
                                                      v v
-                                      browser presentation bridge
+                                      browser battle presentation
                                                      |
                          +---------------------------+------------------+
                          |                           |                  |
@@ -40,10 +40,10 @@ in src/game/stateCore.ts. Typed roster records, battle-visual policy, and
 deterministic participant/camouflage planning live in src/game/rosterState.ts,
 so garage and battle-intent loading can use them without owning the solo combat
 graph. src/game/soloBattleRuntime.ts is the typed lazy boundary that acquires
-the legacy solo authority only on Battle or capture intent. LAN, private, and
-ranked modes use
-src/sim/authoritativeMatch.ts behind the protocol and browser presentation
-bridge. These compositions share movement, aiming, ballistics, armor, damage,
+the legacy solo authority only on Battle or capture intent. LAN and private
+modes use src/sim/authoritativeMatch.ts behind the wire schema and the battle
+presentation (`src/mp`).
+These compositions share movement, aiming, ballistics, armor, damage,
 spotting, bot, destructible, and result rules.
 
 `src/sim/matchModes.ts` overlays deterministic objective policy on those shared
@@ -112,7 +112,7 @@ strict TypeScript owners:
 - `src/game/garageReturnRuntime.ts` owns replay/tank teardown, retained-room
   preservation or match closure, warm cancellation, world dormancy, hero
   adoption, Garage exposure, leave-transition coalescing, and rematch order;
-- `src/app/lazyRuntimeOwner.ts` provides the shared retryable, coalesced owner
+- `src/lazy/lazyRuntimeOwner.ts` provides the shared retryable, coalesced owner
   used by the solo loading, deployment, and Garage-return access facades; their
   implementation modules and option factories stay cold until battle or return
   intent instead of entering the first-Garage graph;
@@ -141,29 +141,39 @@ strict TypeScript owners:
   geometry. Its typed `geometry-only` material mode bypasses temporary tank
   pixel work and presentation-only scans without enabling geometry receipts,
   changing builder decisions, or replacing the factory shadow proxy;
+  the near-hull detail casters (`engine/nearVehicleShadowDetail.ts`, 2026-09-20) read each hull's
+  `userData.nearShadowDetail` — the armour, gun and running-gear meshes that cast instead of the proxy
+  while the hull is one of the four nearest within 70 m — so a new named shell joins the near shadow by
+  being in `NEAR_SHADOW_DETAIL_NAMES`;
 - `src/world/worldActivationRuntime.ts` owns the one active browser world,
   atmosphere/collider/minimap readiness, covered program and shadow warming,
   dormancy, and activation telemetry;
-- `src/net/networkFramePump.ts` owns host/client frame cadence and snapshots;
-- `src/net/networkBattleBarrier.ts` owns initial-snapshot and peer-ready
-  predicates plus the identity-bound READY retry lease;
-- `src/net/networkRoomCoordinator.ts` owns the persistent room UI lifecycle;
-- `src/net/networkRoundLifecycle.ts` owns the distinction between rematch-safe
-  presentation cleanup and full room teardown, plus the synchronous result and
-  clock reset required before a new network frame can render;
-- `src/net/networkBattleLaunchRuntime.ts` owns private/LAN, retained-room
-  rematch, and ranked launch policy plus cold-entry failure cleanup;
-- `src/net/networkBattlePresentationRuntime.ts` owns the shared cold-client
-  preparation path: parallel dependencies, private bridge preparation, first
-  authority, covered warmup, peer readiness, activation, validation, and reveal;
-- `src/net/networkBattlePresentationAccess.ts` keeps that multiplayer-only
-  policy and adapter graph out of Garage and solo startup, with retryable
-  acquisition on network-mode or joined-room intent;
-- `src/net/networkBattleActivationRuntime.ts` owns the atomic prepared-bridge
-  transition into live player or spectator presentation, including prior-round
-  reset, world/HUD/FX state, phase publication, camera ownership, and Garage
-  shutdown;
-- `src/net/connectionRecovery.ts` owns the single reconnect presentation edge;
+- `src/mp/session/browserComposition.ts` owns the browser's multiplayer launch
+  (`beginRoom`): one `MatchSession` per room and, per `match_start`, the covered
+  load of modules, visuals and world together, the battle presentation on the
+  world's collision, prediction, the covered warm order, activation, black-frame
+  validation, the reveal, the verdict, the lobby's return to the Play menu, the
+  Garage return with the room kept or closed, and the frame hooks (`pump`,
+  `pumpBackground`, `active`) the frame loop calls;
+- `src/mp/session/matchSession.ts` owns one room's session: a `MatchClient` and
+  a presentation per round, the `match_start` handoff, the rematch and the
+  rejoin on the same seat;
+- `src/mp/session/compositionAccess.ts` keeps that multiplayer-only graph out
+  of Garage and solo startup, with retryable acquisition on multiplayer intent;
+- `src/mp/session/lobbyIntent.ts` owns the room's Garage presence: the pending
+  lobby and the owned room paint the room strip, warm the room's battlefield
+  and roster builders through `lobbyPreloader.ts`, and relay Ready, the vehicle
+  pick and Start back into the Play menu;
+- `src/mp/session/intentCover.ts` and `roundState.ts` own the synchronous
+  intent cover and the result and clock reset required before a new network
+  frame can render;
+- `src/mp/session/activationRuntime.ts` owns the atomic transition of a
+  prepared presentation into live player or spectator play, including
+  prior-round reset, world/HUD/FX state, phase publication, camera ownership,
+  and Garage shutdown;
+- `src/mp/session/networkStatus.ts` owns the link's status model: one snapshot
+  and one threshold table behind the HUD strip, the lobby strip, the banner
+  and the telemetry summary;
 - `src/dev/debugTelemetry.ts` owns read-only diagnostics;
 - `src/dev/driveTestController.ts` owns deterministic rendered-battle QA input.
 - `src/dev/debugBattleEntryRuntime.ts` owns the exhaustive full-fleet cold
@@ -189,11 +199,11 @@ does not reimplement their state machines.
 | src/vehicles | Specs, geometry, materials, running gear, labels, generated asset contracts | Match lifecycle |
 | src/sim | Renderer-free movement, aiming, shells, armor, damage, spotting, bots, match state | DOM or Three.js presentation |
 | src/game | Local composition, input, equipment, consumables, profile, killcam, Studio | Network protocol validation |
-| src/net | Protocol, rooms, transport, snapshots, prediction, presentation bridge | Authoring combat rules twice |
+| src/mp | Wire schema, transport, match client, prediction, presentation adapter, rooms, session | Authoring combat rules twice |
 | src/ui | Garage, HUD, rooms, reports, settings, touch controls, icons | Resolving gameplay truth |
 | src/fx | Presentation clock, particles, impacts, decals, destruction effects | Authority state |
 | src/audio | Audio graph and voice/effect playback | Match state |
-| server | Signaling, distributed rooms, dedicated matches, ranked queue and rating | Browser rendering |
+| server | The match actor with its loop, publisher, interest tiers and seat tokens; the LAN room helper; collision manifests | Browser rendering |
 | tools | Generation, probes, browser rigs, release checks, captures | Shipped gameplay behavior |
 
 ## Application lifecycle
@@ -264,12 +274,13 @@ HUD/camera handoff, and battle phase publication. Its retryable access owner is
 acquired alongside the other solo dependencies, so Garage and multiplayer boot
 do not evaluate it.
 
-`src/net/networkBattlePresentationRuntime.ts` owns the equivalent cold network
-transition for private/LAN and dedicated play. It overlaps modules, battlefield,
-and transport; keeps a newly created bridge private until its roster and
-viewer-bearing first snapshot succeed; performs warmup and the all-peer barrier
-under the loader; then delegates one atomic activation and hides the loader only
-after black-frame validation. `src/main.ts` supplies concrete adapters only.
+`src/mp/session/browserComposition.ts` owns the equivalent cold network
+transition for private and LAN play. Per `match_start` it covers and resets the
+round, loads modules, battlefield and visuals together, keeps the new
+presentation private until the roster and the first authority frame succeed,
+performs the covered warmup, then delegates one atomic activation and hides the
+loader only after black-frame validation. `src/main.ts` supplies concrete
+adapters only (`multiplayerAppPorts()`).
 
 `src/game/battleResultPresentationRuntime.ts` is the post-simulation result
 owner. The frame loop invokes it once after authority advances and does not own
@@ -318,7 +329,7 @@ portraits and cards are generated from the same roster used by battle.
 
 `playSurfaceRuntime.ts` keeps the operation picker behind one retryable typed
 interface. Solo play bypasses menu construction, active-room state wins over a
-new operation request, private/LAN/ranked intent preloads only its required
+new operation request, private/LAN intent preloads only its required
 network owner, and battle entry hides the surface without closing a retained
 session. Ports declared later in the composition root are passed as closures;
 a pristine browser can therefore complete module evaluation before any
@@ -385,7 +396,26 @@ pool before reveal.
 `garageShowroomRuntime.ts` presents one phase-scoped camera interface to the
 composition root. It owns primary-pointer capture, drag cancellation, wheel
 consumption, and listener lifetime. The existing engine orbit still computes
-every camera pose from the unchanged canonical hero frame.
+every camera pose from the unchanged canonical hero frame. Since 2026-09-19
+the dolly follows the distance scrolled (`game/wheelNotches.ts`: a mouse click
+is one notch, a trackpad scroll or ctrl+wheel pinch glides proportionally with
+fractional notches) and Safari's `gesturestart`/`gesturechange` pinch maps one
+notch per 1.25x of scale. The browser pinch-zoom kill (Safari gesture events,
+ctrl+wheel everywhere) is `ui/pinchZoomGuard.ts`, installed at boot in
+`main.ts` right after the responsive layout: it used to live only inside the
+touch controls, which a desktop never constructs, so a desktop trackpad pinch
+zoomed the browser and every visual-viewport-pinned surface folded into the
+zoomed corner (2026-09-20). Keyboard zoom stays available. Since 2026-10-15
+index.html's inline head script carries the same rule from first paint (the
+module guard takes over from it), the listeners run in the capture phase (the
+Studio dock's `stopPropagation` let a pinch past), and a page that is already
+zoomed in may always pinch back out ("zoomed in" is `pinchZoomFactor()` above 1,
+never `visualViewport.scale`, which iOS page zoom leaves at 1.25 with no pinch;
+the showroom, Studio and gallery canvases yield that zoom-out half too,
+`pinchRestoresPage()`). The Studio canvas zoom follows the same
+`wheelNotches.ts` travel model; DOM rails and the key-binding capture ignore
+ctrl+wheel. Pinch-zoom itself is no longer a layout event anywhere: see
+`responsiveLayout.ts` in PERFORMANCE.md.
 
 `garageReturnRuntime.ts` owns the opposite transition through three operations:
 immediate covered entry, player-facing leave, and Battle Again. It clears
@@ -414,26 +444,24 @@ this document.
 Solo Battle intent begins downloading the solo authority chunk and the exact
 next roster/map through `battleIntentRuntime.ts`; the covered battle barrier
 joins that work in parallel with independent world construction. A
-network battle first establishes a room or ranked session, then loads the
-selected map and roster behind an opaque transition without importing solo
-authority. The browser bridge mounts visuals only after authority has a valid
-initial state.
+network battle first holds a seat in a room, then, on the room's
+`match_start`, loads the named map and the room's roster behind an opaque
+transition without importing solo authority. The battle presentation mounts
+visuals only after the match client's WELCOME and the roster.
 
-`networkBattleLaunchRuntime.ts` is the common mode-launch owner above that
-presentation seam. Private/LAN first entry, retained-room rematch, and ranked
-handoff share identity validation, loader presentation, cleanup, and typed
-failure diagnostics instead of implementing parallel policies in `main.ts`.
-
-`networkBattlePresentationRuntime.ts` is the deep presentation module below
-that launcher. Its single `present()` interface owns the ordering shared by
-browser-hosted and dedicated adapters. An unpublished bridge is disposed if
-roster preparation or initial authority fails; it becomes render-visible only
-after both gates pass.
+`src/mp/session/browserComposition.ts` (`beginRoom`) is the one network launch
+owner above that seam. First entry, the rematch on the same room and the rejoin
+of a running match share identity validation, loader presentation, cleanup, and
+typed failure diagnostics instead of implementing parallel policies in
+`main.ts`; `src/mp/session/matchSession.ts` below it opens the match client on
+the seat token per round and asks the composition for a presentation. A
+presentation whose load, roster or first authority frame fails is disposed
+unpublished; it becomes render-visible only after both gates pass.
 
 Every new battle resets result and presentation state. A previous verdict must
-not survive into a new network round. Rematches call the narrower round cleanup
-and retain their room transport; a full close aborts any in-flight entry before
-closing the match and clearing room presentation.
+not survive into a new network round. Rematches re-enter through the same
+`beginRoom` and retain their room seat; a full close aborts any in-flight entry
+before leaving the match and clearing room presentation.
 
 ### Battle exit
 
@@ -510,18 +538,68 @@ bounded and applied at the contact offset before the terrain spring blends
 back in, so hard or off-axis landings can initiate a physical tumble while
 ordinary landings retain the established suspension settle.
 
+Destroyed hulls stay in the movement step (2026-09-19, owner: "when a tank gets
+destroyed, it should continue being affected by physics"). `readDebuffs` marks a
+wreck immobile and skidding: no drive, no steering, no gun lay, a locked-track
+skid of 4.5 m/s² while grounded (`WRECK_SKID_DECEL_MPS2`), and the unchanged
+ballistic phase in the air, so a hull killed at speed slides to a stop and a hull
+killed mid-jump completes its arc and lands. The authority applies the same rule;
+its zeroed network input for a destroyed entity was already in place.
+
 `src/sim/tankBodyContacts.ts` adds the deliberately narrow three-dimensional
 dynamic-contact layer that the ground capsule solver does not own. Grounded
 tanks keep the established inexpensive two-dimensional collision path. A
 clearly vertically ordered overlapping pair can instead resolve roof/side
 support, mass-weighted vertical impulse, off-center pitch/roll torque, stacking,
-and rollover. At the fourteen-vehicle ceiling this is 91 allocation-free broad
+and rollover. A pair whose vertical extents do not overlap at all
+(`tanksVerticallyClear`, 2026-09-19) is exempt from the horizontal push in both
+the solo and authoritative solvers: an airborne hull passing more than the
+stacking approach above another tank flies over it instead of meeting an
+invisible wall. At the fourteen-vehicle ceiling this is 91 allocation-free broad
 phase checks per fixed tick; the capsule and vertical-box work runs only for
-horizontal overlaps. A side/roof-down tank remains physically recoverable: a
+horizontal overlaps. A stack is a landing from above: the upper's bottom may
+sit in the lower's roof by at most 0.6 m plus what two ticks of closing add, so
+two hulls side by side on uneven ground (one in a dip or a crater) stay with the
+horizontal solver instead of the higher being lifted onto the other's roof
+(2026-10-02, Sirocco Wadi frontline seed 96596). A roof contact closing slower
+than 1 m/s is rest, and rest is ground: the upper is grounded at its seated
+height (`_body.restSupportY`, re-seated by every contact pass), drives, brakes,
+stops spinning and rights itself as on terrain, and drives off the roof's edge
+to fall to the ground; before, every pass marked it airborne, so an M1A2 on two
+wrecks spun and climbed there for 300 s. A side/roof-down tank remains physically recoverable: a
 teammate shove or renewed body motion restarts its stationary recovery timer.
-After fifteen still seconds, a bounded righting actuator rolls the hull across
-its contact edge; it does not teleport the pose. This preserves visible flips
-and stacking without letting an overturned bot hold a match open forever.
+After five still seconds (2026-09-20, owner: "bots should also automatically
+right themselves after like 5 seconds being upside down"; `ROLLOVER_AUTO_RIGHT_S`),
+a bounded righting actuator rolls a bot's hull across its contact edge; it does
+not teleport the pose. Players keep the F key (touch layers get the rocket/jump
+button, whose press also flips an overturned hull). This preserves visible
+flips and stacking without letting an overturned bot hold a match open forever.
+
+Structures are floors as well as walls (2026-09-20, owner: tanks "glitch out and
+go crazy when they hit buildings or are on or in them ... it should literally
+just be in our engine as all just primitives"). `src/sim/structureSupport.ts`
+wraps the height field per hull: `beginHull` gathers the collision primitives
+within 6 m, and every support sample returns the highest standable top under
+the point — a part at least 0.9 m tall whose top is at most 0.55 m above the
+hull's belly line (`HULL_STANDABLE_HEIGHT_M`, `HULL_STEP_UP_M` in
+collision.ts) — so a hull that lands on a roof, a deck or a platform stands on
+it, drives across it and falls off its edge instead of dropping through the
+footprint and being shoved out sideways. The ground OBB solver applies the same
+rule (`hullPassesObstacleTop`): a part the hull clears by 0.5 m or stands on
+does not push it; a taller part beside it still does. A hull found deep inside
+a primitive leaves it at most 1 m per fixed step (`OBSTACLE_PUSH_MAX_M_PER_STEP`)
+rather than in one teleport. Ground rising steeper than `CLIFF_GRADE` (tan 52°,
+`sim/terrainMobility.ts`) within 1.5 m ahead of the leading track edge, above
+the step-up, and still 3 m higher 4.5 m on is a wall, not a climb (`cliffAhead`):
+the hull stops against it with an impact instead of riding the support solve up
+the face and launching off its top. A single steep step — a trench wall, a
+crater rim, a terrace lip — is crossed as before, a hull already flying above
+the rise passes, and crushable cover (sandbags, fences, light walls) is pushed
+and crushed rather than mounted. The same grade is a capability rejection in
+`terrainSlopeMargin`, so the bot route planner and the local recovery fan never
+send a hull into a face it cannot climb (the pacing receipt stranded bots when
+only the hull knew). Both the solo sim and the authority ride the same support
+field and rules.
 
 There is no universal climb angle. The
 solver compares gravity demand with engine acceleration and track grip derived
@@ -538,8 +616,8 @@ fleet-wide cutoff. A sustained block still enters deterministic reverse/detour
 recovery. The richer local height probes remain dormant during ordinary
 traversal, so terrain-aware correction does not become a per-frame AI cost.
 
-The movement module is used by solo, browser-hosted authority, dedicated
-authority, local network prediction, bots, and Studio terrain settlement.
+The movement module is used by solo, the match actor the hosting browser runs,
+local network prediction, bots, and Studio terrain settlement.
 
 Presentation consumes support and travel but does not feed cosmetic wheel or
 track placement back into authority.
@@ -567,6 +645,15 @@ The turret solve proceeds in this order:
 
 The client cannot submit a hit point or barrel transform. This preserves
 authority while keeping close-range aim consistent with solo play.
+
+Fixed mounts (`armor.turretless`: casemates and the hydraulic Swedish line)
+add a hull traverse toward the sight in step 3: the same gun-origin request
+that lays the gun engages the traverse once the sight leaves the arc and
+releases it 3° inside (a hydraulic hull past its `gunArcDeg` reach window,
+released at half of it), so the fine-lay joint lands the last degrees and the
+yaw pin never flickers on the arc edge. The pin marks a limit the hull cannot
+fix — steering against the sight or immobilised tracks — and the HUD draws one
+gun-true sight for every fixed mount (round 32, owner 2026-09-21).
 
 ## Ballistics, armor, and damage
 
@@ -630,9 +717,32 @@ The browser world exposes:
 - destructible registration and revision;
 - map dressing, sky, lighting, and minimap data.
 
-The dedicated service inflates per-map shards from server/world-collision-manifests/ so it can
-run collision without WebGL or DOM dependencies. The manifest and browser
-world must describe matching obstacles and destructible identifiers.
+The hosting browser's Worker (`src/mp/host/worldCollision.ts`) and the Node
+receipts (`server/dedicatedWorldCollision.ts`) inflate per-map shards from
+server/world-collision-manifests/ so the match actor runs collision without
+WebGL or DOM dependencies. The manifest and browser world must describe
+matching obstacles and destructible identifiers.
+
+Structure collision heights (2026-09-19, owner: "building hitboxes extend into empty
+air and they will just block shots … you just hit an invisible wall"): every part of a
+compound collision record may carry its own world-space vertical extent (`y0`/`y1`
+on `SimpleCollisionShape`; packed as trailing numbers on `o`/`c` parts and as the
+`w` polygon form in shards, which older shards decode without). `structureCollision.ts`
+derives the ground-contact band with each solid's own height and the shell bands as
+0.5 m height-clipped slices (surface triangles clipped to the band plus the solid's
+closed section loops at the band planes; prismatic solids reuse their whole
+projection; identical wall bands merge back into one record; sub-5 cm² trim is shed
+before the 64-part raster fallback; scanned sandbag meshes stay on the five-point
+sampled raster). A dense body (over 512 triangles) whose band closes no section
+loop and holds only zero-height pieces (walls cut round doors and windows with
+open reveals: a band of sills and lintels) takes the hull of the band's clipped
+vertices, the stand-in a light body gets (2026-10-08, the facades lane's report on
+Polders' farmhouse: level shells crossed such walls under the eaves on about 215
+structures). The hull push skips a part the tracks clear by 0.5 m or the body
+top stays 0.15 m under (`tankBodyTopM`), and the shell ray uses each part's own
+extent, so a low wing beside a tower, a porch, a raised deck or a sloped roof edge
+no longer blocks what visibly passes them. The release-gate certification scores
+each band against the same clipped source (all 82 families ≥ 90, sandbags ≥ 90).
 
 World instances may be cached between entries. Reset logic must clear
 match-specific destruction and visibility state without rebuilding immutable
@@ -663,7 +773,7 @@ derives convex contact footprints and height-banded shell volumes, and preserves
 recesses, courtyards, bays, and underpasses as exact compound shapes. One compound
 remains one broad-phase record; the allocation-free movement, navigation,
 raycast, loose-prop, and headless paths inspect its authored parts only in the
-narrow phase. Dedicated authority consumes the identical version-2 nested shape
+narrow phase. The match actor consumes the identical version-2 nested shape
 format from the packed 30-map collision manifest.
 
 `structureCollision.selftest.mjs` builds all 111 heavyweight, site, small-building,
@@ -712,16 +822,20 @@ state-restoring shadow A/B probe.
 
 ## Presentation bridge and effects
 
-src/net/browserBattleBridge.ts applies sampled authority state to browser game
-state. The main render loop owns the final visual synchronization, avoiding a
-second full tank sync in the same frame.
+`src/mp/presentation/battlePresentation.ts` applies the match client's frame
+(the interpolated remote samples, the shells, the viewer's predicted state and
+newest authority row) to browser game state. The main render loop owns the
+final visual synchronization, avoiding a second full tank sync in the same
+frame.
 
-src/net/presentationEventQueue.ts separates critical and cosmetic work:
+`src/mp/match/events.ts` separates critical and cosmetic work:
 
-- critical state and report transitions apply immediately;
-- heavy remote smoke, debris, sparks, and destruction work is admitted within
-  a per-frame budget;
-- reliable event identifiers prevent duplicate presentation;
+- a reliable event is released only once the presentation renders the tick it
+  belongs to; the viewer's own accepted shots bypass that delay;
+- at most three events per rendered frame, and a heavy one (shot, hit, impact,
+  destruction, prop) ends the flush, so a synchronized volley never becomes
+  one CPU burst;
+- events arrive in order on the one reliable channel, so none presents twice;
 - snapshot interpolation remains independent from event delivery.
 
 Destruction causes are known before a visual crosses into its destroyed state
@@ -729,117 +843,137 @@ so ammo-rack and ordinary destruction can produce the correct first effect.
 
 ## Multiplayer protocol
 
-`src/net/protocol.ts` defines strict protocol-version-7 envelopes, sequence
-arithmetic, and untrusted player-input validation.
-src/net/matchRuntime.ts owns authority ticking, input ordering, readiness,
-viewer snapshots, acknowledgements, and catch-up bounds.
+`src/mp/wire/` is the binary schema both sides share: `messages.ts` the message
+set, `codec.ts` the encoders and decoders, `rows.ts` and `quantize.ts` the
+quantized entity rows, `constants.ts` the caps and the action bits (the
+simulation's table in `src/sim/playerActions.ts`), `era.ts` the ERA cassettes.
+`server/match/matchActor.ts` owns authority ticking, seat admission, input
+admission with the per-seat jitter buffer, readiness, viewer snapshots,
+acknowledgements, reliable event delivery under the authority's reveal rules
+and the verdict; `loop.ts` its fixed-step budget, `publisher.ts` the per-viewer
+keyframe/delta choice, `interestTiers.ts` how often a visible entity's row
+refreshes by distance.
 
-LAN/private WebRTC uses:
+The room protocol (`src/mp/room/protocol.ts`, version 2) is one JSON vocabulary
+shared by the Room Durable Object, the LAN helper and `RoomClient`, so a client
+cannot tell the hosts apart. The match runs peer-to-peer: the room elects a
+seated commander as host (`src/mp/room/p2pMatchHost.ts`), the host runs the
+unchanged match actor in a Worker (`src/mp/host/`), and every other seat reaches
+it through `src/mp/transport/webRtcTransport.ts` — one reliable ordered
+`RTCDataChannel`, negotiated through the room's signaling relay, ICE from
+`src/mp/transport/iceConfig.ts` over the room's own relay credentials
+(`room_relay`, minted for seated players only); the host's own seat rides the
+loopback pair. `migratingTransport.ts` swaps a running client's link across a
+host migration, and the sealed keyframes a client keeps
+(`src/mp/match/migrationStore.ts`) let the next host resume the match.
 
-- cot-match-v1: ordered reliable control and events;
-- cot-state-v1: unordered, zero-retransmit snapshots and live input.
+Snapshots use a compact binary codec, per-peer acknowledged baselines, deltas,
+and a keyframe every two seconds or whenever the baseline is gone. A client
+missing a delta baseline requests a keyframe instead of applying undefined
+state; the destroyed-prop list, its revision and the verdict ride every frame,
+so a recovering client converges without replaying history.
 
-`src/net/webrtcPeer.ts` owns typed SDP/ICE negotiation. A slow fresh join first
-replays its exact pending description, duplicate descriptions are idempotent,
-and only a later bounded attempt performs ICE restart. This keeps the initial
-handshake stable while retaining route-change recovery.
-
-Rendezvous messages are additionally addressed to sender and receiver
-page-session IDs. The room store rejects stale receiver generations, and the
-browser discards stale mailbox deliveries before they reach `RTCPeerConnection`.
-Player IDs remain stable for seat recovery; page-session IDs identify only the
-current negotiation generation.
-
-Snapshots use a compact binary codec, per-peer baselines, deltas,
-acknowledgements, and periodic keyframes. A client missing a delta baseline
-waits for a keyframe instead of applying undefined state.
-
-Ranked WebSocket is ordered, but pending snapshot and input state is coalesced
-so obsolete frames cannot block control traffic. Fire and consumable edges are
-repeated until acknowledged and deduplicated by authority.
+Controls are sampled once per simulation tick and every INPUT frame carries the
+newest three ticks, so one lost frame loses nothing. Fire and action edges are
+sequence numbers repeated until the snapshot acknowledges them, so a press is
+never lost and never applied twice.
 
 ## Prediction and reconciliation
 
-Remote entities use an adaptive interpolation delay, Hermite position
-interpolation, shortest-angle rotation blending, and bounded extrapolation.
+Remote entities (`src/mp/match/interpolation.ts`) render at `serverNow − delay`,
+where the delay adapts between two and four snapshot intervals from the
+measured arrival jitter and recent loss; positions blend with Hermite curves
+from the rows' velocities, angles take the shortest arc, extrapolation past the
+newest frame is capped at one interval, and an entity the host refreshes at a
+far interest tier is presented between its own two nearest samples.
 
-The local entity predicts the same movement code as authority, including
-terrain contact, map bounds, and nearby static collision. On snapshot:
+The local entity (`src/mp/match/prediction.ts`) runs the same movement module
+as authority one fixed step per sampled input tick, ahead of the server,
+including terrain contact, map bounds, and nearby static collision. On every
+own authority row:
 
-1. accept the latest authoritative local state;
-2. remove acknowledged inputs;
-3. replay remaining inputs through shared movement;
-4. ease normal visual error through separate horizontal, terrain-support, and
-   live-aim presentation channels;
-5. snap only beyond the safety threshold; a terminal wreck pose remains
+1. rewind to that tick: pose, flags, the integrator checkpoint, module and
+   crew state from the viewer section;
+2. replay the ticks the server has not simulated yet through shared movement;
+3. turn the difference between what was on screen and the re-predicted pose
+   into a presentation-only correction on separate hull, attitude/support and
+   live-aim envelopes;
+4. snap only beyond the safety threshold; a terminal wreck pose remains
    authoritative but settles through bounded presentation correction.
 
 Prediction never resolves local damage, spotting, destructibles, or match
-result. Terrain and dynamic contact keep support height and hull attitude on a
-heavier 300 ms correction envelope, while turret and gun aim converge faster.
-Presentation additionally caps a rendered frame to 0.20 m of horizontal and
-0.10 m of support-height correction. Browser gates retain wider 0.25 m and
-0.15 m safety ceilings; authority and shared movement are unchanged.
+result. The correction decays on 110 ms (hull), 160 ms (attitude and support)
+and 75 ms (live aim) envelopes, 180/240 ms for 300 ms after a contact, and
+releases at most 0.2 m of horizontal and 0.1 m of vertical error per rendered
+frame; only an error above 7 m snaps. Authority and shared movement are
+unchanged.
 
 ## Lobby and room lifecycle
 
-src/net/lobby.ts is the canonical owner of team capacity, spectators,
-readiness, selections, map, format, host permissions, lock policy, and start
-policy. UI submits commands and renders room state; it does not mutate the
-canonical roster locally.
+`src/mp/room/roomActor.ts` with `roomPolicy.ts` is the canonical owner of team
+capacity, spectators, readiness, selections, map, format, admin permissions,
+lock policy, and start policy; `lobbyShape.ts` is the lobby the UI renders
+(`roomToLobby`). UI submits commands and renders room state; it does not
+mutate the canonical roster locally.
 
-`src/net/lobbyRuntime.ts` validates lobby envelopes and serialized state,
-orders revisions, bounds lobby-to-match handoff traffic, and exposes typed
-host/client transport lifecycles. Untrusted room packets never enter UI state
-until their player identities, phase, mode, and revision fields are valid.
+`src/mp/room/protocol.ts` validates room envelopes and serialized state and
+orders revisions. Untrusted room packets never enter UI state until their
+player identities, phase, mode, and revision fields are valid.
 
-`src/net/networkRoomCoordinator.ts` owns the browser lifetime around that
-canonical state: lobby intent, room subscriptions, garage reminder state,
-ready/start commands, selection locks, bounded chat buffering, menu attachment,
-and one rematch claim per new round. It receives UI and match ports and imports
-neither DOM nor Three.js. `src/net/networkFramePump.ts` separately owns the
-per-frame match path; room lifecycle never advances simulation itself.
+`src/mp/session/playMenuAdapter.ts` owns the Play menu's room acquisition
+(connect / observe / close / forget) over a `RoomClient`; `lobbyIntent.ts`
+owns the Garage's view of the room: the strip, the joined-room preparation and
+the Ready / selection / Start relays; `browserComposition.ts` owns the room
+between rounds (the lobby back on the menu for the rematch, the seat kept
+across a Garage return). Its `pump` is the per-frame match path; room
+lifecycle never advances simulation itself.
 
 The lifecycle is:
 
     waiting -> starting -> playing -> waiting
 
-ROOM_COMMAND carries intent. ROOM_STATE carries the canonical round, last
+Room commands carry intent. The room snapshot carries the canonical round, last
 result, roster, team, selection, and readiness.
 
 Shareable URLs carry the room code plus an optional host callsign used for
-first-paint invitation text. Signaling returns canonical host identity during
-join, so URL text never grants authority or overrides room state.
+first-paint invitation text (`src/mp/session/roomInvite.ts`). The room returns
+the canonical admin identity during join, so URL text never grants authority or
+overrides room state.
 
-The room controller outlives the match runtime. At result:
+The room outlives the match. At result (`finishMatch` in `roomPolicy.ts`):
 
-- publish the final durable state;
-- return the room to waiting;
-- clear all ready flags;
-- retain connected peers and transports;
-- fan reliable waiting state in bounded browser-host batches, cancelling any
-  unsent stale revision if a newer room command arrives;
-- allow a new match runtime for the next round.
+- the host's `match_report` carries the verdict; the room records it as the
+  last result, returns to waiting, unlocks its settings and clears all ready
+  flags;
+- seats and their sockets stay; a seat keeps its `match_start`, so a commander
+  back in the Garage can rejoin a running match;
+- the next `start` elects the host again and every seat re-enters through the
+  same `beginRoom`.
 
-## Signaling and dedicated services
+## Rooms, signaling and hosting
 
-server/signalingServer.ts relays membership, Session Description Protocol
-offers and answers, and Interactive Connectivity Establishment candidates. It
-does not carry gameplay. Correlated mailbox-poll acknowledgements provide the
-browser-visible liveness signal that native WebSocket ping/pong cannot expose;
-the client replaces a half-open signaling socket and resumes the same durable
-room seat after a bounded missed acknowledgement.
+`cloudflare/rooms` is the Room Durable Object (Workers Free plan): one object
+per room code owns membership with private resume capabilities, the lobby, a
+bounded chat history, the signaling relay for the WebRTC offers, answers and
+ICE candidates, host election and migration, the seat tokens and the match
+lifecycle (`src/mp/room/roomActor.ts` is the state machine; everything durable
+is in its exported state, so a hibernating object restores byte-for-byte). It
+does not carry gameplay. A client whose socket drops resumes the same seat
+with its resume token; an admin who leaves is replaced at once, one who
+disconnects after the grace; a room expires after 24 h.
 
-Production signaling can use server/distributedRoomStore.ts for Redis-backed
-membership and publish/subscribe notifications across function instances.
-Redis connectivity is deployment-critical for distributed room lookup and
-must be monitored separately from WebRTC gameplay.
+`server/rooms` runs the same room actor as the LAN helper (`npm run
+server:mp`) for local play and the receipts; `server/match` is the match actor
+the host's browser runs in its Worker and the receipts run in-process
+(`service.ts`, `serviceRooms.ts`); `server/world-collision-manifests/`
+holds the per-map collision shards the host inflates
+(`src/mp/host/worldCollision.ts`). `server/relayCredentials.ts` mints the TURN
+credential lease inside the room — the rooms Worker from its secrets, the LAN
+helper from its environment (`docs/MULTIPLAYER-V2.md` §13.14).
 
-server/dedicatedMatchServer.ts owns ranked WebSocket sessions.
-server/rankedMatchmaker.ts owns queue grouping.
-server/ratingStore.ts owns idempotent rating settlement.
-
-Private browser hosts are trusted. Ranked moves authority to the service.
+The room, not a client, decides who hosts; the hosting browser is trusted for
+the match it runs, and a seat token (`server/match/seatToken.ts`) binds every
+connection to its room seat. There is no dedicated or ranked service.
 
 ## User interface
 
@@ -872,10 +1006,10 @@ Marketing captures are produced by tools/marketing-shots.
 
 Local browser storage may contain preferences, bindings, garage selections,
 anonymous player identity, and local battle record. It is not trusted for
-ranked rating or match settlement.
+match settlement.
 
-Room state belongs to room authority. Ranked identity, tickets, and rating
-belong to the dedicated service.
+Room state belongs to the room. There is no ranked identity, ticket or rating
+store.
 
 ## Required invariants
 
@@ -888,8 +1022,8 @@ Changes should preserve these invariants:
 - no durable fact exists only in a transient event;
 - no expensive cosmetic burst blocks critical state;
 - no ready player changes locked selections;
-- no playable loads comparison GLB geometry;
-- no public build ships quarantined source assets;
+- no playable loads model-file geometry;
+- no public build ships a 3D model file;
 - no public presentation route preloads the game module graph;
 - no new round inherits the previous result.
 

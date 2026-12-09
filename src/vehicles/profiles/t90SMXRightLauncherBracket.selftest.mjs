@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { addT90SMRightLauncherBracket } from './t90SMXRightLauncherBracket.ts';
+import { nearStrict as near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-const near = (a, b, epsilon, label) => assert.ok(Number.isFinite(a) && Math.abs(a - b) < epsilon,
-  `${label}: ${a} versus source ${b}`);
 const FRONT = [
   [1.12, 2.21, -.377327106, [.373737651, .281486001, .883790586]],
   [1.16, 2.21, -.395112137, [.388041658, .305828207, .869420945]],
@@ -64,7 +64,8 @@ for (const mesh of group.children) mesh.geometry.dispose();
 material.dispose();
 
 for (const quality of ['high', 'low']) {
-  const tank = createTank('t90sm_x', null, { quality, geometryReceipt: true, proceduralOnly: true });
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank = createTank('t90sm', null, { quality, geometryReceipt: true, proceduralOnly: true });
   try {
     tank.root.updateMatrixWorld(true);
     for (const [x, y, z, n] of FRONT) {

@@ -1,4 +1,5 @@
 node_modules
+/.vite/
 dist/
 shots/
 .DS_Store
@@ -22,6 +23,12 @@ __pycache__/
 .env.*
 !.env.example
 !.env.*.example
+# operator secret files placed anywhere in the checkout (security audit 2026-10-22)
+.dev.vars
+.dev.vars.*
+*.pem
+*.key
+.npmrc
 public/models/tanks/**/*.glb
 
 # Local agent/task state and generated performance evidence
@@ -38,8 +45,22 @@ docs/qa-evidence-manifest.json
 # Iterative visual-critic output is local evidence. Maintained conclusions
 # belong in vehicle reference packets or ADRs.
 docs/critique/*
-.stryker-tmp/
 .quality-reports/
 coverage/
+
+# Tool and agent output that must never be staged: every `.qa-*` evidence
+# directory (map environment, bots, entry, loading, smoke, certification
+# audits), local source models, the Graphify sidecar output, Wrangler state,
+# editor/backup copies and agent worktrees placed inside the checkout.
+.qa-*/
+public/models/
+graphify-out/
+.wrangler/
+*.bak
+.wt-*/
+.codex-worktrees/
+
+# Cargo build output (crates/cot-sim)
+/target/
 .vercel
 .env*

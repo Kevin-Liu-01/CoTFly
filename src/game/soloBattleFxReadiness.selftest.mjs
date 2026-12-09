@@ -6,6 +6,7 @@ import { createArmorAimOverlay } from './armorAimOverlay.ts';
 import { stageCombatFxProgramSubmission } from './battleWarmRuntime.ts';
 import { createCombatWarmCoordinator } from './combatWarmCoordinator.ts';
 import { createSoloBattleDeploymentRuntime } from './soloBattleDeploymentRuntime.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
 
 // The deployment, FX staging/restoration, armor-visibility owner, readiness
 // coordinator, and isolated cohort generator are production implementations.
@@ -15,6 +16,7 @@ import { createSoloBattleDeploymentRuntime } from './soloBattleDeploymentRuntime
 function createFixture(failure) {
   const events = [];
   let generation = 0, nowMs = 0, compileAttempts = 0, fxDrawAttempts = 0;
+  let earlySubmitted = false;
   let openingRetries = 0, destructionWarmed = false, fxRestores = 0, armorRestores = 0;
   const scene = new Scene(), camera = new PerspectiveCamera();
   const initialCameraMask = camera.layers.mask;
@@ -33,9 +35,10 @@ function createFixture(failure) {
   });
   scene.add(worldRoot, playerRoot, fxRoot, retainedRoot);
   const originalSceneRoots = [...scene.children];
-  const cell = { vertices: [[0, 0, 0], [1, 0, 0], [0, 1, 0]], faces: [{
-    indices: [0, 1, 2], normal: [0, 0, 1], center: [1 / 3, 1 / 3, 0], internal: false,
-  }] };
+  // a unit cube cell as the combat anatomy hands one over (its bounds and its outward face planes n·x + c <= 0)
+  const cell = { min: [0, 0, 0], max: [1, 1, 1], faces: [
+    [1, 0, 0, -1], [-1, 0, 0, 0], [0, 1, 0, -1], [0, -1, 0, 0], [0, 0, 1, -1], [0, 0, -1, 0],
+  ].map(([x, y, z, constant]) => ({ normal: [x, y, z], constant, plate: 'hull', internal: false })) };
   const player = {
     id: 'player', specId: 'fixture', team: 'player', isPlayer: true,
     visual: { root: playerRoot }, state: { pos: new Vector3(), yaw: 0 },
@@ -44,10 +47,10 @@ function createFixture(failure) {
       gun: { shells: [{ caliberMm: 120 }] } },
   };
   const game = { phase: 'battle', preBattleS: 4, player, tanks: [player] };
+  // the scoped armour flashlight is paint on the vehicles' own burn-hooked programs (262): no mesh of its own to borrow
   const armor = createArmorAimOverlay();
-  const armorEntry = armor.prime(player);
-  assert.equal(armorEntry.frames.length, 1, 'positive control: actual overlay owns a borrowed mesh');
-  const armorMesh = armorEntry.frames[0].mesh;
+  assert.equal(armor.prime(player), null, 'a visual without paint handles takes no entry');
+  const sceneRootCount = scene.children.length;
   const fx = {
     group: fxRoot,
     warmOpeningEffects() { meshes[0].visible = true; },
@@ -108,14 +111,22 @@ function createFixture(failure) {
     },
     armorAimOverlay: { warm() {
       const restore = armor.warm();
-      assert.equal(armorMesh.visible, true);
+      assert.equal(scene.children.length, sceneRootCount, 'the armour warm adds nothing to the scene');
       return () => { armorRestores++; restore(); events.push('restore-armor'); };
     } },
     forwardProgramWarm: {
       compileSceneSteps: function* () {
+        // (2026-10-15) the deployment's early submission comes first, before any FX staging; the tested compilation is
+        // warmDeploymentFx's own, over the staged graph
+        if (!earlySubmitted) {
+          earlySubmitted = true;
+          assert.equal(fxRoot.visible, false, 'the early submission precedes the FX staging');
+          events.push('early-compile');
+          yield;
+          return;
+        }
         compileAttempts++;
         assert.equal(fxRoot.visible, true, 'compile sees the staged FX graph');
-        assert.equal(armorMesh.visible, true, 'compile sees the borrowed armor geometry');
         try {
           yield;
           if (failure === 'compile') throw new Error('injected compile renderer failure');
@@ -140,6 +151,7 @@ function createFixture(failure) {
     getWarmRender: () => warmRender,
     getDeploymentShadowWarm: () => ({ prime: async () => ({}) }),
     getEntryLifecycle: () => ({ primeReveal: async () => { events.push('reveal'); }, coverRendering() {} }),
+    preparePlayerPanel: async () => {},
     prepareRevealCamera() {},
     runSceneWatchdog: async assertCurrent => { assertCurrent(); return { before: 10, after: null,
       rescued: false, stage: null }; },
@@ -161,14 +173,13 @@ function createFixture(failure) {
     assertCleanup() {
       assert.equal(fxRestores, 1, 'staged effects restore exactly once');
       assert.equal(armorRestores, 1, 'borrowed armor visibility restores exactly once');
-      assert.equal(armorMesh.visible, false, 'the actual armor owner restored its mesh');
       assert.equal(fxRoot.visible, false, 'the real staging owner restored root visibility');
       assert.ok(meshes.every(mesh => !mesh.visible), 'real staging restore resets every emitted fixture effect');
       assert.deepEqual(meshes.map(mesh => mesh.layers.mask), [1, 1, 1], 'cohort masks do not leak');
       assert.equal(camera.layers.mask, initialCameraMask, 'late-FX camera mask does not leak');
       assert.equal(worldRoot.visible, true); assert.equal(playerRoot.visible, true);
       assert.equal(retainedRoot.visible, false);
-      assert.deepEqual(scene.children, originalSceneRoots, 'all scene ownership survives renderer errors');
+      assert.deepEqual(graphLabels(scene.children), graphLabels(originalSceneRoots), 'all scene ownership survives renderer errors');
     },
     dispose() {
       coordinator.reset();

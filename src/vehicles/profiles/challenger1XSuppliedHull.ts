@@ -44,39 +44,62 @@ function sponson(P:TankBuilderPort,side:number):void{
       [w-.5,outer],[50.7,Math.max(inner,outer)],[37,inner],[31.2,inner]];
     const ring=coords.map(([x,y])=>[p(side*x,0,0)[0],p(0,y,0)[1]] as [number,number]);
     if(side<0)ring.reverse();return{z:p(0,0,z)[2],ring};
-  })));
+  }),{sideQuadDiagonal:'convex'}));
 }
 function engineRoof(P:TankBuilderPort):void{
+  // Release 240 (the owner: "make sure all tank turrets are clear of hulls"; closed hulls at real dimensions): the engine
+  // roof's forward course stays at the fighting compartment's 65.05 to -122 and steps to its 69.0 plateau at -125, past
+  // the sweep of the turret's nose (2.33 m off the ring's axis); it rose from -83, through the nose's and cheeks' sweep.
   P.add('hull',slab([[-194.8425,50.72,49.5,68.65],[-125,50.72,49.5,69.0],
-    [-111,43.2,49.5,66.5],[-83,37.1,49.5,65.05]]));
+    [-122,49.1086,49.5,65.05],[-111,43.2,49.5,65.05],[-83,37.1,49.5,65.05]]));
+  // each roof fitting stands on the engine roof under it (owner 2026-10-19 sweep: the supplied heights left caps, rails,
+  // grille fields and boxes 1-10 cm over this roof's slab)
+  const seat=(build:()=>void):void=>P.snapGroup('c1-engine-roof-fitting',build,{reachM:.12,mode:'down'});
   for(const side of [-1,1]){
-    for(const z of [-179.4,-121.3]){
+    for(const z of [-179.4,-121.3])seat(()=>{
       equipment(P,cylY(m(5.6),m(5.6),m(1.1),24),side*58.9,66.4,z);
       caseBox(P,side*58.9,67.15,z,2.8,.55,2.4);
-    }
-    equipment(P,cylZ(m(.6),m(100),12),side*66.2,68.1,-147.0);
-    for(const z of [-182,-166,-140,-116])caseBox(P,side*66.2,66.8,z,1.4,2.8,2.4);
-    caseBox(P,side*29.2,68.85,-145.1,33.4,.25,40.8);
-    for(let i=0;i<12;i++)caseBox(P,side*29.2,69.0,-162.5+i*3.1,31,.15,.6);
+    });
+    seat(()=>{
+      // the rail ends 2 in past its end posts (release 264, the Mk 1's and Mk 3's critics: it ran 15 in past the rear
+      // post, over the rear plate's corner, and 19 in past the front one)
+      equipment(P,cylZ(m(.6),m(70),12),side*66.2,68.1,-149.0);
+      for(const z of [-182,-166,-140,-116])caseBox(P,side*66.2,66.8,z,1.4,2.8,2.4);
+    });
+    // the deck is two rows of louvred grilles, three panels a side (release 265, the minors pass: both blind critics
+    // against the Bovington deck photo: "a flat plate with faint scribe lines"; it was one 6 mm plate a side)
+    for(const [z0,z1] of [[-187.6,-171.0],[-164.6,-145.6],[-144.6,-125.6]])seat(()=>grille(P,side*30.0,z0,z1,31.6));
     for(const x of [17.5,26.5,35.5,44.5]){
-      caseBox(P,side*x,70.0,-190.7,6.9,1.35,4.1);
-      caseBox(P,side*x,70.0,-168.4,3.3,2.1,4.2);
+      seat(()=>caseBox(P,side*x,70.0,-190.7,6.9,1.35,4.1));
+      seat(()=>caseBox(P,side*x,70.0,-168.4,3.3,2.1,4.2));
     }
   }
-  caseBox(P,0,70.0,-182.5,27.8,2.0,3.0);
-  caseBox(P,0,67.9,-199.7,12.6,3.4,9.7);
-  caseBox(P,0,65.8,-198.2,28.8,.9,11.1);
-  for(const x of [-6.2,6.2])P.addEquipment('hullDetail',beamBetween(p(x,58.8,-208),p(x,69.2,-193),m(.9)));
+  seat(()=>caseBox(P,0,70.0,-182.5,27.8,2.0,3.0));
+}
+/** An engine-deck louvre panel: fine body-colour louvres over a dark throat, in a frame split down its middle (the
+ *  fleet's deckGrille pattern, in this frame's units; the critics read wide camo slats as boards and wide dark slots as
+ *  drain grates); low quality keeps every other louvre. */
+function grille(P:TankBuilderPort,x:number,z0:number,z1:number,w:number):void{
+  const z=(z0+z1)/2,d=z1-z0,y=69.2,n=Math.round(d/(P.q?1.5:3.0));
+  equipment(P,box(m(w),m(.4),m(d)),x,y,z,'hullDark');
+  for(let i=0;i<n;i++)caseBox(P,x,y+.5,z0+1.2+(i+.5)*(d-2.4)/n,w-2.0,.6,.45);
+  for(const s of [-1,1]){
+    caseBox(P,x,y+.6,z+s*(d/2-.5),w,.8,1.0);
+    caseBox(P,x+s*(w/2-.5),y+.6,z,1.0,.8,d-2.0);
+  }
+  caseBox(P,x,y+.6,z,1.0,.8,d-2.0);
 }
 function foreDeck(P:TankBuilderPort):void{
   // Lower central driver channel is preserved between the two shoulders.
   P.add('hull',slab([[8,31.4,49.4,63.55],[20,31.4,49.4,63.45],
     [50,31.4,49.3,55.1],[70,31.4,48.3,51.71],[79.8,34.8,47.25,48.3]]));
+  // 266 (roof-pocket census): each shoulder beside the driver's channel is a solid block down into the deck, its top the
+  // supplied sheet's; the 1.4 in sheet stood up to 5 in over the deck's falling plane with daylight under it from the
+  // channel and the nose (0.31 m2 a side on all three marks)
   for(const side of [-1,1]){
-    const x=side*24.6;
-    P.add('hull',roofSheet([[p(0,0,16)[2],p(x-9,0,0)[0],p(x+9,0,0)[0],p(0,64.9,0)[1],p(0,64.9,0)[1]],
-      [p(0,0,62)[2],p(x-9,0,0)[0],p(x+9,0,0)[0],p(0,59.38,0)[1],p(0,59.38,0)[1]],
-      [p(0,0,70)[2],p(x-9,0,0)[0],p(x+9,0,0)[0],p(0,54.54,0)[1],p(0,54.54,0)[1]]],m(1.4)));
+    const x=side*24.6,l=p(x-9,0,0)[0],r=p(x+9,0,0)[0],floor=p(0,49.4,0)[1];
+    P.add('hull',sectionSolid(([[16,64.9],[62,59.38],[70,54.54]] as const).map(([z,top])=>({z:p(0,0,z)[2],
+      ring:[[l,floor],[r,floor],[r,p(0,top,0)[1]],[l,p(0,top,0)[1]]] as [number,number][]}))));
   }
   const hatch=roofSheet([[p(0,0,19.8)[2],p(-14.8,0,0)[0],p(14.8,0,0)[0],p(0,60.2,0)[1],p(0,60.2,0)[1]],
     [p(0,0,70.4)[2],p(-14.8,0,0)[0],p(14.8,0,0)[0],p(0,54.9,0)[1],p(0,54.9,0)[1]]],m(1.2));
@@ -88,8 +111,9 @@ function foreDeck(P:TankBuilderPort):void{
 function frontGuards(P:TankBuilderPort,side:number):void{
   // The actual end roof is a folded thin sheet, not a solid wheel-filling
   // ramp. Its separate lower curled return has open air behind its face.
+  // (painted bodywork, not the armour bucket: in 'hull' it carried the armour envelope 0.44 m past the glacis)
   const a=Math.min(side*37.05,side*67.87),b=Math.max(side*37.05,side*67.87);
-  P.addMudguard(`challenger1-supplied-front-roof-${side}`,'hull',roofSheet([
+  P.addMudguard(`challenger1-supplied-front-roof-${side}`,'hullFixedPaintedBodywork',roofSheet([
     [p(0,0,80.67)[2],p(a,0,0)[0],p(b,0,0)[0],p(0,49.88,0)[1],p(0,49.88,0)[1]],
     [p(0,0,95.59)[2],p(a,0,0)[0],p(b,0,0)[0],p(0,48.15,0)[1],p(0,48.15,0)[1]],
     [p(0,0,104.72)[2],p(a,0,0)[0],p(b,0,0)[0],p(0,side<0?40.51:43.98,0)[1],p(0,side<0?43.98:40.51,0)[1]],
@@ -105,17 +129,21 @@ function frontGuards(P:TankBuilderPort,side:number):void{
   equipment(P,markVehicleNightLens(cylZ(m(3.05),m(.45),28),'headlight'),side*47.3,54.7,87.24,'hullGlass');
   for(const dx of [-6.4,6.4])caseBox(P,side*47.3+dx,54.8,84,1.0,7.8,7.5);
   caseBox(P,side*47.3,58.0,84,12.8,1.0,7.5);
-  equipment(P,cylX(m(1.4),m(5.4),20),side*63.0,54.2,82.4);
+  // 2026-10-19 (owner float sweep): the horn stood 64 mm over the sponson top; it lies on it
+  equipment(P,cylX(m(1.4),m(5.4),20),side*63.0,51.5,82.4);
 }
-function sideSkirts(P:TankBuilderPort,side:number):void{
+function sideSkirts(P:TankBuilderPort,side:number,granbyKit:boolean):void{
   // The installed source skirts, not the four misplaced centerline export
   // leftovers. Native handling of those separate leftovers awaits owner input.
   installedSkirt(P,side);
   for(const z of[-171.614174,-113.976383,-103.40551,-39.665354,-30.334646,
     33.444882,40.846456,70.629921]){
     caseBox(P,side*69.212597,50.925196,z,.629921,2.559055,3.188976);
+    // each hanger's arm back to the sponson's 67.9 in wall: without the Granby panels' backer bands the skirt stood
+    // 23 mm off the hull, held by nothing (release 262, the hull-contact census on the Mk 1 and Mk 2)
+    caseBox(P,side*68.3,50.2,z,1.9,1.1,3.188976);
   }
-  sideApplique(P,side);
+  if(granbyKit)sideApplique(P,side);
 }
 function installedSkirt(P:TankBuilderPort,side:number):void{
   // A thin, continuous source sheet rises over both end wheels. Its face is
@@ -137,6 +165,11 @@ function appliquePanel(P:TankBuilderPort,side:number,back:number,front:number,
   // raised edges. Export labels alone do not establish reactive gameplay.
   const inset=outer-.43307,midY=(high+low)/2,midZ=(front+back)/2;
   P.addExternalArmor('hull',box(m(inset-inner),m(high-low),m(front-back)),...p(side*(inner+inset)/2,midY,midZ));
+  // A backer band carries the panel off the sponson's 67.9 in outer wall, over the shared height (owner 2026-10-19
+  // sweep: every panel stood 7 cm off it, held by nothing).
+  const bandLo=Math.max(low,50),bandHi=Math.min(high,58);
+  if(bandHi>bandLo)P.addEquipment('hullDetail',box(m(inner+.3-67.4),m(bandHi-bandLo),m(front-back-.5)),
+    ...p(side*(inner+.3+67.4)/2,(bandLo+bandHi)/2,midZ));
   for(const y of[low+.64961,high-.64961])P.addExternalArmor('hull',
     box(m(.43307),m(1.29922),m(front-back)),...p(side*(inset+outer)/2,y,midZ));
   for(const z of[back+1.24,front-1.24])P.addExternalArmor('hull',
@@ -156,19 +189,35 @@ function sideApplique(P:TankBuilderPort,side:number):void{
       .map(([x,y])=>[p(side*x,0,0)[0],p(0,y,0)[1]] as [number,number]);
     if(side<0)ring.reverse();return{z:p(0,0,z)[2],ring};
   })));
+  // its backer: the course's top runs 0.5 in over the sponson's wall foot, 2.3 in outboard of it
+  P.addEquipment('hullDetail',box(m(70.45-67.3),m(.45),m(80-43)),...p(side*(70.45+67.3)/2,49.425,(80+43)/2));
   for(const z of[-105.315,-90.827,-76.378]){
     equipment(P,cylX(m(1.25),m(.65),12),side*76.0,26.18,z);
     caseBox(P,side*73.1,26.18,z,5.2,4.4,1.95);
   }
 }
-function drumsAndRear(P:TankBuilderPort):void{
+function drumsAndRear(P:TankBuilderPort,drums:boolean):void{
+  // the rack's centre support and its two stays carry the drums (release 265, the minors pass: the Mk 1's blind critic,
+  // "an empty bracket juts out of the rear like a stray bar")
+  if(drums){
+    caseBox(P,0,67.9,-199.7,12.6,3.4,9.7);
+    caseBox(P,0,65.8,-198.2,28.8,.9,11.1);
+    for(const x of [-6.2,6.2])P.addEquipment('hullDetail',beamBetween(p(x,58.8,-208),p(x,69.2,-193),m(.9)));
+  }
   for(const side of [-1,1]){
     const x=side*32.6;
-    equipment(P,cylX(m(11.96),m(37.24),40),x,55.02,-202.1);
-    for(const dx of [-9.5,9.5]){
-      equipment(P,torus(m(12.03),m(.42),36,6).rotateZ(Math.PI/2),x+dx,55.02,-202.1);
-      P.addEquipment('hullDetail',beamBetween(p(x+dx,45,-190),p(x+dx,42.2,-208),m(1.1)));
-      caseBox(P,x+dx,55.3,-214.2,2.0,10.1,3.0);
+    // the two jettisonable fuel drums (the Mk 2's quick-release fit, kept by the Op Granby Mk 3), bands, struts, stops
+    if(drums){
+      equipment(P,cylX(m(11.96),m(37.24),40),x,55.02,-202.1);
+      for(const dx of [-9.5,9.5]){
+        // two dark webbing straps a drum (release 265, the Mk 3's blind critic against the Bovington rear photo)
+        equipment(P,cylX(m(12.2),m(1.7),36),x+dx,55.02,-202.1,'hullDark');
+        // each strut ends in a saddle under the drum's lowest point (release 265, the minors pass: it ran on 6 in past
+        // it and 2 in under the skin, and its ends read as pegs)
+        P.addEquipment('hullDetail',beamBetween(p(x+dx,45,-190),p(x+dx,42.6,-202.1),m(1.1)));
+        caseBox(P,x+dx,43.0,-202.1,2.0,1.2,6.0);
+        caseBox(P,x+dx,55.3,-214.2,2.0,10.1,3.0);
+      }
     }
     caseBox(P,side*62.5,49.8,-189,15,1.7,8.7);
     equipment(P,cylZ(m(1.8),m(1.2),16),side*62.5,52.9,-189.1,'hullGlass');
@@ -186,15 +235,32 @@ function bowArmor(P:TankBuilderPort):void{
   for(const rows of[upper,lower])P.addExternalArmor('hull',roofSheet(rows.map(([z,y])=>
     [p(0,0,z)[2],a,b,p(0,y,0)[1],p(0,y,0)[1]] as const),m(.9)));
   caseBox(P,0,49.8,80.25,68.2,1.0,1.4);
+  // Release 262 (the Mk 3's blind critic: "the nose ERA is a hollow, paper-thin shell ... background showing through"):
+  // a cheek plate on each side closes the wedge from the hull to the tip, under both sheets, so the array reads solid.
+  const lowerAt=(z:number)=>z<=88.7402?12.5197:z<=98?12.5197+(z-88.7402)*(22.2-12.5197)/(98-88.7402)
+    :22.2+(z-98)*(33.6220-22.2)/(108.6614-98);
+  const upperAt=(z:number)=>z<=94.7244?56.57+(z-80.63)*(47.7559-56.57)/(94.7244-80.63)
+    :47.7559+(z-94.7244)*(33.6220-47.7559)/(108.6614-94.7244);
+  for(const side of[-1,1])P.addExternalArmor('hull',sectionSolid([80.63,88.7402,94.7244,98,108.3].map((z)=>{
+    const ring=[[33.08,lowerAt(z)],[33.98,lowerAt(z)],[33.98,upperAt(z)],[33.08,upperAt(z)]]
+      .map(([x,y])=>[p(side*x,0,0)[0],p(0,y,0)[1]] as [number,number]);
+    if(side<0)ring.reverse();return{z:p(0,0,z)[2],ring};
+  })));
+  // 2026-10-19 (owner float sweep): the nose array (both sheets, rails and clamps) stood 64 mm clear of the hull, held
+  // by nothing; four mounting brackets rise from the nose deck through the rear strip into the upper sheet's back edge
+  for(const x of[-25,-5,5,25])caseBox(P,x,51.45,80.7,3.0,10.9,.8);
   for(const x of[-30,-20,-10,0,10,20,30]){
     P.addEquipment('hullDetail',beamBetween(p(x,55.8,82),p(x,48.0,94),m(.7),8));
     P.addEquipment('hullDetail',beamBetween(p(x,47.2,95.5),p(x,34.1,107.8),m(.7),8));
     for(const[y,z]of[[55.6,82.4],[34.6,107.2]])caseBox(P,x,y,z,2.1,1.0,1.8);
   }
 }
-export function addChallenger1SuppliedHull(P:TankBuilderPort):void{
+/** Release 262 (owner 2026-10-28: the Mk 3's build "is what it is actually like"): the supplied file is the Op Granby
+ *  fit. The Mk 1 and Mk 2 leave its side applique and nose array off; the Mk 2 keeps the rear drums, the Mk 1 has none. */
+export interface Challenger1SuppliedHullOptions{readonly granbyKit?:boolean;readonly drums?:boolean}
+export function addChallenger1SuppliedHull(P:TankBuilderPort,{granbyKit=true,drums=granbyKit}:Challenger1SuppliedHullOptions={}):void{
   tub(P);for(const side of [-1,1])sponson(P,side);
   engineRoof(P);foreDeck(P);
-  for(const side of [-1,1]){frontGuards(P,side);sideSkirts(P,side);}
-  drumsAndRear(P);bowArmor(P);
+  for(const side of [-1,1]){frontGuards(P,side);sideSkirts(P,side,granbyKit);}
+  drumsAndRear(P,drums);if(granbyKit)bowArmor(P);
 }

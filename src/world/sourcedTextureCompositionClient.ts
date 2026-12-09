@@ -1,5 +1,6 @@
 import type { RuntimeValue } from '../runtimeTypes.ts';
 import { nextPaintFrame } from '../engine/frameScheduler.ts';
+import { createWorkerClientHealth } from '../workerClientHealth.ts';
 import type { SourcedComposeOptions } from './sourcedTextureComposer.ts';
 import {
   SOURCED_TEXTURE_COMPOSITION_PROTOCOL,
@@ -9,13 +10,13 @@ import {
   type SourcedTextureCompositionRequest,
 } from './sourcedTextureCompositionProtocol.ts';
 
-export interface SourcedCompositionImages {
+interface SourcedCompositionImages {
   color: HTMLImageElement;
   ao: HTMLImageElement | null;
   rough: HTMLImageElement | null;
 }
 
-export interface SourcedCompositionInput {
+interface SourcedCompositionInput {
   /** Source-set identity; the client additionally keys every option and image owner. */
   key: string;
   size: number;
@@ -24,7 +25,7 @@ export interface SourcedCompositionInput {
   images: SourcedCompositionImages;
 }
 
-export interface SourcedCompositionWorkerPort {
+interface SourcedCompositionWorkerPort {
   onmessage: ((event: { data: RuntimeValue }) => void) | null;
   onerror: (() => void) | null;
   onmessageerror: (() => void) | null;
@@ -32,7 +33,7 @@ export interface SourcedCompositionWorkerPort {
   terminate(): void;
 }
 
-export interface SourcedCompositionClientPorts {
+interface SourcedCompositionClientPorts {
   createWorker(): SourcedCompositionWorkerPort | null;
   createBitmap(image: HTMLImageElement): Promise<ImageBitmap>;
   /** Separate native image conversions from replies and from one another. */
@@ -57,7 +58,7 @@ interface CompositionJob {
   finished: boolean;
 }
 
-export interface SourcedCompositionClient {
+interface SourcedCompositionClient {
   compose(input: SourcedCompositionInput, signal?: AbortSignal): Promise<SourcedTextureCompositionComplete | null>;
   available(): boolean;
   dispose(): void;
@@ -71,6 +72,7 @@ function optionsSnapshot(options: SourcedComposeOptions): SourcedComposeOptions 
     tint: options.tint ? [options.tint[0], options.tint[1], options.tint[2]] : null,
     desat: options.desat ?? 0,
     lift: options.lift ?? 0,
+    roughChannel: options.roughChannel ?? 0,
   };
 }
 
@@ -84,10 +86,13 @@ function usedImages(input: SourcedCompositionInput): SourcedCompositionImages {
 
 /** One serial worker and one bitmap preparation at a time. A joined consumer's
  * cancellation never interrupts another consumer. No textures or canvas cache
- * entries belong to this service; returned buffers belong to the caller. */
+ * entries belong to this service; returned buffers belong to the caller.
+ * (2026-11-02 audit R6) The worker-client pattern (src/workerClientHealth.ts): a failure closes the worker and settles
+ * what it held with the main-thread fallback, and the next set starts a fresh worker; three in a row leave the client
+ * unavailable. Before, one 15 s timeout sent every later composition in the session to the main thread. */
 export function createSourcedCompositionClient(
   ports: SourcedCompositionClientPorts,
-  { timeoutMs = 5_000, idleMs = 5_000, maxPending = 8 } = {},
+  { timeoutMs = 15_000, idleMs = 5_000, maxPending = 8 } = {},
 ): SourcedCompositionClient {
   if (![timeoutMs, idleMs, maxPending].every(value => Number.isFinite(value) && value > 0)
       || !Number.isInteger(maxPending)) throw new Error('Invalid sourced composition limits');
@@ -96,7 +101,8 @@ export function createSourcedCompositionClient(
   const imageIds = new WeakMap<HTMLImageElement, number>();
   let nextImageId = 0, nextRequestId = 0;
   let worker: SourcedCompositionWorkerPort | null = null;
-  let ready = false, unavailable = false;
+  let ready = false;
+  const health = createWorkerClientHealth();
   let active: CompositionJob | null = null;
   let cancelIdle: (() => void) | null = null;
   let idleRevision = 0;
@@ -134,12 +140,22 @@ export function createSourcedCompositionClient(
     job.consumers.clear();
   }
 
-  function fail(): void {
-    unavailable = true;
+  function drain(): void {
     closeWorker();
     const current = active; active = null;
     if (current) settle(current, null);
     for (const job of queue.splice(0)) settle(job, null);
+  }
+
+  /** The worker failed: what it held takes the fallback; the next set starts a fresh worker, unless that was the last. */
+  function fail(): void {
+    health.failed();
+    drain();
+  }
+
+  function dispose(): void {
+    health.close();
+    drain();
   }
 
   function finishActive(job: CompositionJob, result: SourcedTextureCompositionComplete | null): void {
@@ -150,7 +166,7 @@ export function createSourcedCompositionClient(
   }
 
   function receive(owned: SourcedCompositionWorkerPort, data: RuntimeValue): void {
-    if (worker !== owned || unavailable) return;
+    if (worker !== owned || health.state === 'unavailable') return;
     if (isSourcedTextureCompositionReady(data)) {
       if (ready) { fail(); return; }
       ready = true;
@@ -168,6 +184,7 @@ export function createSourcedCompositionClient(
       // A reported Canvas/cleanup failure may have closed the worker realm.
       // Do not assume an error reply proves it can service the next request.
       if (reply.type === 'error') closeWorker();
+      else health.succeeded();
       finishActive(job, reply.type === 'complete' ? reply : null);
     } catch { fail(); }
   }
@@ -213,6 +230,8 @@ export function createSourcedCompositionClient(
       // opportunity; never batch all inputs inside a worker reply callback.
       await ports.yieldPreparation?.();
       if (!ownsPreparation(job)) return;
+      // a packed ORM map is both the AO and the roughness image: one bitmap serves both roles
+      if (role === 'rough' && images.rough === images.ao && bitmaps.ao) { bitmaps.rough = bitmaps.ao; continue; }
       bitmaps[role] = await makeBitmap(job, images[role]);
     }
     if (job.finished || active !== job) return;
@@ -244,13 +263,17 @@ export function createSourcedCompositionClient(
   }
 
   function advance(): void {
-    if (unavailable) return;
+    if (health.state === 'unavailable') return;
     try {
       if (!active) {
         if (!queue.length) { idle(); return; }
-        active = queue.shift()!;
+        const job = active = queue.shift()!;
+        // (260, the rooms census: a map's sets queue behind the one serial worker, and on a loaded machine the last
+        // timed out while it waited its turn — the client then failed for the session and every later set composed on
+        // the main thread) a job's deadline runs from its turn, not from its request
+        job.cancelTimer = ports.schedule(() => { if (active === job) fail(); }, timeoutMs);
       }
-      if (!acquireWorker()) { fail(); return; }
+      if (!acquireWorker()) { dispose(); return; }
       if (ready && !active.preparing) void prepare(active).catch(fail);
     } catch { fail(); }
   }
@@ -299,7 +322,7 @@ export function createSourcedCompositionClient(
   }
 
   function compose(input: SourcedCompositionInput, signal?: AbortSignal): Promise<SourcedTextureCompositionComplete | null> {
-    if (unavailable || signal?.aborted) return Promise.resolve(null);
+    if (health.state === 'unavailable' || signal?.aborted) return Promise.resolve(null);
     let copy: ReturnType<typeof snapshot>;
     try { copy = snapshot(input); } catch { return Promise.resolve(null); }
     const existing = pending.get(copy.key);
@@ -313,13 +336,11 @@ export function createSourcedCompositionClient(
     };
     const result = attach(job, signal);
     if (job.finished) return result;
-    try { job.cancelTimer = ports.schedule(fail, timeoutMs); }
-    catch { settle(job, null); fail(); return result; }
     pending.set(job.key, job); queue.push(job); advance();
     return result;
   }
 
-  return { compose, available: () => !unavailable, dispose: fail };
+  return { compose, available: () => health.state === 'available', dispose };
 }
 
 let sharedClient: SourcedCompositionClient | null = null;
@@ -340,6 +361,19 @@ function browserWorker(): SourcedCompositionWorkerPort {
   return port;
 }
 
+/**
+ * A source image's bitmap from its file. createImageBitmap decodes an <img> in its native front half on the main thread
+ * (31–75 ms a 1K JPEG on a 4x phone; nav-perf's Garage census: 233 ms over three tasks) and a Blob off it (≤ 4 ms), with
+ * the same pixels. The file comes from the HTTP cache the element filled; any failure takes the element as before.
+ */
+export async function sourceFileBitmap(image: HTMLImageElement): Promise<ImageBitmap> {
+  try {
+    const response = await fetch(image.currentSrc || image.src, { cache: 'force-cache' });
+    if (response.ok) return await createImageBitmap(await response.blob());
+  } catch { /* the element below */ }
+  return createImageBitmap(image);
+}
+
 export function canComposeSourcedTextureInWorker(): boolean {
   return typeof Worker === 'function' && typeof OffscreenCanvas === 'function'
     && typeof createImageBitmap === 'function' && typeof ImageData === 'function'
@@ -352,7 +386,7 @@ export function tryComposeSourcedTexture(
   if (!canComposeSourcedTextureInWorker()) return Promise.resolve(null);
   sharedClient ??= createSourcedCompositionClient({
     createWorker: browserWorker,
-    createBitmap: image => createImageBitmap(image),
+    createBitmap: sourceFileBitmap,
     yieldPreparation: nextPaintFrame,
     schedule: (callback, delay) => { const timer = setTimeout(callback, delay); return () => clearTimeout(timer); },
   });

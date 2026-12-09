@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
+import { hydropneumaticAimStartsEngaged } from './specialActionPolicy.ts';
 import { Vector3 } from 'three';
 import '../vehicles/tankFactory.ts'; // register the full authored fleet
-import { getSpec } from '../vehicles/specs.ts';
+import { ALL_TANK_IDS, getSpec } from '../vehicles/specs.ts';
 import { createCombatState, selectShell, startPostShotReload, tickReload } from './damage.ts';
 import { createTankState, SIM_DT, updateTank } from './movement.ts';
 import {
@@ -10,8 +11,9 @@ import {
   guideShellToward,
 } from './ballistics.ts';
 import { createAuthoritativeMatch } from './authoritativeMatch.ts';
-import { PLAYER_ACTION_BITS } from '../net/protocol.ts';
-import { captureEntitySnapshot, SNAPSHOT_FLAGS } from '../net/snapshot.ts';
+import { auxiliaryState } from './auxiliarySystems.ts';
+import { PLAYER_ACTION_BITS } from './playerActions.ts';
+import { captureEntitySnapshot, SNAPSHOT_FLAGS } from './worldSnapshot.ts';
 import {
   SPECIAL_ACTION_KINDS,
   activateSpecialAction,
@@ -19,6 +21,7 @@ import {
   specialActionGuidesShell,
   specialActionIsActive,
   specialActionKind,
+  bindSpecialActionState,
 } from './specialActions.ts';
 
 function entityFor(id) {
@@ -50,8 +53,8 @@ assert.equal(missileResult.active, true,
   'E reports the guided ammunition as selected until another slot is chosen');
 assert.equal(ifv.combat.shellSlot, ifv.specialAction.missileSlot);
 assert.equal(ifv.input.shellSlot, ifv.specialAction.missileSlot);
-assert.equal(ifv.combat.reload.t, 2.6,
-  'E starts the selected ATGM channel from a complete reload');
+assert.equal(ifv.combat.reload.t, 0,
+  'E selects the ready ATGM without starting a reload');
 assert.equal(ifv.specialAction.active, false, 'ammunition selection is not a hidden mode');
 startPostShotReload(ifv.combat, ifv.spec);
 assert.equal(ifv.combat.reload.t, 2.6, 'the launcher owns its post-shot cycle');
@@ -90,8 +93,8 @@ m1a3.input.shellSlot = 2;
 const cannonMagazineRounds = m1a3.combat.magazine.rounds;
 assert.equal(activateSpecialAction(m1a3).ok, true);
 assert.equal(m1a3.combat.shellSlot, m1a3MissileSlot);
-assert.equal(m1a3.combat.reload.t, m1a3.spec.gun.shells[m1a3MissileSlot].reloadS,
-  'switching to the external missile launcher starts its entire reload');
+assert.equal(m1a3.combat.reload.t, 0,
+  'switching to the unfired external launcher keeps it ready');
 startPostShotReload(m1a3.combat, m1a3.spec);
 assert.equal(m1a3.combat.magazine.rounds, cannonMagazineRounds,
   'an external guided launcher never consumes the cannon autoloader magazine');
@@ -100,15 +103,15 @@ const restoredM1a3 = activateSpecialAction(m1a3);
 assert.equal(restoredM1a3.active, false);
 assert.equal(restoredM1a3.slot, 2,
   'M1A3 restores the exact conventional round selected before its ATGM');
-assert.equal(m1a3.combat.reload.t, m1a3.spec.gun.autoloader.fullReloadS,
-  'switching back to cannon ammunition starts a complete magazine reload');
-assert.equal(m1a3.combat.magazine.rounds, 0);
+assert.equal(m1a3.combat.reload.t, 0,
+  'switching back to cannon ammunition preserves the loaded magazine');
+assert.equal(m1a3.combat.magazine.rounds, cannonMagazineRounds);
 for (let tick = 0; tick < Math.ceil(2.8 / SIM_DT) + 1; tick++) {
   tickReload(m1a3.combat, SIM_DT);
 }
 selectShell(m1a3.combat, m1a3MissileSlot, m1a3.spec);
-assert.equal(m1a3.combat.reload.t, m1a3.spec.gun.shells[m1a3MissileSlot].reloadS,
-  'reselecting the guided launcher always starts its complete reload');
+assert.ok(m1a3.combat.reload.t > 0 && m1a3.combat.reload.t < .2,
+  'the deselected missile launcher keeps counting down without a restart');
 
 const mbt70 = entityFor('mbt70');
 assert.equal(mbt70.spec.gun.shells.length, 3,
@@ -149,8 +152,12 @@ assert.ok(Math.atan2(guidedShell.vel.x, guidedShell.vel.z) <=
 
 const strv = entityFor('strv103a');
 assert.equal(specialActionKind(strv.spec), SPECIAL_ACTION_KINDS.HYDROPNEUMATIC_AIM);
-assert.equal(activateSpecialAction(strv).active, true);
-assert.equal(strv.state.suspensionAim, true);
+// Round 34 (owner 2026-09-21, after "playing turretless tanks is so janky"): a fixed hydraulic gun has no other way
+// to lay its gun, so its suspension aim starts ENGAGED at every spawn (E disengages it); the creators bind the
+// canonical hull state from the action
+assert.equal(strv.specialAction.active, true, 'a fixed hydraulic gun spawns with suspension aim engaged');
+bindSpecialActionState(strv);
+assert.equal(strv.state.suspensionAim, true, 'the hull state is bound from the engaged action at spawn');
 assert.ok(captureEntitySnapshot(strv).flags & SNAPSHOT_FLAGS.SPECIAL_ACTIVE,
   'network snapshots replicate the engaged suspension mode');
 strv.input.aimPoint.set(0, 40, 200);
@@ -158,10 +165,31 @@ const flat = { getHeightAt: () => 0, getGroundType: () => 'hard' };
 for (let i = 0; i < 180; i++) updateTank(strv, flat, SIM_DT);
 assert.ok(strv.state.suspensionAimPitch > 0.04,
   'engaged hydropneumatic mode drives the canonical hull attitude toward the sight line');
-assert.equal(activateSpecialAction(strv).active, false);
+assert.equal(activateSpecialAction(strv).active, false, 'the first E press disengages the spawn-engaged mode');
 assert.equal(strv.state.suspensionAim, false);
+assert.equal(activateSpecialAction(strv).active, true, 'the next press re-engages it');
+assert.equal(strv.state.suspensionAim, true);
+// every hydropneumatic hull: engaged at spawn iff the gun is fixed (turretless); the turreted Japanese line keeps
+// the mode as an opt-in extra; hulls without the system have no such action
+{
+  let fixed = 0, turreted = 0;
+  for (const id of ALL_TANK_IDS) {
+    const spec = getSpec(id);
+    if (!spec.hydropneumaticAim) continue;
+    const action = createSpecialActionState(spec);
+    assert.equal(action.kind, SPECIAL_ACTION_KINDS.HYDROPNEUMATIC_AIM, `${id}: hydropneumatic action`);
+    assert.equal(action.active, spec.armor?.turretless === true, `${id}: engaged at spawn only for a fixed gun`);
+    assert.equal(hydropneumaticAimStartsEngaged(spec), spec.armor?.turretless === true);
+    if (spec.armor?.turretless) fixed += 1; else turreted += 1;
+  }
+  assert.ok(fixed >= 2 && turreted >= 1, `fixed ${fixed} / turreted ${turreted} hydropneumatic hulls covered`);
+  const plain = createSpecialActionState(getSpec('m1a1_abrams_hc'));
+  assert.equal(plain.active, false); assert.notEqual(plain.kind, SPECIAL_ACTION_KINDS.HYDROPNEUMATIC_AIM);
+  const bound = { spec: getSpec('m1a1_abrams_hc'), state: { suspensionAim: false }, specialAction: plain };
+  bindSpecialActionState(bound); assert.equal(bound.state.suspensionAim, false, 'binding leaves other kinds alone');
+}
 
-const autoloader = entityFor('leclerc');
+const autoloader = entityFor('leclerc_s2');
 assert.equal(specialActionKind(autoloader.spec), SPECIAL_ACTION_KINDS.MAGAZINE_RELOAD);
 autoloader.combat.magazine.rounds -= 1;
 autoloader.combat.reload.t = 0;
@@ -177,20 +205,22 @@ autoloader.combat.magazine.rounds = autoloader.combat.magazine.capacity;
 assert.equal(activateSpecialAction(autoloader).reason, 'MAGAZINE_FULL',
   'a full ready rack receives a distinct denial from an active reload');
 
-assert.equal(specialActionKind(getSpec('m1a2')), SPECIAL_ACTION_KINDS.NONE,
+assert.equal(specialActionKind(getSpec('m1a1_abrams_hc')), SPECIAL_ACTION_KINDS.NONE,
   'vehicles without a modeled system do not receive a fake ability');
 
 // The network action remains fully authoritative: E and slot 2 both select
-// the launcher; a later ordinary fire frame launches after the launcher load.
+// the launcher; a later ordinary fire frame launches the already loaded missile.
 const match = createAuthoritativeMatch({
   mapId: 'verdant',
   countdownS: 0,
   players: [
     { id: 'ifv', specId: 'bwp1', team: 'alpha', spawn: { x: 0, z: -40, yaw: 0 } },
-    { id: 'target', specId: 'm1a2', team: 'bravo', spawn: { x: 0, z: 80, yaw: Math.PI } },
+    { id: 'target', specId: 'm1a1_abrams_hc', team: 'bravo', spawn: { x: 0, z: 80, yaw: Math.PI } },
   ],
 });
 match.onMatchReady();
+// 2026-10-05: equipped automatic guns start on (c3eac0914); the launch below counts the ATGM alone, so neither roof gun fires.
+for (const entity of match.entityById.values()) auxiliaryState(entity).gunOn = false;
 const input = (actionBits = 0, shellSlot = 0) => ({
   throttle: 0,
   steer: 0,
@@ -210,9 +240,9 @@ match.step({
 });
 const authoritativeIfv = match.entityById.get('ifv');
 assert.equal(authoritativeIfv.combat.shellSlot, authoritativeIfv.specialAction.missileSlot);
-assert.equal(authoritativeIfv.combat.reload.kind, 'shell',
-  'selecting the missile channel starts its complete reload before the first shot');
-assert.ok(authoritativeIfv.combat.reload.t > 0);
+assert.equal(authoritativeIfv.combat.reload.kind, 'ready',
+  'selecting the missile channel preserves its ready state');
+assert.equal(authoritativeIfv.combat.reload.t, 0);
 let snapshot = match.snapshot({ tick: 1, serverTimeMs: 17, viewerId: 'ifv', ackInputSeq: 1 });
 assert.ok(snapshot.events.some((event) => event.type === 'special_action' && event.id === 'ifv'));
 assert.ok(!snapshot.events.some((event) => event.type === 'shell_fired'),

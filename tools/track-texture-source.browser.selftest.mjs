@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Exact native pixels/GPU storage for real tank track materials; not an FPS gate.
 // Owns its FIFO lease. Run directly or through the registered npm post suite.
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer';
 import { createServer } from 'vite';
-import { createCaptureLock } from './capture-lock.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 import { nativeBrowserLaunchOptions, verifyNativeBrowserLaunch } from './native-browser-launch.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -151,13 +152,12 @@ async function nativeFixture() {
   return report;
 }
 
-const lock = createCaptureLock();
+let hold;
 const report = { protocol: 'track-texture-source-native-v1', ok: false, sourceHash: sourceHash(),
   errors: [], fixture: null, browserClosed: false, serverClosed: false, cacheRemoved: false, lockReleased: false };
-let server, browser, page, cacheDir, refresh;
+let server, browser, page, cacheDir;
 try {
-  await lock.acquire(45 * 60_000);
-  refresh = setInterval(() => lock.refresh(), 30_000); refresh.unref();
+  hold = await openCaptureHold({ label: 'track-texture-source.browser.selftest', timeoutMs: 45 * 60_000 });
   cacheDir = mkdtempSync(join(tmpdir(), 'cot-track-source-vite-'));
   server = await createServer({ root, cacheDir, logLevel: 'error', optimizeDeps: { noDiscovery: true },
     server: { host: '127.0.0.1', port: 0, hmr: false, watch: null },
@@ -170,7 +170,7 @@ try {
     } }],
   });
   await server.listen();
-  browser = await puppeteer.launch(nativeBrowserLaunchOptions({ headless: 'new', timeout: 30_000,
+  browser = await launchGuardedBrowser(puppeteer, nativeBrowserLaunchOptions({ headless: 'new', timeout: 30_000,
     protocolTimeout: 30_000, args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'] }));
   report.launch = verifyNativeBrowserLaunch(browser); report.browserVersion = await browser.version();
   page = await browser.newPage();
@@ -202,7 +202,7 @@ finally {
   catch (error) { report.errors.push(String(error)); }
   if (cacheDir) try { rmSync(cacheDir, { recursive: true, force: true }); report.cacheRemoved = true; }
   catch (error) { report.errors.push(String(error)); }
-  clearInterval(refresh); lock.release(); report.lockReleased = true;
+  await hold?.release(); report.lockReleased = true;
 }
 report.ok = report.errors.length === 0 && report.fixture?.disposed === true
   && report.browserClosed && report.serverClosed && report.cacheRemoved && report.lockReleased;

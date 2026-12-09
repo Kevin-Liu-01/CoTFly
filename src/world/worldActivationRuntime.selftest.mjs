@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
+import { minimapPlateVersion } from '../ui/minimapAssetUrl.ts';
 import { Group } from 'three';
 import { createWorldActivationRuntime } from './worldActivationRuntime.ts';
 import { createBattleAtmosphereAccess } from '../engine/battleAtmosphereAccess.ts';
 import { createBattleAtmosphereRuntime } from '../engine/battleAtmosphereRuntime.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
 
 function group(childCount = 3) {
   return {
@@ -48,6 +50,10 @@ const coordinator = {
   async prefetch(mapId) { return this.cache.get(mapId) ?? null; },
   cancelledTo: undefined,
   cancelBackgroundExcept(mapId) { this.cancelledTo = mapId; },
+  // (2026-11-02 audit R1) an activation holds the world it warms against eviction
+  retain() { return () => {}; },
+  // (audit R1) and reads a cached world only if it was built for the quality preset in effect
+  cached(id) { return this.cache.get(id) ?? null; },
 };
 
 const events = [];
@@ -106,17 +112,17 @@ assert.deepEqual(runtime.raycast('o', 'd', 5), {
   origin: 'o', direction: 'd', maxDistance: 5, mapId: 'desert',
 });
 await runtime.queueMinimap();
-assert.deepEqual(minimapUrls.at(-1), ['desert', '/game/minimaps/desert.webp?v=north-up-v7']);
+assert.deepEqual(minimapUrls.at(-1), ['desert', `/game/minimaps/desert.webp?v=${minimapPlateVersion('desert')}`]);
 assert.ok(events.some(([kind, preset]) => kind === 'sky' && preset === 'desert'));
 assert.ok(!events.some(([kind]) => kind === 'compile'), 'fast activation skips pre-atmosphere programs');
 assert.ok(!events.some(([kind]) => kind === 'shadow'), 'fast activation skips exhaustive shadow warm');
 
 runtime.setDormant(true);
 assert.equal(runtime.dormant, true);
-assert.deepEqual(events.at(-1), ['dormant', cachedWorld.group, false]);
+assert.deepEqual(graphLabels(events.at(-1)), graphLabels(['dormant', cachedWorld.group, false]));
 runtime.setDormant(false);
 assert.equal(runtime.dormant, false);
-assert.deepEqual(events.at(-1), ['dormant', cachedWorld.group, true]);
+assert.deepEqual(graphLabels(events.at(-1)), graphLabels(['dormant', cachedWorld.group, true]));
 
 const progress = () => undefined;
 await runtime.ensure('built', progress);
@@ -142,10 +148,10 @@ const bakedSkies = events.filter(([kind]) => kind === 'sky').length;
 runtime.setDormant(true);
 runtime.invalidateSkyPresentation(); // the Garage now shows another map's sky
 runtime.setDormant(false);
-assert.deepEqual(events.slice(-4), [
+assert.deepEqual(graphLabels(events.slice(-4)), graphLabels([
   ['skyPresentation', 'desert'], ['fog', 0.0012], ['sun', 'desert'],
   ['dormant', cachedWorld.group, true],
-], 'resuming the same battlefield restores its atmosphere before revealing it');
+]), 'resuming the same battlefield restores its atmosphere before revealing it');
 assert.equal(events.filter(([kind]) => kind === 'sky').length, bakedSkies,
   'restoring a Garage-overridden sky must reuse the existing battlefield PMREM');
 const afterRestore = events.length;
@@ -305,11 +311,11 @@ for (const version of [undefined, 'capture-fixture']) {
   const oasisWorld = world('oasis');
   instance.activate(oasisWorld);
   await instance.queueMinimap();
-  assert.deepEqual(urls, [['oasis', `/game/minimaps/oasis.webp?v=${version || 'north-up-v7-oasis-shoreline-v2'}`]],
+  assert.deepEqual(urls, [['oasis', `/game/minimaps/oasis.webp?v=${version || minimapPlateVersion('oasis')}`]],
     'actual activation loads the refreshed Oasis raster, coalescing the prepared request');
   instance.activate(cachedWorld);
   await instance.queueMinimap();
-  assert.deepEqual(urls.at(-1), ['desert', `/game/minimaps/desert.webp?v=${version || 'north-up-v7'}`],
+  assert.deepEqual(urls.at(-1), ['desert', `/game/minimaps/desert.webp?v=${version || minimapPlateVersion('desert')}`],
     'other map cache keys and explicit capture/test revisions stay unchanged');
 }
 
@@ -342,11 +348,11 @@ function coveredAtmosphereHarness(load) {
 const coveredOptions = { precompile: false, services: false, atmosphere: 'covered-battle' };
 function assertSingleSelectedBake(h, seed) {
   assert.equal(h.bakes().length, 1, 'covered entry requests exactly one final selected IBL');
-  if (seed === 3) assert.equal(h.bakes()[0][1].skyIntensity, .05, 'that one request is moonlight, not intermediate daylight');
+  if (seed === 5) assert.equal(h.bakes()[0][1].skyIntensity, .08, 'that one request is moonlight, not intermediate daylight (2026-09-14 night lift: .05 -> .08)');
   else assert.deepEqual(h.bakes()[0][1], h.instance.current.config.sky, 'day/legacy authority keeps the exact authored preset');
 }
 
-for (const mapId of ['verdant', 'winter']) for (const seed of [3, 13, undefined]) {
+for (const mapId of ['verdant', 'winter']) for (const seed of [5, 13, undefined]) {
   const h = coveredAtmosphereHarness();
   try {
     await h.instance.ensure(mapId, null, coveredOptions);
@@ -388,9 +394,9 @@ for (const mapId of ['verdant', 'winter']) for (const seed of [3, 13, undefined]
   try {
     await h.instance.ensure('winter', null, { precompile: false, services: false });
     assert.deepEqual(h.bakes()[0][1], h.worlds.get('winter').config.sky);
-    await h.atmosphere.prepare(3, 'winter');
+    await h.atmosphere.prepare(5, 'winter');
     assert.equal(h.bakes().length, 2);
-    assert.throws(() => assertSingleSelectedBake(h, 3), /exactly one/);
+    assert.throws(() => assertSingleSelectedBake(h, 5), /exactly one/);
   } finally { h.atmosphere.current?.dispose(); }
 }
 
@@ -401,7 +407,7 @@ for (const recovery of ['ordinary-ensure', 'ordinary-activate', 'ordinary-resume
   await h.instance.ensure('winter', null, coveredOptions);
   h.instance.markEnvironmentPrepared(null);
   h.instance.markEnvironmentPrepared(h.worlds.get('desert'));
-  const stale = h.atmosphere.prepare(3, 'winter');
+  const stale = h.atmosphere.prepare(5, 'winter');
   let latest;
   if (recovery === 'new-selection') {
     await h.instance.ensure('desert', null, coveredOptions);
@@ -439,4 +445,111 @@ for (const recovery of ['ordinary-ensure', 'ordinary-activate', 'ordinary-resume
   assert.equal(h.activity.length, 0, 'invalid early warm intent cannot change sky or scene ownership');
 }
 
-console.log('worldActivationRuntime.selftest: activation, services, warm, sky restoration, dormancy, traces and single selected battle IBL/recovery passed');
+// (2026-10-19, black-screen-228 RC5) the activation's one hidden frame: only a world nobody presents sits it out, and the
+// presented world is never left hidden. (2026-11-02 audit R1 review) A request that ends without presenting (a rejected
+// frame wait here) leaves a world nobody presents hidden, as the coordinator built it: this receipt pinned it visible,
+// which drew a superseded or failed world beside the battlefield on screen. The next entry the cache hands it to lifts
+// it again in its own warm and presents it (asserted below), so RC5's black battlefield stays closed.
+{
+  const hiddenAtFrame = [];
+  let failNext = false;
+  const target = world('built', 2);
+  const instance = createWorldActivationRuntime({
+    ...runtimeOptions,
+    coordinator: { ...coordinator, cache: new Map(), beginBuild: () => ({ promise: Promise.resolve(target), listeners: new Set(),
+      fraction: 1, label: 'Ready', stageTimings: {} }), cancelBackgroundExcept() {} },
+    nextFrame: async () => {
+      hiddenAtFrame.push(!target.group.visible);
+      if (failNext) { failNext = false; throw new Error('frame wait rejected'); }
+    },
+  });
+  failNext = true;
+  await assert.rejects(instance.ensure('built', null), /frame wait rejected/);
+  assert.equal(hiddenAtFrame[0], true, 'a world nobody presents sits out its one frame');
+  assert.equal(target.group.visible, false, 'a rejected frame wait leaves a world nobody presents hidden (never drawn)');
+  await instance.ensure('built', null);
+  assert.equal(instance.current, target);
+  assert.equal(target.group.visible, true, 'the next entry handed the cached world presents it visible');
+  hiddenAtFrame.length = 0;
+  await instance.ensure('built', null);
+  assert.ok(hiddenAtFrame.length > 0 && hiddenAtFrame.every((hidden) => hidden === false),
+    'the active, presented world is never hidden by a repeated activation');
+  assert.equal(target.group.visible, true);
+  failNext = true;
+  await assert.rejects(instance.ensure('built', null), /frame wait rejected/);
+  assert.equal(target.group.visible, true, 'a rejected frame wait never hides the presented world');
+}
+
+// (battle-spikes-253, the memory lockdown) a dormant battlefield is released once another one is asked for — a battle
+// entry or the Garage's planned battle — and kept for a rematch on itself or a speculative prefetch
+{
+  const urban = world('urban'), verdant = world('verdant');
+  const released = [];
+  const releaseCoordinator = {
+    ...coordinator,
+    cache: new Map([['urban', urban], ['verdant', verdant]]),
+    enforceCacheBudget() {},
+    cancelBackgroundExcept() {},
+    beginBuild() { throw new Error('both are cached'); },
+    prefetches: [],
+    prefetch(mapId, options) { this.prefetches.push([mapId, !!options?.intent]); return null; },
+    releaseCached(id) { released.push(id); return this.cache.delete(id); },
+  };
+  const sceneEvents = [];
+  const instance = createWorldActivationRuntime({ ...runtimeOptions, coordinator: releaseCoordinator,
+    setSceneWorldActive: (root, active) => sceneEvents.push([root, active]) });
+  await instance.ensure('urban', null, { precompile: false });
+  assert.equal(instance.releaseDormantExcept('verdant'), false, 'an active battlefield is never released');
+  instance.setDormant(true);
+  assert.equal(instance.releaseDormantExcept('urban'), false, 'a rematch on the same battlefield keeps it');
+  instance.prefetch('verdant');
+  assert.deepEqual(released, [], 'a speculative prefetch keeps it');
+  instance.prefetch('verdant', { intent: true });
+  assert.deepEqual(released, ['urban'], 'the planned battle on another battlefield releases it');
+  assert.equal(instance.current, null);
+  assert.equal(instance.dormant, false);
+  assert.equal(instance.collider, null);
+  assert.deepEqual(sceneEvents.at(-1), [null, false], 'the scene residency forgets its root');
+  assert.equal(releaseCoordinator.cache.has('urban'), false);
+  // and a battle entry on another battlefield releases the dormant one before it builds
+  await instance.ensure('verdant', null, { precompile: false });
+  instance.setDormant(true);
+  releaseCoordinator.cache.set('urban', urban);
+  await instance.ensure('urban', null, { precompile: false });
+  assert.deepEqual(released, ['urban', 'verdant']);
+  assert.equal(instance.current, urban);
+}
+
+// (roster-growth-279) the Garage's release: the dormant battlefield goes at the Garage unless the Garage's next battle is
+// on its map (a chosen map that is this one keeps it; a random pick, which never repeats the last map, or another map
+// releases it); an active battlefield is never released
+{
+  const urban = world('urban'), verdant = world('verdant');
+  const released = [];
+  const releaseCoordinator = {
+    ...coordinator,
+    cache: new Map([['urban', urban], ['verdant', verdant]]),
+    enforceCacheBudget() {},
+    cancelBackgroundExcept() {},
+    beginBuild() { throw new Error('both are cached'); },
+    prefetch() { return null; },
+    releaseCached(id) { released.push(id); return this.cache.delete(id); },
+  };
+  const instance = createWorldActivationRuntime({ ...runtimeOptions, coordinator: releaseCoordinator });
+  await instance.ensure('urban', null, { precompile: false });
+  assert.equal(instance.releaseDormantUnlessNext('verdant'), false, 'an active battlefield is never released');
+  instance.setDormant(true);
+  assert.equal(instance.releaseDormantUnlessNext('urban'), false, 'the Garage\'s chosen map is this one: kept for its rematch');
+  assert.deepEqual(released, []);
+  assert.equal(instance.releaseDormantUnlessNext('random'), true, 'a random pick never repeats it: released at the Garage');
+  assert.deepEqual(released, ['urban']);
+  assert.equal(instance.current, null);
+  assert.equal(instance.dormant, false);
+  await instance.ensure('verdant', null, { precompile: false });
+  instance.setDormant(true);
+  assert.equal(instance.releaseDormantUnlessNext('desert'), true, 'another chosen map releases it');
+  assert.deepEqual(released, ['urban', 'verdant']);
+  assert.equal(instance.releaseDormantUnlessNext('desert'), false, 'nothing dormant: nothing to release');
+}
+
+console.log('worldActivationRuntime.selftest: activation, services, warm, sky restoration, dormancy, the dormant battlefield released, traces and single selected battle IBL/recovery passed');

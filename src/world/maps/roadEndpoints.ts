@@ -1,6 +1,7 @@
 import type { MapId } from './catalog.ts';
 import type { TerrainMapConfig } from '../terrain.ts';
 
+import * as detMath from '../../sim/detMath.ts';
 /** Added approach nodes guide the new road cuts. Seeded vegetation admission
  * uses the original interior paths so those additions cannot shift the random
  * sequence across an entire forest. The sampler is construction-only. */
@@ -19,7 +20,7 @@ export function originalRoadPlacementConfig(cfg: TerrainMapConfig | null): Terra
 }
 
 export type RoadPoint = readonly [number, number];
-export type RoadEndpoint = 'boundary' | 'loop' | 'shore' | { junction: number; at?: RoadPoint };
+type RoadEndpoint = 'boundary' | 'loop' | 'shore' | { junction: number; at?: RoadPoint };
 export type RoadEnds = readonly [RoadEndpoint, RoadEndpoint];
 const through: RoadEnds = ['boundary', 'boundary'];
 const join = (start: number, end: number): RoadEnds => [{ junction: start }, { junction: end }];
@@ -31,35 +32,95 @@ const join = (start: number, end: number): RoadEnds => [{ junction: start }, { j
  * sole shore termini; Caldera's first road is a genuine closed mining loop.
  */
 export const ROAD_ENDPOINT_INTENTS: Readonly<Record<MapId, readonly RoadEnds[]>> = {
-  verdant: [through, through], desert: [through, through], winter: [through, through],
-  urban: Array.from({ length: 8 }, () => through),
-  coastal: [through, through, ['boundary', 'shore'], ['boundary', 'shore']],
-  autumn: [through, through], steppe: [through, through],
-  railyard: Array.from({ length: 6 }, () => through),
-  frontier: [through, through, through, join(0, 2)],
+  verdant: [through, through],
+  // Sirocco Wadi redesign (2026-10-01): the caravan road and the wadi track run edge to edge through the ksar; each
+  // ring lane leaves the caravan road and ends on the wadi track.
+  desert: [through, through, join(0, 1), join(0, 1)],
+  // Frosthollow redesign (owner 2026-09-23): the valley road and the moraine track run edge to edge, the pass road
+  // leaves the west border and ends on the valley road, the Bystra crossing starts there and leaves east, the sawmill
+  // lateral links the valley road to the moraine track, the back lane joins the valley road to the pass road and the
+  // yard loop rejoins the valley road at both ends.
+  winter: [through, ['boundary', { junction: 0 }], [{ junction: 0 }, 'boundary'], through, join(0, 3), join(0, 1), join(0, 0)],
+  // Steinburg redesign (2026-10-01): the Hauptstrasse, the trade road and the bypass run edge to edge; each valley
+  // road enters from the west edge and ends on the bypass; the farm road links the two valley roads; each wall lane
+  // leaves the Hauptstrasse west of the square for the trade road, and its second leg leaves the trade road for the
+  // Hauptstrasse east of the square.
+  urban: [through, through, through, ['boundary', { junction: 2 }], ['boundary', { junction: 2 }],
+    join(3, 4), join(0, 1), join(1, 0), join(0, 1), join(1, 0),
+    // the map-revival lane (2026-10-05): the old town's alleys, each from the Hauptstrasse to a back lane
+    join(0, 6), join(0, 7), join(0, 8), join(0, 9)],
+  // Saltmere Bay redesign (2026-10-02): the inland road runs between its two border stubs, which start exactly on its
+  // ends and leave the square; the coast road runs between the two bocage lanes; each shore lane leaves the inland
+  // road for the strand (the map's two shore termini, as before); the bocage lanes (one the reflection of the other
+  // across the axis) run from the west edge to the coast road.
+  coastal: [join(7, 6), join(4, 5), [{ junction: 0 }, 'shore'], [{ junction: 0 }, 'shore'], ['boundary', { junction: 1 }],
+    ['boundary', { junction: 1 }], [{ junction: 0 }, 'boundary'], [{ junction: 0 }, 'boundary']],
+  // Amberford redesign (owner 2026-09-23): the coach road runs edge to edge; the manor lane leaves the cross lanes
+  // and exits north-east; the mill lane leaves the market square west; the sunken lane enters from the west edge and
+  // ends at the cross lanes; the north lane links the square to the manor lane.
+  autumn: [through, [{ junction: 0 }, 'boundary'], [{ junction: 0 }, 'boundary'], ['boundary', { junction: 0 }], join(0, 1)],
+  // Tarkhan Steppe (round 48, owner 2026-09-23 redesign): highway, station road, east track and plateau road
+  // all leave the square; the sor track starts on the station road and ends at the salt pan's shore.
+  steppe: [through, through, through, through, [{ junction: 1 }, 'shore']],
+  // Cinder Junction redesign (2026-10-01): the central road, the two crossing roads and the two yard service roads all
+  // run edge to edge; each works road leaves a service road and ends on a crossing road.
+  // Cinder Junction round 2 (the map-revival lane, 2026-10-11): each colony's back street leaves the central road and
+  // ends on its works road; its two side streets leave the service road and end on the back street.
+  railyard: [through, through, through, through, through, join(3, 2), join(4, 1), join(0, 5), join(0, 6),
+    join(3, 7), join(4, 8), join(3, 7), join(4, 8)],
+  // Frontier Basin redesign (2026-10-02): the main road and the valley road run edge to edge through the crossroads;
+  // each farm lane enters from the edge past a ridge's end and ends on the valley road; each ridge lane leaves the main
+  // road at a saddle and ends on the valley road at a mill.
+  frontier: [through, through, ['boundary', { junction: 1 }], ['boundary', { junction: 1 }], join(0, 1), join(0, 1)],
   fjord: [through, through, through, join(0, 2), join(0, 2)],
   // The two southwest approaches converge before the border: one shared
   // exit avoids intersecting unequal-height parallel cuts in the narrow rim.
   delta: [[{ junction: 2, at: [-466.54, -404] }, 'boundary'], through, through, through, join(2, 3)],
   badlands: [through, through, through, join(0, 2), join(0, 2)],
-  monsoon: [through, through, through, join(0, 2), join(0, 2)],
+  // (the maps lane, 2026-10-14: Kohima's terrace road leaves the Imphal road at the bazaar for the north road)
+  monsoon: [through, through, through, join(0, 2), join(0, 2), join(1, 4)],
   alpine: [through, through, through, join(0, 2), join(0, 2)],
-  caldera: [['loop', 'loop'], through, through, join(1, 2), join(1, 2)],
+  // Obsidian Caldera redesign (2026-10-02): the south cross road leaves the west road and ends on the mining loop, which
+  // carries it on to the east road; a second crossing of the loop compressed its grade between two junction plateaus.
+  caldera: [['loop', 'loop'], through, through, join(1, 0), join(1, 2)],
   foundry: [...Array.from({ length: 6 }, () => through), join(0, 2), join(0, 2), join(0, 2)],
-  ruinspires: Array.from({ length: 12 }, () => through),
+  // Ruinspires redesign (2026-10-02): the boulevard runs edge to edge; each trunk road leaves it for its edge; each
+  // terrace street's halves run from a boulevard crossing to the trunk and on to the other crossing; each cross street
+  // links the boulevard to its terrace street.
+  ruinspires: [through, [{ junction: 0 }, 'boundary'], [{ junction: 0 }, 'boundary'], join(0, 1), join(1, 0), join(0, 2),
+    join(2, 0), join(0, 4), join(0, 6), join(0, 3), join(0, 5)],
   blackglass: Array.from({ length: 6 }, () => through),
   titan_gorge: [through, through, through, join(0, 2), join(0, 1)],
   skybridge: [through, through, through, join(0, 2), join(0, 1)],
-  polders: [join(1, 3), through, through, through, join(1, 3)],
+  // (2026-10-06, the map-revival lane, Polders step 2) the oxbow lane leaves the north lane on its dyke crest and ends
+  // on the west road north of the oxbow, over the lift bridge
+  polders: [join(1, 3), through, through, through, join(1, 3), join(4, 1)],
   copper_mesa: [through, through, through, through, join(1, 3)],
-  airfield: [through, through, through, through, join(2, 3), join(2, 3)],
+  // Kestrel Airfield redesign (2026-10-02): the runway road runs edge to edge; each access road climbs from its edge to
+  // the runway road; each taxiway half runs from the runway road at the runway's end to the runway road at its centre.
+  // (2026-10-05, the map-revival lane, landed 2026-10-15 by the maps lane's Kestrel rebuild: each dacha cooperative's
+  // lane leaves its access road and rejoins it round the cooperative's back row, on the road's own line — the access
+  // road's leg (56, -330)-(0, -284) at nine tenths, on the plateau's edge — and the rotation)
+  airfield: [through, ['boundary', { junction: 0 }], ['boundary', { junction: 0 }], join(0, 0), join(0, 0),
+    [{ junction: 1 }, { junction: 1, at: [5.6, -288.6] }], [{ junction: 2 }, { junction: 2, at: [-5.6, 288.6] }]],
   oasis: [through, through, through, join(1, 2), join(1, 2)],
   whiteout: [join(1, 3), through, through, through, join(1, 3)],
   orchard: [through, through, through, join(1, 2), join(1, 2)],
   longleaf: [join(1, 3), through, through, through, join(1, 3)],
   mangrove: [through, through, through, join(0, 2), join(0, 2)],
-  saltwind: [through, through, through, join(0, 2), join(0, 2)],
+  // Saltwind Narrows redesign (2026-10-02): the harbour road, the central road and the east road run edge to edge; the
+  // market street and the northern hairpin road leave the harbour road for the east road, and the southern hairpin
+  // road (the northern one's reflection across the bay's axis) does the same.
+  saltwind: [through, through, through, join(0, 2), join(0, 2), join(0, 2)],
   reservoir: [['boundary', { junction: 4 }], join(0, 4), join(0, 1), join(0, 1), through],
+  // Mars (round 23): the default two-road grid, both routes leaving the basin
+  mars: [through, through],
+  // Earthrise Basin redesign (2026-10-02): the saddle track and the valley track run edge to edge; each survey loop
+  // leaves the valley track and returns to it.
+  moon: [through, through, join(1, 1), join(1, 1)],
+  // Aegis Crossing redesign (2026-10-02): the main road runs edge to edge over the viaduct; each ford road leaves the
+  // main road at a town's edge for its ford, where its other half starts and returns to the main road.
+  cliffbridge: [through, join(0, 2), join(1, 0), join(0, 4), join(3, 0)],
 };
 
 /** Segment intersection, including touching and collinear overlap. The
@@ -83,7 +144,7 @@ export function roadIntersection(a: RoadPoint, b: RoadPoint, c: RoadPoint, d: Ro
 }
 
 function sampleExtension(a: RoadPoint, b: RoadPoint): [number, number][] {
-  const steps = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 32));
+  const steps = Math.max(1, Math.ceil(detMath.hypot(b[0] - a[0], b[1] - a[1]) / 32));
   return Array.from({ length: steps }, (_, i) => {
     const t = i / steps;
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
@@ -146,7 +207,14 @@ export function completeRoadEndpoints(mapId: string | undefined, roads: [number,
   half = 512): [number, number][][] {
   const intents = ROAD_ENDPOINT_INTENTS[mapId as MapId];
   if (!intents) return roads; // ad-hoc selftest/authoring layouts are unchanged
-  if (roads.length !== intents.length) throw new Error(`${mapId}: road endpoint intent count does not match routes`);
+  return completeRoadsWithIntents(intents, roads, half, mapId);
+}
+
+/** The same completion under explicit intents: receipts that exercise the machinery on synthetic road sets name their
+ * own intents instead of borrowing a battlefield's, whose road net a redesign may change. */
+export function completeRoadsWithIntents(intents: readonly RoadEnds[], roads: [number, number][][],
+  half = 512, label = 'synthetic'): [number, number][][] {
+  if (roads.length !== intents.length) throw new Error(`${label}: road endpoint intent count does not match routes`);
   const portals = roads.map((road, index) => {
     let line = intents[index][0] === 'boundary' ? completeStart(road, 'boundary', roads, half) : road;
     if (intents[index][1] === 'boundary') line = completeStart(line.slice().reverse(), 'boundary', roads, half).reverse();
@@ -155,7 +223,7 @@ export function completeRoadEndpoints(mapId: string | undefined, roads: [number,
   return portals.map((road, index) => {
     let line = completeStart(road, intents[index][0], portals, half);
     line = completeStart(line.slice().reverse(), intents[index][1], portals, half).reverse();
-    if (line.length < 2) throw new Error(`${mapId}: road ${index} has no length after junction completion`);
+    if (line.length < 2) throw new Error(`${label}: road ${index} has no length after junction completion`);
     return line;
   });
 }
@@ -165,11 +233,11 @@ function gradePortal(elevations: number[], road: readonly RoadPoint[], anchor: R
   if (at < 0) return; // a trimmed crossbar no longer owns an outward tail
   const inward = start ? at + 1 : at - 1;
   if (inward < 0 || inward >= road.length) return;
-  const p = road[inward], length = Math.hypot(p[0] - anchor[0], p[1] - anchor[1]);
+  const p = road[inward], length = detMath.hypot(p[0] - anchor[0], p[1] - anchor[1]);
   const grade = Math.max(-.12, Math.min(.12, (elevations[at] - elevations[inward]) / length));
   const step = start ? -1 : 1;
   for (let i = at + step; i >= 0 && i < road.length; i += step) {
-    elevations[i] = elevations[at] + grade * Math.hypot(road[i][0] - anchor[0], road[i][1] - anchor[1]);
+    elevations[i] = elevations[at] + grade * detMath.hypot(road[i][0] - anchor[0], road[i][1] - anchor[1]);
   }
 }
 
@@ -192,7 +260,7 @@ export function gradeRoadPortals(mapId: string | undefined, roads: readonly (rea
 /** Preserve the existing road bake before adding exits on three reviewed maps.
  * All other maps retain their previous construction order exactly. */
 export function usesInheritedRoadGrades(mapId: string | undefined): boolean {
-  return mapId === 'blackglass' || mapId === 'titan_gorge' || mapId === 'skybridge';
+  return mapId === 'blackglass';
 }
 
 function sampleRoadGrade(point: RoadPoint, road: readonly RoadPoint[], elevations: readonly number[]): number {
@@ -231,6 +299,12 @@ export function alignAddedRoadJunctionGrades(mapId: string | undefined,
   source: readonly (readonly RoadPoint[])[], completed: readonly (readonly RoadPoint[])[], elevations: number[][]): void {
   const intents = ROAD_ENDPOINT_INTENTS[mapId as MapId];
   if (!intents) return;
+  alignAddedRoadJunctionGradesWithIntents(intents, source, completed, elevations);
+}
+
+/** alignAddedRoadJunctionGrades under explicit intents (see completeRoadsWithIntents). */
+export function alignAddedRoadJunctionGradesWithIntents(intents: readonly RoadEnds[],
+  source: readonly (readonly RoadPoint[])[], completed: readonly (readonly RoadPoint[])[], elevations: number[][]): void {
   for (let route = 0; route < completed.length; route++) for (let end = 0; end < 2; end++) {
     const intent = intents[route][end], line = completed[route], at = end ? line.length - 1 : 0;
     if (typeof intent !== 'object' || source[route].includes(line[at])) continue;
@@ -252,7 +326,7 @@ function alignApronExit(grid: PortalGrid, road: readonly RoadPoint[], route: num
   const at = road.findIndex(p => p[0] === anchor[0] && p[1] === anchor[1]);
   const outside = start ? at - 1 : at + 1;
   if (at < 0 || outside < 0 || outside >= road.length) return;
-  const point = road[outside], length = Math.hypot(point[0] - anchor[0], point[1] - anchor[1]);
+  const point = road[outside], length = detMath.hypot(point[0] - anchor[0], point[1] - anchor[1]);
   const ux = (point[0] - anchor[0]) / length, uz = (point[1] - anchor[1]) / length;
   const level = grid.sample(anchor[0], anchor[1]);
   const grade = Math.max(-.12, Math.min(.12,

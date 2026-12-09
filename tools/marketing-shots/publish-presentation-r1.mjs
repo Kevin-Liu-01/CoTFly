@@ -1,13 +1,28 @@
+// Big output (every film, any other file of 256 KB or more) belongs on Vercel Blob: after this tool, run `node tools/blob-media.mjs adopt --sweep` and `families --write` (media-blob-279; tools/blob-media-cutover.selftest.mjs fails while a big file is in public/media).
 // Compress the deterministic presentation-r1 PNG captures and publish the
 // metadata consumed by the public media-archive component.
+//
+// Usage:
+//   node tools/marketing-shots/publish-presentation-r1.mjs            # every frame + the schema-1 manifest
+//   node tools/marketing-shots/publish-presentation-r1.mjs --match 05_,08_,23_
+//       Re-encode only the frames whose id contains one of the tokens (their raws must be
+//       present under shots/presentation-r1/raw). The manifests are left untouched: since
+//       2026-08-19 `npm run showcase:publish` (publish-showcase-library.mjs) owns
+//       public/media/presentation-r1/manifest.json, so a subset re-render (round 51, the
+//       redesigned maps' frames) must not rewrite it with the superseded schema.
 
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { filteredStill, masterFilter } from '../media-r5/master-filter.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = resolve(HERE, '../..');
+const args = process.argv.slice(2);
+const matchArg = (() => { const index = args.indexOf('--match'); return index >= 0 ? args[index + 1] : ''; })();
+const matches = matchArg ? matchArg.split(',').map((token) => token.trim()).filter(Boolean) : null;
 const SCENES = join(HERE, 'scenes-presentation-r1');
 const RAW = resolve(ROOT, 'shots/presentation-r1/raw');
 const UI_RAW = resolve(ROOT, 'shots/presentation-r1/ui-raw');
@@ -17,7 +32,9 @@ mkdirSync(OUT, { recursive: true });
 const sceneFiles = readdirSync(SCENES).filter((file) => file.endsWith('.json')).sort();
 if (sceneFiles.length < 50) throw new Error(`Expected at least 50 scene files, found ${sceneFiles.length}`);
 
-function encode(input, output, quality = 80) {
+const FILTER = masterFilter(); // optional local pass over the source pictures (media-r5/master-filter.mjs)
+function encode(source, output, quality = 80) {
+  const input = filteredStill(source, join(tmpdir(), 'cot-master-filter', 'presentation'), `presentation-${basename(source).replace(/\.[^.]+$/, '')}`, FILTER);
   const result = spawnSync('cwebp', ['-quiet', '-mt', '-m', '6', '-q', String(quality), '-sharp_yuv', input, '-o', output], {
     stdio: 'inherit',
   });
@@ -27,6 +44,7 @@ function encode(input, output, quality = 80) {
 const shots = sceneFiles.map((file, index) => {
   const scene = JSON.parse(readFileSync(join(SCENES, file), 'utf8'));
   const id = basename(file, '.json');
+  if (matches && !matches.some((token) => id.includes(token))) return null;
   const raw = join(RAW, `${id}.png`);
   const output = join(OUT, `${id}.webp`);
   encode(raw, output);
@@ -46,7 +64,12 @@ const shots = sceneFiles.map((file, index) => {
     effects,
     seed: scene.seed,
   };
-});
+}).filter(Boolean);
+
+if (matches) {
+  console.log(`Re-encoded ${shots.length} presentation frame(s) matching ${matches.join(', ')}; manifests untouched`);
+  process.exit(0);
+}
 
 const uiLabels = Object.freeze({
   garage: ['Garage command deck', 'Interface'],

@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as THREE from 'three';
-import { createForwardProgramWarmOwner } from './programWarm.ts';
+import { STRICT_DRAIN_STALL_MS, createForwardProgramWarmOwner } from './programWarm.ts';
+import { prepareGarageModePrograms } from '../app/garageModePreviewRuntime.ts';
 import { LATE_FX_LAYER } from '../fx/layers.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
 
 let passed = 0;
 function test(name, run) {
@@ -147,12 +149,12 @@ function fixture({ targetPolicy = 'hdr', onVisit = null, compileFailure = null, 
     },
     compile(root, compileCamera, targetScene) {
       assertActive('native compile');
-      assert.equal(compileCamera, camera);
-      assert.equal(targetScene, scene, 'the real scene owns lighting/environment/fog');
-      assert.notEqual(root, scene, 'each bounded submission uses a compile-only facade');
+      assert.ok(compileCamera === camera);
+      assert.ok(targetScene === scene, 'the real scene owns lighting/environment/fog');
+      assert.ok(root !== scene, 'each bounded submission uses a compile-only facade');
       assert.ok(root instanceof THREE.Object3D, 'facade retains the native compile object contract');
-      assert.equal(root.parent, null);
-      assert.deepEqual(root.children, [], 'original objects are never attached to the facade');
+      assert.ok(root.parent === null);
+      assert.deepEqual(graphLabels(root.children), graphLabels([]), 'original objects are never attached to the facade');
       const expectedTarget = layered && camera.layers.mask === 1 << LATE_FX_LAYER
         ? lateTarget : targetPolicy === 'hdr' ? hdrTarget : priorTarget;
       assert.equal(target, expectedTarget,
@@ -176,7 +178,7 @@ function fixture({ targetPolicy = 'hdr', onVisit = null, compileFailure = null, 
         root.traverse((object) => {
           if (!(object.isMesh || object.isPoints || object.isLine || object.isSprite)) return;
           assert.ok(renderables.includes(object), 'shader selection receives the original renderable');
-          assert.equal(object.parent, snapshots.find((entry) => entry.object === object).parent);
+          assert.ok(object.parent === snapshots.find((entry) => entry.object === object).parent);
           visits.push(object);
           passVisits.push({ object, mask: camera.layers.mask, target, lights: [...lights] });
           batch.push(object);
@@ -237,15 +239,15 @@ function fixture({ targetPolicy = 'hdr', onVisit = null, compileFailure = null, 
     assertUntouched() {
       for (const entry of snapshots) {
         const object = entry.object;
-        assert.equal(object.parent, entry.parent);
-        assert.deepEqual(object.children, entry.children);
+        assert.ok(object.parent === entry.parent);
+        assert.deepEqual(graphLabels(object.children), graphLabels(entry.children));
         assert.equal(object.visible, entry.visible);
         assert.equal(object.layers.mask, entry.layer);
         assert.deepEqual(object.position.toArray(), entry.position);
         assert.deepEqual(object.quaternion.toArray(), entry.quaternion);
         assert.deepEqual(object.scale.toArray(), entry.scale);
-        assert.equal(object.material, entry.material);
-        assert.equal(object.geometry, entry.geometry);
+        assert.ok(object.material === entry.material);
+        assert.ok(object.geometry === entry.geometry);
       }
       assert.equal(transparent.side, THREE.DoubleSide);
       assert.equal(camera.layers.mask, cameraMask, 'restore the caller camera mask before every checkpoint');
@@ -265,8 +267,8 @@ function fixture({ targetPolicy = 'hdr', onVisit = null, compileFailure = null, 
           if (renderables.includes(object)) retained.push(object);
         });
         assert.deepEqual(retained, [], 'settled facade cannot revisit its former batch references');
-        assert.equal(facade.parent, null);
-        assert.deepEqual(facade.children, []);
+        assert.ok(facade.parent === null);
+        assert.deepEqual(graphLabels(facade.children), graphLabels([]));
       }
     },
   };
@@ -309,8 +311,8 @@ for (const targetPolicy of ['hdr', 'null']) {
     assert.ok(f.visits.includes(f.hiddenMesh));
     assert.ok(f.visits.includes(f.layerExcluded), 'native compile does not filter renderables by camera layers');
     assert.ok(f.visits.includes(f.instance) && f.instance.isInstancedMesh);
-    assert.deepEqual(f.materialVisits.filter(({ object }) => object === f.child).map(({ material }) => material),
-      f.child.material, 'material arrays retain original identities and order');
+    assert.deepEqual(graphLabels(f.materialVisits.filter(({ object }) => object === f.child).map(({ material }) => material)),
+      graphLabels(f.child.material), 'material arrays retain original identities and order');
     assert.ok(f.batches.length > 1);
     assert.ok(Object.values(timing).every((value) => Number.isFinite(value) && value >= 0));
   });
@@ -743,9 +745,12 @@ const networkCompileBody = mainSource.match(
   /compile: async \(signal\?: AbortSignal\) => \{([\s\S]*?)\n\s{10}\},/,
 )?.[1];
 assert.ok(networkCompileBody, 'network entry retains its scoped async compile adapter');
-const networkCompileFactory = new Function('post', 'camera', 'LATE_FX_LAYER', 'forwardProgramWarm', 'nextPaintFrame',
+// (battle-spikes-253) the compile also patches the world's materials for the collapse mask, records the light census,
+// warms the watchdog's probe copy and bakes the far trees' impostors, their links awaited between painted frames
+const networkCompileFactory = new Function('post', 'camera', 'LATE_FX_LAYER', 'forwardProgramWarm', 'nextPaintFrame', 'battlePresentation', 'STRICT_DRAIN_STALL_MS',
+  'fxRuntimeAccess', 'recordLightCensus', 'warmSceneProbePrograms', 'renderer', 'currentWorld',
   `return async (signal) => {${networkCompileBody.replace(': ForwardProgramCompileTiming', '')}};`);
-for (const composited of [false, true]) {
+for (const [composited, withImpostors] of [[false, false], [true, false], [true, true]]) {
   const camera = new THREE.PerspectiveCamera();
   camera.layers.enable(7);
   camera.layers.enable(LATE_FX_LAYER);
@@ -760,10 +765,21 @@ for (const composited of [false, true]) {
   let paints = 0;
   let finalized = false;
   let receivedTiming;
+  let modeVisualsPrepared = 0;
+  const order = [];
+  const world = withImpostors ? {
+    async warmImpostorsAsync(waitLinks) { order.push('impostors'); await waitLinks(); order.push('baked'); return true; },
+    warmImpostors() { assert.fail('the network compile bakes through the async path'); },
+  } : null;
   const compile = networkCompileFactory(post, camera, LATE_FX_LAYER, {
+    *linkerBreathingSlices(maxSlices) { order.push(`links:${maxSlices}`); yield; yield; },
     *prepareSceneSteps(options) {
+      order.push('prepare');
+      assert.equal(modeVisualsPrepared, 1, 'mode effects are present before program preparation');
       assert.equal(options.signal, signal);
       assert.equal(options.strict, true, 'network adapter opts into completion-enforced bounded admission');
+      // 2026-10-14: the covered network entry alone opts into the 2 s stall cutoff (the Garage hero never does)
+      assert.equal(options.stallMs, STRICT_DRAIN_STALL_MS, 'the network entry opts into the stalled-window cutoff');
       assert.equal(camera.layers.mask, initialMask, 'the adapter never leaves camera state changed');
       assert.deepEqual(options.passes, composited ? [
         { layerMask: initialMask & ~(1 << LATE_FX_LAYER), target: sceneTarget },
@@ -781,11 +797,16 @@ for (const composited of [false, true]) {
         return { status: 'complete', pending: 0 };
       } finally { finalized = true; }
     },
-  }, async () => { paints++; });
+  }, async () => { paints++; }, { prepareModeVisuals() { modeVisualsPrepared++; } }, STRICT_DRAIN_STALL_MS,
+  { current: { prepareWorldMaterials() { order.push('worldMaterials'); } } }, (label) => order.push(`census:${label}`),
+  () => order.push('probe'), {}, () => world);
   const receipt = await compile(signal);
   assert.deepEqual(receipt, { programsAfter: 3, preparation: { status: 'complete', pending: 0 } });
   assert.notEqual(receipt, receivedTiming, 'the adapter returns its completed diagnostic copy');
-  assert.equal(paints, 2, 'each owner checkpoint retains its loader paint opportunity');
+  assert.deepEqual(order, ['worldMaterials', 'census:compile', 'probe',
+    ...(withImpostors ? ['impostors', 'links:90', 'baked'] : []), 'prepare'],
+    'the world patched, the census, the probe copy and the impostor bake (its links awaited) before the strict preparation');
+  assert.equal(paints, withImpostors ? 4 : 2, 'each owner checkpoint retains its loader paint opportunity');
   assert.equal(finalized, true);
   assert.equal(camera.layers.mask, initialMask);
   passed++;
@@ -960,10 +981,33 @@ for (const terminal of ['abort', 'return', 'throw', 'epoch', 'info', 'context', 
       try { yield; assert.fail('rejected caller must not resume preparation'); }
       finally { finalized = true; }
     },
-  }, async () => { throw reason; });
+  }, async () => { throw reason; }, { prepareModeVisuals() {} }, STRICT_DRAIN_STALL_MS,
+  { current: null }, () => {}, () => {}, {}, () => null);
   await assert.rejects(compile(), (error) => error === reason);
   assert.equal(finalized, true, 'adapter closes strict owner when nextPaintFrame rejects');
   passed++;
 }
 
 console.log(`sceneProgramWarm.selftest: ${passed} scene submission, identity and cancellation cases passed`);
+
+// The Garage aura adapter must warm the exact forward targets/layers too.
+{
+ const body=mainSource.match(/prepare: async \(root, current\) => \{([\s\S]*?)\n  \},\n  invalidate:/)?.[1];
+ assert.ok(body);
+ const run=new Function('forwardProgramWarm','post','camera','LATE_FX_LAYER','nextFrame','game','prepareGarageModePrograms',
+   `return async (root,current)=>{${body.replace('undefined as never','undefined')}}`);
+ for(const composed of [false,true]){
+  const camera=new THREE.PerspectiveCamera();camera.layers.enable(LATE_FX_LAYER);
+  const post=composed?{composer:{},sceneAA:{sceneTarget:{}},lateFx:{target:{}}}:null;
+  let prepared=0;const root=new THREE.Group();
+  await run({*prepareSceneSteps(options){
+   prepared++;assert.ok(options.visibleRoot === root);assert.equal(options.strict,true);
+   assert.deepEqual(options.passes,composed?[
+    {layerMask:camera.layers.mask&~(1<<LATE_FX_LAYER),target:post.sceneAA.sceneTarget},
+    {layerMask:1<<LATE_FX_LAYER,target:post.lateFx.target},
+   ]:undefined);return {status:'complete',pending:0};
+  }},post,camera,LATE_FX_LAYER,async()=>{},{phase:'garage'},prepareGarageModePrograms)(root,()=>true);
+  assert.equal(prepared,1);
+ }
+ console.log('sceneProgramWarm: Garage aura uses exact rendered targets and light layers');
+}

@@ -4,12 +4,14 @@ interface AmmunitionCard {
   dmg?: number;
   penLabel?: string | number;
   count?: number;
+  /** round 32: unlimited rounds (Turbo Ball) — the slot prints ∞ and never reads as empty */
+  unlimited?: boolean;
 }
 
 type TextNode = Pick<HTMLElement, 'textContent'>;
 type StyledNode = Pick<HTMLElement, 'style'>;
 
-export interface AmmunitionSlotElements {
+interface AmmunitionSlotElements {
   button: Pick<HTMLButtonElement,
     'classList' | 'setAttribute' | 'removeAttribute' | 'style' | 'tabIndex'>;
   type: TextNode & StyledNode;
@@ -17,7 +19,7 @@ export interface AmmunitionSlotElements {
   name: TextNode;
   penetration: TextNode;
   damage: TextNode;
-  count: TextNode;
+  count: TextNode & Pick<HTMLElement, 'classList'>;
   cooldown: StyledNode;
 }
 
@@ -29,7 +31,6 @@ interface AmmunitionSlotOptions {
   typeLabel(type: string): string;
   count(shell: AmmunitionCard): number;
   selectionLabel(name: string, count: number, selected: boolean, pending: boolean): string;
-  typeColors: Readonly<Record<string, string>>;
   underlineColors: Readonly<Record<string, string>>;
 }
 
@@ -49,7 +50,7 @@ export interface RetainedAmmunitionSlot {
  */
 export function createRetainedAmmunitionSlot({
   index, elements, locale, drawIcon, typeLabel, count, selectionLabel,
-  typeColors, underlineColors,
+  underlineColors,
 }: AmmunitionSlotOptions): RetainedAmmunitionSlot {
   let initialized = false;
   let lastLocale = '';
@@ -58,15 +59,19 @@ export function createRetainedAmmunitionSlot({
   let lastPenetration: string | number | undefined;
   let lastDamage: number | undefined;
   let lastCount: number | undefined;
+  let lastUnlimited: boolean | undefined;
   let lastSelected = false;
   let lastPending = false;
   let selectedClass: boolean | undefined;
   let emptyClass: boolean | undefined;
+  let unlimitedClass: boolean | undefined;
+  let wideClass: boolean | undefined;
   let displayedTypeLabel: string | undefined;
   let displayedName: string | undefined;
   let displayedPenetration: string | undefined;
   let displayedDamage: string | undefined;
-  let displayedCount: number | undefined;
+  let displayedCount: string | undefined;
+  let numericCount: boolean | undefined;
   let ariaPressed: string | undefined;
   let ariaBusy: string | undefined;
   let ariaLabel: string | undefined;
@@ -85,7 +90,7 @@ export function createRetainedAmmunitionSlot({
   const sameCard = (shell: AmmunitionCard, type: string): boolean => (
     type === lastType && shell.name === lastName
       && Object.is(shell.penLabel, lastPenetration) && Object.is(shell.dmg, lastDamage)
-      && Object.is(shell.count, lastCount)
+      && Object.is(shell.count, lastCount) && Object.is(shell.unlimited, lastUnlimited)
   );
 
   const sameView = (currentLocale: string, selected: boolean, pending: boolean): boolean => (
@@ -96,7 +101,6 @@ export function createRetainedAmmunitionSlot({
   const renderType = (type: string, currentLocale: string): void => {
     if (!initialized || type !== lastType) {
       drawIcon(type);
-      elements.type.style.color = typeColors[type] || '#9fb0bf';
       elements.underline.style.background = underlineColors[type] || 'rgba(146,164,180,.4)';
     }
     if (!initialized || type !== lastType || currentLocale !== lastLocale) {
@@ -120,14 +124,33 @@ export function createRetainedAmmunitionSlot({
       displayedDamage = damage;
     }
     const rounds = count(shell);
-    if (displayedCount !== rounds) {
-      elements.count.textContent = `${rounds}`;
-      displayedCount = rounds;
+    const unlimited = shell.unlimited === true;
+    const shown = unlimited ? '∞' : `${rounds}`;
+    if (displayedCount !== shown) {
+      elements.count.textContent = shown;
+      displayedCount = shown;
     }
-    const empty = rounds <= 0;
+    // Three digits or more share the bottom row with the type label: the slot tightens both (critic r3: APFSDS180).
+    const wide = shown.length >= 3;
+    if (wideClass !== wide) {
+      elements.button.classList.toggle('wide', wide);
+      wideClass = wide;
+    }
+    // A count ticks in tabular Plex Mono; the unlimited mark stays in the shell face, whose fallback has a bold ∞.
+    if (numericCount !== !unlimited) {
+      numericCount = !unlimited;
+      elements.count.classList.toggle('num', numericCount);
+    }
+    const empty = !unlimited && rounds <= 0;
     if (emptyClass !== empty) {
       elements.button.classList.toggle('empty', empty);
       emptyClass = empty;
+    }
+    // Owner 2026-10-17 (endless ammo): the ∞ takes the numeral's size and ink (the slot styles it), so it reads as a
+    // count rather than the small consumable mark.
+    if (unlimitedClass !== unlimited) {
+      elements.button.classList.toggle('unlimited', unlimited);
+      unlimitedClass = unlimited;
     }
     return rounds;
   };
@@ -146,7 +169,7 @@ export function createRetainedAmmunitionSlot({
       ariaBusy = busy;
     }
     const label = selectionLabel(
-      shell.name || shell.type || `slot ${index + 1}`, rounds, selected, pending,
+      shell.name || shell.type || `slot ${index + 1}`, shell.unlimited === true ? Infinity : rounds, selected, pending,
     );
     if (ariaLabel !== label) {
       elements.button.setAttribute('aria-label', label);
@@ -180,6 +203,7 @@ export function createRetainedAmmunitionSlot({
       lastPenetration = shell.penLabel;
       lastDamage = shell.dmg;
       lastCount = shell.count;
+    lastUnlimited = shell.unlimited;
       lastSelected = selected;
       lastPending = pending;
     },

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
-export interface ProceduralTextureOptions {
+import * as detMath from '../sim/detMath.ts';
+interface ProceduralTextureOptions {
   srgb?: boolean;
   anisotropy?: number;
   repeat?: boolean;
@@ -47,7 +48,10 @@ export function normalTextureFromHeight(
       - (sample(x - 1, y - 1) + 2 * sample(x - 1, y) + sample(x - 1, y + 1));
     const dy = (sample(x - 1, y + 1) + 2 * sample(x, y + 1) + sample(x + 1, y + 1))
       - (sample(x - 1, y - 1) + 2 * sample(x, y - 1) + sample(x + 1, y - 1));
-    normal.set(-dx * strength, -dy * strength, 1).normalize();
+    // ground lane (2026-10-05, the texture-upload audit): the canvas uploads flipped (its top row at v = 1), so a row
+    // further down the canvas is a smaller v — the green that three's tangent frame and the splat's world-aligned
+    // normals read as +v must be −∂h/∂v = +∂h/∂row (it stored −∂h/∂row: every procedural bump lit backwards along v)
+    normal.set(-dx * strength, dy * strength, 1).normalize();
     const offset = (y * size + x) * 4;
     pixels[offset] = normal.x * 127.5 + 127.5;
     pixels[offset + 1] = normal.y * 127.5 + 127.5;
@@ -71,9 +75,9 @@ export function tileableTorusNoise(
   const radiusU = frequencyU * 0.55;
   const radiusV = frequencyV * 0.55;
   return noise.noise4d(
-    Math.cos(angleU) * radiusU + offset,
-    Math.sin(angleU) * radiusU - offset * 0.7,
-    Math.cos(angleV) * radiusV + offset * 1.3,
-    Math.sin(angleV) * radiusV + offset * 0.35,
+    detMath.cos(angleU) * radiusU + offset,
+    detMath.sin(angleU) * radiusU - offset * 0.7,
+    detMath.cos(angleV) * radiusV + offset * 1.3,
+    detMath.sin(angleV) * radiusV + offset * 0.35,
   );
 }

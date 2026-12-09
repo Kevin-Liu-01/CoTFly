@@ -35,6 +35,7 @@
  *     flat sky/fog. It lands at native canvas resolution; HUD/DOM never
  *     passes through the composer, so UI text keeps full sharpness.
  */
+import { STRIKE_MARKS_GLSL, createStrikeMarkUniforms, syncStrikeMarkUniforms } from './strikeMarks.ts';
 import * as THREE from 'three';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { FullScreenQuad, Pass } from 'three/examples/jsm/postprocessing/Pass.js';
@@ -48,13 +49,14 @@ import {
   resolveTemporalAoCurrentWeight,
 } from './temporalAoPolicy.ts';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
+import type { SMAAPass } from 'three/examples/jsm/postprocessing/SMAAPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { CopyShader } from 'three/examples/jsm/shaders/CopyShader.js';
 import { copyResolvedDepth } from './resolvedDepthCopy.ts';
 import {
   canRecoverAutoTier,
+  getDeviceTier,
   getPreset,
   onPresetChange,
   reportSustainedOverload,
@@ -63,8 +65,11 @@ import {
 } from './quality.ts';
 import {
   baseDynamicScale,
+  carriedDynamicScale,
   dynamicScaleFloor,
+  dynamicScaleHold,
   internalPixelRatio,
+  RCAS_MIN_SCALE,
   reconstructionMode,
   reconstructionSharpness,
   type ReconstructionMode,
@@ -79,10 +84,58 @@ import {
   presentationFrameBudgetMs,
 } from './frameLoopScheduler.ts';
 import { LATE_FX_LAYER } from '../fx/layers.ts';
-import { SceneAAPass, SceneAerialPass } from './sceneSourcePass.ts';
+import { SceneAAPass, SceneAerialPass, sizeDepthWithTarget } from './sceneSourcePass.ts';
+import { ATMOSPHERE_SKY_GLSL, ATMO_GROUND_KM } from './atmosphere.ts';
+import type { AtmospherePublishedState } from './sky.ts';
+import { TemporalAAPass, applyProjectionJitter, taaJitterOffset } from './temporalAA.ts';
+import { readCameraLens } from './cameraLens.ts';
 import { LateFxSceneView } from './lateFxSceneView.ts';
+import {
+  CONTACT_SHADOW_GLSL, CONTACT_SHADOW_RANGE_M, createContactShadowUniforms, updateContactShadowUniforms,
+} from './contactShadows.ts';
+import {
+  VEHICLE_ALPHA_MIN, VEHICLE_OCCLUSION_GLSL, VEHICLE_OCCLUSION_RANGE_M, createVehicleOcclusionUniforms,
+} from './vehicleOcclusion.ts';
+import { SunShaftsPass, createLightFxTarget } from './sunShafts.ts';
+import { LensFlarePass } from './lensFlare.ts';
+import {
+  POST_LIGHT_FX_OFF, currentPostLightFxQuery, resolvePostLightFx, samePostLightFx, type PostLightFxFlags,
+} from './postLightFxPolicy.ts';
 import { createPostFrameAccounting, type CompletedPostFrame } from './postFrameAccounting.ts';
+import { LEGACY_EXPOSURE, lightTune, type LightModel } from './lightModelCore.ts';
+import { FOG_LAYER, FOG_LAYER_MIN_M } from './fogLayer.ts';
+import {
+  HAZE_EXT_CHROMA, HAZE_LAW_GLSL, HAZE_TARGET_SKY_K, HAZE_TINT_SHARE, HAZE_LAYER_SCALE_M, hazeLayerInverseScale,
+  hazeExtinctionChroma, hazeSigma, hazeTargetTerms,
+} from './hazeLaw.ts';
+import { setNightEmissionExposure } from './nightEmissionMaterial.ts';
+import {
+  GROUND_AO_DEFAULT_ALBEDO, GROUND_AO_RANGE_M, VEHICLE_GROUND_OCCLUSION_GLSL, createVehicleGroundOcclusionUniforms, updateVehicleGroundOcclusionUniforms,
+  type VehicleGroundOcclusionUniforms,
+} from './vehicleGroundOcclusion.ts';
+import {
+  SGO_RANGE_M, STRUCTURE_GROUND_ALPHA_MAX, STRUCTURE_GROUND_OCCLUSION_GLSL, createStructureGroundUniforms, updateStructureGroundUniforms,
+} from './structureGroundOcclusion.ts';
 import { beginStaticDrawRangeFrame, endStaticDrawRangeFrame } from './staticDrawRange.ts';
+import type { GpuFrameTimer } from './gpuFrameTimer.ts';
+import { createNamedHolds, type NamedHold } from './namedHolds.ts';
+import { createLazyChunk } from '../lazy/lazyChunk.ts';
+
+/**
+ * (2026-11-02 audit R3) who holds the adaptive governor off. The governor measures only while none does:
+ * - 'loading': the covered loading phase (the Garage's battle start, the solo and network loads, the Garage return
+ *   releases it); `setAdaptiveSuspended` is this latch, and QA probes that freeze the governor share it as before;
+ * - 'context-lost': a lost WebGL context, until its restore completes;
+ * - 'studio-film': a Studio film or still owns every frame.
+ * A restore during a covered load releases only its own hold, so loading frames still never govern.
+ */
+export type AdaptiveHoldReason = 'loading' | 'context-lost' | 'studio-film';
+/** (2026-11-02 audit R4) who holds temporal AA off: a Studio film's jittered accumulation replaces it; (round 2 U30) a QA
+ *  tool's fixed-state comparisons (tools/shadow-cache-truth, shadow-render-truth, render-stability-audit), which wrote the
+ *  pass directly and restored their snapshot over whatever the preset or a film had set meanwhile. */
+export type TemporalAaHoldReason = 'studio-film' | 'qa';
+/** The haze law's target terms, written in place every frame (hazeTargetTerms). */
+const hazeTermsScratch = { x: 0, y: 0 };
 
 interface ReconstructionTelemetry {
   mode: ReconstructionMode;
@@ -100,7 +153,7 @@ interface LateFxSoftState {
   isActive(): boolean;
 }
 
-export interface LateFxSoftStateInput {
+interface LateFxSoftStateInput {
   uSceneDepth?: THREE.IUniform<THREE.DepthTexture | null>;
   uSoftViewport?: THREE.IUniform<THREE.Vector2>;
   uCameraNear?: THREE.IUniform<number>;
@@ -121,13 +174,15 @@ interface ExtendedGtaoPass extends GTAOPass {
 interface ExtendedSmaaPass extends SMAAPass {
   _materialEdges?: THREE.ShaderMaterial;
   _materialWeights?: THREE.ShaderMaterial;
+  _edgesRT?: THREE.WebGLRenderTarget;
+  _weightsRT?: THREE.WebGLRenderTarget;
 }
 
 interface OutputGradePass extends OutputPass {
   isOutputGradePass: boolean;
 }
 
-export interface PostWarmTiming {
+interface PostWarmTiming {
   label: string;
   ms: number;
 }
@@ -135,26 +190,64 @@ export interface PostWarmTiming {
 export interface PostRuntime {
   readonly lastCompletedFrame: CompletedPostFrame | null;
   composer: EffectComposer;
+  /** Settles once the lazily loaded passes (SMAA) hold their places in the chain; the boot awaits it before warming. */
+  readonly ready: Promise<void>;
   bloom: UnrealBloomPass;
   gtao: GTAOPass;
+  /** Temporal anti-aliasing (2026-09-12); enabled per quality preset. */
+  taa: TemporalAAPass;
+  readonly taaEnabled: boolean;
+  /**
+   * (2026-11-02 audit R4) hold temporal AA (and the upscaler's temporal floor) off; the pass follows the preset again when
+   * the last hold releases. The preset listener is the pass's one owner: nobody snapshots and restores `taa.enabled`.
+   */
+  holdTemporalAA(reason: TemporalAaHoldReason): NamedHold<TemporalAaHoldReason>;
   upscaler: FsrUpscalePass;
   sceneAA: SceneAAPass;
   lateFx: LateFxPass;
   aerial: ShaderPass;
   readonly msaaSamples: number;
   readonly dynScale: number;
+  /** 2026-10-02: the governor's sampled GPU frame time in ms (null before a sample or without the timer extension). */
+  readonly gpuFrameMs: number | null;
   readonly perfTrim: number;
   warmFirstFrame(yieldBeforePass?: ((label: string) => Promise<void>) | null): Promise<PostWarmTiming[]>;
   render(dt: number, frameWallDtSeconds?: number): void;
+  /**
+   * Couch mode's split screen (docs/COUCH-MODE.md "Drawing several views"): the whole chain once per view, sized to one
+   * view (every view is the same size), each written into its own rectangle of the canvas through the viewport and the
+   * scissor. `beforeView(index)` poses the chain's camera for that view (and its visibility). One accounted frame: the
+   * governor samples the frame once, on the first view, and its GPU sample closes after the last.
+   */
+  renderViews(dt: number, frameWallDtSeconds: number, views: readonly PostView[], beforeView: (index: number) => void): void;
   setSize(width: number, height: number): void;
   prepareSoftParticles(): void;
+  /** (perf-253) The late pass's draws of the effects now visible, through its own target (LateFxPass.warmDraw). */
+  warmLateFxDraw(): void;
   attachLateFxState(state: LateFxSoftStateInput | null | undefined): void;
   pinDynScale(value: number | null): void;
   setQuality(level: 'high' | 'low'): void;
   resetPerfTrims(): void;
+  /** The covered loading phase's governor hold (the 'loading' latch of {@link AdaptiveHoldReason}). */
   setAdaptiveSuspended(suspended: boolean): void;
+  /** Latch one named governor hold (one slot per reason). */
+  setAdaptiveHold(reason: AdaptiveHoldReason, held: boolean): void;
+  /** A counted governor hold; the handle releases once. */
+  holdAdaptive(reason: AdaptiveHoldReason): NamedHold<AdaptiveHoldReason>;
+  /** True while any governor hold stands. */
+  readonly adaptiveSuspended: boolean;
+  /** The reasons holding the governor now (telemetry). */
+  readonly adaptiveHoldReasons: readonly AdaptiveHoldReason[];
+  /** 2026-10-01: the battlefield's ground height (world x, z → y) — the base of the aerial haze layer. */
+  setGroundHeightSource(source: ((x: number, z: number) => number) | null): void;
   resetAdaptiveResolution(): void;
   forcePerfTrim(level: number): void;
+  /** Round 69: the desktop light effects (postLightFxPolicy.ts) — resolved flags and the two quarter-res passes. */
+  readonly lightFx: PostLightFxFlags;
+  sunShafts: SunShaftsPass;
+  lensFlare: LensFlarePass;
+  /** QA hook: override the resolved flags at runtime (null releases to the preset + query policy). */
+  setLightFx(overrides: Partial<PostLightFxFlags> | null): void;
 }
 
 declare global {
@@ -212,6 +305,29 @@ const BLOOM_THRESHOLD = 1.78;
 // headroom (up to ~5.15) must reach the bloom pass or the halo cannot scale
 // with core heat; still far below the 5-20 raw stack values that flooded.
 const BLOOM_INPUT_CLAMP = 2.6;
+// (item fx-ir-lens-bloom-229, the coordinator: "several white-hot live hulls in the IR/thermal lens lift the whole frame's
+// ground level", median ~35 -> 61 on the airfield at night) a heat-imaging lens (uThermal 1 infrared, 2 thermal) grades
+// each pixel's display level into its cool grey, and the night exposure lifts whatever the bloom laid there: every
+// white-hot hull's halo on the wide mips, summed, read as warm ground across the frame (the film: the ground fell 92 -> 72
+// -> 61 -> 40 levels from 25 to 240+ px off the hot pixels, and the old build's did the same). Under a heat lens at night
+// the bloom keeps THERMAL_BLOOM_K of its strength on its tightest mips only (radius 0): a hull keeps a rim of glow,
+// the ground its own level. (item fx-ir-day-heat-229, the coordinator: "the map must read" by day too) by day as well: the
+// day bloom laid ~0.9 over a close hull's own pixels and lifted its heat map's cool parts over the grade's white (the
+// blind critic: 70-81 % of a close hull white by day, 3-44 % at night). In the daylight lens, the intensifier and every
+// other camera the bloom is untouched.
+export const THERMAL_BLOOM_K = 0.25;
+/** (240, the coordinator: the 152 mm burst has "no clear bloom" in the heat lens) under the cut above, a pixel over `floor`
+ *  in the linear HDR buffer — over the hottest hull's emission (thermalVehicles.ts: an engine deck close up ~6.8; the heat
+ *  lens's media fire runs ~25 at a burst's core) — adds `gain` x its excess (at most `cap`) to the bloom's extraction, on
+ *  top of the clamped input every pixel gives: the sensor blooms on a detonation's fireball, never on a hull */
+const THERMAL_HOT_BLOOM = Object.freeze({ gain: 1, floor: 7, cap: 24 });
+/** How far the heat lens's bloom cut applies (0 none .. 1 full): 1 under a heat-imaging grade code, at every hour; with
+ *  `dayToo` 0 (the QA hook's THERMAL_BLOOM_DAY, for a same-build A/B) only by the night level, as the 229 bloom item had it. */
+export function heatLensBloomCut(thermalCode: number, night: number, dayToo = 1): number {
+  if (!(thermalCode > 0.5 && thermalCode < 2.5)) return 0;
+  const n = Math.min(1, Math.max(0, night));
+  return n + (1 - n) * Math.min(1, Math.max(0, dayToo));
+}
 const HIGH_PASS_ANCHOR = 'gl_FragColor = mix( outputColor, texel, alpha );';
 // AO radius must be vehicle-scale (~1 m) to ground hulls/building bases;
 // 0.3 m read as nothing at gameplay camera distances. r3: radius 1.0 → 1.3,
@@ -317,6 +433,37 @@ const AERIAL_COOL = [0.90, 0.97, 1.08]; // cool shift multiplier at full distanc
 // keeps the far field atmospheric instead of gray.
 // r6: 0.00078 → 0.00092 (see AERIAL_DENSITY note — same critique round).
 const AERIAL_HAZE_DENSITY = 0.00092; // 1/m, slower second curve for scatter-in
+// round 39 (owner 2026-09-22, "too disappear-y"): ceilings on the two distance curves — extinction reached 0.88 at
+// 1 km and the far ranges dissolved into one veil; capped, a range keeps >= 40 % of its own colour (extinction) and
+// >= 45 % of its own light (scatter-in) at any distance. Both ceilings sit past ~650 m, so the midfield law
+// (r6 de-milk, r2 black-point guard) is untouched.
+// 2026-10-02 (the clouds lane, handed the square's law by the lighting lane, whose ring ceilings came down a third): the
+// square's far half still read hazed at ground level on the census bird and centre-far views, so the square's ceilings
+// come down a third too (0.60 / 0.55 -> 0.42 / 0.38) — a range across the square keeps most of its own colour, the
+// ring's law still continuous at the seam (it eases from these to AERIAL_RING_*); volumetricClouds.ts CLOUD_AERIAL
+// mirrors them so a cloud bank and the ground under it haze alike.
+const AERIAL_EXT_CEILING = 0.42;
+const AERIAL_SCATTER_CEILING = 0.38;
+// Round 72b (integrator: "the boosted outer rows are washed toward the sky by the post aerial ceilings ... give the
+// ring its own distance law"): beyond the playable square the two ceilings ease with the distance past the square's
+// edge — continuous with the square's law at the seam (round 29 / 35), lower across the ring's ranges (edgeOut 260 m
+// out) so a range keeps half its own colour and contrast, and rising again toward the far range (900–2600 m out) so
+// the far peaks stay bluer and lighter, never gone: with the ring's own material haze the ridge contrast holds about
+// half the near value at 2 km and a fifth at 3.3 km. The playable terrain keeps round 39's ceilings untouched.
+// 2026-10-02 (the grounded light model; the terrain lane's ring lab and the visual census: every ring face sat at
+// these ceilings, the "mountains paler than the sky" of desert, badlands, titan_gorge, saltwind, alpine and oasis was
+// mostly this wash, and the ring now draws with the battlefield's own terrain material, so the veil no longer has
+// low detail to hide): about a third lower across the ring — a range 1-3 km out keeps most of its own colour and
+// relief, as on a clear day; still continuous with the square's ceilings at the seam, still rising toward the far
+// range so the far peaks read bluer and lighter. The square's ceilings above are shared with the volumetric clouds'
+// aerial law (volumetricClouds.ts CLOUD_AERIAL) and stay as they are.
+const AERIAL_RING_EXT_NEAR = 0.34;
+const AERIAL_RING_EXT_FAR = 0.46;
+const AERIAL_RING_SCATTER_NEAR = 0.30;
+const AERIAL_RING_SCATTER_FAR = 0.42;
+const AERIAL_RING_EDGE_IN_M = 260;
+const AERIAL_RING_FAR_START_M = 900;
+const AERIAL_RING_FAR_END_M = 2600;
 // Directional in-scatter tints, applied to the live fog color (which is
 // sampled from the sky dome): pixels whose view ray points near the sun
 // azimuth scatter WARM, rays away from the sun scatter COOL BLUE — the
@@ -347,6 +494,26 @@ const AERIAL_SUN_POW = 5.0; // width of the warm forward-scatter lobe
 // near-white" on player_view): 0.41 -> 0.385 — one more step below white so
 // the brightest scatter-in convergence stays clearly a color, not a blowout.
 const AERIAL_HAZE_LUM_CAP = 0.385;
+// 2026-10-01 (the grounded light model): on the physically based sky the target's levers (AerialShader uAerial*):
+// the share of the authored fog tint, the legacy directional tints' strength and the cap (lightTune A/B hooks).
+const AERIAL_FOG_MIX_SCALE = 1;
+const AERIAL_TINT_MIX = 1;
+/**
+ * 2026-10-05 (the skies lane; the ground lane's local-contrast attribution: the aerial pass the largest loss at
+ * 100-600 m — Railyard's middle bands 0.14-0.28 against the photographs' 0.47-0.54 — and the coordinator's brief: less
+ * transmittance loss there, the hue shift and the distance cue kept): the haze law's middle distances. The optical depth
+ * takes w(d) = mix(AERIAL_MID_W0, 1, smoothstep(0, AERIAL_MID_FAR_M, d)): lighter near the camera, the whole law again by
+ * AERIAL_MID_FAR_M, so the far ranges, the panorama's bake and the cloud banks keep theirs. AERIAL_MID_HUE 1 applies w to
+ * the luminance only: the hazed colour keeps the full law's chromaticity — the hue shift — at the lighter veil's level.
+ * 2026-10-06, measured on the ground lane's frames and metric (Railyard, Verdant, Frontier, Foundry establishing; QA knobs
+ * of the same names, 1 / 1200 / 0 the plain law): the law's in-scatter veil was the whole loss (the law off = the pass
+ * off, +57 % local contrast; extinction alone loses nothing but the distance cue); w0 0.4 gave +16 %, w0 0.2 +23 % (+19
+ * to +28 % per map), the far third's lift over the near (the distance cue) +1.4 L* and its hue shift within 0.3 b*,
+ * the darkest 1 % 7-14 levels deeper, the far bands untouched; a global σ × 0.6 gave +15 % at the cost of the cue.
+ */
+const AERIAL_MID_W0 = 0.2;
+const AERIAL_MID_FAR_M = 1200;
+const AERIAL_MID_HUE = 1;
 // r9 SNIPER DE-HAZE: main.ts already scales the FogExp2 density down at high
 // zoom (fov < 15), but the aerial pass kept FULL density, so the x8 sight
 // picture stayed a desaturated teal wash — a 450 m hillside at x8 subtends
@@ -405,6 +572,8 @@ const AERIAL_DETAIL_ARCADE_FAR = 950; // m
 // a diffuse-lit deck cannot cast crisp cloud shadows, but soft fog
 // patchiness still breaks the wash).
 const CLOUD_SHADE_DEFAULT = 0.22;
+// 2026-10-03: the clouds' shadows are the lit materials' own now (cloudShadeMap.ts: one undithered map multiplies every
+// CSM material's sun term at every distance); the far pass this block held beyond the cascades is gone with the gobos.
 // r5 HEIGHT-AWARE HAZE ("a diagonal fog-gradient band cutting across the
 // winter massif reads as a shader artifact — replace with height-based fog
 // so the band follows altitude"): in-scatter accumulates along the path
@@ -417,6 +586,13 @@ const AERIAL_HEIGHT_REF = 30; // m above camera where the falloff starts
 const AERIAL_HEIGHT_SCALE = 150; // e-fold height of the scatter falloff (m)
 const AERIAL_HEIGHT_SCATTER_K = 0.75; // share of scatter-in that obeys altitude
 const AERIAL_HEIGHT_EXT_K = 0.35; // share of extinction that obeys altitude
+// 2026-10-01 (the grounded light model; the visual census: "haze flattens every overview — bird-view saturation 0.17
+// against 0.50 at chase height"): the battlefield haze is a layer over the ground, so a camera high above it looks
+// down through less of it than a camera on the ground sees along the same distance. The path-averaged density of an
+// exponential layer (scale height AERIAL_LAYER_H over the ground under the camera, uHazeDatum) between the camera's
+// height and the pixel's, over the same path from the ground — the camera's altitude alone, since the pixel's height
+// is AERIAL_HEIGHT_*'s: 1 for every camera on the ground (the chase, the sights), 0.63 for the census bird at 300 m.
+const AERIAL_LAYER_H = 300;
 // r4 LP2 FAR-FIELD HUE CLAMP ("sniper_view top half: horizon forest renders
 // as solid two-tone teal blobs under a saturated jade-green fog — sampled RGB
 // [55,90,73] G-dominant where atmospheric haze must be blue-grey, B>=G").
@@ -446,6 +622,10 @@ const AERIAL_HUE_CLAMP_NEAR = 560; // m — clamp fades in from here
 const AERIAL_HUE_CLAMP_FAR = 1150; // m — full strength beyond
 const AERIAL_HUE_CLAMP_MAX = 0.45; // max pull toward blue-grey
 const AERIAL_HUE_GREY = [0.92, 0.99, 1.12]; // blue-grey pole (per-channel luma scale)
+// 2026-10-03 (the skies-and-atmosphere lane): on the physically based sky (uAtmo) the haze is one Beer–Lambert law
+// (hazeLaw.ts: σ from the map's own fogDensity, an exponential haze layer, the sky behind as the in-scatter target) —
+// the Gaussian curves, their ceilings, the desaturation, the cool multiply and the green hue clamp above stay the mobile
+// tier's legacy law, byte for byte (the hue clamp keeps only its sniper-scope share on the haze law)
 // r9 PRE-TONEMAP EMISSIVE SHOULDER ("fireball core is fully clipped: flat
 // blown white-yellow disc — the tonemapper has no highlight shoulder on
 // emissives"): the additive fire/flash sprite stacks reach 5-20 in linear
@@ -654,6 +834,10 @@ class FsrUpscalePass extends Pass {
   readonly inputSize: THREE.Vector2;
   mode: ReconstructionMode;
   inputScale: number;
+  /** Temporal AA has settled the sub-pixel sparkle: RCAS may lift to its temporal floor (2026-09-13). */
+  temporalAccumulation = false;
+  /** The input scale from which RCAS follows EASU: the preset's rcasMinScale (2026-10-13), else RCAS_MIN_SCALE. */
+  rcasMinScale = RCAS_MIN_SCALE;
   readonly intermediate: THREE.WebGLRenderTarget;
   readonly easuMaterial: THREE.ShaderMaterial;
   readonly rcasMaterial: THREE.ShaderMaterial;
@@ -766,7 +950,7 @@ class FsrUpscalePass extends Pass {
       1 / sourceWidth,
       1 / sourceHeight,
     );
-    this.rcasMaterial.uniforms.uSharpness.value = reconstructionSharpness(inputScale);
+    this.rcasMaterial.uniforms.uSharpness.value = reconstructionSharpness(inputScale, this.temporalAccumulation);
     this.quad.material = this.rcasMaterial;
     this.setFinalTarget(renderer, writeBuffer);
     this.quad.render(renderer);
@@ -781,7 +965,7 @@ class FsrUpscalePass extends Pass {
     const outW = this.outputSize.x, outH = this.outputSize.y;
     const upscale = inW !== outW || inH !== outH;
     const inputScale = upscale ? Math.min(inW / outW, inH / outH) : 1;
-    const mode = reconstructionMode(inputScale);
+    const mode = reconstructionMode(inputScale, this.rcasMinScale);
     const applyRcas = mode.includes('rcas');
     this.inputSize.set(inW, inH);
     this.inputScale = inputScale;
@@ -849,13 +1033,56 @@ const AerialShader = {
     // (sky-sampled) x the warm/cool tints above.
     uHazeWarm: { value: new THREE.Color(0.62, 0.64, 0.62) },
     uHazeCool: { value: new THREE.Color(0.47, 0.59, 0.81) },
+    // round 37 (AAA program check 5): the sky's luminance ~16° above the anti-solar horizon over the horizon
+    // band's (sky.ts sampleHorizonElevationFalloff, published on scene.userData.skyElevationFalloff) — the
+    // scatter-in target follows the view ray's elevation so a far ridge converges toward the sky BEHIND it
+    uHazeElevFloor: { value: 1 },
+    // (the Earthrise 228 rebuild, 2026-10-18; the blind critics: "the distant hills are bright blue-white and read as snow
+    // or ice") 1 on an airless map (a FogExp2 of density 0: fogDensity 0, the Moon alone): its haze law has no air (σ 0),
+    // so the pixel fell to the legacy distance law below — the cool extinction and the blue-grey scatter-in that whitened
+    // every far range; airless, the legacy law, its scatter-in and the far hue clamp all stand down
+    uAirless: { value: 0 },
+    // round 65 (2026-09-24): the physically based sky. When the desktop dome runs the Hillaire atmosphere
+    // (sky.ts publishes scene.userData.atmosphere), the scatter-in target is its sky-view LUT sampled along
+    // each pixel's view ray — the sky the far range actually stands against, round 37's rule per pixel —
+    // under the same horizon ceiling, authored fog tint / mix, directional tints and far-field cap as the
+    // legacy targets above; uAtmo 0 keeps the legacy path byte-for-byte (the mobile tier, a failed readback).
+    uAtmo: { value: 0 },
+    tAtmoSky: { value: null },
+    uAtmoSun: { value: new THREE.Vector3(0, 1, 0) },
+    uAtmoViewH: { value: ATMO_GROUND_KM + 0.05 },
+    uAtmoKnee: { value: new THREE.Vector3(1, 0.45, 0.11) },
+    uAtmoIntensity: { value: 1 },
+    uAtmoHorizonLum: { value: 0.45 },
+    uAtmoHorizonCap: { value: 0.45 },
+    uAtmoFogTint: { value: new THREE.Color(0x7e97b8) },
+    uAtmoFogMix: { value: 0.55 },
+    // 2026-10-01 (the grounded light model): the physically based target's three levers — the authored fog tint's
+    // share (a scale on uAtmoFogMix), the strength of the legacy directional warm / cool multipliers (the sky-view
+    // LUT already carries the sun side's warmth) and the far-field luminance cap
+    uAerialFogMixScale: { value: AERIAL_FOG_MIX_SCALE },
+    uAerialTintMix: { value: AERIAL_TINT_MIX },
+    uAerialHazeCap: { value: AERIAL_HAZE_LUM_CAP },
     uSunDir: { value: new THREE.Vector3(0, 1, 0) }, // world, toward the sun
     // camera world basis + frustum half-tangents for per-pixel view rays
     uCamRight: { value: new THREE.Vector3(1, 0, 0) },
     uCamUp: { value: new THREE.Vector3(0, 1, 0) },
     uCamFwd: { value: new THREE.Vector3(0, 0, -1) },
     uTan: { value: new THREE.Vector2(1, 1) },
+    // (battle-camera-264) the frustum centre's offset per unit depth: the chase framing's lens shift (cameraLens.ts)
+    uTanShift: { value: new THREE.Vector2(0, 0) },
     uCamPos: { value: new THREE.Vector3() },
+    // 2026-10-01: world y of the haze layer's base (the ground under the camera; setGroundHeightSource)
+    uHazeDatum: { value: 0 },
+    // 2026-10-03 (the skies lane): the physically based haze law (hazeLaw.ts) — x σ at the datum (1/m),
+    // y 1 / the layer's scale height, z the fog tint's share of the target, w the target's ceiling over the sky behind;
+    // uHazeZoom: σ's zoom scale (the sniper de-haze), uHazeChroma: the per-channel extinction
+    uHazeLaw: { value: new THREE.Vector4(0, 1 / HAZE_LAYER_SCALE_M, HAZE_TINT_SHARE, HAZE_TARGET_SKY_K) },
+    uHazeZoom: { value: 1 },
+    uHazeChroma: { value: new THREE.Vector3(...HAZE_EXT_CHROMA) },
+    // 2026-10-05: the middle distances' knobs (AERIAL_MID_*): x the optical depth's scale at the camera, y where the law is
+    // whole again (m), z 1 for the luminance only (the full law's chromaticity kept)
+    uHazeMid: { value: new THREE.Vector3(AERIAL_MID_W0, AERIAL_MID_FAR_M, AERIAL_MID_HUE) },
     uDetailW: { value: 0 }, // sniper far-field detail weight (0 in arcade)
     uCloudShade: { value: CLOUD_SHADE_DEFAULT }, // per-map cloud-shadow depth
     // aa-r1: composer-buffer texel size for the firefly clamp's diagonal
@@ -863,6 +1090,16 @@ const AerialShader = {
     // the perf probe can measure paired on/off medians on one build.
     uInvSize: { value: new THREE.Vector2(1 / 1024, 1 / 1024) },
     uFirefly: { value: 1 },
+    // round 69 (2026-09-24): screen-space contact shadows (contactShadows.ts) — uContact 0 skips the block
+    ...createContactShadowUniforms(),
+    // owner 2026-10-02: vehicle-only cavity occlusion (vehicleOcclusion.ts) — uVehOcc 0 skips the block
+    ...createVehicleOcclusionUniforms(),
+    // 2026-10-03: the ground's sky under and beside the near hulls (vehicleGroundOcclusion.ts) — uVehGround 0 skips it
+    ...createVehicleGroundOcclusionUniforms(),
+    // 2026-10-09: the ground's sky beside the world's solids (structureGroundOcclusion.ts) — uSgo 0 skips it
+    ...createStructureGroundUniforms(),
+    // air-support-270: Air Support's marks on the ground (strikeMarks.ts) — uStrikeN 0 skips the block
+    ...createStrikeMarkUniforms(),
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -871,6 +1108,16 @@ const AerialShader = {
       gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
     }`,
   fragmentShader: /* glsl */ `
+    ${ATMOSPHERE_SKY_GLSL}
+    ${STRIKE_MARKS_GLSL}
+    uniform float uAtmo;
+    uniform float uAtmoHorizonLum;
+    uniform float uAtmoHorizonCap;
+    uniform vec3 uAtmoFogTint;
+    uniform float uAtmoFogMix;
+    uniform float uAerialFogMixScale;
+    uniform float uAerialTintMix;
+    uniform float uAerialHazeCap;
     uniform sampler2D tDiffuse;
     uniform sampler2D tDepth;
     uniform float uNear;
@@ -879,20 +1126,44 @@ const AerialShader = {
     uniform float uDesat;
     uniform vec3 uCool;
     uniform float uHazeDensity;
+    uniform float uAirless;
     uniform float uHazeFull;
     uniform vec3 uHazeWarm;
     uniform vec3 uHazeCool;
+    uniform float uHazeElevFloor;
     uniform vec3 uSunDir;
     uniform vec3 uCamRight;
     uniform vec3 uCamUp;
     uniform vec3 uCamFwd;
     uniform vec2 uTan;
+    uniform vec2 uTanShift;
     uniform vec3 uCamPos;
+    uniform float uHazeDatum;
+    uniform vec4 uHazeLaw;
+    uniform float uHazeZoom;
+    uniform vec3 uHazeChroma;
+    uniform vec3 uHazeMid;
     uniform float uDetailW;
     uniform float uCloudShade;
     uniform vec2 uInvSize;
     uniform float uFirefly;
     varying vec2 vUv;
+    ${CONTACT_SHADOW_GLSL}
+    ${VEHICLE_OCCLUSION_GLSL}
+    ${VEHICLE_GROUND_OCCLUSION_GLSL}
+    ${STRUCTURE_GROUND_OCCLUSION_GLSL}
+    ${HAZE_LAW_GLSL}
+    // 2026-10-05 (AERIAL_MID_*, the law by default): the middle distances' optical depth × w(d), whole again by
+    // uHazeMid.y; with uHazeMid.z the lighter veil's luminance at the full law's chromaticity (its hue shift kept)
+    vec3 hazeMiddle( vec3 hazed, vec3 surface, vec3 hazeCol, float sig, float rayT, float hzY0, float hzY1 ) {
+      if ( uHazeMid.x >= 0.999 ) return hazed;
+      float w = mix( uHazeMid.x, 1.0, smoothstep( 0.0, uHazeMid.y, rayT ) );
+      vec3 transW = hazeTransmittance( sig * w, rayT, hazeLayerMean( hzY0 * uHazeLaw.y, hzY1 * uHazeLaw.y ), uHazeChroma );
+      vec3 hazedW = surface * transW + hazeCol * ( 1.0 - transW );
+      if ( uHazeMid.z < 0.5 ) return hazedW;
+      vec3 lw = vec3( 0.2126, 0.7152, 0.0722 );
+      return hazed * ( dot( hazedW, lw ) / max( dot( hazed, lw ), 1e-5 ) );
+    }
     // The broad horizontal cloud shadow field keeps its existing 2D noise.
     float vhash( vec2 p ) {
       return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 );
@@ -953,52 +1224,184 @@ const AerialShader = {
         float viewZ = ( uNear * uFar ) / ( ( uFar - uNear ) * depth - uFar );
         // world-space view ray for this pixel (directional scatter tint)
         vec3 ray = normalize( uCamFwd
-          + uCamRight * ( vUv.x * 2.0 - 1.0 ) * uTan.x
-          + uCamUp * ( vUv.y * 2.0 - 1.0 ) * uTan.y );
+          + uCamRight * ( ( vUv.x * 2.0 - 1.0 ) * uTan.x + uTanShift.x )
+          + uCamUp * ( ( vUv.y * 2.0 - 1.0 ) * uTan.y + uTanShift.y ) );
         float sunAmt = pow( max( dot( ray, uSunDir ), 0.0 ), ${AERIAL_SUN_POW.toFixed(1)} );
-        vec3 hazeCol = mix( uHazeCool, uHazeWarm, sunAmt );
+        vec3 hazeCol;
+        bool hazeLaw = uAtmo > 0.5 && uHazeLaw.x > 0.0;
+        if ( hazeLaw ) {
+          // 2026-10-03 (hazeLaw.ts): the in-scatter target is the sky behind the surface (the
+          // sky-view LUT along the ray, the horizon for rays below it) a step under its own luminance, its hue drawn
+          // toward the map's authored fog tint by the tint's share (hazeLaw.ts hazeTargetTerms: fogMix × the share
+          // under an open sky, the whole tint under a closed deck, whose grey the clear sky's LUT does not know) —
+          // never the clear sky's luminance cap of the legacy target below, which pulled every far range toward one grey
+          vec3 skyDir = normalize( vec3( ray.x, max( ray.y, 0.02 ), ray.z ) );
+          vec3 skyT = atmoSkyVisible( skyDir );
+          float skyL = dot( skyT, vec3( 0.2126, 0.7152, 0.0722 ) );
+          float tintL = max( dot( uAtmoFogTint, vec3( 0.2126, 0.7152, 0.0722 ) ), 1e-4 );
+          vec3 target = mix( skyT, uAtmoFogTint * ( skyL / tintL ), uHazeLaw.z );
+          if ( target.g > target.b ) {
+            float tl = dot( target, vec3( 0.2126, 0.7152, 0.0722 ) );
+            target = mix( target, vec3( tl * 0.92, tl * 0.99, tl * 1.12 ), 0.6 );
+          }
+          hazeCol = target * uHazeLaw.w;
+        } else if ( uAtmo > 0.5 ) {
+          // round 65: the sky-view LUT along this pixel's ray (just above the horizon for rays below it),
+          // under the legacy horizon luminance ceiling, mixed with the authored fog tint — the tint following
+          // the sky's own elevation ratio, as the round-37 falloff scaled the whole legacy target — then the
+          // directional warm / cool tints, the legacy blue-grey hue guard and the far-field luminance cap
+          vec3 skyDir = normalize( vec3( ray.x, max( ray.y, 0.02 ), ray.z ) );
+          vec3 skyT = atmoSkyVisible( skyDir );
+          float skyL = dot( skyT, vec3( 0.2126, 0.7152, 0.0722 ) );
+          skyT *= min( 1.0, uAtmoHorizonCap / max( skyL, 1e-4 ) );
+          float elev = min( skyL / max( uAtmoHorizonLum, 1e-4 ), 1.0 );
+          vec3 target = mix( skyT, uAtmoFogTint * elev, uAtmoFogMix * uAerialFogMixScale );
+          if ( target.g > target.b ) {
+            float tl = dot( target, vec3( 0.2126, 0.7152, 0.0722 ) );
+            target = mix( target, vec3( tl * 0.92, tl * 0.99, tl * 1.12 ), 0.6 );
+          }
+          hazeCol = target * mix( vec3( 1.0 ), mix(
+            vec3( ${AERIAL_COOL_TINT[0].toFixed(3)}, ${AERIAL_COOL_TINT[1].toFixed(3)}, ${AERIAL_COOL_TINT[2].toFixed(3)} ),
+            vec3( ${AERIAL_WARM_TINT[0].toFixed(3)}, ${AERIAL_WARM_TINT[1].toFixed(3)}, ${AERIAL_WARM_TINT[2].toFixed(3)} ), sunAmt ), uAerialTintMix );
+          float hazeLum = dot( hazeCol, vec3( 0.2126, 0.7152, 0.0722 ) );
+          hazeCol *= min( 1.0, uAerialHazeCap / max( hazeLum, 1e-4 ) );
+        } else {
+          hazeCol = mix( uHazeCool, uHazeWarm, sunAmt );
+          // round 37 (AAA program check 5, "a mountain is never paler than the sky behind it"): the targets above
+          // are the HORIZON haze; a ridge 8–20° up sits against a sky that is darker by the map's sampled elevation
+          // falloff (desert: 40 vs 140 display luma at +4°), so the target dims along the ray's elevation — full
+          // falloff by 0.28 (~16°, the sampled row) — and a far range can no longer converge paler than the sky
+          // above it. Toward the sun the Mie glow keeps the sky bright, so the warm lobe takes half the falloff.
+          float elevAtt = mix( 1.0, uHazeElevFloor, smoothstep( 0.0, 0.28, ray.y ) );
+          hazeCol *= mix( elevAtt, 1.0, sunAmt * 0.5 );
+        }
         float rayT = -viewZ / max( dot( ray, uCamFwd ), 0.05 );
+        // round 69: screen-space contact shadows (contactShadows.ts) — the sun share of a pixel whose short
+        // march toward the sun meets an occluder, blended into the CSM visibility the lit materials carry in
+        // the scene target's alpha (lighting.ts); before the haze, which is applied below to the lit colour
+        if ( uContact > 0.5 && -viewZ < ${CONTACT_SHADOW_RANGE_M.toFixed(1)} ) {
+          texel.rgb *= cotContactShade( vUv, uCamPos + ray * rayT, -viewZ, texel.a );
+        }
+        // owner 2026-10-02: a vehicle pixel's cavity occlusion (vehicleOcclusion.ts) dims its ambient share, so the
+        // shaded side of a hull keeps its bustle, skirt and wheel-bay depth; nothing else is a receiver
+        if ( uVehOcc > 0.5 && texel.a >= ${VEHICLE_ALPHA_MIN.toFixed(1)} && -viewZ < ${VEHICLE_OCCLUSION_RANGE_M.toFixed(1)} ) {
+          texel.rgb *= cotVehicleOcclusionShade( vUv, uCamPos + ray * rayT, -viewZ, texel.a );
+        }
+        // air-support-270: the call-ins' footprints and the strike view's reticle, on whatever surface is there, lit
+        // before the haze so a far mark sits in the air as the ground does (strikeMarks.ts)
+        if ( uStrikeN > 0 ) {
+          float strikePx = rayT * 2.0 * uTan.y * uInvSize.y / max( abs( ray.y ), 0.12 );
+          texel.rgb = cotStrikeMarks( uCamPos + ray * rayT, texel.rgb, strikePx );
+        }
+        // 2026-10-03: the ground's sky under and beside the near hulls (vehicleGroundOcclusion.ts): its ambient share (round 5:
+        // the snow's cool cast). On the near hulls' own pixels: (contact round 4) the dirt a run carries toward its foot
+        // (cotVehicleGrime; none on snow) and (round 5) the run's foot taking the colour of the ground beside it (set into turf,
+        // packed snow) — that ground shaded by the same one call (2026-10-14, the r5 port's cost cut: one copy of the shade)
+        // (2026-10-09: the colour before the hulls' term, so the structures' term below can read what it took)
+        float cotGroundPre = max( texel.r, max( texel.g, texel.b ) );
+        if ( uVehGround > 0.5 && -viewZ < ${GROUND_AO_RANGE_M.toFixed(1)} ) {
+          vec3 vgP = uCamPos + ray * rayT;
+          bool vgVehicle = texel.a >= ${VEHICLE_ALPHA_MIN.toFixed(1)};
+          vec4 vgAt = vec4( vUv, -viewZ, texel.a );
+          vec3 vgQ = vgP, vgRgb = texel.rgb;
+          float vgW = 1.0;
+          if ( vgVehicle ) {
+            texel.rgb *= cotVehicleGrime( vgP );
+            vgW = cotVehicleContactSample( vgP, vgAt, vgQ, vgRgb );
+          }
+          if ( vgW > 0.0 ) {
+            vec3 vgShade = cotVehicleGroundShadeRgb( vgAt.xy, vgQ, vgAt.w, vgAt.z );
+            texel.rgb = vgVehicle ? mix( texel.rgb, vgRgb * vgShade, vgW ) : texel.rgb * vgShade;
+          }
+        }
+        // 2026-10-09: the ground's sky beside the world's walls, fences, houses and stones (structureGroundOcclusion.ts):
+        // its ambient share, never a solid's own faces. Where a hull's ground term already dims the pixel the stronger of
+        // the two stands, never their product: under and beside a hull the belly hides most of what a wall would, and the
+        // two never compound into the near-black the hull's own term owns (the contact-shadow lane's pixels)
+        if ( uSgo > 0.001 && texel.a < ${STRUCTURE_GROUND_ALPHA_MAX.toFixed(1)} && -viewZ < ${SGO_RANGE_M.toFixed(1)} ) {
+          float cotHullGround = cotGroundPre > 1e-6 ? clamp( max( texel.r, max( texel.g, texel.b ) ) / cotGroundPre, 0.0, 1.0 ) : 1.0;
+          texel.rgb *= min( 1.0, cotStructureGroundShade( vUv, uCamPos + ray * rayT, texel.a, -viewZ ) / max( cotHullGround, 1e-3 ) );
+        }
         // height-aware atmosphere (see AERIAL_HEIGHT_* const block): pixels
         // high above the battlefield datum sit in thinner air — scatter-in
         // (and a share of extinction) decays with altitude so mountain walls
         // haze bottom-up instead of wearing a screen-diagonal gradient band.
         float wy = uCamPos.y + ray.y * rayT;
-        float hAtt = exp( -max( wy - uCamPos.y - ${AERIAL_HEIGHT_REF.toFixed(1)}, 0.0 )
+        float hAtt = hazeLaw ? 1.0 : exp( -max( wy - uCamPos.y - ${AERIAL_HEIGHT_REF.toFixed(1)}, 0.0 )
           / ${AERIAL_HEIGHT_SCALE.toFixed(1)} );
-        float x = -viewZ * uDensity;
-        float f = 1.0 - exp( -x * x );
-        f *= mix( 1.0, hAtt, ${AERIAL_HEIGHT_EXT_K.toFixed(2)} );
-        float lum = dot( texel.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
-        vec3 hazy = mix( texel.rgb, vec3( lum ), uDesat ) * uCool;
-        texel.rgb = mix( texel.rgb, hazy, f );
-        // scattering-in: distance pulls everything toward the sun-directional
-        // sky haze — warm near the sun azimuth, cool blue away from it.
-        // r2 BLACK-POINT GUARD ("combat frame drowned in a warm low-contrast
-        // veil ... lifted blacks"): scatter-in is additive skylight and used
-        // to lift even the deepest shadow cores, so no pixel in a hazy frame
-        // could reach display black. Pixels below ~0.05 linear luminance now
-        // keep 75% of their darkness (they still shift hue with distance via
-        // the extinction term above) — the frame keeps a true black anchor.
-        // r6 midfield de-milk ("player_view midfield sits under a milky haze
-        // veil ... fog starts too close and too bright for a clear noon
-        // sky"): scatter-in now starts ~85 m out — the 150-350 m aim band
-        // keeps its contrast while the far field still converges on the same
-        // atmosphere (a ~28% cut at village range, <10% at 900 m).
-        // Extinction/desat above still start at the camera, so depth cueing
-        // stays continuous.
-        float hzD = max( -viewZ - 85.0, 0.0 );
-        // r6 sniper far-band give-back (see the uHazeFull uniform note).
-        // lighting_post r7: 0.62 -> 0.50 — with the impostor band relit to
-        // sun-matched albedo (horizon.js handoff) the full-density give-back
-        // re-veiled it toward the cool haze pole at zoom; half density keeps
-        // the backdrop atmospheric without re-tealing the canopy.
-        float dHaze = max( uHazeDensity,
-          uHazeFull * 0.50 * smoothstep( 430.0, 780.0, rayT ) );
-        float x2 = hzD * dHaze;
-        float f2 = 1.0 - exp( -x2 * x2 );
-        f2 *= 0.25 + 0.75 * smoothstep( 0.0, 0.05, lum );
-        f2 *= mix( 1.0, hAtt, ${AERIAL_HEIGHT_SCATTER_K.toFixed(2)} );
-        texel.rgb = mix( texel.rgb, hazeCol, f2 );
+        // the haze layer seen from the camera's altitude (AERIAL_LAYER_H note): the path-averaged density between the
+        // camera's height and the pixel's over the same path from the ground
+        float hzY0 = max( uCamPos.y - uHazeDatum, 0.0 );
+        float hzY1 = max( wy - uHazeDatum, 0.0 );
+        float hzLayer = 1.0;
+        if ( !hazeLaw && hzY0 > 1.0 ) {
+          float hzH = ${AERIAL_LAYER_H.toFixed(1)};
+          float hzFromCam = abs( hzY0 - hzY1 ) < 1.0 ? exp( -0.5 * ( hzY0 + hzY1 ) / hzH )
+            : hzH * ( exp( -hzY1 / hzH ) - exp( -hzY0 / hzH ) ) / ( hzY0 - hzY1 );
+          float hzFromGround = hzY1 < 1.0 ? exp( -0.5 * hzY1 / hzH ) : hzH * ( 1.0 - exp( -hzY1 / hzH ) ) / hzY1;
+          hzLayer = clamp( hzFromCam / max( hzFromGround, 1e-3 ), 0.0, 1.0 );
+        }
+        if ( hazeLaw ) {
+          // 2026-10-03: the physically based haze (hazeLaw.ts). The optical depth is σ times the path
+          // length times the layer's path-averaged density between the camera's height and the surface's (1 at the
+          // datum); the sniper de-haze scales σ and the far band keeps half of it (the uHazeFull note)
+          float sig = uHazeLaw.x * max( uHazeZoom, 0.5 * smoothstep( 430.0, 780.0, rayT ) );
+          vec3 hzSurface = texel.rgb;
+          vec3 trans = hazeTransmittance( sig, rayT, hazeLayerMean( hzY0 * uHazeLaw.y, hzY1 * uHazeLaw.y ), uHazeChroma );
+          texel.rgb = texel.rgb * trans + hazeCol * ( 1.0 - trans );
+          texel.rgb = hazeMiddle( texel.rgb, hzSurface, hazeCol, sig, rayT, hzY0, hzY1 );
+        } else {
+          float x = -viewZ * uDensity * hzLayer;
+          float f = 1.0 - exp( -x * x );
+          f *= mix( 1.0, hAtt, ${AERIAL_HEIGHT_EXT_K.toFixed(2)} );
+          // round 39 (owner 2026-09-22, "it still seems too disappear-y"): extinction used to reach 0.88 at 1 km and
+          // 1.0 by 1.5 km — the far ranges lost every trace of their own colour and read as one veil. Ceilings on the
+          // extinction (${AERIAL_EXT_CEILING.toFixed(2)}) and the scatter-in (${AERIAL_SCATTER_CEILING.toFixed(2)}) leave
+          // every range at least a third of its own colour and shading; both bite only past ~650 m, the midfield law is unchanged
+          // round 72b: the ring's own distance law past the square (see the AERIAL_RING_* const block)
+          vec3 wpRing = uCamPos + ray * rayT;
+          float edgeOutRing = max( abs( wpRing.x ), abs( wpRing.z ) ) - 512.0;
+          float ringIn = smoothstep( 0.0, ${AERIAL_RING_EDGE_IN_M.toFixed(1)}, edgeOutRing );
+          float ringFar = smoothstep( ${AERIAL_RING_FAR_START_M.toFixed(1)}, ${AERIAL_RING_FAR_END_M.toFixed(1)}, edgeOutRing );
+          float extCeil = mix( ${AERIAL_EXT_CEILING.toFixed(2)}, mix( ${AERIAL_RING_EXT_NEAR.toFixed(2)}, ${AERIAL_RING_EXT_FAR.toFixed(2)}, ringFar ), ringIn );
+          float scatCeil = mix( ${AERIAL_SCATTER_CEILING.toFixed(2)}, mix( ${AERIAL_RING_SCATTER_NEAR.toFixed(2)}, ${AERIAL_RING_SCATTER_FAR.toFixed(2)}, ringFar ), ringIn );
+          f = min( f, extCeil );
+          float lum = dot( texel.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+          vec3 hazy = mix( texel.rgb, vec3( lum ), uDesat ) * uCool;
+          // (the Earthrise 228 rebuild) airless, no extinction (the uAirless note): its own step, so the haze line stays
+          // the one contactShadows.selftest orders after the contact shade
+          f *= 1.0 - uAirless;
+          texel.rgb = mix( texel.rgb, hazy, f );
+          // scattering-in: distance pulls everything toward the sun-directional
+          // sky haze — warm near the sun azimuth, cool blue away from it.
+          // r2 BLACK-POINT GUARD ("combat frame drowned in a warm low-contrast
+          // veil ... lifted blacks"): scatter-in is additive skylight and used
+          // to lift even the deepest shadow cores, so no pixel in a hazy frame
+          // could reach display black. Pixels below ~0.05 linear luminance now
+          // keep 75% of their darkness (they still shift hue with distance via
+          // the extinction term above) — the frame keeps a true black anchor.
+          // r6 midfield de-milk ("player_view midfield sits under a milky haze
+          // veil ... fog starts too close and too bright for a clear noon
+          // sky"): scatter-in now starts ~85 m out — the 150-350 m aim band
+          // keeps its contrast while the far field still converges on the same
+          // atmosphere (a ~28% cut at village range, <10% at 900 m).
+          // Extinction/desat above still start at the camera, so depth cueing
+          // stays continuous.
+          float hzD = max( -viewZ - 85.0, 0.0 );
+          // r6 sniper far-band give-back (see the uHazeFull uniform note).
+          // lighting_post r7: 0.62 -> 0.50 — with the impostor band relit to
+          // sun-matched albedo (horizon.js handoff) the full-density give-back
+          // re-veiled it toward the cool haze pole at zoom; half density keeps
+          // the backdrop atmospheric without re-tealing the canopy.
+          float dHaze = max( uHazeDensity,
+            uHazeFull * 0.50 * smoothstep( 430.0, 780.0, rayT ) );
+          float x2 = hzD * dHaze * hzLayer;
+          float f2 = 1.0 - exp( -x2 * x2 );
+          f2 *= 0.25 + 0.75 * smoothstep( 0.0, 0.05, lum );
+          f2 *= mix( 1.0, hAtt, ${AERIAL_HEIGHT_SCATTER_K.toFixed(2)} );
+          f2 = min( f2, scatCeil );
+          texel.rgb = mix( texel.rgb, hazeCol, f2 * ( 1.0 - uAirless ) );
+        }
         // large-scale cloud shadows / light patchiness (see CLOUD_SHADE
         // const block): world-anchored soft patches multiply the ground —
         // the sun visibility modulation establishing shots were missing.
@@ -1012,13 +1415,14 @@ const AerialShader = {
         // green-dominant pixels are forced toward same-luma blue-grey so the
         // horizon band can never read jade-green — zoom-independent, unlike
         // the density curves above.
+        // (2026-10-03: on the haze law only the sniper scope keeps it — the law's own in-scatter blues the far green)
         float hueW = ${AERIAL_HUE_CLAMP_MAX.toFixed(3)}
-          * smoothstep( ${AERIAL_HUE_CLAMP_NEAR.toFixed(1)}, ${AERIAL_HUE_CLAMP_FAR.toFixed(1)}, rayT );
+          * smoothstep( ${AERIAL_HUE_CLAMP_NEAR.toFixed(1)}, ${AERIAL_HUE_CLAMP_FAR.toFixed(1)}, rayT ) * ( hazeLaw ? uDetailW : 1.0 );
         if ( hueW > 0.002 ) {
           float gDom = smoothstep( 0.0, 0.032, texel.g - texel.b );
           float hl = dot( texel.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
           vec3 grey = hl * vec3( ${AERIAL_HUE_GREY[0].toFixed(3)}, ${AERIAL_HUE_GREY[1].toFixed(3)}, ${AERIAL_HUE_GREY[2].toFixed(3)} );
-          texel.rgb = mix( texel.rgb, grey, hueW * gDom );
+          texel.rgb = mix( texel.rgb, grey, hueW * gDom * hzLayer * ( 1.0 - uAirless ) );
         }
         // Same arcade/scope amplitude, distances and chroma policy; sample
         // true world volume so every slope retains two surface dimensions.
@@ -1060,124 +1464,178 @@ const AerialShader = {
           + emOver / ( 1.0 + emOver / ${EM_SHOULDER_RANGE.toFixed(3)} );
         texel.rgb *= emTarget / emL;
       }
+      // round 69: the scene target's alpha carried the CSM sun visibility (consumed above); the chain gets one
+      texel.a = 1.0;
       gl_FragColor = texel;
     }`,
 };
 
-// Final grade (applied after output conversion, i.e. in display sRGB space):
-// S-curve contrast, saturation, subtle corner vignette, a real black anchor
-// and ONE fixed warm white balance — the same grade for every camera, so the
-// battlefield establishing shot and the combat closeup read as one game
-// (r3: "battlefield is cool and washed out while combat_firing is warm and
-// punchy — looks like two different games"). r3 tuning: vignette 0.32 → 0.17
-// (the old strength stacked with canopy shadows into unmotivated black corner
-// masses), saturation 1.15 → 1.08 (distance desat now comes from the aerial
-// pass; global oversaturation was amplifying the foliage albedo clash),
-// black anchor 0.01 → 0.006.
-// r4 grade identity pass ("neutral washed tonemapping, no grade identity"):
-// contrast 1.12 → 1.18 for a punchier midtone S-curve, black anchor 0.006 →
-// 0.010 so shadow cores actually reach display black, vignette 0.17 → 0.23,
-// and a NEW luminance-keyed split-tone — highlights pulled warm (sun family),
-// shadows pulled cool blue-grey — the classic AAA warm/cool grade axis. The
-// old fixed warm balance is softened (1.04 → 1.02 red) so shadows are allowed
-// to actually go cool instead of being re-warmed globally.
-// r5 ("grade is low-contrast with slightly lifted blacks; palette split
-// between olive terrain and cyan sky"): contrast 1.18 → 1.26 (~10% more
-// midtone S-curve), black anchor 0.010 → 0.016 (pull blacks down ~5% so
-// shadow cores reach true display black), and a NEW green-warming term (see
-// uGreenWarm below) that shifts green-dominant terrain/foliage pixels toward
-// warm summer green, unifying them with the warm-key sky like WoT.
-// r6 ("tonemapping/color grading is neutral and flat: midtones washed, blacks
-// lifted, no filmic contrast or grade identity"): contrast 1.26 → 1.34,
-// black anchor 0.016 → 0.021 (shadow cores hit true display black),
-// saturation 1.08 → 1.10, vignette 0.23 → 0.27, and both split-tone poles
-// pushed ~40% further apart so the warm-highlight/cool-shadow axis is an
-// unmistakable grade identity rather than a subliminal one. A soft highlight
-// shoulder (GRADE_KNEE*) rolls speculars/sky whites off instead of clipping
-// — the barrel-top hot edge and the horizon band stop slamming to 1.0.
-// r7 PIVOT FIX ("midtone contrast is low, highlights and midtones compress
-// into the same band; foreground reads underexposed"): the contrast op was a
-// linear expansion around DISPLAY 0.5 — but pixel-measuring the frozen shots
-// put the entire lit playfield at 0.20-0.30 display luma, i.e. the whole
-// scene sat BELOW the pivot, so "more contrast" only dragged every midtone
-// darker (lit grass 0.21, hull flank 0.09) while the hazy hills/sky (0.45+)
-// stretched brighter — the exact "dark flat foreground under a bright far
-// field" split the critic flagged. The pivot now sits at 0.33, inside the
-// scene's actual midtone band: contrast separates lit-vs-shadow around the
-// playfield instead of crushing all of it, and the light-rig lift
-// (lighting.ts hemi bounce floor + renderer exposure 1.08 → 1.16) moves the
-// lit field up toward the WoT ~0.35 reference. Black anchor eases 0.021 →
-// 0.012 (the anchor no longer needs to fake density the pivot now provides).
-// Greens: measured lit grass rgb was (0.25,0.21,0.04) — blue channel ~zero,
-// the "lime-yellow drift" — because GREEN_WARM 0.90-blue x high-tint
-// 0.925-blue x balance 0.975-blue compounded to a 0.81 blue kill on every
-// green-dominant highlight. GREEN_WARM softened to a hue nudge, a dedicated
-// ~9% green desaturation term (uGreenDesat) pulls foliage chroma back to the
-// WoT olive band, and global saturation eases 1.10 → 1.06.
-// r6 grade-identity push ("tonemapping/color grading is neutral and flat —
-// AAA tank games ship a strong LUT: warm highlights, cooled shadows, punchy
-// contrast, subtle vignette"): contrast 1.30 → 1.36 around the same measured
-// 0.33 pivot, saturation 1.06 → 1.09, vignette 0.24 → 0.26, and the split-
-// tone poles pushed ~20% further apart (below). Paired with renderer.ts
-// exposure 1.16 → 1.20 so the midtone band holds its WoT-reference level
-// while lit-vs-shadow separation deepens (contrast alone would drag the
-// sub-pivot playfield darker — the r7 failure mode).
-// r5 ("verdant gameplay cameras are oversaturated acid green-yellow — neon
-// mobile-game; real WoT ground is desaturated multi-hue"): global saturation
-// 1.09 → 1.045 (~-4% overall, and the aerial chroma octave now supplies hue
-// VARIETY so the field no longer needs raw chroma to read alive), green
-// chroma pull 0.12 → 0.19, and the green-warm hue nudge halved (below) so
-// the blue channel of grass stops being driven to ~0 (the lime-acid tell).
-const GRADE_CONTRAST = 1.36;
-const GRADE_PIVOT = 0.33;
-const GRADE_SATURATION = 1.045;
-// r4 LP2 ("vignette stacks to a ~30-35% corner luminance falloff on bright
-// daylight wides — sky corners [121,155,164] vs [187,217,219] center; reads
-// as a filter, not photography"): 0.26 → 0.21, and the shader now keys the
-// vignette to the PIXEL's own luma — bright sky/haze corners keep >=60% of
-// their level (a sunny establishing shot must not wear a dusk filter) while
-// midtone/dark corners keep the full grade weight for combat framing.
-// terrain_environment r4: -> 0.14 — the corner darkening on establishing
-// shots read as an Instagram filter, not lens shading (critique, minor)
-const GRADE_VIGNETTE = 0.14;
+// Output transform and display grade (redesigned 2026-10-01, the lighting lane: grounded realism). The light
+// arrives physically balanced (lightModel.ts: the sun through the atmosphere, the sky's own light, the deck,
+// the ground), so the grade no longer manufactures lighting: the r3–r7 stack — a contrast S-curve around a
+// 0.33 pivot, a black lift, split-toned shadows and highlights, a fixed warm balance, green warming and
+// green desaturation, a foliage highlight shoulder and a rational knee, all compensating ACES's per-channel
+// saturation and the old rig's flat fill — is retired with ACES. What remains, in order:
+//  - linear: the light model's exposure (an adapting camera, per map and time of day) and its white
+//    balance (a subtle per-climate shift), then the renderer's AgX curve (three's AgXToneMapping: a
+//    log-encoded sigmoid with a path to white — saturated highlights desaturate instead of skewing hue, the
+//    sun's halo and the clouds roll off instead of clipping, ~16 stops of latitude);
+//  - a scene-referred saturation and contrast before the curve: chroma around the pixel's luminance (AgX's path
+//    to white desaturates on its way up; a daylight photograph keeps its colour), then a log-space slope around
+//    the 18% card (the way a colourist grades film scans: shadows deepen and highlights spread without moving
+//    mid-grey), because AgX's neutral base keeps a soft toe that reads flat in daylight;
+//  - display: a small black point (the camera's flare floor, so shadow cores reach a real dark), a display
+//    saturation trim, the corner vignette (luma-keyed, a lens's falloff, not a filter), the scope treatment,
+//    the display-space dither.
+// (the values: a nine-map A/B of four looks — 1.4 / 1.28 keeps a daylight photograph's colour and depth where 1.3 / 1.25
+// read flat, without the forest-floor crush a 1.3 slope with a 0.015 black point gave Caldera)
+// 2026-10-03 (the skies-and-atmosphere lane; the gauntlet's wave 0: "over-bright lime albedo everywhere", "exposure ...
+// oversaturated"): on the grounded rig the scene-referred saturation is AgX's own (1.0). Measured on the wave-0 census frames
+// (CIELAB, 24 frames) the 1.4 boost put the mean chroma at 22 and foliage at 31 against 17 and 21 for the gauntlet's
+// reference photographs (World of Tanks 12 / 15, War Thunder 12 / 18), the sky's b* at −22 against −15; offline re-grades
+// at 1.0 with the calibrated key (lightModel.ts EXPOSURE_KEY) land 17 / 20 / −20. The legacy rig (the mobile tier's
+// Preetham dome, the Garage's enclosed bay, the galaxy skies) keeps the look it was tuned under.
+// (Back to 1.4 with the key, the gauntlet's wave 7: the colour pass returns with an albedo-aware key, not before.)
+const GRADE_SAT_LINEAR = 1.4;
+const GRADE_SAT_LINEAR_LEGACY = 1.4;
+const GRADE_CONTRAST = 1.28;
+const GRADE_BLACK_POINT = 0.012;
+const GRADE_SATURATION = 1.0;
+/** 2026-10-09: the aerial in-scatter's level at full night, over the day's (1 = the day's law; see updateAerialFogColors). */
+const HAZE_NIGHT_LEVEL = 1.0;
+/**
+ * 2026-10-09 (the skies lane; the gauntlet's wave 295 on six maps' night frames: "the land below keeps a saturated daytime
+ * green instead of desaturating under moonlight", "the foreground stubble field stays a saturated daytime straw-yellow at
+ * night", "the night sea ... a saturated, almost daylight cyan-blue", "the near sand floor stays a bright, saturated dusk
+ * tan"): the night's scotopic shift drained only 28 % of a moonlit field's colour (0.55 at luma 0.06, gone by 0.55, and a
+ * saturated blue sea or straw field read bright enough on luma alone to keep most of it). The shift is now keyed on the
+ * pixel's light — its luma or, for a saturated lamp, its brightest channel weighted (a red lens or a sodium lamp holds
+ * its colour, the receipt's lit lens included) — and takes most of a moonlit midtone's colour toward a cool grey with a
+ * milder blue than before (a night is not "a blue-tinted copy of the day"): [amount, key from, key to, the brightest
+ * channel's weight in the key].
+ */
+/*
+ * 2026-10-17 (227; the media lane's QA on the live 226 build: Steinburg's night square "a flat blue wash" over what the
+ * approved frame lit warm): the 10-09 law took most of a moonlit midtone's colour and keyed the drain up to luma 0.8, so
+ * the warm pools under the lamps and the lit windows drained to a cool grey. The approved night's law is back — a drain of
+ * 0.55 over luma 0.06 to 0.55 toward the old cool blue, keyed on luma alone (the lamps keep their colour) — and the
+ * brightest-channel key stays a QA knob (GRADE_SCOT_MAXC).
+ */
+export const GRADE_NIGHT_SCOTOPIC: readonly [number, number, number, number] = Object.freeze([0.55, 0.06, 0.55, 0]);
+/** The scotopic shift's target: the pixel's luma times this cool grey. */
+export const GRADE_NIGHT_SCOTOPIC_TINT: readonly [number, number, number] = Object.freeze([0.82, 0.96, 1.22]);
+/**
+ * 2026-10-03 (the shade-fill lane; the gauntlet's waves 29, 34 and 36: a tank's shadow on Verdant's grass at about RGB
+ * (12, 40, 8), a shaded village wall "a flat, textureless matte-black mass", Saltmere's tor "crushed to near-black"):
+ * the photographic toe. The scene-referred contrast above is a constant log-space slope around the 18 % card, made for
+ * the sunlit range — AgX's own slope there is 0.79, so 1.28 brings the composite to a camera's 1.0 — but AgX's slope
+ * rises below the card (0.98 one stop under it, 1.31 at 2.5, 1.67 at 4), so the product climbed to 1.8–2.3 where a
+ * dark material's shade sits (2.5–3.5 stops under) and to 4.8 at 4 stops, with the black point under it: a shade the
+ * light model puts at 16–22 % of the sunlit surface (inverted from the three frames through this chain) reached the
+ * screen at 6–15 %. A camera's curve holds about 1.0–1.2 there. Below the card the slope now eases from GRADE_CONTRAST to
+ * GRADE_TOE_SLOPE over GRADE_TOE_STOPS (a smoothstep of the slope, integrated: C1, monotonic, the pivot fixed), so the
+ * composite stays 0.97–1.19 from the card down to 4 stops under it; at and above the card nothing moves (the sunlit
+ * range, the sky). The grounded rig by day only: the legacy rig (the mobile tier, the Garage, the galaxy skies) and
+ * the night keep the constant slope.
+ *
+ * Which level the toe reads (GRADE_TOE_CHANNEL_FROM / _TO). Read per channel, the toe lifted a sunlit saturated colour's
+ * weak channels — the blue of a sunlit grass sits three stops under the card while its luminance sits at it — and took
+ * its chroma though its luminance held: measured on the GPU, Verdant's sunlit grass −4 %, Saltmere's dry grass −10 %
+ * (ΔE 3.5) and pasture −15 % (ΔE 4.5), Railyard's overcast grass −23 % (ΔE 8). The toe's lift is a log-space lift over
+ * the constant slope, so it can read either level: near the card it reads the pixel's luminance (every channel lifted
+ * alike: a sunlit colour keeps the colour the constant slope gives it), and from GRADE_TOE_CHANNEL_FROM to _TO stops
+ * under the card it hands over to each channel's own level (deep shade takes the chroma a camera's per-channel toe
+ * gives it: the grass shade's chroma about its lightness as the sunlit grass's, not the old chain's saturated hole).
+ * A grey reads the same either way.
+ */
+const GRADE_TOE_SLOPE = 0.7;
+const GRADE_TOE_STOPS = 2.5;
+/**
+ * 2026-10-15 (the SKY lane, tone r1; the coordinator's global look item: grass luma contrast halved from deploy 205 to main
+ * on every map — Autumn 42 -> 20, Verdant 35 -> 20, Steppe 25 -> 19 — the likeliest root of the owner's "where did grass
+ * go" and the older "washed out, not crisp camo"). The 2026-10-01 chain (0e034511c / 341defc43: AgX with a 1.4 linear
+ * saturation and a 1.28 log slope round the card, chosen in a nine-map A/B of four looks) keeps about 65 % of the ACES
+ * chain's local contrast at the card (13.2 display levels per +25 % radiance against 20.8) and caps a sunlit green's
+ * display saturation near 0.6: AgX compresses the gamut before its curve, so the scene-referred saturation cannot give the
+ * colour back (1.4 -> 1.68 moved it 0.612 -> 0.614). Tone r1:
+ * - a steeper log-space slope round the card (1.28 -> 1.45; mid-grey stays put) whose photographic toe eases sooner
+ *   (to 0.8 over 1.5 stops: deep shade lands where it did), with the luminance shoulder on from 0.6 stops over the card
+ *   (easing to 0.5 over 2.5 stops), so a sunlit white wall and the sky sit at or under the old levels with their detail;
+ * - a saturation step inside AgX's encoded space after its sigmoid, where Blender's AgX looks put theirs (1.25), easing
+ *   to none from 0.75 of the way to white, so foliage and camo regain colour and highlights stay neutral.
+ * Modelled on the CPU (toneR1.selftest.mjs ports the chain): local contrast +13 % at the card and +21 % on sunlit grass,
+ * a sunlit green's display saturation 0.69 -> 0.94, green camo 0.45 -> 0.63, tan 0.32 -> 0.41; the card holds its level,
+ * a white wall 212 -> 210, a blue sky 204 -> 206 (its brightest channel 244, no clip), deep shade 28 -> 25.
+ * The lever TONE_R1 (QA: 0 = the 2026-10-01 look, every knob at its old default) A/Bs the whole look on one page, and
+ * GRADE_CONTRAST, GRADE_SHOULDER_*, TONE_LOOK_SAT and TONE_LOOK_SAT_WHITE still tune on top of either.
+ * 2026-10-17 (227; the JUDGE lane's blind catch-up, VERDICTS-226 row 2): tone r1 lost to the 2026-10-01 look on one page,
+ * 27-5 over both critics' clean runs, "neon/oversaturated" on 19 of 20 frames; the SKY lane's re-tune lost too (blind,
+ * the JUDGE's 10 maps at eye height and on tank views: r1half — contrast 1.36, look 1.12 — 11-20 against it; r1c — 1.36
+ * with the old colour — 11-14, "lime" greens and orange ground still named). The day look is the 2026-10-01 look again:
+ * the lever's default is 0, and TONE_R1 1 brings tone r1 back for an A/B.
+ */
+const TONE_R1: ToneLook = Object.freeze({
+  contrast: 1.45, toeSlope: 0.8, toeStops: 1.5, shoulderSlope: 0.5, shoulderStops: 2.5, shoulderStart: 0.6, lookSat: 1.25, lookSatWhite: 0.75,
+});
+/** The look by the light: the 2026-10-01 look (227; QA: TONE_R1 1 = tone r1 by day, easing to the 2026-10-01 look with the night). */
+interface ToneLook {
+  readonly contrast: number; readonly toeSlope: number; readonly toeStops: number; readonly shoulderSlope: number;
+  readonly shoulderStops: number; readonly shoulderStart: number; readonly lookSat: number; readonly lookSatWhite: number;
+}
+function toneFor(night: number): ToneLook {
+  const r1 = lightTune('TONE_R1', 0) > 0 ? TONE_R1 : TONE_R0;
+  const n = Math.min(1, Math.max(0, night));
+  if (n <= 0 || r1 === TONE_R0) return r1;
+  const out = { ...r1 } as Record<keyof ToneLook, number>;
+  for (const k of Object.keys(TONE_R0) as (keyof ToneLook)[]) out[k] = r1[k] + (TONE_R0[k] - r1[k]) * n;
+  return out as ToneLook;
+}
+const TONE_R0: ToneLook = Object.freeze({
+  contrast: GRADE_CONTRAST, toeSlope: GRADE_TOE_SLOPE, toeStops: GRADE_TOE_STOPS, shoulderSlope: 0.6, shoulderStops: 0, shoulderStart: 2,
+  lookSat: 1.0, lookSatWhite: 0.8,
+});
+/**
+ * three's AgX (tonemapping_pars_fragment), renamed, with tone r1's look after its sigmoid: the colour around the
+ * encoded luminance scaled by uLook.x, easing to none from uLook.y of the way to white (a highlight stays neutral).
+ */
+const COT_AGX_GLSL = (() => {
+  const chunk = THREE.ShaderChunk.tonemapping_pars_fragment;
+  const start = chunk.indexOf('vec3 AgXToneMapping( vec3 color ) {');
+  const sigmoid = 'color = agxDefaultContrastApprox( color );';
+  if (start < 0 || chunk.indexOf(sigmoid, start) < 0) throw new Error('post.ts: three\'s AgX anchors not found');
+  let depth = 0, end = -1;
+  for (let i = chunk.indexOf('{', start); i < chunk.length; i++) {
+    if (chunk[i] === '{') depth++;
+    else if (chunk[i] === '}' && --depth === 0) { end = i + 1; break; }
+  }
+  if (end < 0) throw new Error('post.ts: three\'s AgX body not closed');
+  return chunk.slice(start, end).replace('vec3 AgXToneMapping( vec3 color ) {', 'vec3 cotAgXToneMapping( vec3 color ) {')
+    .replace(sigmoid, `${sigmoid}
+	{
+		// (tone r1) the look in AgX's encoded space
+		float cotLookL = dot( color, vec3( 0.2126, 0.7152, 0.0722 ) );
+		float cotLookK = mix( uLook.x, 1.0, smoothstep( uLook.y, 1.0, cotLookL ) );
+		color = max( vec3( cotLookL ) + ( color - vec3( cotLookL ) ) * cotLookK, vec3( 0.0 ) );
+	}`);
+})();
+const GRADE_TOE_CHANNEL_FROM = 1.0;
+const GRADE_TOE_CHANNEL_TO = 2.5;
+// The enclosed Garage (2026-10-04, the vehicle-look lane; gauntlet wave 49: the desert-camo hull "washed to near-white" on
+// the turntable). The showroom keeps its authored rig (lighting.ts, an enclosed presentation) under the legacy exposure;
+// the 2026-10-02 display shoulder that restored its frame percentiles under AgX (GARAGE_HIGHLIGHT_LIFT 0.95) pushed the
+// hull's lit paint up with them. Measured on one pose (m1a1_abrams_hc, the camo-difference mask of its paint, display luma median /
+// p95 / saturation): main's ACES grade 158 / 211 / 0.49, the shoulder 185 / 223 / 0.37, without it 152 / 207 / 0.37 — the
+// shoulder put about 32 levels on every lit plate and the light camos lost their pattern to white; the shared bloom
+// changed 0.7 % of the frame on main and on the PR alike (not the halo). The shoulder is retired and the Garage takes the
+// same grade as every legacy frame. (Wave 55 re-pair, one capture hold, three camos: a garage-only steeper slope and
+// saturation with a 0.8 exposure trim dimmed the bay to median 71 against the shoulder's 90 — "the hangar is dim, cold
+// and thinly dressed" — and the slope alone, at full exposure, pushed the winter wash's p95 back to 222; the shoulder's
+// retirement alone keeps the bay at 88 and the winter wash at p95 211, desert tan 152 / 207, summer green 101 / 152.)
+// r4 LP2 ("vignette stacks to a ~30-35% corner luminance falloff on bright daylight wides"): the shader keys
+// the vignette to the PIXEL's own luma — bright sky/haze corners keep most of their level — and
+// terrain_environment r4 eased it to 0.14; 2026-10-01: 0.10, a lens's natural falloff.
+const GRADE_VIGNETTE = 0.10;
 const GRADE_VIGNETTE_BRIGHT_KEEP = 0.62; // fraction of vignette removed on bright pixels
-// r2: 0.012 → 0.015 — paired with the aerial black-point guard so combat
-// frames under smoke/haze keep a true display-black anchor (the r2 critique's
-// "lifted blacks" veil read).
-// lighting_post r7 ("lifted black floor across the wide shots: no pixel
-// reaches a true dark, shadow interiors are milky"): 0.015 → 0.022 — canopy
-// shadow cores and building interiors now anchor at ~5% display luma. The
-// grade's low-end contrast taper (smoothstep 0.045-0.30 below) still holds
-// the 0.08-0.25 shadow BODY band, so only the deepest cores take the toe.
-const GRADE_BLACK_LIFT = 0.022;
-// r3 ("desert is exposure-blown: sand midtones near RGB 245, dune relief
-// unreadable"): knee 0.86 → 0.82 — the rational shoulder starts a step lower
-// so the sand/snow top-end re-spreads into readable texture; paired with the
-// earlier high-luma contrast taper below (0.60 → 0.52) and the per-map
-// uExposure trim (sky preset `postExposure`, e.g. desert 0.88).
-// r4 LP2 ("tank_closeup_modern: near-sepia warm cast floods the road and a
-// pale blown sky band upper-left"): 0.82 → 0.80 — the shoulder starts a step
-// lower so cream road/field highlights re-spread instead of pooling in the
-// warm split-tone band.
-const GRADE_KNEE = 0.80; // display-space luma where the highlight shoulder starts
-// (r9: the linear GRADE_KNEE_SLOPE 0.55 knee was replaced by a rational
-// shoulder in the shader — see the "soft highlight shoulder" note there.)
-// Warm afternoon balance, matching the sun key instead of fighting it.
-const GRADE_BALANCE = [1.02, 1.0, 0.975];
-// Applied only to green-dominant pixels (terrain/foliage): warms hue toward
-// yellow-green without touching sky, tank camo browns, or skin-tone-ish dirt.
-const GRADE_GREEN_WARM = [1.016, 1.0, 0.982]; // r5: halved — see saturation note
-// r2: 0.09 → 0.12 — "grass is a flat saturated lime-green albedo ... WoT
-// grass is desaturated olive"; the extra chroma pull moves the whole green
-// band toward the olive reference (terrain.js albedo desat carries the rest).
-const GRADE_GREEN_DESAT = 0.19; // chroma pull-back on green-dominant pixels (r5: 0.12 → 0.19, olive band)
-// Split-tone poles (multiplied in by shadow/highlight membership).
-// r4 LP2: highlight pole eased ~25% ([1.074,1.010,0.930] → [1.056,1.008,0.947])
-// — at full strength the warm pole compounded with the sun key into the
-// closeup "near-sepia wash" over roads/fields; the warm/cool grade axis stays
-// clearly legible (shadow pole untouched) without flooding bright neutrals.
-const GRADE_SHADOW_TINT = [0.936, 0.986, 1.084]; // cool blue-grey shadows
-const GRADE_HIGH_TINT = [1.056, 1.008, 0.947]; // warm sun-kissed highlights
 
 // SNIPER SCOPE TREATMENT (r8 — "sniper view has no scope treatment at all: no
 // vignette, no edge blur, it is the raw frame with HUD lines"). Applied in
@@ -1238,20 +1696,29 @@ const GradeShader = {
   name: 'GradeShader',
   uniforms: {
     tDiffuse: { value: null },
+    uSatLinear: { value: GRADE_SAT_LINEAR },
     uContrast: { value: GRADE_CONTRAST },
+    // 2026-10-03: the photographic toe (GRADE_TOE_SLOPE note): x the slope it eases to, y the stops it eases over (0 = off),
+    // z / w the stops under the card over which its lift hands over from the pixel's luminance to each channel's own level
+    uToe: { value: new THREE.Vector4(0, 0, 0, 0) },
+    // 2026-10-04: a luminance shoulder (QA: GRADE_SHOULDER_SLOPE / _STOPS / _START; off at stops 0)
+    uShoulder: { value: new THREE.Vector4(0, 0, 0, 0) },
+    // 2026-10-15 (tone r1): the saturation inside AgX's encoded space, and where it eases off toward white
+    uLook: { value: new THREE.Vector2(1, 0.8) },
+    uBlackPoint: { value: GRADE_BLACK_POINT },
+    uThermal: { value: 0 },
+    uThermalPixel: { value: new THREE.Vector2(1/1280,1/720) },
     uSaturation: { value: GRADE_SATURATION },
     uVignette: { value: GRADE_VIGNETTE },
-    uBlack: { value: GRADE_BLACK_LIFT },
-    uBalance: { value: new THREE.Vector3(...GRADE_BALANCE) },
-    uShadowTint: { value: new THREE.Vector3(...GRADE_SHADOW_TINT) },
-    uHighTint: { value: new THREE.Vector3(...GRADE_HIGH_TINT) },
-    uGreenWarm: { value: new THREE.Vector3(...GRADE_GREEN_WARM) },
-    // r3 per-map display exposure trim: driven per frame from
-    // scene.userData.postExposure (written by sky.ts applyPreset from the
-    // map preset's `postExposure`, default 1.0). Multiplies BEFORE the
-    // grade's contrast/knee so a -0.2 EV desert trim re-seats sand midtones
-    // into the readable band instead of just dimming the final image.
+    // 2026-10-01: the light model's linear exposure (lightModel.ts exposureFor, scene.userData.lightModel),
+    // applied before the tone curve with its white balance — never a display-space trim again
     uExposure: { value: 1 },
+    uWhiteBalance: { value: new THREE.Vector3(1, 1, 1) },
+    // 2026-10-01: 0..1 night (lightModel.ts) — the scotopic shift of low light toward a desaturated blue
+    uNight: { value: 0 },
+    // 2026-10-09: the scotopic shift's law and target (GRADE_NIGHT_SCOTOPIC, _TINT)
+    uScot: { value: new THREE.Vector4(...GRADE_NIGHT_SCOTOPIC) },
+    uScotTint: { value: new THREE.Vector3(...GRADE_NIGHT_SCOTOPIC_TINT) },
     uScope: { value: 0 }, // 0 = arcade, 1 = sniper (eased by render())
     // r4: zoom-scaled center unsharp while scoped — the x8 picture magnifies
     // terrain/horizon texels far past their mip frequency and the far field
@@ -1259,6 +1726,11 @@ const GradeShader = {
     // definition. 0 at x2 and in arcade; driven from camera.fov in render().
     uSharp: { value: 0 },
     uAspect: { value: 16 / 9 },
+    // round 69 (2026-09-24): the quarter-resolution light target the sun shafts write and the lens flare adds
+    // into (sunShafts.ts, lensFlare.ts), added in linear HDR before the tonemap by the fused output pars
+    // (createOutputGradePass declares the samplers); uLightFx 0 skips the fetch
+    tLightFx: { value: null },
+    uLightFx: { value: 0 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -1268,15 +1740,14 @@ const GradeShader = {
     }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse;
-    uniform float uContrast;
+    uniform float uThermal;
+    uniform vec2 uThermalPixel;
     uniform float uSaturation;
+    uniform float uBlackPoint;
     uniform float uVignette;
-    uniform float uBlack;
-    uniform vec3 uBalance;
-    uniform vec3 uShadowTint;
-    uniform vec3 uHighTint;
-    uniform vec3 uGreenWarm;
-    uniform float uExposure;
+    uniform float uNight;
+    uniform vec4 uScot;
+    uniform vec3 uScotTint;
     uniform float uScope;
     uniform float uSharp;
     uniform float uAspect;
@@ -1303,13 +1774,8 @@ const GradeShader = {
         }
         // high-zoom center unsharp (r4): counteracts the mip-frequency
         // watercolor smear on the magnified far field; skips the blur ring.
-        // aa-r1: the sharpen DELTA is now soft-limited to ±0.085 display
-        // units. The x8 sight picture magnifies minified foliage into a
-        // churning 1px leaf checkerboard; an UNBOUNDED unsharp re-amplified
-        // exactly that churn (the motion-burst crops showed near-full-
-        // contrast seethe across every scoped crown). Real structural edges
-        // sharpen on deltas well under the cap, so the tack-sharp x8 read is
-        // kept while single-pixel flicker stops being multiplied.
+        // aa-r1: the sharpen DELTA is soft-limited to ±0.085 display units so
+        // single-pixel foliage churn is not multiplied.
         float sharpW = uSharp * ( 1.0 - smoothstep( ${(SCOPE_BLUR_START - 0.08).toFixed(3)}, ${SCOPE_BLUR_START.toFixed(3)}, scopeR ) );
         if ( sharpW > 0.001 ) {
           vec2 px = vec2( 0.0009 / uAspect, 0.0009 ); // ~1 px at 1080p (r5: tighter kernel = crisper x8)
@@ -1321,90 +1787,26 @@ const GradeShader = {
           texel.rgb = max( texel.rgb + shD, 0.0 );
         }
       }
-      vec3 col = texel.rgb;
-      // per-map display exposure trim (sky preset postExposure, default 1.0)
-      col *= uExposure;
-      // gameplay_feel r6 (round critique MINOR): sun-facing scoped washout —
-      // while scoped, pull the BRIGHT end (luma-keyed: shadow/midtone level
-      // untouched) so bright ground + haze + bloom can no longer stack the
-      // upper half of the sight picture into unreadable near-white milk.
-      // Pairs with the scoped bloom/aerial trims in render().
-      // lighting_post r7: 0.30 over 0.34-0.95 was a second whole-frame veil —
-      // it dragged every ordinary 0.4-0.6 luma pixel (horizon band, scree,
-      // sky) 8-14% darker and stacked with the old vignette into the "top
-      // 40% under a murky veil" critical. Only true near-milk is pulled now.
+      vec3 col = clamp( texel.rgb, 0.0, 1.0 );
+      // gameplay_feel r6: sun-facing scoped washout — while scoped, pull only
+      // true near-milk (luma-keyed) so bright ground + haze + bloom cannot
+      // stack the sight picture into unreadable white
       if ( uScope > 0.001 ) {
         float scLum = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
         col *= 1.0 - 0.14 * uScope * smoothstep( 0.62, 0.97, scLum );
       }
-      // fixed warm white balance — identical for every camera/shot
-      col = clamp( col * uBalance, 0.0, 1.0 );
-      // warm the terrain/foliage greens only (green-dominant pixels): unifies
-      // the olive ground plane with the warm sun key, WoT summer-map style;
-      // then pull their chroma back ~9% so foliage sits in the olive band
-      // instead of drifting lime-yellow (r7 — measured blue channel ~0.04)
-      float greenDom = smoothstep( 0.0, 0.14, col.g - max( col.r, col.b ) );
-      col *= mix( vec3( 1.0 ), uGreenWarm, greenDom );
-      float gLuma = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
-      col = mix( col, vec3( gLuma ), ${GRADE_GREEN_DESAT.toFixed(3)} * greenDom );
-      // r2 FOLIAGE HIGHLIGHT SHOULDER ("bushes blow out to near-white lime
-      // with no rolloff"): sunlit high-chroma greens were riding the ACES
-      // per-channel top end into a clipped lime — real vegetation highlights
-      // desaturate toward pale warm green and roll off, they never peg the
-      // green channel. Above ~0.58 display luma, green-dominant pixels lose
-      // chroma progressively (up to 35%) and ease down ~12% in level, so
-      // canopy/bush hot spots keep leaf texture instead of clipping.
-      // r4 LP2: 0.35/0.12 → 0.46/0.15 — sniper-view right-side foreground
-      // foliage still clipped to flat lime; hot green leaves now roll off
-      // harder toward pale warm green (real canopy highlight behavior).
-      float gHot = greenDom * smoothstep( 0.58, 0.90, gLuma );
-      col = mix( col, vec3( gLuma ), 0.46 * gHot );
-      col *= 1.0 - 0.15 * gHot;
-      // black anchor + linear contrast around the scene's measured midtone
-      // band (uPivot ~0.33, NOT display 0.5 — see the r7 note above).
-      // r6 HIGH-LUMA TAPER: the above-pivot expansion is what shoved snow
-      // fields, desert sand and the horizon haze band toward clipped white
-      // when contrast rose to 1.36 (a 0.80-luma snow pixel stretched to
-      // 0.97). The contrast gain now eases back to 1.0 across 0.60-0.95
-      // luma, so the S-curve buys its lit-vs-shadow punch in the playfield
-      // band while brights keep their measured level and texture.
-      col = max( col - vec3( uBlack ), vec3( 0.0 ) );
-      float cLuma = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
-      float cGain = uContrast - ( uContrast - 1.0 ) * smoothstep( 0.52, 0.90, cLuma );
-      // r5 LOW-END TAPER ("player-view shadow floor is near-black — blue-sky
-      // daylight should fill shadows to ~35-45%"): the sub-pivot expansion
-      // was dragging the whole 0.08-0.25 SHADOW-BODY band toward black on
-      // top of the ACES toe (measured: a 20% linear road shadow displayed at
-      // 11%). Ease the contrast gain out below ~0.30 luma so shadow bodies
-      // keep their fill while crevice/AO cores (< ~0.05) still reach the
-      // black anchor and the midtone S-curve identity is untouched.
-      cGain = mix( 1.0, cGain, smoothstep( 0.045, 0.30, cLuma ) );
-      col = clamp( mix( vec3( ${GRADE_PIVOT.toFixed(3)} ), col, cGain ), 0.0, 1.0 );
-      // split-tone: cool shadows / warm highlights, keyed on luminance.
-      // lighting_post r7 ("combat_firing white balance is split within the
-      // frame: dirt road stays cool blue-gray while adjacent grass carries
-      // the warm golden grade"): the 0.12-0.72 band held a 0.35-0.45-luma
-      // road at ~50% shadow-tint membership while brighter grass beside it
-      // rode the warm pole — two white balances in one frame. Band tightened
-      // to 0.10-0.55: midtone ground now shares the warm side with its
-      // surroundings; true shadows (<0.15) keep the full cool pole.
+      // the camera's flare floor: a small black point so shadow cores reach a real dark
+      col = max( col - vec3( uBlackPoint ), vec3( 0.0 ) ) / ( 1.0 - uBlackPoint );
+      // saturation around the pixel's own luma
       float luma = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
-      vec3 split = mix( uShadowTint, uHighTint, smoothstep( 0.10, 0.55, luma ) );
-      col = clamp( col * split, 0.0, 1.0 );
-      // soft highlight shoulder: roll near-white values off instead of
-      // clipping (metal speculars, horizon band) — filmic top-end.
-      // r9: the old LINEAR knee (slope 0.55) mapped the whole 0.86-1.0 input
-      // band into 0.86-0.94 at constant slope — desert sand and urban
-      // sidewalk fields all collapsed into one flat "textureless near-white"
-      // band. Rational shoulder instead: smooth derivative at the knee,
-      // asymptote 1.0, monotone spread — top-end texture stays ordered and
-      // visible instead of quantizing into a plateau.
-      vec3 over = max( col - vec3( ${GRADE_KNEE.toFixed(3)} ), vec3( 0.0 ) );
-      col = min( col, vec3( ${GRADE_KNEE.toFixed(3)} ) )
-        + over / ( 1.0 + over / ${(1 - GRADE_KNEE).toFixed(3)} );
-      // saturation
-      luma = dot( col, vec3( 0.2126, 0.7152, 0.0722 ) );
       col = clamp( mix( vec3( luma ), col, uSaturation ), 0.0, 1.0 );
+      // night (2026-10-01): low light reads through the rods — colour drains from the shadows and dim midtones
+      // toward a cool blue (the Purkinje shift); highlights (lamps, the moon, muzzle flashes) keep their colour
+      if ( uNight > 0.001 ) {
+        float scotKey = max( luma, max( col.r, max( col.g, col.b ) ) * uScot.w );
+        float scot = uNight * uScot.x * ( 1.0 - smoothstep( uScot.y, uScot.z, scotKey ) );
+        col = mix( col, luma * uScotTint, scot );
+      }
       // vignette (radial, corners only) — luma-adaptive: bright sky/haze
       // corners keep most of their level so sunny establishing shots read
       // as photography, not a dusk filter (see GRADE_VIGNETTE note)
@@ -1415,24 +1817,40 @@ const GradeShader = {
       col *= 1.0 - vig * smoothstep( 0.34, 1.15, dot( q, q ) * 2.0 ); // terrain_environment r4: wider falloff
       // sniper optics (lighting_post r7): corner-only shade in corner-
       // normalized radius — zero inside 0.60 of the corner distance, max 20%
-      // at the extreme corners. Never touches the top/bottom frame centers
-      // (the r7 "dark veil over the whole scoreboard band" fix). No opaque
-      // scope-tube cut (WoT sniper never masks the frame).
+      // at the extreme corners. Never touches the top/bottom frame centers.
+      // No opaque scope-tube cut (WoT sniper never masks the frame).
       if ( uScope > 0.001 ) {
         float cornerR = scopeR / length( vec2( uAspect, 1.0 ) );
         col *= 1.0 - uScope * ${SCOPE_VIGNETTE_MAX.toFixed(3)}
           * smoothstep( ${SCOPE_VIGNETTE_INNER.toFixed(3)}, 1.0, cornerR );
       }
-      // lighting_post r7 ("deep-blue-to-haze sky transition shows visible
-      // gradient banding" on desert): the grade's contrast/knee re-spreads
-      // the 8-bit-bound sky ramp and re-quantizes it. A ±0.7 LSB interleaved-
-      // gradient-noise dither at the very end of the display chain breaks
-      // every low-frequency ramp (sky dome, haze band, vignette falloff)
-      // below the visibility threshold — IGN has a far better spectrum for
-      // this than white noise, and 1080p captures stay deterministic.
+      // lighting_post r7: a ±0.7 LSB interleaved-gradient-noise dither at the
+      // very end of the display chain breaks every low-frequency ramp (sky
+      // dome, haze band, vignette falloff) below the visibility threshold;
+      // IGN keeps 1080p captures deterministic.
       float ign = fract( 52.9829189 * fract(
         dot( gl_FragCoord.xy, vec2( 0.06711056, 0.00583715 ) ) ) );
       col += ( ign - 0.5 ) * ( 1.4 / 255.0 );
+      if ( uThermal > 0.5 && uThermal < 2.5 ) {
+        float heat = thermalHeat(vUv);
+        // A small sensor point-spread halo, not an outline through cover.
+        vec2 d = uThermalPixel * 2.2;
+        float halo = (thermalHeat(vUv+vec2(d.x,0.0))+thermalHeat(vUv-vec2(d.x,0.0))
+          +thermalHeat(vUv+vec2(0.0,d.y))+thermalHeat(vUv-vec2(0.0,d.y))) * 0.25;
+        float cool = 0.055 + dot(col,vec3(0.2126,0.7152,0.0722)) * 0.38;
+        float signal = clamp(heat+halo*0.22,0.0,1.0);
+        if (uThermal < 1.5) col = vec3(mix(cool,0.97,signal));
+        else {
+          vec3 cold = mix(vec3(0.025,0.04,0.11),vec3(0.18,0.25,0.42),clamp(cool*2.0,0.0,1.0));
+          vec3 hot = mix(vec3(1.0,0.25,0.025),vec3(1.0,0.97,0.72),smoothstep(0.4,1.0,signal));
+          col = mix(cold,hot,smoothstep(0.015,0.8,signal));
+        }
+      } else if (uThermal > 2.5) {
+        // Image intensifier: amplify ambient detail, without synthetic vehicle heat.
+        float light = pow(max(dot(col,vec3(0.2126,0.7152,0.0722)),0.0),0.52);
+        float grain = (ign-0.5)*0.035;
+        col = vec3(0.12,0.96,0.28)*clamp(light*1.3+0.035+grain,0.0,1.0);
+      }
       gl_FragColor = vec4( clamp( col, 0.0, 1.0 ), texel.a );
     }`,
 };
@@ -1450,11 +1868,56 @@ function createOutputGradePass(): OutputGradePass {
   const parsAnchor = 'uniform sampler2D tDiffuse;';
   const outputPars = /* glsl */ `precision highp float;
     uniform sampler2D tDiffuse;
+    uniform sampler2D tLightFx;
+    uniform float uLightFx;
+    uniform float uExposure;
+    uniform vec3 uWhiteBalance;
+    uniform float uSatLinear;
+    uniform float uContrast;
+    uniform vec4 uToe;
+    uniform vec4 uShoulder;
+    uniform vec2 uLook;
     #include <tonemapping_pars_fragment>
+    ${COT_AGX_GLSL}
     #include <colorspace_pars_fragment>
 
+    float thermalHeat(vec2 sampleUv) {
+      float energy = dot(texture2D(tDiffuse,sampleUv).rgb,vec3(0.2126,0.7152,0.0722));
+      return smoothstep(1.55,3.1,energy);
+    }
     vec4 sampleDisplay( vec2 sampleUv ) {
       vec4 outputColor = texture2D( tDiffuse, sampleUv );
+      // round 69: sun shafts + lens flare, linear HDR, before the output transform
+      if ( uLightFx > 0.5 ) outputColor.rgb += texture2D( tLightFx, sampleUv ).rgb;
+      // 2026-10-01: the light model's exposure and white balance, linear, before the tone curve, then the
+      // scene-referred contrast around the 18% card (a log-space slope)
+      outputColor.rgb *= uExposure * uWhiteBalance;
+      float sceneLuma = dot( outputColor.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+      outputColor.rgb = max( mix( vec3( sceneLuma ), outputColor.rgb, uSatLinear ), vec3( 0.0 ) );
+      if ( uToe.y > 0.0 ) {
+        // 2026-10-03: the photographic toe (post.ts GRADE_TOE_SLOPE) — the constant slope uContrast, plus a log-space lift
+        // under the card that eases the slope to uToe.x over uToe.y stops (the smoothstep of the slope, integrated from the
+        // card down; none at or above it). The lift reads the pixel's luminance near the card (every channel alike: a sunlit
+        // colour keeps its colour) and each channel's own level from uToe.z to uToe.w stops under it (the shade's chroma)
+        vec3 cotU = log2( max( outputColor.rgb, vec3( 1e-6 ) ) * ( 1.0 / 0.18 ) );
+        vec3 cotUC = min( cotU, vec3( 0.0 ) );
+        float cotUL = min( log2( max( sceneLuma, 1e-6 ) * ( 1.0 / 0.18 ) ), 0.0 );
+        vec3 cotT = clamp( cotUC / uToe.y + 1.0, 0.0, 1.0 );
+        float cotTL = clamp( cotUL / uToe.y + 1.0, 0.0, 1.0 );
+        vec3 cotLiftC = uToe.y * ( cotT * cotT * cotT * ( 1.0 - 0.5 * cotT ) - 0.5 ) - cotUC;
+        float cotLiftL = uToe.y * ( cotTL * cotTL * cotTL * ( 1.0 - 0.5 * cotTL ) - 0.5 ) - cotUL;
+        vec3 cotLift = ( uContrast - uToe.x ) * mix( vec3( cotLiftL ), cotLiftC, smoothstep( uToe.z, uToe.w, -cotUL ) );
+        outputColor.rgb = 0.18 * exp2( uContrast * cotU + cotLift );
+      } else {
+        outputColor.rgb = 0.18 * pow( max( outputColor.rgb, vec3( 1e-6 ) ) * ( 1.0 / 0.18 ), vec3( uContrast ) );
+      }
+      // 2026-10-04 (the sun-bloom lane; QA: GRADE_SHOULDER_*): a shoulder on the pixel's luminance above uShoulder.z stops
+      // over the card — the slope eases from uContrast to uShoulder.x over uShoulder.y stops, every channel alike (off at 0)
+      if ( uShoulder.y > 0.0 ) {
+        float cotShT = max( ( log2( max( sceneLuma, 1e-6 ) * ( 1.0 / 0.18 ) ) - uShoulder.z ) / uShoulder.y, 0.0 );
+        float cotShG = cotShT < 1.0 ? cotShT * cotShT * cotShT * ( 1.0 - 0.5 * cotShT ) : cotShT - 0.5;
+        outputColor.rgb *= exp2( -( uContrast - uShoulder.x ) * uShoulder.y * cotShG );
+      }
       #ifdef LINEAR_TONE_MAPPING
         outputColor.rgb = LinearToneMapping( outputColor.rgb );
       #elif defined( REINHARD_TONE_MAPPING )
@@ -1464,7 +1927,7 @@ function createOutputGradePass(): OutputGradePass {
       #elif defined( ACES_FILMIC_TONE_MAPPING )
         outputColor.rgb = ACESFilmicToneMapping( outputColor.rgb );
       #elif defined( AGX_TONE_MAPPING )
-        outputColor.rgb = AgXToneMapping( outputColor.rgb );
+        outputColor.rgb = cotAgXToneMapping( outputColor.rgb );
       #elif defined( NEUTRAL_TONE_MAPPING )
         outputColor.rgb = NeutralToneMapping( outputColor.rgb );
       #elif defined( CUSTOM_TONE_MAPPING )
@@ -1515,6 +1978,18 @@ function requireDepthTexture(
  * smoke column. This pass avoids that category error and gives the shaders a
  * resolved scene-depth source for soft intersections.
  */
+/** CopyShader's copy with a finite guard (NaN and +-Inf to 0; comparisons with NaN are false under fast math too). */
+const LATE_FX_FINITE_COPY_FRAGMENT = /* glsl */ `
+uniform float opacity;
+uniform sampler2D tDiffuse;
+varying vec2 vUv;
+void main() {
+  vec4 c = texture2D( tDiffuse, vUv );
+  c = vec4( abs( c.r ) < 6.0e4 ? c.r : 0.0, abs( c.g ) < 6.0e4 ? c.g : 0.0, abs( c.b ) < 6.0e4 ? c.b : 0.0,
+    abs( c.a ) < 6.0e4 ? c.a : 1.0 );
+  gl_FragColor = opacity * c;
+}`;
+
 export class LateFxPass extends Pass {
   readonly scene: THREE.Scene;
   readonly camera: THREE.PerspectiveCamera;
@@ -1529,7 +2004,16 @@ export class LateFxPass extends Pass {
   readonly copyQuad: FullScreenQuad;
   directColorSource: SceneAerialPass | null = null;
   sceneMatrixSource: SceneAAPass | null = null;
-  private readonly renderSceneView: LateFxSceneView;
+  /** Also the Studio cinema lens's FX coverage view (cinemaPost.ts): one stateless view of the same scene. */
+  readonly renderSceneView: LateFxSceneView;
+  /**
+   * The post warm's switch (battle-spikes-253; postLazyPasses.ts warmGated): the pass draws its active path with no
+   * effect live, so its copies' and depth copy's programs and pipelines are made under the loading cover. A frame with
+   * no effect active draws nothing here, and nav-perf's MP program log found LateFxPass.Copy linked at the first live
+   * effect of a room. The image is unchanged: the input copied out and back with nothing drawn between.
+   */
+  private warming = false;
+  warmGated(on: boolean): void { this.warming = on; }
 
   constructor(
     scene: THREE.Scene,
@@ -1554,7 +2038,9 @@ export class LateFxPass extends Pass {
       name: 'LateFxPass.Copy',
       uniforms: THREE.UniformsUtils.clone(CopyShader.uniforms),
       vertexShader: CopyShader.vertexShader,
-      fragmentShader: CopyShader.fragmentShader,
+      // (2026-10-08, the owner's black screens) the late composite passes finite values only: one NaN or Inf fragment of
+      // a transparent effect must not reach bloom or the grade
+      fragmentShader: LATE_FX_FINITE_COPY_FRAGMENT,
       depthTest: false,
       depthWrite: false,
       blending: THREE.NoBlending,
@@ -1581,7 +2067,10 @@ export class LateFxPass extends Pass {
   }
   setSize(width: number, height: number): void {
     this.directColorSource?.endDirectColorFrame();
+    width = Math.max(1, Math.floor(width));
+    height = Math.max(1, Math.floor(height));
     this.target.setSize(width, height);
+    sizeDepthWithTarget(this.target);
     if (this.softState) this.softState.uSoftViewport.value.set(width, height);
     this.prepared = false;
   }
@@ -1597,6 +2086,32 @@ export class LateFxPass extends Pass {
     }
     this.prepared = true;
   }
+  /**
+   * (perf-253) The late layer drawn through this pass's own target and scene view as render() draws it, for a covered
+   * warm (soloBattleDeploymentRuntime, a few effects at a time). The FX warm drew the effects into its multisampled warm
+   * target, and a GPU pipeline is made per program and attachment set, so these single-sample, depth-texture draws built
+   * theirs in the first frame that ran the pass, the post warm: 2.4 s on a desktop and 1.2 s on a phone in one task.
+   * The target is scratch: every late frame clears it first.
+   */
+  warmDraw(renderer: THREE.WebGLRenderer): void {
+    this.prepare(renderer);
+    const priorTarget = renderer.getRenderTarget();
+    const oldAutoClear = renderer.autoClear;
+    const oldLayerMask = this.camera.layers.mask;
+    const oldBackground = this.scene.background;
+    renderer.autoClear = false;
+    this.scene.background = null;
+    try {
+      this.camera.layers.set(LATE_FX_LAYER);
+      renderer.setRenderTarget(this.target);
+      renderer.render(this.renderSceneView.select(this.camera), this.camera);
+    } finally {
+      this.scene.background = oldBackground;
+      this.camera.layers.mask = oldLayerMask;
+      renderer.autoClear = oldAutoClear;
+      renderer.setRenderTarget(priorTarget);
+    }
+  }
   render(
     renderer: THREE.WebGLRenderer,
     writeBuffer: THREE.WebGLRenderTarget,
@@ -1605,7 +2120,7 @@ export class LateFxPass extends Pass {
     const directColor = this.directColorSource?.consumeDirectColor(this.target, readBuffer) === true;
     const reuseMatrices = this.sceneMatrixSource?.consumeMatrixFrame(renderer, this.scene, this.camera) === true;
     const softState = this.softState;
-    if (!softState || !softState.isActive()) {
+    if ((!softState || !softState.isActive()) && !this.warming) {
       this.needsSwap = false;
       // Activity can disappear after Aerial prepared color. Restore the normal
       // unswapped composer input instead of exposing its previous-frame color.
@@ -1639,10 +2154,12 @@ export class LateFxPass extends Pass {
         this.copyQuad.render(renderer);
       }
       copyResolvedDepth(renderer, this.sceneTarget, this.target);
-      this.softDepthCopies++;
-      softState.uSceneDepth.value = this.sceneDepth;
-      softState.uCameraNear.value = this.camera.near;
-      softState.uCameraFar.value = this.camera.far;
+      if (!this.warming) this.softDepthCopies++;
+      if (softState) {
+        softState.uSceneDepth.value = this.sceneDepth;
+        softState.uCameraNear.value = this.camera.near;
+        softState.uCameraFar.value = this.camera.far;
+      }
 
       const oldBackground = this.scene.background;
       const oldMatrixWorldAutoUpdate = this.scene.matrixWorldAutoUpdate;
@@ -1678,6 +2195,14 @@ export class LateFxPass extends Pass {
  * @param {THREE.PerspectiveCamera} camera - the gameplay camera
  * @returns {Post}
  */
+/** One view of a split screen, in CSS pixels from the canvas's top left. */
+export interface PostView {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 export function createPost(
   renderer: THREE.WebGLRenderer,
   scene: THREE.Scene,
@@ -1727,14 +2252,28 @@ export function createPost(
   lateTarget.texture.name = 'SceneAAPass.lateColor';
   lateDepth.name = 'SceneAAPass.lateDepth';
   const composer = new EffectComposer(renderer, target);
+  // (2026-10-19, black-screen-228 RC2) whole pixels for every composer target and pass, at least one: the GPU allocates
+  // the truncated size anyway, and a fraction under one pixel (a 1-px layout at Ultra Low's 0.8 ratio) was a zero-size
+  // texStorage2D that left the scene, aerial and late-FX framebuffers incomplete
+  composer.setSize = function (this: EffectComposer & { _width: number; _height: number; _pixelRatio: number }, width, height) {
+    this._width = width;
+    this._height = height;
+    const w = Math.max(1, Math.floor(width * this._pixelRatio)), h = Math.max(1, Math.floor(height * this._pixelRatio));
+    this.renderTarget1.setSize(w, h);
+    this.renderTarget2.setSize(w, h);
+    for (const pass of this.passes) pass.setSize(w, h);
+  };
   const softState = asLateFxSoftState(
     scene.getObjectByName('fx')?.userData?.softParticles,
   );
   const sceneAA = new SceneAAPass(scene, camera, sceneTarget);
   const lateFx = new LateFxPass(scene, camera, sceneTarget, lateTarget, softState);
+  let taaEnabled = !!preset.taa;
+  // (2026-11-02 audit R4) a named hold keeps the pass off (holdTemporalAA); the published state is the effective one
+  let taaHeld = false;
   const publishAAState = (): void => {
     renderer.domElement.dataset.sceneMsaaSamples = String(msaaSamples);
-    renderer.domElement.dataset.postAa = 'smaa-high+fsr1';
+    renderer.domElement.dataset.postAa = `${taaEnabled && !taaHeld ? 'taa+' : ''}smaa-high+fsr1`;
   };
   publishAAState();
   composer.addPass(sceneAA); // 1. multisampled scene + single resolve
@@ -1910,8 +2449,11 @@ export function createPost(
         uniform vec2 uTexel;
         uniform float uSeed, uBlendK;
         varying vec2 vUv;
+        // (black-screen-228 RC6) finite AO only: a NaN or Inf texel is no occlusion, never a value the history keeps
+        bool fin(vec4 c) { return all(lessThan(abs(c), vec4(6e4))); }
         void main() {
           vec4 now = texture2D(tNow, vUv);
+          if (!fin(now)) now = vec4(1.0);
           float depth = texture2D(tDepth, vUv).x;
           // world position of this texel, reprojected into last frame
           vec4 world = uInvViewProj * vec4(vUv * 2.0 - 1.0, depth * 2.0 - 1.0, 1.0);
@@ -1946,7 +2488,9 @@ export function createPost(
           float k = (off || depthMismatch || uSeed > 0.5) ? 1.0 : uBlendK;
           // Preserve current device depth beside AO so the next frame can
           // reject history from a different surface without another target.
-          gl_FragColor = vec4(mix(hist, now.rgb, k), depth);
+          // A rejected or reset history is never read (NaN * 0 is NaN): the frame seeds from now.
+          vec3 ao = k >= 1.0 || !fin(historySample) ? now.rgb : mix(hist, now.rgb, k);
+          gl_FragColor = fin(vec4(ao, depth)) ? vec4(ao, depth) : vec4(1, 1, 1, depth);
         }`,
       depthTest: false,
       depthWrite: false,
@@ -1968,7 +2512,7 @@ export function createPost(
       resetTemporalAoHistory(); // old history is the wrong resolution
     };
     gtao.setSize = (w, h) => {
-      const s = preset.aoScale || 1;
+      const s = preset.aoScale;
       origSetSize(Math.max(1, Math.round(w * s)), Math.max(1, Math.round(h * s)));
       syncEmaSize();
     };
@@ -2036,18 +2580,38 @@ export function createPost(
   // that background depth across the foreground card (the reported glitch).
   composer.addPass(lateFx);
 
+  // Temporal AA (2026-09-12): after every scene-space pass and before bloom,
+  // so the accumulated HDR frame is what bloom and the grade see. The camera
+  // projection is jittered by a sub-pixel Halton offset for the scene render
+  // (renderFrame) and restored afterwards, so gameplay math, the shadow fit
+  // cache and the next frame's culling never see the jitter.
+  const taa = new TemporalAAPass(camera, sceneDepth, size.x, size.y);
+  taa.enabled = taaEnabled;
+  composer.addPass(taa);
+  let taaFrame = 0;
+
   const bloom = new UnrealBloomPass(size.clone(), BLOOM_STRENGTH, BLOOM_RADIUS, BLOOM_THRESHOLD);
+  /** (240) the heat lens's hot-source bloom: gain (0 off), the hulls' ceiling, the most a source adds (THERMAL_HOT_BLOOM) */
+  const hotBloom = { value: new THREE.Vector3(0, THERMAL_HOT_BLOOM.floor, THERMAL_HOT_BLOOM.cap) };
   {
     // Clamp the bloom extraction (see BLOOM_INPUT_CLAMP above).
     const hp = bloom.materialHighPassFilter;
     const patched = hp.fragmentShader.replace(
       HIGH_PASS_ANCHOR,
-      `gl_FragColor = mix( outputColor, vec4( min( texel.rgb, vec3( ${BLOOM_INPUT_CLAMP.toFixed(2)} ) ), texel.a ), alpha );`,
+      // (2026-10-08, the owner's black screens) a NaN or Inf pixel never enters the blur pyramid (it would spread over
+      // the whole frame): finite values only, then the clamp
+      // (240) under a heat lens a source far hotter than any hull (THERMAL_HOT_BLOOM: a 152 mm burst's fireball) adds its
+      // excess over the hulls' ceiling, so the sensor blooms on the burst while every hull extracts exactly as before
+      `vec3 bloomIn = vec3( abs( texel.r ) < 6.0e4 ? texel.r : 0.0, abs( texel.g ) < 6.0e4 ? texel.g : 0.0, abs( texel.b ) < 6.0e4 ? texel.b : 0.0 );
+      bloomIn = max( bloomIn, vec3( 0.0 ) );
+      vec3 hotIn = uHotBloom.x * min( max( bloomIn - uHotBloom.y, vec3( 0.0 ) ), vec3( uHotBloom.z ) );
+      gl_FragColor = mix( outputColor, vec4( min( bloomIn, vec3( ${BLOOM_INPUT_CLAMP.toFixed(2)} ) ) + hotIn, texel.a ), alpha );`,
     );
     if (patched === hp.fragmentShader) {
       throw new Error('post.ts: bloom high-pass clamp anchor not found in LuminosityHighPassShader');
     }
-    hp.fragmentShader = patched;
+    hp.fragmentShader = `uniform vec3 uHotBloom;\n${patched}`;
+    hp.uniforms.uHotBloom = hotBloom;
     hp.needsUpdate = true;
   }
   // Quality: scale the bloom chain input (its mip pyramid is already built
@@ -2062,6 +2626,31 @@ export function createPost(
   }
   composer.addPass(bloom); // 3. HDR bloom — muzzle flash / fire pop here
 
+  // Round 69 (2026-09-24): the desktop light effects (postLightFxPolicy.ts). Sun shafts and the lens flare render
+  // at quarter resolution into one light target the grade adds before its tonemap; the contact shadows live in
+  // the aerial pass above (uContact); ground bounce in lighting.ts. `?fx=off` keeps every pinned capture exact.
+  const lightFxTarget = createLightFxTarget(size.x, size.y);
+  const sunShafts = new SunShaftsPass(camera, scene, sceneDepth, lightFxTarget, size.x, size.y);
+  const lensFlare = new LensFlarePass(camera, scene, sceneDepth, lightFxTarget);
+  composer.addPass(sunShafts);
+  composer.addPass(lensFlare);
+  let lightFxOverrides: Partial<PostLightFxFlags> | null = null;
+  let lightFx: PostLightFxFlags = POST_LIGHT_FX_OFF;
+  const resolveLightFx = (): void => {
+    // Ultra Low (2026-10-13; quality.ts `bloom: false`): the bloom pass is off with the preset's light effects; the
+    // emissive flashes and tracers draw unhaloed (resolved here at build and on every preset change)
+    bloom.enabled = preset.bloom !== false;
+    const resolved = resolvePostLightFx(preset, getDeviceTier(), currentPostLightFxQuery());
+    const next = lightFxOverrides ? Object.freeze({ ...resolved, ...lightFxOverrides }) : resolved;
+    renderer.domElement.dataset.lightFx = ['contact', 'bounce', 'shafts', 'flare', 'cavity']
+      .filter((_, i) => [next.contactShadows, next.groundBounce, next.sunShafts, next.lensFlare, next.vehicleOcclusion][i]).join('+') || 'off';
+    if (samePostLightFx(next, lightFx)) return;
+    lightFx = next;
+    sunShafts.enabled = next.sunShafts;
+    lensFlare.enabled = next.sunShafts || next.lensFlare; // the flare pass also clears the shared target
+  };
+  resolveLightFx();
+
   // SMAA runs after BOTH the output transform and display grade. Anti-aliasing computed on
   // linear HDR values is defeated by the tone map: a 6.0-vs-0.4 edge blended
   // 50/50 in linear space still tone-maps to ~white against mid-grey, so hot
@@ -2073,20 +2662,45 @@ export function createPost(
   // OutputPass' renderer-driven defines and exact display-space grade math,
   // while removing one full-frame read/write from every battle frame.
   const grade = createOutputGradePass();
+  grade.uniforms.tLightFx.value = lightFxTarget.texture;
   composer.addPass(grade); // 4. ACES + sRGB + display grade/scope treatment
-  const smaa = new SMAAPass() as ExtendedSmaaPass;
-  // Three's stock pass uses its medium preset (0.10 edge threshold / 8 search
-  // steps). The HUD-scale gun tubes, wires, fences and vehicle silhouettes
-  // routinely land below that threshold after tone mapping. High-preset SMAA
-  // catches those fine edges and follows longer diagonals without the memory
-  // and fill-rate cost of full-scene MSAA/supersampling.
-  if (smaa._materialEdges && smaa._materialEdges.defines) {
-    smaa._materialEdges.defines.SMAA_THRESHOLD = '0.055';
-  }
-  if (smaa._materialWeights && smaa._materialWeights.defines) {
-    smaa._materialWeights.defines.SMAA_MAX_SEARCH_STEPS = '16';
-  }
-  composer.addPass(smaa); // 5. edge-pattern AA (geometric silhouettes)
+  // 5. edge-pattern AA (geometric silhouettes). The perf stream (2026-10-13, the entry budget): three's SMAAPass carries
+  // its area and search lookup images as base64 (34 KB of the game entry's brotli), so it loads as its own chunk from
+  // here; a disabled slot holds its place in the chain until it lands, and the boot's post stage awaits `ready` before
+  // the first warmed frame (main.ts), so every presented frame has it as before. A failed load stays rejected: the boot
+  // fails on it and the document's chunk recovery (index.html) takes over, as for every other boot chunk.
+  const smaaSlot = new Pass();
+  smaaSlot.enabled = false;
+  smaaSlot.needsSwap = false;
+  composer.addPass(smaaSlot);
+  // (2026-10-19, black-screen-228) the chain's first-frame warm loads in the same chunk (postLazyPasses.ts): only covered
+  // loads and the Garage boot run it, and both await `ready` first
+  let warmFirstFrameNow: typeof import('./postLazyPasses.ts').warmPostFirstFrame;
+  const smaaReady = import('./postLazyPasses.ts').then(({ SMAAPass: SmaaPass, warmPostFirstFrame }) => {
+    warmFirstFrameNow = warmPostFirstFrame;
+    const smaa = new SmaaPass() as ExtendedSmaaPass;
+    // Three's stock pass uses its medium preset (0.10 edge threshold / 8 search
+    // steps). The HUD-scale gun tubes, wires, fences and vehicle silhouettes
+    // routinely land below that threshold after tone mapping. High-preset SMAA
+    // catches those fine edges and follows longer diagonals without the memory
+    // and fill-rate cost of full-scene MSAA/supersampling.
+    if (smaa._materialEdges && smaa._materialEdges.defines) {
+      smaa._materialEdges.defines.SMAA_THRESHOLD = '0.055';
+    }
+    if (smaa._materialWeights && smaa._materialWeights.defines) {
+      smaa._materialWeights.defines.SMAA_MAX_SEARCH_STEPS = '16';
+    }
+    // (mobile-gpu-reset-278) the edge and blend-weight buffers hold values in [0, 1] from the graded display-space
+    // frame, the reference SMAA's RG8/RGBA8 formats; three allocates them half float. On a phone the two full-size
+    // targets take 4.1 MB of the entry's GPU peak at RGBA16F, half that at RGBA8 (set before their first render).
+    if (getDeviceTier() === 'mobile') {
+      for (const target of [smaa._edgesRT, smaa._weightsRT]) if (target) target.texture.type = THREE.UnsignedByteType;
+    }
+    // the slot's place (insertPass sizes the pass to the composer as addPass did)
+    const at = composer.passes.indexOf(smaaSlot);
+    composer.removePass(smaaSlot);
+    composer.insertPass(smaa, at);
+  });
 
   // 6. Native-output spatial reconstruction. SMAA first resolves the geometric
   // pattern at internal resolution. The reconstruction ladder then chooses
@@ -2095,7 +2709,28 @@ export function createPost(
   // final pass owns the exact display backing store; the browser never has to
   // stretch a smaller canvas a second time.
   const upscaler = new FsrUpscalePass();
+  upscaler.temporalAccumulation = taaEnabled;
+  upscaler.rcasMinScale = preset.rcasMinScale ?? RCAS_MIN_SCALE;
   composer.addPass(upscaler);
+  /** The temporal AA's effective state: the preset's, unless a named hold stands. */
+  function applyTemporalAA(): void {
+    const on = taaEnabled && !taaHeld;
+    taa.enabled = on;
+    taa.resetHistory();
+    upscaler.temporalAccumulation = on;
+    publishAAState();
+  }
+  const taaHolds = createNamedHolds<TemporalAaHoldReason>((held) => {
+    taaHeld = held;
+    applyTemporalAA();
+  });
+  {
+    // the governor's GPU sample closes with the frame's last pass (dynGovern opens it)
+    const renderUpscaler = upscaler.render.bind(upscaler);
+    upscaler.render = (...args: Parameters<FsrUpscalePass['render']>) => {
+      try { renderUpscaler(...args); } finally { if (viewEndsFrame) gpuFrameTimer?.endFrame(); }
+    };
+  }
 
   // --- Quality-aware sizing --------------------------------------------------
   // The composer's pixel ratio is the renderer's, CAPPED by the preset
@@ -2106,6 +2741,13 @@ export function createPost(
   // sharpness and only the 3D frame pays the reduced raster cost.
   let cssW = 0;
   let cssH = 0;
+  /** The canvas's own CSS size (the public setSize): a split screen sizes the chain to one view and gives it back. */
+  let fullCssW = 0;
+  let fullCssH = 0;
+  /** The split screen's view output in device pixels (null: the native canvas). */
+  let viewOutput: { width: number; height: number } | null = null;
+  /** This pass of the chain is the frame's last (a split screen's last view): the GPU sample closes after it. */
+  let viewEndsFrame = true;
   // EffectComposer's explicit-target constructor starts with these dimensions
   // and renderer ratio. Replay the final patched pass chain once at startup.
   let appliedSize: {
@@ -2113,7 +2755,7 @@ export function createPost(
     samples: number; info: THREE.WebGLRenderer['info']; ready: boolean;
   } | null = {
     width: size.x, height: size.y, ratio: renderer.getPixelRatio(),
-    aoScale: preset.aoScale || 1, bloomScale: preset.bloomScale || 1,
+    aoScale: preset.aoScale, bloomScale: preset.bloomScale || 1,
     samples: msaaSamples, info: renderer.info, ready: false,
   };
   const _nativeSize = new THREE.Vector2();
@@ -2192,6 +2834,18 @@ export function createPost(
   const qualityPolicy = new AdaptiveQualityPolicy(
     baseDynamicScale(renderer.getPixelRatio(), preset),
   );
+  // 2026-10-02 (the frame-budget lane): the frame's GPU time, sampled every fourth frame, lets the policy predict an
+  // up-step's cost and tell a GPU overload from a main-thread one (gpuFrameTimer.ts, adaptiveQualityPolicy.ts). The
+  // timer loads at the governor's first decision over a battle world (map.ts freezes its root), outside the boot
+  // graph; until it arrives, or without the timer extension, the policy decides on the frame cadence alone.
+  let gpuFrameTimer: GpuFrameTimer | null = null;
+  let gpuFrameTimerRequested = false;
+  // (2026-11-02 audit R6, round 2 U35) one lazy/lazyChunk.ts chunk: a failure was the cadence rules alone for the session;
+  // now the next decision window that sees the frozen world asks again under the one policy (at once after one failure,
+  // then past its backoff; the kept failure in between)
+  const gpuFrameTimerLoad = createLazyChunk((): Promise<void> => import('./gpuFrameTimer.ts').then((module) => {
+    gpuFrameTimer = module.createGpuFrameTimer(renderer.getContext() as WebGL2RenderingContext);
+  }));
   let dynEma = 0; // ms (r5 kept seconds; ms reads directly against budgets)
   let dynClock = 0;
   let telemetryClock = 0;
@@ -2211,6 +2865,16 @@ export function createPost(
   // an opaque loading screen. Those deltas are not playable GPU performance
   // and must never demote the quality used after the reveal.
   let adaptiveSuspended = false;
+  // (2026-11-02 audit R3) the suspension is derived from named holds (AdaptiveHoldReason): each owner releases only
+  // its own, and the governor resets only when the derived switch flips
+  const adaptiveHolds = createNamedHolds<AdaptiveHoldReason>((held) => {
+    adaptiveSuspended = held;
+    renderer.domElement.dataset.adaptiveSuspended = String(held);
+    resetGovernorState();
+  });
+  // (local-fps-265) the raster the governor's own tier change carries into the next preset, set only while it reports
+  // the change (the preset listeners, this module's included, run inside that call)
+  let carriedRasterRatio: number | null = null;
   // perf-governor r1 (R3F PerformanceMonitor pattern, mapped onto this
   // engine): between "resolution at the floor" and "drop the whole preset
   // tier" there is now a SESSION TRIM LADDER driven purely by measured frame
@@ -2260,7 +2924,7 @@ export function createPost(
       qualityPolicy.dynamicScale,
     );
     const next = { width: w, height: h, ratio: renderScale,
-      aoScale: preset.aoScale || 1, bloomScale: preset.bloomScale || 1,
+      aoScale: preset.aoScale, bloomScale: preset.bloomScale || 1,
       samples: msaaSamples, info: renderer.info, ready: true };
     const previous = appliedSize;
     // A partial/throwing transaction must be retried, never published as warm.
@@ -2284,7 +2948,8 @@ export function createPost(
       1 / Math.max(1, Math.round(w * renderScale)),
       1 / Math.max(1, Math.round(h * renderScale)));
     const native = renderer.getDrawingBufferSize(_nativeSize);
-    upscaler.setOutputSize(native.x, native.y);
+    if (viewOutput) upscaler.setOutputSize(viewOutput.width, viewOutput.height);
+    else upscaler.setOutputSize(native.x, native.y);
     appliedSize = next;
   }
   function applyAdaptiveQualityAction(action: AdaptiveQualityAction): void {
@@ -2294,11 +2959,17 @@ export function createPost(
       return;
     }
     if (action === 'tier-down') {
-      reportSustainedOverload();
+      // the policy measures only a cut that was applied (an explicit preset or the floor tier refuses it); the new tier
+      // starts at the raster this one stood at (resetGovernorState, carriedDynamicScale)
+      carriedRasterRatio = internalPixelRatio(renderer.getPixelRatio(), preset, qualityPolicy.dynamicScale);
+      try { if (reportSustainedOverload()) qualityPolicy.beginTierTrial(); } finally { carriedRasterRatio = null; }
+      renderer.domElement.dataset.tierTrial = String(qualityPolicy.tierTrialActive);
       return;
     }
     if (action === 'tier-up') {
-      reportSustainedRecovery();
+      carriedRasterRatio = internalPixelRatio(renderer.getPixelRatio(), preset, qualityPolicy.dynamicScale);
+      try { reportSustainedRecovery(); } finally { carriedRasterRatio = null; }
+      renderer.domElement.dataset.tierTrial = String(qualityPolicy.tierTrialActive);
       return;
     }
     if (action !== 'resolution-down' && action !== 'resolution-up') return;
@@ -2308,6 +2979,13 @@ export function createPost(
 
   /** Collect one frame of evidence and ask the pure policy for a bounded step. */
   function dynGovern(dt: number): void {
+    // The frame's sampled GPU time opens here, at the top of the frame transaction, and closes after the final pass
+    // (the upscaler's render, wrapped below). Only a live governor reads the samples: a pinned or suspended one leaves
+    // the timer target to the probes' own queries (they cannot nest).
+    if (gpuFrameTimer) {
+      gpuFrameTimer.paused = adaptiveSuspended || dynPin !== null;
+      gpuFrameTimer.beginFrame();
+    }
     if (adaptiveSuspended) return;
     if (!(dt > 0)) return; // adaptiveFrameSeconds excludes warm/hitch samples
     // rAF-starvation fallback frames (main.ts ticks hidden documents at
@@ -2331,6 +3009,8 @@ export function createPost(
       renderer.domElement.dataset.frameEmaMs = dynEma.toFixed(2);
       renderer.domElement.dataset.dynScale = qualityPolicy.dynamicScale.toFixed(3);
       renderer.domElement.dataset.dynBudgetMs = dynBudgetMs.toFixed(2);
+      const gpuMs = gpuFrameTimer?.lastMs ?? null;
+      if (gpuMs !== null) renderer.domElement.dataset.gpuFrameMs = gpuMs.toFixed(2);
     }
     if (dynPin !== null) return; // QA pin owns the scale; telemetry stays live
     // Resolution only moves inside a preset's readability fence. DPR-1
@@ -2356,6 +3036,11 @@ export function createPost(
     dynWinFrames = 0;
     dynWinMisses = 0;
     dynLastDecision = dynClock;
+    if (gpuFrameTimerLoad.state === 'failed') gpuFrameTimerRequested = false;
+    if (!gpuFrameTimerRequested && scene.children.some((o) => o.userData.matrixTraversalFrozen === true)) {
+      gpuFrameTimerRequested = true;
+      void gpuFrameTimerLoad.load(); // the cadence rules alone until it lands, and while it fails
+    }
     const action = qualityPolicy.evaluate({
       clockSeconds: dynClock,
       frameEmaMs: dynEma,
@@ -2363,8 +3048,10 @@ export function createPost(
       missedFrameRatio: missRatio,
       achievedFps: windowFps,
       dynamicScaleFloor: dynamicScaleFloor(renderer.getPixelRatio(), preset),
+      dynamicScaleHold: dynamicScaleHold(renderer.getPixelRatio(), preset),
       maximumTrim: trimMax(),
       mayRaiseTier: canRecoverAutoTier(),
+      gpuFrameMs: gpuFrameTimer?.takeWindow() ?? null,
     });
     renderer.domElement.dataset.fps = windowFps.toFixed(1);
     renderer.domElement.dataset.fpsBaseline = qualityPolicy.learnedBaselineFps.toFixed(1);
@@ -2372,11 +3059,15 @@ export function createPost(
   }
   {
     const css = renderer.getSize(new THREE.Vector2());
+    fullCssW = css.x;
+    fullCssH = css.y;
     applySize(css.x, css.y);
   }
   function resetGovernorState() {
     dynPin = null;
-    qualityPolicy.reset(baseDynamicScale(renderer.getPixelRatio(), preset), dynClock);
+    gpuFrameTimer?.reset();
+    qualityPolicy.reset(carriedRasterRatio === null ? baseDynamicScale(renderer.getPixelRatio(), preset)
+      : carriedDynamicScale(renderer.getPixelRatio(), preset, carriedRasterRatio), dynClock);
     dynEma = 0;
     dynRingN = 0;
     dynRingI = 0;
@@ -2400,12 +3091,57 @@ export function createPost(
       ? Math.max(AERIAL_ZOOM_FLOOR, Math.pow(camera.fov / AERIAL_ZOOM_FOV, 1.5))
       : 1;
     aerial.uniforms.uDensity.value = AERIAL_DENSITY * fovScale;
-    aerial.uniforms.uHazeDensity.value = AERIAL_HAZE_DENSITY * fovScale;
+    aerial.uniforms.uHazeDensity.value = lightTune('AERIAL_HAZE_DENSITY', AERIAL_HAZE_DENSITY) * fovScale;
+    aerial.uniforms.uHazeZoom.value = fovScale;
     aerial.uniforms.uDetailW.value = THREE.MathUtils.clamp(
       (AERIAL_DETAIL_FOV - camera.fov) / (AERIAL_DETAIL_FOV - 8),
       0,
       1,
     );
+  }
+
+  /**
+   * 2026-10-01: the light model's camera (lightModel.ts, published by lighting.setSun on scene.userData.lightModel):
+   * the exposure and white balance applied before the tone curve, the per-map contrast and saturation after it.
+   * Without a model (before the first preset) the legacy rig's exposure and the preset's trim stand in.
+   */
+  function updateOutputGrade(): void {
+    const model = scene.userData.lightModel as LightModel | undefined;
+    const u = grade.uniforms;
+    // (2026-10-15) tone r1, or the 2026-10-01 look under the lever (QA: TONE_R1 0); each knob still tunes on top. The
+    // night keeps the 2026-10-01 look (its lens programs hold their display level through it: nightEmissionMaterial.ts)
+    const tone = toneFor(model?.night ?? 0);
+    const contrast = lightTune('GRADE_CONTRAST', tone.contrast);
+    (u.uLook.value as THREE.Vector2).set(lightTune('TONE_LOOK_SAT', tone.lookSat), lightTune('TONE_LOOK_SAT_WHITE', tone.lookSatWhite));
+    const satLinear = model?.mode === 'physical'
+      ? lightTune('GRADE_SAT_LINEAR', GRADE_SAT_LINEAR) : lightTune('GRADE_SAT_LINEAR_LEGACY', GRADE_SAT_LINEAR_LEGACY);
+    u.uSaturation.value = lightTune('GRADE_SATURATION', GRADE_SATURATION);
+    u.uBlackPoint.value = lightTune('GRADE_BLACK_POINT', GRADE_BLACK_POINT);
+    u.uVignette.value = lightTune('GRADE_VIGNETTE', GRADE_VIGNETTE);
+    u.uNight.value = model?.night ?? 0;
+    (u.uScot.value as THREE.Vector4).set(lightTune('GRADE_SCOT_AMOUNT', GRADE_NIGHT_SCOTOPIC[0]), lightTune('GRADE_SCOT_FROM', GRADE_NIGHT_SCOTOPIC[1]),
+      lightTune('GRADE_SCOT_TO', GRADE_NIGHT_SCOTOPIC[2]), lightTune('GRADE_SCOT_MAXC', GRADE_NIGHT_SCOTOPIC[3]));
+    if (model) {
+      u.uExposure.value = model.exposure;
+      u.uWhiteBalance.value.set(model.whiteBalance[0], model.whiteBalance[1], model.whiteBalance[2]);
+      u.uContrast.value = contrast * model.contrast;
+      u.uSatLinear.value = satLinear * model.saturation;
+      // the photographic toe on the grounded rig by day (GRADE_TOE_SLOPE): its slope returns to the constant one with the
+      // night (off at full night), the legacy rig keeps the constant slope; the toe's slope follows the map's contrast
+      const toeOn = model.mode === 'physical' && model.night < 0.999;
+      const toeSlope = THREE.MathUtils.lerp(lightTune('GRADE_TOE_SLOPE', tone.toeSlope) * model.contrast, u.uContrast.value as number,
+        THREE.MathUtils.clamp(model.night, 0, 1));
+      u.uToe.value.set(toeSlope, toeOn ? lightTune('GRADE_TOE_STOPS', tone.toeStops) : 0,
+        lightTune('GRADE_TOE_CHANNEL_FROM', GRADE_TOE_CHANNEL_FROM), lightTune('GRADE_TOE_CHANNEL_TO', GRADE_TOE_CHANNEL_TO));
+    } else {
+      u.uToe.value.set(0, 0, 0, 0);
+      u.uExposure.value = lightTune('LEGACY_EXPOSURE', LEGACY_EXPOSURE) * (scene.userData.postExposure || 1);
+      u.uWhiteBalance.value.set(1, 1, 1);
+      u.uContrast.value = contrast;
+      u.uSatLinear.value = satLinear;
+    }
+    // the night lenses hold their display level through the camera's exposure (nightEmissionMaterial.ts)
+    setNightEmissionExposure(u.uExposure.value);
   }
 
   function updateScopeGrade(): void {
@@ -2419,12 +3155,29 @@ export function createPost(
       * 0.95
       * Math.min(1, Math.max(0, (16 - camera.fov) / 10));
     const scopeWeight = grade.uniforms.uScope.value;
-    bloom.strength = BLOOM_STRENGTH * (1 - 0.5 * scopeWeight);
+    // 2026-10-04 (the sun-bloom lane): the bloom's strength, threshold and radius through the light model's QA hook;
+    // (fx-ir-lens-bloom-229, fx-ir-day-heat-229) cut to its tight mips under a heat lens (THERMAL_BLOOM_K; 1 and 1
+    // otherwise; the QA hook's THERMAL_BLOOM_CUT 0 restores the old bloom, THERMAL_BLOOM_DAY 0 the night-only cut)
+    const heatCut = heatLensBloomCut(grade.uniforms.uThermal.value, (scene.userData.lightModel as LightModel | undefined)?.night ?? 0,
+      lightTune('THERMAL_BLOOM_DAY', 1)) * lightTune('THERMAL_BLOOM_CUT', 1);
+    bloom.strength = lightTune('BLOOM_STRENGTH', BLOOM_STRENGTH) * (1 - 0.5 * scopeWeight) * (1 - (1 - THERMAL_BLOOM_K) * heatCut);
+    bloom.threshold = lightTune('BLOOM_THRESHOLD', BLOOM_THRESHOLD);
+    bloom.radius = lightTune('BLOOM_RADIUS', BLOOM_RADIUS) * (1 - heatCut);
+    // (240, the coordinator: "there's no clear 152 mm bloom" in the gunship's lens) under the same cut, what burns far over a
+    // hull's heat still blooms (the QA hook's THERMAL_HOT_BLOOM 0: none, as before)
+    hotBloom.value.x = heatCut * lightTune('THERMAL_HOT_BLOOM', THERMAL_HOT_BLOOM.gain);
+    // (2026-10-15) the shoulder's defaults follow the look (tone r1 turns it on; TONE_R1 0 = off, as before)
+    const shoulderTone = toneFor((scene.userData.lightModel as LightModel | undefined)?.night ?? 0);
+    (grade.uniforms.uShoulder.value as THREE.Vector4).set(lightTune('GRADE_SHOULDER_SLOPE', shoulderTone.shoulderSlope),
+      lightTune('GRADE_SHOULDER_STOPS', shoulderTone.shoulderStops), lightTune('GRADE_SHOULDER_START', shoulderTone.shoulderStart), 0);
     aerial.uniforms.uDensity.value *= 1 - 0.22 * scopeWeight;
     aerial.uniforms.uHazeDensity.value *= 1 - 0.30 * scopeWeight;
+    aerial.uniforms.uHazeZoom.value *= 1 - 0.30 * scopeWeight;
   }
 
   function updateAerialFogColors(): void {
+    // (the Earthrise 228 rebuild) no air at all: no distance law (the uAirless note)
+    aerial.uniforms.uAirless.value = scene.fog instanceof THREE.FogExp2 && scene.fog.density === 0 ? 1 : 0;
     if (!scene.fog) return;
     const fogColor = scene.fog.color;
     aerial.uniforms.uHazeWarm.value.setRGB(
@@ -2439,31 +3192,184 @@ export function createPost(
     );
     capLuminance(aerial.uniforms.uHazeWarm.value, AERIAL_HAZE_LUM_CAP);
     capLuminance(aerial.uniforms.uHazeCool.value, AERIAL_HAZE_LUM_CAP);
+    const falloff = scene.userData.skyElevationFalloff;
+    aerial.uniforms.uHazeElevFloor.value = typeof falloff === 'number' && falloff > 0 && falloff <= 1 ? falloff : 1;
+    // round 65: the physically based sky's LUT and its published scalars (sky.ts refreshes them per preset)
+    const atmosphere = scene.userData.atmosphere as AtmospherePublishedState | undefined;
+    const atmosphereActive = !!atmosphere?.active && !!atmosphere.skyView;
+    const u = aerial.uniforms;
+    u.uAtmo.value = atmosphereActive ? 1 : 0;
+    if (atmosphereActive && atmosphere) {
+      u.tAtmoSky.value = atmosphere.skyView;
+      u.uAtmoSun.value.copy(atmosphere.sunDir).normalize();
+      u.uAtmoViewH.value = ATMO_GROUND_KM + atmosphere.viewHeightKm;
+      u.uAtmoKnee.value.copy(atmosphere.knee);
+      u.uAtmoIntensity.value = atmosphere.skyIntensity;
+      u.uAtmoHorizonLum.value = atmosphere.horizonLum;
+      u.uAtmoHorizonCap.value = atmosphere.horizonCap;
+      u.uAtmoFogTint.value.copy(atmosphere.fogTint);
+      u.uAtmoFogMix.value = atmosphere.fogMix;
+      u.uAerialFogMixScale.value = lightTune('AERIAL_FOG_MIX_SCALE', AERIAL_FOG_MIX_SCALE);
+      u.uAerialTintMix.value = lightTune('AERIAL_TINT_MIX', AERIAL_TINT_MIX);
+      u.uAerialHazeCap.value = lightTune('AERIAL_HAZE_LUM_CAP', AERIAL_HAZE_LUM_CAP);
+      // 2026-10-03: the haze law (hazeLaw.ts) — σ from the map's own air, the tint's share growing to
+      // the whole authored tint under a closed deck (the light model's overcast)
+      const overcast = (scene.userData.lightModel as LightModel | undefined)?.overcast ?? 0;
+      const law = u.uHazeLaw.value as THREE.Vector4;
+      // (the target's tint share and level: hazeLaw.ts hazeTargetTerms, the cloud trace's deck rows read the same)
+      const terms = hazeTargetTerms(overcast, atmosphere.fogMix, hazeTermsScratch);
+      // 2026-10-09 (the skies lane, owner R264 "on sunsets and nights, the far skybox is still like glowing"): at night the
+      // air's level under the sky behind it (HAZE_NIGHT_LEVEL at full night; 1 = the day's law)
+      const night = (scene.userData.lightModel as LightModel | undefined)?.night ?? 0;
+      const nightLevel = 1 + (lightTune('HAZE_NIGHT_LEVEL', HAZE_NIGHT_LEVEL) - 1) * night;
+      law.set(hazeSigma(atmosphere.fogDensity), hazeLayerInverseScale(), terms.x, terms.y * nightLevel);
+      hazeExtinctionChroma(u.uHazeChroma.value as THREE.Vector3);
+      (u.uHazeMid.value as THREE.Vector3).set(lightTune('AERIAL_MID_W0', AERIAL_MID_W0),
+        Math.max(1, lightTune('AERIAL_MID_FAR_M', AERIAL_MID_FAR_M)), lightTune('AERIAL_MID_HUE', AERIAL_MID_HUE));
+    } else {
+      (u.uHazeLaw.value as THREE.Vector4).x = 0;
+    }
   }
 
+  let groundHeightAt: ((x: number, z: number) => number) | null = null;
   function updateAerialCameraBasis(): void {
     const elements = camera.matrixWorld.elements;
     aerial.uniforms.uCamRight.value.set(elements[0], elements[1], elements[2]);
     aerial.uniforms.uCamUp.value.set(elements[4], elements[5], elements[6]);
     aerial.uniforms.uCamFwd.value.set(-elements[8], -elements[9], -elements[10]);
     aerial.uniforms.uCamPos.value.set(elements[12], elements[13], elements[14]);
-    const halfFovTangent = Math.tan(THREE.MathUtils.degToRad(camera.fov * 0.5));
-    aerial.uniforms.uTan.value.set(halfFovTangent * camera.aspect, halfFovTangent);
+    // air-support-270: the live strike marks into the pass's own (cloned) uniforms (strikeMarks.ts)
+    syncStrikeMarkUniforms(aerial.uniforms as unknown as Parameters<typeof syncStrikeMarkUniforms>[0]);
+    // 2026-10-01: the haze layer's base under the camera (the battlefield's ground; 0 before a world supplies it)
+    const ground = groundHeightAt ? groundHeightAt(elements[12], elements[14]) : 0;
+    const datum = Number.isFinite(ground) ? ground : 0;
+    aerial.uniforms.uHazeDatum.value = datum;
+    // 2026-10-02: the materials' fog on the same layer (fogLayer.ts), off for a camera near the ground (the plain law)
+    FOG_LAYER.x = elements[13] - datum;
+    FOG_LAYER.y = datum;
+    FOG_LAYER.w = FOG_LAYER.x > FOG_LAYER_MIN_M ? lightTune('FOG_LAYER', 1) : 0;
+    // (battle-camera-264) the tangents and the lens shift from the projection itself: a ray rebuilt from the fov alone
+    // missed the chase framing's off-axis lens, and the contact shadows marched from the wrong place under the hull
+    readCameraLens(camera, aerial.uniforms.uTan.value, aerial.uniforms.uTanShift.value);
     const sunDirection = scene.userData.sunDirWorld;
     if (sunDirection) aerial.uniforms.uSunDir.value.copy(sunDirection).normalize();
   }
 
+  /** Round 69: per-frame state of the light effects (the sun on screen, the rig, the levers). */
+  function updatePostLightFx(): void {
+    // (2026-10-03: the ground's albedo for the interreflection under and beside the hulls — the grounded light model's
+    // ground, the legacy rig the default; QA: __LIGHT_TUNE.GROUND_AO_MULTIBOUNCE scales it, 0 drops the ground's bounce)
+    const groundModel = scene.userData.lightModel as LightModel | undefined;
+    const groundRho = groundModel?.mode === 'physical'
+      ? 0.2126 * groundModel.groundAlbedo[0] + 0.7152 * groundModel.groundAlbedo[1] + 0.0722 * groundModel.groundAlbedo[2]
+      : GROUND_AO_DEFAULT_ALBEDO;
+    // (265; the 264b preview, the owner: "literally just around a square outline of the tank for every tank", on land and
+    // in water, on the tiers with the vehicle-occlusion lever: ultra, high, medium) the ground's sky term beside the hulls
+    // is off; QA: __LIGHT_TUNE.VEHICLE_GROUND_AO = 1 turns it back on
+    updateVehicleGroundOcclusionUniforms(aerial.uniforms as unknown as VehicleGroundOcclusionUniforms,
+      scene.userData.nearVehicles as readonly { root: THREE.Object3D }[] | undefined, lightFx.vehicleOcclusion && lightTune('VEHICLE_GROUND_AO', 0) > 0,
+      groundRho * lightTune('GROUND_AO_MULTIBOUNCE', 1));
+    // contact round 5 (2026-10-11): the contact blend sets a track's foot into soft ground — the battle maps' grounded rig;
+    // the Garage's turntable (the legacy rig) is a hard floor a track stands on, never sinks into
+    if (groundModel?.mode !== 'physical') (aerial.uniforms as unknown as VehicleGroundOcclusionUniforms).uVehGroundR6.value.w = 0;
+    updateContactShadowUniforms(aerial.uniforms, camera, scene, lightFx.contactShadows,
+      lightFx.contactShadows || lightFx.vehicleOcclusion);
+    // (2026-10-09) the structures' ground occlusion rides the contact-shadow lever (the desktop light effects) and reads the
+    // same rig uniforms, which the line above refreshes whenever the lever is on
+    updateStructureGroundUniforms(aerial.uniforms, scene, renderer, lightFx.contactShadows);
+    aerial.uniforms.uVehOcc.value = lightFx.vehicleOcclusion ? 1 : 0;
+    sunShafts.update(lightFx.sunShafts);
+    lensFlare.update(lightFx.lensFlare);
+    lensFlare.clearTarget = !lightFx.sunShafts;
+    grade.uniforms.uLightFx.value = lightFx.sunShafts || lightFx.lensFlare ? 1 : 0;
+  }
+
   /** Complete allocation-free post transaction for one rendered frame. */
+  /** The split screen's views for the frame renderViews is drawing (null: one view, the whole canvas). */
+  let viewPlan: { views: readonly PostView[]; beforeView: (index: number) => void } | null = null;
+  const _viewNative = new THREE.Vector2();
+
   function renderFrame(dt: number, frameWallDtSeconds = dt): void {
+    if (viewPlan) { renderViewFrames(dt, frameWallDtSeconds, viewPlan); return; }
+    if (viewOutput) {
+      // the split screen ended: the chain takes the whole canvas again
+      viewOutput = null;
+      if (fullCssW > 0 && fullCssH > 0) applySize(fullCssW, fullCssH);
+    }
+    renderChain(dt, frameWallDtSeconds, true);
+  }
+
+  function renderViewFrames(dt: number, frameWallDtSeconds: number,
+    plan: { views: readonly PostView[]; beforeView: (index: number) => void }): void {
+    const { views } = plan;
+    if (!views.length) return;
+    const ratio = renderer.getPixelRatio();
+    const first = views[0];
+    const outW = Math.max(1, Math.round(first.width * ratio));
+    const outH = Math.max(1, Math.round(first.height * ratio));
+    if (!viewOutput || viewOutput.width !== outW || viewOutput.height !== outH || cssW !== first.width || cssH !== first.height) {
+      viewOutput = { width: outW, height: outH };
+      applySize(Math.max(16, first.width), Math.max(16, first.height));
+    }
+    const canvasH = renderer.getDrawingBufferSize(_viewNative).y / ratio;
+    const priorScissorTest = renderer.getScissorTest();
+    // one shadow fit for every view (docs/COUCH-MODE.md "The couch tier"): the cascades are fitted once a frame
+    // (lighting.update) and three renders them inside each renderer.render; the first view's draw renders them and every
+    // later view samples the same maps
+    const shadowMap = renderer.shadowMap;
+    const priorShadowAuto = shadowMap.autoUpdate;
+    const priorShadowNeeds = shadowMap.needsUpdate;
+    // and one pass over the scene graph's world matrices: nothing moves between the views (a view changes only its own
+    // camera, posed and updated by beforeView, and visibility), so every later view's draws reuse the first view's
+    const priorMatrixAuto = scene.matrixWorldAutoUpdate;
+    // the gutters and any spare cell hold no stale frame: the canvas is cleared once, then each view draws its own rect
+    renderer.setRenderTarget(null);
+    renderer.setScissorTest(false);
+    renderer.clear(true, true, false);
+    try {
+      for (let index = 0; index < views.length; index++) {
+        const view = views[index];
+        const bottom = canvasH - view.y - view.height;
+        renderer.setViewport(view.x, bottom, view.width, view.height);
+        renderer.setScissor(view.x, bottom, view.width, view.height);
+        renderer.setScissorTest(true);
+        plan.beforeView(index);
+        viewEndsFrame = index === views.length - 1;
+        if (index === 1) { shadowMap.autoUpdate = false; shadowMap.needsUpdate = false; scene.matrixWorldAutoUpdate = false; }
+        renderChain(dt, frameWallDtSeconds, index === 0);
+      }
+    } finally {
+      shadowMap.autoUpdate = priorShadowAuto;
+      shadowMap.needsUpdate = priorShadowNeeds;
+      scene.matrixWorldAutoUpdate = priorMatrixAuto;
+      viewEndsFrame = true;
+      renderer.setScissorTest(priorScissorTest);
+      renderer.setViewport(0, 0, renderer.getDrawingBufferSize(_viewNative).x / ratio, canvasH);
+    }
+  }
+
+  function renderChain(dt: number, frameWallDtSeconds: number, governs: boolean): void {
     // A governor resize must land before any pass reads resolution uniforms.
     // Animation stays bounded; cadence and hitch filtering need actual time.
-    dynGovern(adaptiveFrameSeconds(dt, frameWallDtSeconds));
+    if (governs) dynGovern(adaptiveFrameSeconds(dt, frameWallDtSeconds));
     updateAerialZoom();
-    grade.uniforms.uExposure.value = scene.userData.postExposure || 1;
-    aerial.uniforms.uCloudShade.value = scene.userData.cloudShadeAmp ?? CLOUD_SHADE_DEFAULT;
+    updateOutputGrade();
+    grade.uniforms.uThermal.value = camera.userData.sensorVision ?? (camera.userData.thermalFlight === true ? (camera.userData.flightVision ?? 1) : 0);
+    grade.uniforms.uThermalPixel.value.set(1/sceneTarget.width,1/sceneTarget.height);
+    // (2026-10-05, the gauntlet's wave 93 on Whiteout: "soft dark-grey blotches stain the snowfield ... cloud shadows that a
+    // solid overcast cannot cast"): the world-anchored patchiness follows no cloud — under a closed deck it goes, by the
+    // light model's overcast
+    aerial.uniforms.uCloudShade.value = (scene.userData.cloudShadeAmp ?? CLOUD_SHADE_DEFAULT)
+      * (1 - Math.min(1, Math.max(0, (scene.userData.lightModel as { overcast?: number } | undefined)?.overcast ?? 0)));
     updateScopeGrade();
     updateAerialFogColors();
     updateAerialCameraBasis();
+    updatePostLightFx();
+    // round 68 (2026-09-24): the volumetric cloud layer marches its slot and resolves its history before the
+    // scene draws (src/engine/volumetricClouds.ts; the sky rig publishes it, null on the mobile tier / ?clouds=off)
+    // (2026-10-02: with the haze layer's datum, so the clouds' aerial law sees the same layer from the camera's height)
+    // (2026-10-03: and the scene depth the last frame resolved, so every cloud layer ends at a surface past the dome)
+    scene.userData.volumetricClouds?.beforeSceneRender(renderer, camera, dt, sceneTarget.width, sceneTarget.height, aerial.uniforms.uHazeDatum.value, sceneTarget.depthTexture);
     // Only this complete frame transaction can bypass LateFX's input copy.
     // Individual warm/debug renders deliberately keep the original path.
     const passes = composer.passes;
@@ -2471,6 +3377,12 @@ export function createPost(
       && passes[2] === gtao && passes[3] === lateFx
       && sceneAA.enabled && aerial.enabled && lateFx.enabled;
     const directColor = canonicalPrefix && !gtao.enabled && lateFx.softState?.isActive();
+    const jittered = taa.enabled;
+    if (jittered) {
+      const [jx, jy] = taaJitterOffset(taaFrame++);
+      applyProjectionJitter(camera.projectionMatrix, jx, jy, sceneTarget.width, sceneTarget.height);
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+    }
     if (canonicalPrefix) sceneAA.beginMatrixFrame(renderer);
     else sceneAA.endMatrixFrame();
     aerial.beginDirectColorFrame(directColor ? lateTarget : null);
@@ -2481,6 +3393,7 @@ export function createPost(
       endStaticDrawRangeFrame(rangeMarker);
       sceneAA.endMatrixFrame();
       aerial.endDirectColorFrame();
+      if (jittered) camera.updateProjectionMatrix(); // the unjittered projection for everything after the render
     }
   }
 
@@ -2493,7 +3406,11 @@ export function createPost(
     applyAoSampling(preset);
     msaaSamples = samplesForPreset(preset);
     sceneAA.setSamples(msaaSamples);
+    taaEnabled = !!preset.taa;
+    applyTemporalAA();
+    upscaler.rcasMinScale = preset.rcasMinScale ?? RCAS_MIN_SCALE;
     publishAAState();
+    resolveLightFx();
     // perf-governor r1: a preset switch is a new baseline — release every
     // session trim (the new tier's own levers take over) and recompute AO.
     resetGovernorState();
@@ -2502,51 +3419,22 @@ export function createPost(
   return {
     composer,
 
+    /** Settles once the lazily loaded passes (SMAA) hold their places in the chain; the boot awaits it before warming. */
+    ready: smaaReady,
+
     /** Last successful complete transaction; retained across skipped frames.
      * Individual warm/debug pass renders do not replace this receipt.
      */
     get lastCompletedFrame() { return frameAccounting.lastCompletedFrame; },
 
     /**
-     * Compile and allocate the active post chain one pass per browser frame.
-     * A first EffectComposer.render() links every fullscreen program in one
-     * JavaScript task, which can freeze a cold ANGLE session for hundreds of
-     * milliseconds even though the boot veil is visible. Running the same
-     * passes individually preserves every shader and render target while
-     * giving the browser a paint opportunity between independent programs.
-     * The following normal render produces the exact complete frame.
+     * Compile and allocate the active post chain one pass per browser frame (postLazyPasses.ts): a first
+     * EffectComposer.render() links every fullscreen program in one task, which can freeze a cold ANGLE session for
+     * hundreds of milliseconds. Each pass renders alone inside its own synchronous transaction, so a frame presented
+     * between steps sees the whole chain; an overlapping call returns the running warm.
      */
-    async warmFirstFrame(yieldBeforePass = null) {
-      const passes = composer.passes;
-      const enabled = passes.map((pass) => pass.enabled);
-      const renderToScreen = composer.renderToScreen;
-      const timings = [];
-      try {
-        composer.renderToScreen = false;
-        for (const pass of passes) pass.enabled = false;
-        for (let index = 0; index < passes.length; index++) {
-          if (!enabled[index]) continue;
-          const pass = passes[index];
-          if (yieldBeforePass) {
-            const label = pass.constructor?.name || `post-pass-${index + 1}`;
-            await yieldBeforePass(label);
-          }
-          const startedAt = performance.now();
-          pass.enabled = true;
-          composer.render(1 / 60);
-          pass.enabled = false;
-          timings.push({
-            label: pass.constructor?.name || `post-pass-${index + 1}`,
-            ms: Math.round(performance.now() - startedAt),
-          });
-        }
-      } finally {
-        composer.renderToScreen = renderToScreen;
-        for (let index = 0; index < passes.length; index++) {
-          passes[index].enabled = enabled[index];
-        }
-      }
-      return timings;
+    warmFirstFrame(yieldBeforePass = null) {
+      return smaaReady.then(() => warmFirstFrameNow(composer, grade, yieldBeforePass));
     },
 
     /**
@@ -2558,6 +3446,13 @@ export function createPost(
      * @returns {void}
      */
     render: frameAccounting.render,
+
+    renderViews(dt, frameWallDtSeconds, views, beforeView) {
+      viewPlan = { views, beforeView };
+      // through the chain's one render entry (`render`, as the object holds it now): a probe that wraps it (the frame-pass
+      // timer) sees a split frame as one frame
+      try { this.render(dt, frameWallDtSeconds); } finally { viewPlan = null; }
+    },
 
     /**
      * Resize the whole chain. Pass CSS-pixel dimensions; the composer applies
@@ -2572,12 +3467,21 @@ export function createPost(
       qualityPolicy.reconcileDynamicScaleFloor(
         dynamicScaleFloor(renderer.getPixelRatio(), preset),
       );
-      applySize(w, h);
+      // (black-screen-228 RC2) never below 16 CSS px (viewportRuntime.ts MIN_VIEWPORT_CSS_PX)
+      fullCssW = w > 16 ? w : 16;
+      fullCssH = h > 16 ? h : 16;
+      // a split screen keeps the chain at its view's size; its next frame re-fits the views, and the frame after it ends
+      // gives the chain this size back (renderFrame)
+      if (!viewOutput) applySize(fullCssW, fullCssH);
     },
 
     /** Allocate the late-FX color/depth targets behind a loading screen. */
     prepareSoftParticles() {
       lateFx.prepare(renderer);
+    },
+
+    warmLateFxDraw() {
+      lateFx.warmDraw(renderer);
     },
 
     /**
@@ -2597,12 +3501,18 @@ export function createPost(
     lateFx,
     aerial,
 
-    /** Scene-only hardware AA. Display-space SMAA + FSR1 follow it. */
-    get msaaSamples() { return msaaSamples; },
+    /** Scene-only hardware AA (what the scene target holds: the guard's H3 may lower it for one battle). */
+    get msaaSamples() { return sceneTarget.samples; },
+    taa,
+    get taaEnabled() { return taaEnabled; },
+    holdTemporalAA(reason) { return taaHolds.acquire(reason); },
 
     /** Live dynamic-resolution scale (1 = full preset resolution). Probe/
      * settings-UI observability for the governor above; read-only. */
     get dynScale() { return qualityPolicy.dynamicScale; },
+
+    /** The governor's sampled GPU frame time (ms; null before a sample or without the timer extension). */
+    get gpuFrameMs() { return gpuFrameTimer?.lastMs ?? null; },
 
     /**
      * QA hook (engine-aa r1): pin the governor at a fixed scale so dpr-2
@@ -2649,21 +3559,44 @@ export function createPost(
      * @param {boolean} suspended
      * @returns {void}
      */
-    setAdaptiveSuspended(suspended) {
-      const next = !!suspended;
-      if (next === adaptiveSuspended) return;
-      adaptiveSuspended = next;
-      renderer.domElement.dataset.adaptiveSuspended = String(next);
-      resetGovernorState();
+    setGroundHeightSource(source) {
+      groundHeightAt = source;
     },
+
+    setAdaptiveSuspended(suspended) {
+      adaptiveHolds.set('loading', !!suspended);
+    },
+
+    setAdaptiveHold(reason, held) {
+      adaptiveHolds.set(reason, !!held);
+    },
+
+    holdAdaptive(reason) {
+      return adaptiveHolds.acquire(reason);
+    },
+
+    get adaptiveSuspended() { return adaptiveSuspended; },
+
+    get adaptiveHoldReasons() { return adaptiveHolds.reasons(); },
 
     /** New scene workload = fresh crisp baseline; no low-resolution state may
      * leak from a battle into the garage (or vice versa). */
     resetAdaptiveResolution() {
+      // a new workload: the open tier trial's evidence no longer compares (the tier it cut stays)
+      qualityPolicy.abandonTierTrial();
       resetGovernorState();
     },
 
     /** QA hook (probes): force a trim rung, bypassing the strike windows. */
     forcePerfTrim(level) { setPerfTrim(level); },
+
+    /** Round 69: the resolved light effects and their passes (probes, A/B runs). */
+    get lightFx() { return lightFx; },
+    sunShafts,
+    lensFlare,
+    setLightFx(overrides) {
+      lightFxOverrides = overrides ? { ...overrides } : null;
+      resolveLightFx();
+    },
   };
 }

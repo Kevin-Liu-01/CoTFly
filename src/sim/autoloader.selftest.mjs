@@ -9,6 +9,8 @@ import {
   startReload,
   tickReload,
 } from './damage.ts';
+import { FIRE_CYCLE_FLOOR_S, ROTARY_FIRE_CYCLE_FLOOR_S, createRotaryShotThinning } from './fireCycleFloor.ts';
+import { SIM_DT } from './movement.ts';
 
 function makeSpec(overrides = {}) {
   const base = {
@@ -106,8 +108,9 @@ function makeSpec(overrides = {}) {
   tickReload(combat, 3);
   selectShell(combat, 1, spec);
   assert.equal(combat.shellSlot, 1);
-  assert.equal(combat.magazine.rounds, 0);
-  assert.equal(combat.reload.kind, 'magazine');
+  assert.equal(combat.magazine.rounds, 2, 'switching ammo preserves the partial magazine');
+  assert.equal(combat.reload.kind, 'ready');
+  assert.equal(combat.reload.t, 0);
 }
 
 {
@@ -126,9 +129,9 @@ function makeSpec(overrides = {}) {
   assert.equal(combat.magazine.rounds, 2);
   selectShell(combat, 2, spec);
   const launcher = combat.reload;
-  assert.equal(launcher.t, 2.5);
-  assert.equal(launcher.kind, 'shell',
-    'selecting the ATGM begins its complete launcher reload immediately');
+  assert.equal(launcher.t, 0);
+  assert.equal(launcher.kind, 'ready',
+    'selecting an unfired ATGM keeps its launcher ready');
   tickReload(combat, 2.5);
   startPostShotReload(combat, spec);
   assert.equal(combat.magazine.rounds, 2,
@@ -146,12 +149,12 @@ function makeSpec(overrides = {}) {
 
   selectShell(combat, 0, spec);
   assert.equal(combat.reload, combat.gunReload);
-  assert.equal(combat.reload.t, 21,
-    'switching back to cannon ammunition restarts a complete magazine reload');
+  assert.equal(combat.reload.t, 18.5,
+    'switching back preserves the cannon magazine reload progress');
   tickReload(combat, 4);
   selectShell(combat, 1, spec);
-  assert.equal(combat.reload.t, 21,
-    'changing cannon ammunition discards partial progress and starts the whole reload');
+  assert.equal(combat.reload.t, 14.5,
+    'changing ammo in the same cannon preserves the shared reload progress');
   tickReload(combat, 21);
   assert.equal(combat.magazine.rounds, 3);
   assert.equal(combat.reload.kind, 'ready');
@@ -206,6 +209,52 @@ function makeSpec(overrides = {}) {
   assert.equal(combat.magazine.rounds, 1);
   assert.equal(combat.reload.totalS, 0.05,
     'invalid intra-magazine duration clamps while rounds remain in the magazine');
+}
+
+// release 270, the rotary floor (fireCycleFloor.ts): a gun marked `rotary` cycles once a tick, the fixed step itself, and
+// the step that ticks the reload before it fires fires it again on the next tick: one round a tick, 60 a second. The same
+// authored cycle on a gun without the mark stays at the 0.05 s floor, three ticks.
+{
+  assert.equal(ROTARY_FIRE_CYCLE_FLOOR_S, SIM_DT, 'the rotary floor is the simulation step');
+  assert.equal(FIRE_CYCLE_FLOOR_S, 0.05, 'every other gun keeps its floor');
+  const shotsInOneSecond = (autoloader) => {
+    const spec = makeSpec({ gun: { reloadS: 2, autoloader, shells: [{ name: 'M53 API', type: 'AP', caliberMm: 20 }] } });
+    const combat = createCombatState(spec);
+    let shots = 0;
+    for (let tick = 0; tick < 60; tick++) {
+      tickReload(combat, SIM_DT);
+      if (combat.reload.t > 0 || combat.magazine.rounds <= 0) continue;
+      shots++;
+      startPostShotReload(combat, spec);
+    }
+    return { shots, combat };
+  };
+  const rotary = shotsInOneSecond({ magazineSize: 300, intraClipS: SIM_DT, fullReloadS: 2, rotary: true });
+  assert.equal(rotary.shots, 60, 'a rotary gun fires once a tick');
+  assert.equal(rotary.combat.reload.totalS, SIM_DT, 'its cycle is the step');
+  assert.equal(rotary.combat.magazine.rounds, 240, 'one round of the burst a tick');
+  assert.equal(shotsInOneSecond({ magazineSize: 300, intraClipS: 0, fullReloadS: 2, rotary: true }).combat.reload.totalS,
+    2, 'an unauthored rotary cycle falls back to the gun reload above the floor');
+  const held = shotsInOneSecond({ magazineSize: 300, intraClipS: SIM_DT, fullReloadS: 2 });
+  assert.equal(held.shots, 20, 'the same cycle without the mark: every third tick');
+  assert.equal(held.combat.reload.totalS, 0.05, 'held at the 0.05 s floor');
+  assert.equal(shotsInOneSecond({ magazineSize: 300, intraClipS: SIM_DT, fullReloadS: 2, rotary: false }).shots, 20,
+    'rotary is opt-in');
+}
+
+// ... and its presentation at the floor's density (createRotaryShotThinning): the flash, report and kick of every third
+// round at one round a tick; a gun at the floor is never thinned; shooters apart; a clock run back starts over
+{
+  const thin = createRotaryShotThinning();
+  const full = [];
+  for (let tick = 0; tick < 60; tick++) if (!thin('m163_a', tick * SIM_DT)) full.push(tick);
+  assert.equal(full.length, 20, 'one round in three in full');
+  assert.deepEqual(full.slice(0, 4), [0, 3, 6, 9], 'every third tick');
+  const floor = createRotaryShotThinning();
+  for (let shot = 0; shot < 40; shot++) assert.equal(floor('gepard', shot * FIRE_CYCLE_FLOOR_S), false, 'the floor in full');
+  assert.equal(thin('m163_b', 59 * SIM_DT), false, 'another shooter in full');
+  assert.equal(thin('m163_a', 0), false, 'a new battle starts the shooter over');
+  assert.equal(thin('m163_a', SIM_DT), true, '... and thins from there');
 }
 
 {
@@ -274,8 +323,8 @@ function makeSpec(overrides = {}) {
   assert.equal(selectShell(legacySelect, 1.9), true,
     'legacy selection without a spec truncates a fractional slot');
   assert.equal(legacySelect.shellSlot, 1);
-  assert.equal(legacySelect.reload.t, legacySelect.reload.totalS,
-    'legacy selection without reload channels restarts the active timer');
+  assert.equal(legacySelect.reload.t, 0,
+    'legacy selection without reload channels preserves the active timer');
 }
 
 {
@@ -305,7 +354,8 @@ function makeSpec(overrides = {}) {
   assert.equal(guided.reload.totalS, 7.2, 'red missile rack slows a guided launcher ×1.8');
 
   selectShell(guided, 0, guidedSpec);
-  startPostShotReload(guided, guidedSpec);
+  guided.magazine.rounds = 2;
+  startMagazineReload(guided, guidedSpec);
   assert.equal(guided.reload.totalS, guidedSpec.gun.autoloader.fullReloadS,
     'missile-rack damage does not slow conventional cannon ammunition');
 }
@@ -393,10 +443,15 @@ function makeSpec(overrides = {}) {
 await import('../vehicles/tankFactory.ts');
 const { getSpec } = await import('../vehicles/specs.ts');
 for (const [id, capacity, cycleS, reloadS] of [
-  ['leclerc', 3, 2.4, 16.5],
-  ['leclerc_xlr', 3, 2.2, 15.5],
-  ['amx56', 3, 2.0, 14.5],
-  ['type90', 3, 2.2, 18.5],
+  // balance-265 (FAIRNESS-265, tiers IX and X): the Leclerc S2, SXXI and XLR and the AMX 56 (the S2's gun) take the Type
+  // 90's 9 s refill: the 3-round clip was still refilling when they died (fleetBalancePass autoloaderCycle)
+  ['leclerc_s2', 3, 2.4, 9],
+  ['leclerc_sxxi', 3, 2.2, 9],
+  ['leclerc_xlr', 3, 2.4, 9],
+  ['amx56', 3, 2.4, 9],
+  ['leclerc_s1', 3, 2.0, 14.5],
+  // balance-263 (FAIRNESS-263, tier VIII): the Type 90 family's 3-round clip refills in 9 s (fleetBalancePass autoloaderCycle)
+  ['type90', 3, 2.2, 9],
   ['pl01', 3, 2.2, 15],
   ['pl01_105', 4, 1.8, 13.5],
   ['carro45t', 4, 2.5, 21],

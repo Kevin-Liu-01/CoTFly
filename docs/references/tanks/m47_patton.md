@@ -1,5 +1,95 @@
 # M47 Patton — reference packet
 
+## Release 262 rebuild — current status (2026-10-27)
+
+- Owner: "also should update/redesign the m47, m46, and m48 pattons"; for the batch, "based on proper historical
+  referrences so they will no longer look so chungus".
+- Implementation: the M46 hull with the M47's 60° glacis, the T42-derived turret (sloped nose, stepped long bustle,
+  stereo rangefinder ears), the narrow rotor shield and the 90 mm M36 in `src/vehicles/profiles/pattonCast.ts`
+  (`buildM47CastSteps`); the old `m47Cast` path is deleted. The August 2026 "lower turrets" pass had compressed this
+  casting to 0.65 of its height; the record below describes the retired builds.
+
+| Source key | Source |
+|---|---|
+| TM718A | TM 9-718A, 90-mm Gun Tank M47 (Jan 1952), https://archive.org/details/Tm9-718a — par. 4d, 5 (tabulated data), 248 (suspension), fig. 338 |
+| WP47 | https://en.wikipedia.org/wiki/M47_Patton (TM 9-2350-200-12, 1958; Hunnicutt 2015 p.425) |
+| AFV47 | https://afvdatabase.com/usa/m47patton.html |
+| TE-T42 | https://tanks-encyclopedia.com/coldwar/US/90mm-gun-tank-T42/ |
+| Photos | Commons: `Latrun_220917_M47_Patton_01.jpg` (CC BY-SA 4.0, Oren Rozen); `Brussels_military_museum_210422_Patton.jpg` (CC BY-SA 4.0, Oren Rozen); `M47_Patton_in_the_Musée_des_Blindés.jpg` (CC0); `M47_Patton_Fort_Meade.jpg` (CC0) |
+| Oracle | `/models/tanks/community/recovered/m47_patton.glb` (Bergman, local-only, turret re-seated) |
+
+| Item | Release 260 build | Source | Release 262 build |
+|---|---|---|---|
+| Hull length | 6.391 | 250 5/16 in = 6.358 m | tail -4.18 to toe 2.15 (6.33); 6.47 over the fittings |
+| Width | 3.51 | 138 1/4 in = 3.512 m | 3.513 |
+| Height | 3.300 | 131 in (3.327 m) with MG; 116 5/16 in (2.954 m) without | roof 2.80, cupola 2.96, M2 on the cupola (spec 3.35) |
+| Turret casting | 2.36 W × 0.80 H × 3.98 L, roof 2.50 (squashed 0.65) | T42 turret, ring 73 in | 2.02 W × 1.06 H × 3.41 L; floor 1.74, roof 2.80, bustle 2.60 to -2.67 |
+| Rangefinder ears | blister pads | stereoscopic rangefinder ends, both cheeks, upper front | armoured blisters at z 0.10, y 2.36 with lenses |
+| Gun axis / trunnion | 1.916 at z 1.30 | ~81 in (2.06 m) | 2.07 at z 0.48 |
+| Gun | M36, evacuator mid-tube, wide deflector | 90 mm M36 (T119E1), L/50; evacuator behind the muzzle device; cylindrical (T) blast deflector | tube to 4.33 (8.51 overall), evacuator 3.36-3.94, T deflector across the muzzle |
+| Gun limits | +20 / -9 | +19; -5 (TM 9-718A, 1952) or -10 (TM 9-2350-200-12, 1958; Hunnicutt) | +19 / -10 (the later standard) with a measured depression curve |
+| Road wheels | 6, r 0.31 | 6 dual, ~26 in | 6, r 0.33, stations 0.78..-2.70 |
+| Return rollers | 3 | 3 dual (TM 9-718A par. 248; Latrun photo) | 3 |
+| Track-tension wheel | none | auxiliary tension idler behind the last road wheel | yes, r 0.20 at z -3.25 |
+| Track | 0.60 | T80E6/T84E1, 23 in on 110 in centres | 0.584 on 2.794 centres |
+| Glacis | — | 4 in at 60° from vertical | 60° |
+| Bow MG | yes | .30 cal M1919A4 ball mount, right bow | yes, right |
+| Mufflers | fender drums | longer mufflers on the rear fenders than the M46 | 0.83 m drums in the rear corners |
+
+### Rebuilt against the gate's reference model (2026-10-28)
+
+The first release-262 build followed the tables and photographs alone and scored 8.6 against the geometry gate's
+reference (the recovered GLB, width-normalised; main's slab build had scored 91.0). The reference is a sound M47 (the
+T42-derived turret's long flanks and chamfered shoulders, the bustle, the hull and running gear agree with the Latrun
+and Brussels photographs), so the castings and running gear now follow it, measured in the gate's frame; every part
+stays a first-party closed casting or fitting.
+
+| Item | First release-262 build | Rebuilt to the reference |
+|---|---|---|
+| Turret | floor 1.67, roof 2.76, 0.94-1.00 over the ring, a cone to the nose at 0.74 | floor 1.63, roof 2.72, 1.10 over the ring with near-vertical flanks to 2.30 and a straight chamfer to a 0.60 m roof edge, nose to 1.10 |
+| Bustle | to -2.67 with a basket behind it to -3.00 and side bins | casting to -2.70 carrying its stowage (0.73 wide at 2.1-2.4); no basket, no bins |
+| Basket | 0.92 m drum, flattened by the turret seat | 0.69 m drum down to 0.84 m |
+| Rangefinder | blisters standing off each cheek | ports flush in the cheeks; a stowage rail along each flank at 2.22 |
+| Gun shield | r 0.38, 0.64 wide, trunnion z 0.48 | r 0.52, 0.80 wide, trunnion z 0.55 |
+| M2 | on the cupola | on a post between the cupola and the centre line (z -0.84 to 0.81, top 3.39), chest on its left, cradle off the cupola |
+| Cupola | r 0.30 at (-0.52, -0.95) | r 0.40 at (-0.46, -0.72) |
+| Ventilator | left rear roof | on the bustle roof's centre line, r 0.23 |
+| Antennas, lift eyes | two whips, four eyes | none (the reference carries neither) |
+| Glacis | knee 1.28, toe 2.15 at 1.12 | knee 0.92 at 1.61, toe 2.01 at 1.00 (the reference's 60° plate), nose 0.04 deep |
+| Fenders | 1.56 with 0.22 boxes | 1.40 with 0.26 boxes to 1.66 along its length, sloping down at both ends (at the rear it stays level to -3.85 and turns down behind the sprocket's wrap, where the reference's straight ramp from -3.60 cut through the track); rear flaps under the fender's overhang only (x 1.33-1.70: across the whole track they closed a plan pocket with the hull's corner); a box on the outer edge |
+| Mufflers | drums on the rear fenders | none (the reference has none) |
+| Track | 0.584 on 2.794 centres | 0.64 on 2.72 centres |
+| Sprocket / idler | (-3.78, 0.92) / (1.78, 0.80) | (-3.65, 1.04) / (1.64, 0.88) |
+| Gun | r 0.112-0.075, M36 0.54 wide, muzzle 4.33 | r 0.125-0.095, M36 crossbar 0.68 and front block 0.49 (the reference's), muzzle 4.40 |
+| Headlights | on the glacis | big groups on brackets ahead of the nose, guards to z 2.09 with a middle rod (an open guard window read as a plan hole) |
+
+
+### Release 264 detail pass (2026-10-28)
+
+Release 262 landed at gate 84.9 against the 90 floor (Main's ruling (a), gate owed). The 264 pass first rebuilt the
+turret's section to the reference's (a lower band under a stowage ledge and a 0.94 m upper wall): that build passed the
+real gate at 90.4, but a blind A/B critic against the Latrun and Saumur photographs preferred the 262 casting, 4 of 5
+("one smooth casting, widest near the bottom; no ledge in either photo"), so the 262 section stays and the pass keeps
+only what the photographs carry too:
+
+| Item | Release 262 | Release 264 | Evidence |
+|---|---|---|---|
+| Turret section | flanks 1.10 to 2.30, a straight chamfer to a 0.60 m roof edge at 2.72 | unchanged (the reference's ledged section reads as a separate pod on the real turret's smooth casting) | A/B critic, `~/cot-lanes/patton-262-evidence/critic264/ab/` |
+| Rangefinder ears | blisters at y 2.36, z 0.10 | high on the cheeks at y 2.52, z 0.20 | the photos' ears at the top front of each side |
+| Cupola | r 0.40 round at (-0.46, -0.72) | an oval 0.68 by 0.95 (r 0.34, stretched 1.40 fore and aft) at (-0.43, -0.78) | the reference's footprint x -0.79..-0.08, z -1.26..-0.30 |
+| Bustle | the casting to -2.70, no rack | the stowage rack on its tail (-2.66 to -2.80, 1.20 wide, floor 2.04 at the casting's bottom edge, rail 2.22) | the Latrun photo's rack; the reference's rear floor rail at -2.77 |
+| Bustle roof | the ventilator dome | the dome kept; the radio antenna's round mount ahead of it on the right (top 2.80) | the reference's 2.80 item at x -0.4..-0.2 |
+| Gun shield | a1 0.60 rad | a1 0.45 rad (its top 2.31 at the face, falling to the gun) | the reference's top falling 2.38 to 2.27 over z 0.90-1.09 |
+| Rear | plate at -4.10 to 0.70 | plate at -4.00 under the engine grilles' overhang to -4.16 (deep outer doors, the centre bay at half depth), the tail lights on its face, eyes and pintle on the plate under it | the reference's rear: y 1.0-1.54 to -4.16 across the width, nothing below 1.0 aft of -4.0 |
+| Headlights | groups ahead of the nose at (0.72, 1.22, 1.92) | high on the glacis by its edges at (0.90, 1.44, 1.62), guards to z 1.81 | the Latrun photograph; the reference's groups at x 0.8-1.2, y to 1.54, z 1.45-1.83 |
+| Sprocket | hub to x 1.707 | axial scale 0.94 (inside the fender line) | |
+
+Offline gate on the landed build: 87.5 (front_whole the floor: the reference's ledged upper wall). The geometry gate stays
+owed for the M47. The critic's next M47 orders: a pointed nose wedge with a low chin and a narrow, rounded gun shield set
+into it, and upper walls sloping further in from a low, rounded widest point.
+
+## Historical record (release 260 and earlier)
+
 Exact vehicle: **90mm Gun Tank M47 Patton II** — M46 chassis with the new
 long-nosed T42-derived turret: **needle-nose front, long rear bustle overhang,
 stereoscopic M12 rangefinder blisters on both cheeks**, bow MG (last US tank

@@ -1,9 +1,11 @@
+// Big output (every film, any other file of 256 KB or more) belongs on Vercel Blob: after this tool, run `node tools/blob-media.mjs adopt --sweep` and `families --write` (media-blob-279; tools/blob-media-cutover.selftest.mjs fails while a big file is in public/media).
 // tools/marketing-shots/encode-modern-showcase.mjs
 //
 // Encodes the 30 Scene Studio source frames into lazy-loadable WebP assets and
 // publishes their presentation manifest. Uses Chromium canvas so the repo does
 // not need an additional native image dependency.
 
+import { launchGuardedBrowser } from '../browser-launch.mjs';
 import puppeteer from 'puppeteer';
 import {
   existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync,
@@ -30,7 +32,7 @@ for (const file of readdirSync(OUT)) {
   if (file.endsWith('.webp') || file === 'manifest.json') unlinkSync(join(OUT, file));
 }
 
-const browser = await puppeteer.launch({ headless: 'new', args: ['--no-sandbox'] });
+const browser = await launchGuardedBrowser(puppeteer, { headless: 'new', args: ['--no-sandbox'] });
 const page = await browser.newPage();
 await page.setContent('<canvas id="stage"></canvas>');
 

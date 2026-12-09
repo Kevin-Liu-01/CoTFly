@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createGaragePedestalRuntime } from './garagePedestalRuntime.ts';
+import { graphLabels } from '../../tools/receipt-kit.test-support.mjs';
 
 function deferred() {
   let resolve;
@@ -8,7 +9,9 @@ function deferred() {
   return { promise, resolve };
 }
 
-function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayedFrames = [] } = {}) {
+function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayedFrames = [],
+  delayedBuilds = [], buildCheckpoints = 0, failBudget = false, programSlices = 0,
+  programOutcome = null, speculativeIds = [], deviceTier = 'desktop', waitForPaint = undefined } = {}) {
   const scene = new THREE.Scene();
   const garagePosition = new THREE.Vector3(10, 5, -12);
   const debugTarget = {};
@@ -30,6 +33,12 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
   let compileCalls = 0;
   let frameCalls = 0;
   let presentationInvalidations = 0;
+  let buildYields = 0;
+  let buildClosures = 0;
+  let programPrepared = 0;
+  let programClosures = 0;
+  const prepared = new WeakSet();
+  const releasedForBattle = [];
 
   const makeVisual = (specId, options) => {
     visualOptions.push(options);
@@ -72,16 +81,56 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
 
   const runtime = createGaragePedestalRuntime({
     scene,
+    prepareVisual(visual) { prepared.add(visual.root); },
+    releaseVisual(visual) { releasedForBattle.push(visual.specId); },
     compilePrograms(root) {
+      assert.ok(prepared.has(root),'dormant presentation materials precede the first GPU submission');
       assert.ok(root);
       compileCalls += 1;
     },
+    ...(programSlices ? {
+      // FSP-01: strict first-use preparation port — each yield is one frame
+      // the runtime must wait; IteratorClose is the stale-selection contract.
+      *prepareProgramSteps(root, timing) {
+        assert.ok(prepared.has(root),'strict warm sees the final dormant material');
+        assert.ok(root);
+        assert.deepEqual(timing, {});
+        programPrepared += 1;
+        try {
+          for (let slice = 0; slice < programSlices; slice++) {
+            timing.queryCount = (timing.queryCount || 0) + 1;
+            nowMs += 5;
+            yield;
+          }
+          if (programOutcome?.throws) throw new Error(programOutcome.throws);
+          return programOutcome;
+        } finally {
+          programClosures += 1;
+        }
+      },
+    } : {}),
     garagePosition,
     podiumTopY: 0.36,
     trackAxisYawRad: Math.PI / 3,
     residentLimit,
     anisotropy: 4,
     createVisual: makeVisual,
+    *createVisualSteps(specId, options) {
+      const visual = makeVisual(specId, options);
+      let transferred = false;
+      try {
+        for (let i = 0; i < buildCheckpoints; i++) {
+          nowMs += 7;
+          yield;
+        }
+        nowMs += 3;
+        transferred = true;
+        return visual;
+      } finally {
+        buildClosures++;
+        if (!transferred) visual.dispose();
+      }
+    },
     getSpec: (specId) => ({ id: specId }),
     ensureTankBuilder: (specId) => {
       ensured.push(specId);
@@ -92,13 +141,23 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
       prebakes.push(quality);
     },
     discardSharedTextures: () => undefined,
-    createBudgetYield: () => async () => undefined,
-    nextFrame: async () => { frameCalls += 1; await delayedFrames.shift()?.promise; },
-    getDeviceTier: () => 'desktop',
+    createBudgetYield: () => async () => {
+      buildYields++;
+      // the delayed and failing yields are the post-boot switches' (the boot hero builds in slices too, 2026-10-26)
+      if (bootComplete) {
+        if (failBudget) throw new Error('frame budget failure');
+        await delayedBuilds.shift()?.promise;
+      }
+      nowMs += 11;
+    },
+    nextFrame: async () => { frameCalls += 1; if (bootComplete) await delayedFrames.shift()?.promise; },
+    waitForPaint,
+    getDeviceTier: () => deviceTier,
     getPhase: () => phase,
     isBootComplete: () => bootComplete,
     getSelectedId: () => selectedId,
     getNeighborIds: () => [],
+    getSpeculativeIds: () => speculativeIds,
     getBattlePlayer: () => player,
     getBattleEntity: (specId) => entities.get(specId),
     groundSampler: 'terrain-sampler',
@@ -125,6 +184,7 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
     visualOptions,
     disposed,
     releasedResources,
+    releasedForBattle,
     makeVisual,
     prebakes,
     ensured,
@@ -133,6 +193,10 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
     get compileCalls() { return compileCalls; },
     get frameCalls() { return frameCalls; },
     get presentationInvalidations() { return presentationInvalidations; },
+    get buildYields() { return buildYields; },
+    get buildClosures() { return buildClosures; },
+    get programPrepared() { return programPrepared; },
+    get programClosures() { return programClosures; },
     get watchdog() { return watchdog; },
     get cancelledWatchdog() { return cancelledWatchdog; },
     setPlayer(value) { player = value; },
@@ -151,6 +215,10 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
   });
   assert.equal(h.runtime.current?.specId, 'alpha');
   assert.equal(h.runtime.isOnStage(), true);
+  const initial = h.runtime.current;
+  await h.runtime.set('alpha', true);
+  assert.equal(h.runtime.current, initial, 'forced current selection retains the same hero');
+  assert.equal(h.runtime.isOnStage(), true, 'forced current selection must not park itself');
   assert.equal(h.runtime.current?.root.position.y, 5.36);
   assert.ok(h.runtime.current?.trackSeatCalls >= 1,
     'garage heroes seat their running gear on the podium');
@@ -165,24 +233,30 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
   assert.equal(h.visuals.length, 1);
   assert.equal(h.visualOptions[0].batchStatic, true,
     'garage heroes collapse exact articulation-local static draws before upload');
-  assert.equal(h.presentationInvalidations, 1,
+  assert.equal(h.visualOptions[0].eraVisualBindingReceipt, false,
+    'Garage builds keep live armor and skip the authoring-only fitted-face report');
+  assert.equal(h.presentationInvalidations, 2,
     'initial reveal invalidates the event-driven Garage frame');
 
   h.setBootComplete(true);
   h.setSelected('bravo');
   await h.runtime.set('bravo');
   assert.equal(h.runtime.current?.specId, 'bravo');
-  assert.equal(h.compileCalls, 1, 'cold interactive hero must submit its exact programs');
+  // (2026-10-26) the boot hero's programs are the Garage GPU warm's (no scene frame draws before it): its switch defers
+  // its own warm and records why; the cold interactive hero submits its exact programs
+  assert.equal(h.compileCalls, 1, 'only the post-boot hero submits its exact programs');
   assert.equal(h.frameCalls, 2, 'shader submission must settle behind two painted frames');
+  const bootLink = h.debugTarget.__GARAGE_SWITCH.find((row) => row.id === 'alpha')?.link;
+  assert.equal(bootLink?.status, 'deferred', 'the boot hero records a deferred warm, never a silent one');
   assert.equal(h.visuals[0].root.visible, false, 'outgoing hero must be parked after reveal');
-  assert.equal(h.visuals[0].root.parent, null, 'parked hero leaves the active scene graph');
-  assert.deepEqual(h.scene.children, [h.runtime.current.root]);
+  assert.ok(h.visuals[0].root.parent === null, 'parked hero leaves the active scene graph');
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([h.runtime.current.root]));
   let attachedObjects = 0;
   h.scene.traverse(() => { attachedObjects += 1; });
   assert.equal(attachedObjects, 3, 'scene + current root + mesh, down from 5 with an attached parked root');
   assert.equal(h.runtime.cacheIds.length, 2, 'detachment does not shrink the warm cache');
   assert.deepEqual(h.releasedResources, [], 'parking preserves every GPU resource');
-  assert.equal(h.presentationInvalidations, 2,
+  assert.equal(h.presentationInvalidations, 3,
     'cold hero reveal requests one immediate presentation frame');
 
   const built = h.visuals.length;
@@ -191,11 +265,11 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
   assert.equal(h.visuals.length, built, 'warm LRU selection must not rebuild the hero');
   assert.equal(h.runtime.current?.specId, 'alpha');
   assert.equal(h.runtime.current, h.visuals[0], 'cached reveal restores the exact original visual');
-  assert.deepEqual(h.scene.children, [h.visuals[0].root]);
-  assert.equal(h.visuals[1].root.parent, null);
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([h.visuals[0].root]));
+  assert.ok(h.visuals[1].root.parent === null);
   assert.equal(h.compileCalls, 1, 'cached reattachment requires no shader rewarm');
   assert.deepEqual(h.releasedResources, []);
-  assert.equal(h.presentationInvalidations, 3,
+  assert.equal(h.presentationInvalidations, 4,
     'cached hero reveal follows the same invalidation contract');
 
   h.setSelected('charlie');
@@ -213,14 +287,14 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
   h.setPlayer({ visual: fielded });
   assert.equal(h.runtime.adoptBattlePlayer('delta'), true);
   assert.equal(h.runtime.current, fielded);
-  assert.deepEqual(h.scene.children, [fielded.root], 'return mounts the fielded hero, not cached alternatives');
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([fielded.root]), 'return mounts the fielded hero, not cached alternatives');
   assert.deepEqual(fielded.root.rotation.toArray(), [
     0,
     Math.PI / 3,
     0,
     'YXZ',
   ], 'battle pitch, yaw, and roll must not leak into the garage pose');
-  assert.equal(h.presentationInvalidations, 5,
+  assert.equal(h.presentationInvalidations, 6,
     'LRU reveal and adopted battle hero each invalidate the presentation');
   h.entities.set('delta', {});
   assert.equal(h.runtime.lendToBattle('delta'), true);
@@ -312,7 +386,7 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
   assert.equal(h.runtime.hasCached('alpha'), false, 'external disposal invalidates an intentionally parked entry');
   await h.runtime.set('alpha');
   assert.notEqual(h.runtime.current, original);
-  assert.notEqual(h.runtime.current.root.children[0].geometry, resources.geometry);
+  assert.ok(h.runtime.current.root.children[0].geometry !== resources.geometry);
   assert.deepEqual(h.disposed, ['alpha']);
   original.dispose();
   assert.equal(h.runtime.hasCached('alpha'), true, 'old identity disposal cannot invalidate its replacement');
@@ -339,7 +413,7 @@ function createHarness({ residentLimit = 2, delayedBuilders = new Map(), delayed
   foreignOwner.add(original.root);
   await h.runtime.set('alpha');
   assert.notEqual(h.runtime.current, original);
-  assert.equal(original.root.parent, foreignOwner, 'an externally reparented visual is not stolen');
+  assert.ok(original.root.parent === foreignOwner, 'an externally reparented visual is not stolen');
   original.dispose();
   assert.equal(h.runtime.hasCached('alpha'), true);
   h.runtime.dispose();
@@ -362,8 +436,8 @@ async function flushMicrotasks() { for (let i = 0; i < 12; i++) await Promise.re
   frame.resolve();
   await pending;
   assert.equal(h.runtime.current.specId, 'charlie');
-  assert.equal(incoming.root.parent, null, 'superseded completed warm root detaches');
-  assert.deepEqual(h.scene.children, [h.runtime.current.root]);
+  assert.ok(incoming.root.parent === null, 'superseded completed warm root detaches');
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([h.runtime.current.root]));
   h.runtime.dispose();
 }
 {
@@ -380,7 +454,7 @@ async function flushMicrotasks() { for (let i = 0; i < 12; i++) await Promise.re
   await Promise.all([first, repeated]);
   assert.equal(h.runtime.current, incoming, 'newest cached warm continuation reuses the same object');
   assert.equal(h.visuals.length, 2);
-  assert.deepEqual(h.scene.children, [incoming.root]);
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([incoming.root]));
   assert.deepEqual(h.releasedResources, []);
   h.runtime.dispose();
 }
@@ -406,13 +480,13 @@ async function flushMicrotasks() { for (let i = 0; i < 12; i++) await Promise.re
   assert.deepEqual(player.root.position.toArray(), [84, 19, 121]);
   assert.deepEqual(player.root.rotation.toArray().slice(0, 3), [.2, .5, -.3]);
   assert.ok(player.root.matrix.equals(pose));
-  assert.equal(player.root.parent, h.scene);
+  assert.ok(player.root.parent === h.scene);
   h.runtime.trim(1);
   assert.deepEqual(h.disposed, []);
   h.setPhase('garage');
   assert.equal(h.runtime.adoptBattlePlayer('alpha'), true);
   assert.equal(h.runtime.current, player);
-  assert.deepEqual(h.scene.children, [player.root]);
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([player.root]));
   h.runtime.dispose();
 }
 {
@@ -428,7 +502,8 @@ async function flushMicrotasks() { for (let i = 0; i < 12; i++) await Promise.re
   h.runtime.dispose();
 }
 
-// Disposal cancels producers, not retained visual/GPU residency.
+// Disposal cancels producers and retires the residency the pedestal holds (2026-11-02 audit R5, round 2: this case
+// pinned the hazard the audit named, a dispose that left the cached heroes and their GPU resources in the scene).
 {
   const frame = deferred(), delayedFrames = [];
   const h = createHarness({ delayedFrames });
@@ -441,10 +516,13 @@ async function flushMicrotasks() { for (let i = 0; i < 12; i++) await Promise.re
   const incoming = h.visuals[1];
   h.runtime.dispose();
   frame.resolve(); await pending;
-  assert.equal(h.runtime.current, current);
-  assert.equal(incoming.root.parent, null);
-  assert.deepEqual(h.scene.children, [current.root]);
-  assert.deepEqual(h.releasedResources, []);
+  assert.equal(h.runtime.current, null);
+  assert.ok(incoming.root.parent === null);
+  assert.ok(current.root.parent === null, 'the shown hero leaves the scene with the pedestal');
+  assert.deepEqual(graphLabels(h.scene.children), []);
+  assert.deepEqual(h.releasedResources, ['alpha/geometry', 'alpha/material', 'alpha/texture',
+    'bravo/geometry', 'bravo/material', 'bravo/texture'], 'every hero the pedestal held frees its resources, once');
+  assert.deepEqual(h.disposed, ['alpha', 'bravo']);
   await h.runtime.set('charlie');
   h.watchdog.callback();
   assert.equal(h.visuals.length, 2);
@@ -462,7 +540,7 @@ async function flushMicrotasks() { for (let i = 0; i < 12; i++) await Promise.re
   frame.resolve(); await pending;
   assert.equal(h.runtime.current.specId, 'alpha');
   assert.equal(h.runtime.hasCached('bravo'), false);
-  assert.deepEqual(h.scene.children, [h.runtime.current.root]);
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([h.runtime.current.root]));
   h.runtime.dispose();
 }
 
@@ -482,8 +560,8 @@ async function flushMicrotasks() { for (let i = 0; i < 12; i++) await Promise.re
   frame.resolve(); await pending;
   assert.equal(h.runtime.current, replacement, 'old same-spec producer cannot replace or retire its new identity');
   assert.equal(h.runtime.hasCached('bravo'), true);
-  assert.equal(discarded.root.parent, null);
-  assert.deepEqual(h.scene.children, [replacement.root]);
+  assert.ok(discarded.root.parent === null);
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([replacement.root]));
   assert.deepEqual(h.disposed, ['bravo']);
   h.runtime.dispose();
 }
@@ -497,27 +575,270 @@ async function flushMicrotasks() { for (let i = 0; i < 12; i++) await Promise.re
   const geometry = hero.root.children[0].geometry;
   h.entities.set('bravo', {});
   assert.equal(h.runtime.lendToBattle('bravo'), false);
-  assert.equal(hero.root.parent, null, 'a different battle selection detaches the unborrowed podium hero');
+  assert.deepEqual(h.releasedForBattle, [], 'a hero that is not lent keeps its dormant presentation');
+  assert.ok(hero.root.parent === null, 'a different battle selection detaches the unborrowed podium hero');
   assert.equal(hero.root.visible, false);
   assert.equal(h.runtime.current, hero, 'detachment retains the cache identity for return');
   assert.deepEqual(h.releasedResources, [], 'scene detachment preserves the warm GPU lease');
   h.setPhase('battle');
-  assert.deepEqual(h.scene.children, [], 'the unborrowed hero contributes no battle scene resources');
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([]), 'the unborrowed hero contributes no battle scene resources');
   h.setPhase('garage');
   const parkedY = hero.root.position.y;
   h.runtime.poseCurrent();
   assert.equal(hero.root.position.y, parkedY, 'environment activation preserves the parked ownership sentinel');
   await h.runtime.set('alpha');
   assert.equal(h.runtime.current, hero);
-  assert.equal(hero.root.parent, h.scene);
+  assert.ok(hero.root.parent === h.scene);
   assert.equal(hero.root.visible, true);
-  assert.equal(hero.root.children[0].geometry, geometry);
+  assert.ok(hero.root.children[0].geometry === geometry);
   assert.equal(h.visuals.length, built, 'return reuses the exact cached geometry without rebuilding');
   h.entities.set('alpha', {});
   assert.equal(h.runtime.lendToBattle('alpha'), true);
   assert.equal(h.entities.get('alpha').visual, hero, 'matching handoff still lends the visible actor');
-  assert.equal(hero.root.parent, h.scene);
+  assert.deepEqual(h.releasedForBattle, ['alpha'],
+    'the lent hero leaves its dormant presentation before the battle warm (every entry path, not only ui:battleStart)');
+  assert.ok(hero.root.parent === h.scene);
   h.runtime.dispose();
 }
 
-console.log('garagePedestalRuntime.selftest: detached warm LRU, exact resource preservation, invalidation/disposal, matching and mismatched battle handoff and async convergence passed');
+// The old hero remains mounted through every private construction checkpoint.
+// Supersession must close the factory iterator, not cache its unfinished graph.
+for (const reason of ['selection', 'same-id', 'return-current', 'battle', 'dispose']) {
+  const pause = deferred(), delayedBuilds = [pause];
+  const h = createHarness({ delayedBuilds, buildCheckpoints: 2 });
+  await h.runtime.set('alpha');
+  const outgoing = h.runtime.current;
+  h.setBootComplete(true);
+  const pending = h.runtime.set('bravo');
+  await flushMicrotasks();
+  const privateVisual = h.visuals[1];
+  assert.ok(privateVisual.root.parent === null, `${reason}: unfinished graph stays private`);
+  assert.deepEqual(h.runtime.cacheIds, ['alpha']);
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([outgoing.root]));
+  if (reason === 'selection' || reason === 'same-id' || reason === 'return-current') {
+    await h.runtime.set(reason === 'selection' ? 'charlie' : reason === 'same-id' ? 'bravo' : 'alpha');
+  } else if (reason === 'battle') {
+    h.entities.set('alpha', {});
+    assert.equal(h.runtime.lendToBattle('alpha'), true);
+    h.setPlayer({ visual: outgoing });
+    h.setPhase('battle');
+  } else h.runtime.dispose();
+  const latest = h.runtime.current;
+  pause.resolve();
+  await pending;
+  assert.equal(h.runtime.current, latest, `${reason}: stale completion cannot replace the hero`);
+  // (2026-11-02 audit R5, round 2) the pedestal's dispose also retires the hero it showed, once
+  const retired = reason === 'dispose';
+  assert.deepEqual(h.disposed, retired ? ['alpha', 'bravo'] : ['bravo'], `${reason}: canceled resources are disposed exactly once`);
+  assert.ok(privateVisual.root.parent === null);
+  assert.equal(h.runtime.cacheIds.includes('bravo'), reason === 'same-id');
+  assert.deepEqual(graphLabels(h.scene.children), retired ? [] : graphLabels([latest.root]));
+  h.runtime.dispose();
+}
+{
+  const h = createHarness({ buildCheckpoints: 2 });
+  await h.runtime.set('alpha');
+  // (2026-10-26) the boot screen's hero builds a slice at a time too (the owner: no freeze on the boot screen)
+  assert.equal(h.buildClosures, 1, 'the boot hero builds through the private sliced factory');
+  h.setBootComplete(true);
+  await h.runtime.set('bravo');
+  const timing = h.debugTarget.__SWITCH_TIMINGS.at(-1);
+  assert.equal(timing.buildMs, 17, 'work intervals exclude scheduling waits');
+  assert.equal(timing.buildYieldMs, 22);
+  assert.equal(timing.buildCheckpointCount, 2);
+  assert.equal(timing.maxBuildStepMs, 7);
+  assert.equal(h.buildClosures, 2);
+  assert.deepEqual(h.disposed, []);
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([h.runtime.current.root]));
+  h.runtime.dispose();
+}
+{
+  const h = createHarness({ buildCheckpoints: 2, failBudget: true });
+  await h.runtime.set('alpha');
+  const outgoing = h.runtime.current;
+  h.setBootComplete(true);
+  await assert.rejects(h.runtime.set('bravo'), /frame budget failure/);
+  assert.equal(h.runtime.current, outgoing);
+  assert.deepEqual(graphLabels(h.scene.children), graphLabels([outgoing.root]));
+  assert.deepEqual(h.runtime.cacheIds, ['alpha']);
+  assert.deepEqual(h.disposed, ['bravo']);
+  assert.equal(h.buildClosures, 2, 'failed frame wait closes the private factory iterator (the boot hero\'s closed at its end)');
+  h.runtime.dispose();
+}
+
+{
+  // FSP-01: program links are prepared before reveal, one frame per slice,
+  // and the switch record carries the link receipt.
+  const h = createHarness({ programSlices: 3, programOutcome: { status: 'complete', pending: 0 } });
+  await h.runtime.set('alpha');
+  // (2026-10-26) the boot hero's links are the Garage GPU warm's (no scene frame before it)
+  assert.equal(h.programPrepared, 0, 'the boot hero defers its program warm to the Garage GPU warm');
+  h.setBootComplete(true);
+  const framesBefore = h.frameCalls;
+  await h.runtime.set('bravo');
+  assert.equal(h.compileCalls, 0, 'strict preparation replaces the submit-only fallback');
+  assert.equal(h.programPrepared, 1);
+  assert.equal(h.programClosures, 1);
+  assert.equal(h.frameCalls - framesBefore, 3, 'one frame per preparation yield');
+  assert.equal(h.runtime.current?.specId, 'bravo');
+  const record = h.debugTarget.__GARAGE_SWITCH.at(-1);
+  assert.equal(record.id, 'bravo');
+  assert.equal(record.path, 'procedural');
+  assert.deepEqual(record.link, { status: 'complete', reason: undefined, pending: 0, slices: 3, waitMs: 15,
+    timing: { queryCount: 3 } });
+  assert.ok(record.stages.compile.endMs >= record.stages.build.endMs);
+  h.runtime.dispose();
+}
+{
+  // A newer selection during the link wait stops waiting, closes the
+  // preparation iterator and parks the stale hero without revealing it.
+  const gate = deferred();
+  const h = createHarness({ programSlices: 2, programOutcome: { status: 'complete', pending: 0 },
+    delayedFrames: [gate], residentLimit: 3 });
+  await h.runtime.set('alpha');
+  h.setBootComplete(true);
+  const bravo = h.runtime.set('bravo');
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(h.programPrepared, 1, 'bravo is waiting on its first link slice');
+  const charlie = h.runtime.set('charlie');
+  await charlie;
+  assert.equal(h.runtime.current?.specId, 'charlie');
+  gate.resolve();
+  await bravo;
+  assert.equal(h.runtime.current?.specId, 'charlie', 'the stale link wait cannot replace the newer hero');
+  assert.equal(h.programPrepared, 2);
+  assert.equal(h.programClosures, 2, 'every preparation is closed exactly once');
+  const stale = h.debugTarget.__GARAGE_SWITCH.find((row) => row.id === 'bravo');
+  assert.equal(stale.path, 'aborted');
+  assert.equal(stale.abortReason, 'compile-stale');
+  assert.equal(stale.link.status, 'stale');
+  assert.ok(stale.link.slices >= 1);
+  const shown = h.debugTarget.__GARAGE_SWITCH.find((row) => row.id === 'charlie');
+  assert.equal(shown.link.status, 'complete');
+  assert.deepEqual(h.disposed, [], 'the parked stale hero stays cached');
+  h.runtime.dispose();
+}
+
+{
+  // FSP-01 R2: the quiet window constructs the adjacent card into the warm
+  // cache (built, link-prepared, parked, never shown); selecting it later is
+  // a cache hit revealed through the cached path.
+  const h = createHarness({ residentLimit: 3, speculativeIds: ['bravo'], programSlices: 1,
+    programOutcome: { status: 'complete', pending: 0 } });
+  await h.runtime.set('alpha');
+  h.setBootComplete(true);
+  h.setSelected('alpha');
+  await h.runtime.set('alpha', true);
+  assert.equal(h.delayed.length, 1, 'the reveal queues the quiet-window work');
+  h.delayed.shift().callback();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.ok(h.runtime.hasCached('bravo'), 'the adjacent card was constructed ahead');
+  assert.equal(h.runtime.current?.specId, 'alpha', 'the speculative hero is never shown on its own');
+  const speculative = h.visuals.find((visual) => visual.specId === 'bravo');
+  assert.ok(speculative.root.parent === null, 'a speculative hero waits parked and detached');
+  assert.equal(speculative.root.visible, false);
+  assert.equal(h.prebakes.at(-1), 'ai', 'the speculative build uses the Garage texture tier');
+  const record = h.debugTarget.__GARAGE_SWITCH.find((row) => row.id === 'bravo');
+  assert.equal(record.path, 'speculative');
+  assert.equal(record.revealMs, null);
+  assert.equal(record.link.status, 'complete');
+  assert.ok(record.stages.build && record.stages.compile);
+  h.setSelected('bravo');
+  await h.runtime.set('bravo');
+  assert.equal(h.runtime.current, speculative, 'the selection reuses the pre-built hero');
+  assert.equal(h.debugTarget.__SWITCH_TIMINGS.at(-1).path, 'cached');
+  assert.equal(h.runtime.isOnStage(), true);
+  assert.deepEqual(h.disposed, []);
+  h.runtime.dispose();
+}
+{
+  // A full cache of heroes the player has seen is never displaced by speculation.
+  const h = createHarness({ residentLimit: 2, speculativeIds: ['charlie'] });
+  await h.runtime.set('alpha');
+  h.setBootComplete(true);
+  h.setSelected('bravo');
+  await h.runtime.set('bravo');
+  assert.deepEqual([...h.runtime.cacheIds].sort(), ['alpha', 'bravo']);
+  assert.equal(await h.runtime.buildSpeculative('charlie'), false);
+  assert.deepEqual([...h.runtime.cacheIds].sort(), ['alpha', 'bravo'], 'shown heroes stay resident');
+  assert.deepEqual(h.disposed, []);
+  assert.equal(await h.runtime.buildSpeculative('bravo'), false, 'the selected hero is never built twice');
+  h.runtime.dispose();
+}
+{
+  // click-perf-248: a phone builds only the next card ahead (the neighbours come next first), within its residents.
+  const h = createHarness({ residentLimit: 3, deviceTier: 'mobile' });
+  await h.runtime.set('alpha');
+  h.setBootComplete(true);
+  h.setSelected('alpha');
+  assert.equal(await h.runtime.buildSpeculative('charlie', () => true, ['bravo', 'charlie']), false,
+    'a phone skips the card behind');
+  assert.equal(await h.runtime.buildSpeculative('bravo', () => true, ['bravo', 'charlie']), true,
+    'and builds the next card ahead');
+  assert.ok(h.runtime.hasCached('bravo'));
+  assert.equal(h.runtime.current?.specId, 'alpha', 'never shown on its own');
+  h.runtime.dispose();
+}
+
+{
+  // (2026-10-26) a program warm that throws says so in its switch record: the boot hero's threw unseen on every boot
+  const h = createHarness({ programSlices: 1, programOutcome: { throws: 'warm owner not initialized' } });
+  await h.runtime.set('alpha');
+  h.setBootComplete(true);
+  await h.runtime.set('bravo');
+  const link = h.debugTarget.__GARAGE_SWITCH.find((row) => row.id === 'bravo')?.link;
+  assert.equal(link?.status, 'error');
+  assert.match(link?.reason ?? '', /warm owner not initialized/);
+  assert.equal(h.runtime.current?.specId, 'bravo', 'the first visible render stays the fallback');
+  h.runtime.dispose();
+}
+
+console.log('garagePedestalRuntime.selftest: private sliced construction, cancellation, timing, program link preparation, speculative neighbors, detached warm LRU, resource preservation and battle handoff passed');
+
+{
+ const h=createHarness({deviceTier:'mobile',programSlices:2,programOutcome:{status:'complete',pending:0}});
+ await h.runtime.set('alpha');h.setBootComplete(true);
+ await h.runtime.set('bravo');
+ assert.equal(h.programPrepared,1,'mobile also prepares links before revealing a new tank');
+ assert.equal(h.debugTarget.__GARAGE_SWITCH.at(-1).link.status,'complete');
+ h.runtime.dispose();
+}
+
+{
+ const h=createHarness();h.setPhase('garage');
+ const aircraft=h.makeVisual('alpha');aircraft.root.userData.aircraftOnly=true;
+ h.setPlayer({visual:aircraft});
+ assert.equal(h.runtime.adoptBattlePlayer('alpha'),false,'a flight anchor is never adopted as the garage tank');
+ h.runtime.dispose();
+}
+
+{
+ const h=createHarness();await h.runtime.set('alpha');const tank=h.runtime.current;
+ assert.equal(h.runtime.lendToBattle('alpha',false),false);
+ assert.ok(tank.root.parent === null,'aircraft entry detaches the retained garage tank');
+ assert.equal(tank.root.visible,false);
+ await h.runtime.set('alpha');assert.ok(tank.root.parent === h.scene);assert.equal(tank.root.visible,true);
+ h.runtime.dispose();
+}
+
+// click-perf-244: an uncached hero's build starts only once the press has painted (a phone's roster press held its
+// paint for the core build's first slice); a cached hero still reveals at once.
+{
+  const paint = deferred();
+  let paints = 0;
+  const h = createHarness({ waitForPaint: () => { paints += 1; return paints === 1 ? Promise.resolve() : paint.promise; } });
+  await h.runtime.set('alpha');
+  h.setBootComplete(true);
+  const pending = h.runtime.set('bravo');
+  await flushMicrotasks();
+  assert.equal(h.visuals.filter((visual) => visual.specId === 'bravo').length, 0, 'no build before the press painted');
+  paint.resolve();
+  await pending;
+  assert.equal(h.runtime.current?.specId, 'bravo', 'the build runs once the paint resolves');
+  const waited = paints;
+  await h.runtime.set('alpha');
+  assert.equal(h.runtime.current?.specId, 'alpha', 'the parked hero returns');
+  assert.equal(paints, waited, 'a cached hero reveals without waiting for a paint');
+  h.runtime.dispose();
+}

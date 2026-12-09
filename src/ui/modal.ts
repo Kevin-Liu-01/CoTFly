@@ -4,9 +4,19 @@ import type { RuntimeValue } from '../runtimeTypes.ts';
 // locking, and the visual treatment so dialogs do not drift into bespoke
 // popovers with unreadably small type.
 
-import { FONT_STACK, FONT_COND, ensureFonts } from './fonts.ts';
+import { ensureFonts } from './fonts.ts';
 import { uiIconSVG } from './uiIcons.ts';
 import { t } from './i18n.ts';
+import { ensureStyle } from './styleLayers.ts';
+import { closeSurface, modalSurfaceOpen, openSurface, type TransientSurface } from './components/surfaceStack.ts';
+import { liftModal, MODAL_LAYER_ATTR } from './components/modalLayer.ts';
+
+/** Reduce motion: the player's choice on :root (data-motion reduce or full, src/ui/accessibilityPreferences.ts), or the
+ *  OS while they follow it. Inline: the public pages load this modal and never carry the accessibility core. */
+function reducedMotion(): boolean {
+  const choice = document.documentElement?.dataset.motion;
+  return choice === 'reduce' || (choice !== 'full' && !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+}
 
 export const MODAL_FOCUSABLE_SELECTOR = [
   'a[href]', 'button:not([disabled])', 'input:not([disabled])',
@@ -16,26 +26,41 @@ export const MODAL_FOCUSABLE_SELECTOR = [
 
 const MODAL_SIZES = new Set(['small', 'medium', 'large', 'wide']);
 
-/** Shared keyboard boundary for the modal shell and in-battle Settings. */
+/** The kit's toasts (components/notice.ts): one shown over a contained surface stays in its Tab ring. */
+const TOAST_SELECTOR = '.cot-c-notice--toast';
+
+/** Shared keyboard boundary for the modal shell, in-battle Settings and the Garage's contained surfaces. The ring is the
+ *  panel's controls, then those of any toast shown outside it over a surface below the modal layer (an error's Retry raised
+ *  over the equipment picker); Tab moves natively inside each and wraps between them. A panel on the modal layer
+ *  (modal-layer-277) stands over every toast, so its ring is its own controls: a toast under its scrim is never reached. */
 export function containModalTab(event: KeyboardEvent, panel: HTMLElement, fallback: HTMLElement): void {
   if (event.key !== 'Tab') return;
-  const focusable = [...panel.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE_SELECTOR)]
+  const reachable = (root: HTMLElement): HTMLElement[] => [...root.querySelectorAll<HTMLElement>(MODAL_FOCUSABLE_SELECTOR)]
     .filter((node) => !node.hidden && node.getClientRects().length && node.getAttribute('aria-hidden') !== 'true');
-  const first = focusable[0] || fallback;
-  const last = focusable.at(-1) || fallback;
-  const outside = !panel.contains(document.activeElement);
-  if (outside || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
-    event.preventDefault();
-    (event.shiftKey ? last : first).focus({ preventScroll: true });
-  }
+  const toasts = panel.closest(`[${MODAL_LAYER_ATTR}]`) ? []
+    : [...document.querySelectorAll<HTMLElement>(TOAST_SELECTOR)].filter((toast) => !panel.contains(toast));
+  const rings = [panel, ...toasts].map((root) => ({ root, focusable: reachable(root) }))
+    .filter((ring, index) => index === 0 || ring.focusable.length);
+  const active = document.activeElement;
+  const at = rings.findIndex((ring) => ring.root.contains(active));
+  const edge = (index: number, end: boolean): HTMLElement => {
+    const { focusable } = rings[(index + rings.length) % rings.length];
+    return (end ? focusable.at(-1) : focusable[0]) || fallback;
+  };
+  let next: HTMLElement | null = null;
+  if (at < 0) next = edge(event.shiftKey ? -1 : 0, event.shiftKey);
+  else if (event.shiftKey ? active === edge(at, false) : active === edge(at, true)) next = edge(at + (event.shiftKey ? -1 : 1), event.shiftKey);
+  if (!next) return;
+  event.preventDefault();
+  next.focus({ preventScroll: true });
 }
 export type ModalSize = 'small' | 'medium' | 'large' | 'wide';
 
-export interface ModalOpenOptions {
+interface ModalOpenOptions {
   trigger?: HTMLElement | null;
 }
 
-export interface ModalCloseOptions {
+interface ModalCloseOptions {
   restoreFocus?: boolean;
   immediate?: boolean;
 }
@@ -56,8 +81,9 @@ export interface ModalController {
   dispose(): void;
 }
 
-export interface ModalOptions {
+interface ModalOptions {
   title?: string;
+  /** Retired (owner UI rules, 2026-10-22: no eyebrows): accepted for callers, never drawn. */
   eyebrow?: string;
   subtitle?: string;
   size?: ModalSize | string;
@@ -65,6 +91,11 @@ export interface ModalOptions {
   className?: string;
   onOpen?: ((controller: ModalController) => void) | null;
   onClose?: ((controller: ModalController) => void) | null;
+  /** Whether the modal holds edits a close would drop: while it does, a press on the backdrop leaves it open (Esc and the
+   *  close button still close it, on purpose). */
+  unsaved?: (() => boolean) | null;
+  /** Its transient-surface id (src/ui/transientSurfaceRegistry.ts); 'modal' for a modal no census names. */
+  surface?: string;
 }
 
 let serial = 0;
@@ -72,77 +103,69 @@ let activeModal: ModalController | null = null;
 let savedBodyOverflow: string | null = null;
 let modalDismissGuardUntil = 0;
 
+/**
+ * Whether a modal is open (2026-11-02 audit F5): the surface stack is the one truth. Every modal made here stands on it,
+ * and so do the surfaces with their own scrim that never come through here (the Play menu, Deploy, the tech tree), which
+ * this missed. Settings is not counted: it owns its own open state, and its readers ask about a modal beside or above
+ * its panel. The 180 ms guard after a close still holds the key that closed it.
+ */
 export function isAnyModalOpen() {
   const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  return !!activeModal || now < modalDismissGuardUntil;
+  return modalSurfaceOpen('settings') || now < modalDismissGuardUntil;
 }
 
 export function normalizeModalSize(value: RuntimeValue): ModalSize {
   return typeof value === 'string' && MODAL_SIZES.has(value) ? value as ModalSize : 'medium';
 }
 
+// The one modal (SPEC 6.2): a plate over a dimmed scene, on the Premiere tokens (brand-ui 247, the consistency pass): no
+// glass, no top rule, no eyebrow; the close is a ghost icon button on the kit's tokens, and the footer's buttons are the
+// kit's own (cot-c-btn, src/ui/components/components.css; this sheet sits in the surfaces layer, over the kit's).
 const CSS = `
-.cot-modal-root{position:fixed;inset:0;z-index:10050;display:grid;place-items:center;padding:clamp(12px,3vw,38px);
-  font-family:${FONT_STACK};color:#e9eff4;opacity:0;pointer-events:none;
-  transition:opacity var(--cot-motion-base) var(--cot-ease-out)}
+.cot-modal-root,.cot-modal{box-sizing:border-box;min-width:0}
+.cot-modal-root{position:fixed;inset:0;z-index:calc(var(--z-modal) + 2);display:grid;place-items:center;padding:clamp(12px,3vw,38px);
+  font-family:var(--font-ui);color:var(--ink-1);opacity:0;pointer-events:none;
+  transition:opacity var(--dur-base) var(--ease-enter)}
 .cot-modal-root[hidden]{display:none}.cot-modal-root.is-open{opacity:1;pointer-events:auto}
-.cot-modal-backdrop{position:absolute;inset:0;background:rgba(1,4,7,.78);backdrop-filter:blur(9px) saturate(.72)}
+.cot-modal-backdrop{position:absolute;inset:0;background:oklch(from var(--scrim) l c h / .8)}
 .cot-modal{--cot-modal-max:680px;position:relative;display:flex;flex-direction:column;width:min(100%,var(--cot-modal-max));
-  max-height:min(88vh,900px);overflow:hidden;border:1px solid rgba(165,183,198,.28);border-top-color:rgba(240,176,74,.76);
-  background:linear-gradient(155deg,rgba(16,23,29,.99),rgba(5,8,11,.995));box-shadow:0 28px 90px rgba(0,0,0,.76);
-  transform:translateY(12px) scale(.992);
-  transition:transform var(--cot-motion-slow) var(--cot-ease-drawer)}
-.cot-modal-root.is-open .cot-modal{transform:translateY(0) scale(1)}
+  max-height:min(88vh,900px);overflow:hidden;border-radius:var(--plate-radius);background:var(--surface-plate);box-shadow:var(--e4);
+  transform:translateY(12px);transition:transform var(--dur-screen) var(--ease-enter)}
+.cot-modal-root.is-open .cot-modal{transform:none}
 .cot-modal[data-size='small']{--cot-modal-max:500px}.cot-modal[data-size='large']{--cot-modal-max:900px}
 .cot-modal[data-size='wide']{--cot-modal-max:1120px}
-.cot-modal::before{content:"";position:absolute;z-index:3;left:0;top:0;width:96px;height:2px;
-  background:linear-gradient(90deg,#f0a030,rgba(240,160,48,0));pointer-events:none}
-.cot-modal__header{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:18px;
-  padding:20px clamp(18px,3vw,30px) 17px;border-bottom:1px solid rgba(165,183,198,.17);background:rgba(8,12,16,.88)}
-.cot-modal__eyebrow{display:flex;align-items:center;gap:8px;margin-bottom:6px;color:#e5a542;font:900 10px/1 ${FONT_COND};
-  letter-spacing:.22em;text-transform:uppercase}.cot-modal__eyebrow::before{content:"";width:18px;height:2px;background:#e69a2d}
-.cot-modal__title{margin:0;color:#f3f6f8;font:800 clamp(21px,3vw,30px)/1.08 ${FONT_STACK};letter-spacing:-.025em}
-.cot-modal__subtitle{max-width:720px;margin:8px 0 0;color:#8fa0ad;font:650 13px/1.5 ${FONT_STACK}}
-.cot-modal__close{width:40px;height:40px;display:grid;place-items:center;padding:0;border:1px solid rgba(165,183,198,.24);
-  background:rgba(4,7,10,.64);color:#9cadb9;cursor:pointer;
-  transition:color var(--cot-motion-fast) ease,border-color var(--cot-motion-fast) ease,
-    background-color var(--cot-motion-fast) ease,transform var(--cot-motion-fast) var(--cot-ease-out)}
-.cot-modal__close:hover,.cot-modal__close:focus-visible{color:#ffd27a;border-color:#f0a030;background:rgba(240,160,48,.1);outline:none}
-.cot-modal__close:active{transform:scale(.96)}
+.cot-modal__header{position:relative;z-index:2;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:var(--s4);
+  padding:var(--s5) clamp(18px,3vw,30px) var(--s4);border-bottom:1px solid var(--line-1)}
+.cot-modal__title{margin:0;color:var(--ink-1);font:600 clamp(21px,3vw,28px)/1.08 var(--font-display);letter-spacing:var(--track-title)}
+.cot-modal__subtitle{max-width:720px;margin:var(--s2) 0 0;color:var(--ink-3);font:400 max(14px,var(--fs-14))/1.5 var(--font-body)}
+.cot-modal__close{width:40px;height:40px;display:grid;place-items:center;padding:0;border:0;border-radius:var(--control-radius);
+  background:transparent;color:var(--ink-2);cursor:pointer;
+  transition:color var(--dur-fast) var(--ease-enter),background-color var(--dur-fast) var(--ease-enter)}
+.cot-modal__close:hover{color:var(--ink-1);background:var(--surface-hover)}
+.cot-modal__close:focus-visible{outline:none;box-shadow:var(--focus-ring)}
+.cot-modal__close:active{transform:translateY(var(--btn-press-drop))}
 .cot-modal__body{min-height:0;overflow:auto;overscroll-behavior:contain;padding:clamp(18px,3vw,30px);scrollbar-width:thin;
-  scrollbar-color:rgba(230,154,45,.45) rgba(8,11,14,.6)}
-.cot-modal__body::-webkit-scrollbar{width:7px}.cot-modal__body::-webkit-scrollbar-track{background:rgba(8,11,14,.6)}
-.cot-modal__body::-webkit-scrollbar-thumb{background:rgba(230,154,45,.42)}
-.cot-modal__footer{display:flex;align-items:center;justify-content:flex-end;gap:9px;padding:13px clamp(18px,3vw,30px);
-  border-top:1px solid rgba(165,183,198,.17);background:rgba(7,11,14,.94)}
+  scrollbar-color:var(--line-3) transparent}
+.cot-modal__body::-webkit-scrollbar{width:7px}.cot-modal__body::-webkit-scrollbar-track{background:transparent}
+.cot-modal__body::-webkit-scrollbar-thumb{background:var(--line-3)}
+.cot-modal__footer{display:flex;align-items:center;justify-content:flex-end;gap:var(--s2);padding:var(--s3) clamp(18px,3vw,30px);
+  border-top:1px solid var(--line-1)}
 .cot-modal__footer:empty{display:none}
-.cot-modal__button{min-height:40px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 16px;
-  border:1px solid rgba(165,183,198,.3);background:rgba(10,15,19,.86);color:#c5d0d8;cursor:pointer;
-  font:900 10px/1 ${FONT_COND};letter-spacing:.13em;text-transform:uppercase;
-  transition:color var(--cot-motion-fast) ease,border-color var(--cot-motion-fast) ease,
-    background-color var(--cot-motion-fast) ease,transform var(--cot-motion-fast) var(--cot-ease-out)}
-.cot-modal__button:hover,.cot-modal__button:focus-visible{border-color:#e69a2d;color:#ffd27a;background:rgba(230,154,45,.1);outline:none}
-.cot-modal__button:active{transform:scale(.97)}.cot-modal__button--primary{border-color:#f0b04a;background:linear-gradient(#efaa45,#c8731d);color:#1c1003}
-.cot-modal__button--primary:hover,.cot-modal__button--primary:focus-visible{background:linear-gradient(#ffc164,#df8525);color:#120a02}
-body[data-cot-width='phone'] .cot-modal-root{padding:8px;place-items:end center}
+body[data-cot-width='phone'] .cot-modal-root{padding:var(--s2);place-items:end center}
 body[data-cot-width='phone'] .cot-modal{width:100%;max-height:calc(var(--cot-viewport-height,100dvh) - 16px)}
-body[data-cot-width='phone'] .cot-modal__header{padding:16px 16px 13px}
-body[data-cot-width='phone'] .cot-modal__body{padding:16px}
-body[data-cot-width='phone'] .cot-modal__footer{padding:11px 16px;flex-wrap:wrap}
+body[data-cot-width='phone'] .cot-modal__header{padding:var(--s4) var(--s4) var(--s3)}
+body[data-cot-width='phone'] .cot-modal__body{padding:var(--s4)}
+body[data-cot-width='phone'] .cot-modal__footer{padding:var(--s3) var(--s4);flex-wrap:wrap}
 body[data-cot-width='phone'] .cot-modal__title{font-size:22px}
-body[data-cot-width='phone'] .cot-modal__subtitle{font-size:12px}
-body[data-cot-width='phone'] .cot-modal__close{width:38px;height:38px}
-@media(hover:hover){.cot-modal__button:hover,.cot-modal__close:hover{transform:translateY(-1px)}}
-@media(prefers-reduced-motion:reduce){.cot-modal-root,.cot-modal,.cot-modal__button,.cot-modal__close{transition:none!important}}
+body[data-cot-width='phone'] .cot-modal__subtitle{font-size:max(13px,var(--fs-13))}
+body[data-cot-input='coarse'] .cot-modal__close{min-width:44px;min-height:44px}
+body[data-cot-input='coarse'] .cot-modal__footer .cot-c-btn{--h:var(--cot-control-floor)}
+@media(prefers-reduced-motion:reduce){.cot-modal-root,.cot-modal,.cot-modal__close{transition:none!important}}
 `;
 
 function ensureCss() {
   ensureFonts();
-  if (document.getElementById('cot-shared-modal-css')) return;
-  const style = document.createElement('style');
-  style.id = 'cot-shared-modal-css';
-  style.textContent = CSS;
-  document.head.appendChild(style);
+  ensureStyle('cot-shared-modal-css', CSS, 'surfaces');
 }
 
 function lockBody() {
@@ -159,8 +182,8 @@ function unlockBody() {
 
 /** Create a reusable modal controller. Callers populate `body` and `footer`. */
 export function createModal({
-  title = '', eyebrow = '', subtitle = '', size = 'medium',
-  closeLabel = '', className = '', onOpen = null, onClose = null,
+  title = '', subtitle = '', size = 'medium',
+  closeLabel = '', className = '', onOpen = null, onClose = null, unsaved = null, surface: surfaceId = 'modal',
 }: ModalOptions = {}): ModalController {
   ensureCss();
   const id = `cot-modal-${++serial}`;
@@ -180,9 +203,6 @@ export function createModal({
   const header = document.createElement('header');
   header.className = 'cot-modal__header';
   const headingWrap = document.createElement('div');
-  const eyebrowEl = document.createElement('div');
-  eyebrowEl.className = 'cot-modal__eyebrow';
-  eyebrowEl.textContent = eyebrow || t('modal.eyebrowDefault');
   const titleEl = document.createElement('h2');
   titleEl.id = `${id}-title`;
   titleEl.className = 'cot-modal__title';
@@ -192,7 +212,7 @@ export function createModal({
   subtitleEl.className = 'cot-modal__subtitle';
   subtitleEl.textContent = subtitle;
   subtitleEl.hidden = !subtitle;
-  headingWrap.append(eyebrowEl, titleEl, subtitleEl);
+  headingWrap.append(titleEl, subtitleEl);
   const closeButton = document.createElement('button');
   closeButton.type = 'button';
   closeButton.className = 'cot-modal__close';
@@ -211,11 +231,21 @@ export function createModal({
   let disposed = false;
   let closeTimer = 0;
   let openRevision = 0;
+  // a transient surface (components/surfaceStack.ts), modal: its backdrop answers a press outside it, Escape is the stack's
+  // (one press closes the top surface), and one opened from elsewhere replaces it as it fades
+  const surface: TransientSurface = {
+    id: surfaceId,
+    element: () => panel,
+    owns: (node) => !!trigger?.contains(node),
+    close: (reason) => controller.close({ restoreFocus: reason === 'escape' }),
+    modal: true,
+  };
   const controller: ModalController = {
     root, panel, header, body, footer, closeButton,
     isOpen: () => activeModal === controller,
     setTitle(value: RuntimeValue) { titleEl.textContent = String(value || t('modal.titleDefault')); },
-    setEyebrow(value: RuntimeValue) { eyebrowEl.textContent = String(value || t('modal.eyebrowDefault')); },
+    // eyebrows are retired (owner UI rules, 2026-10-22); the setter stays for callers and draws nothing
+    setEyebrow(_value: RuntimeValue) { /* no eyebrow */ },
     setSubtitle(value: RuntimeValue) {
       subtitleEl.textContent = String(value || '');
       subtitleEl.hidden = !value;
@@ -229,8 +259,14 @@ export function createModal({
       if (activeModal && activeModal !== controller) activeModal.close({ restoreFocus: false, immediate: true });
       trigger = nextTrigger || (document.activeElement instanceof HTMLElement
         ? document.activeElement : null);
+      // Native dialogs make nodes outside their top layer inert. Keep contextual
+      // help inside the trigger's open dialog so it remains visible and focusable.
+      const host = trigger?.closest('dialog[open]') || document.body;
+      if (root.parentElement !== host) host.appendChild(root);
+      openSurface(surface, trigger);
       body.scrollTop = 0;
       root.hidden = false;
+      liftModal(root, true);
       activeModal = controller;
       lockBody();
       requestAnimationFrame(() => {
@@ -245,6 +281,7 @@ export function createModal({
       if (disposed || (root.hidden && activeModal !== controller)) return;
       openRevision++;
       window.clearTimeout(closeTimer);
+      closeSurface(surface);
       root.classList.remove('is-open');
       const wasActive = activeModal === controller;
       if (wasActive) activeModal = null;
@@ -255,10 +292,11 @@ export function createModal({
       if (wasActive) unlockBody();
       const finish = () => {
         root.hidden = true;
+        liftModal(root, false);
         if (restoreFocus && trigger?.isConnected) trigger.focus({ preventScroll: true });
         trigger = null;
       };
-      if (immediate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) finish();
+      if (immediate || reducedMotion()) finish();
       else closeTimer = window.setTimeout(finish, 210);
       onClose?.(controller);
     },
@@ -271,17 +309,10 @@ export function createModal({
   };
 
   closeButton.addEventListener('click', () => controller.close());
+  // a stray press beside the plate never drops unsaved edits
   backdrop.addEventListener('pointerdown', (event) => {
-    if (event.target === backdrop) controller.close();
+    if (event.target === backdrop && !unsaved?.()) controller.close();
   });
-  panel.addEventListener('keydown', (event) => {
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      event.stopPropagation();
-      controller.close();
-      return;
-    }
-    containModalTab(event, panel, closeButton);
-  });
+  panel.addEventListener('keydown', (event) => { containModalTab(event, panel, closeButton); });
   return controller;
 }

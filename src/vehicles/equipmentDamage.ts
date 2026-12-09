@@ -246,6 +246,53 @@ export class EquipmentDamage {
     return owner;
   }
 
+  /** Static draw merges must leave every buffer a lid range edits in place. */
+  ownsGeometry(geometry: THREE.BufferGeometry): boolean {
+    return this.owners.some((owner) => owner.geometry === geometry);
+  }
+
+  /** The same lid ranges over a cloned visual's own copies of these buffers (cloneTankVisual); undamaged only. */
+  cloneFor(copyOf: (geometry: THREE.BufferGeometry) => THREE.BufferGeometry): EquipmentDamage {
+    if (this.disposed || this.damagedParts) throw new Error('only an undamaged visual\'s equipment can be cloned');
+    const clone = new EquipmentDamage();
+    const owners = new Map<GeometryOwner, GeometryOwner>();
+    for (const owner of this.owners) {
+      const copy: GeometryOwner = { geometry: copyOf(owner.geometry), changed: false, box: null, sphere: null };
+      owners.set(owner, copy);
+      clone.owners.push(copy);
+    }
+    for (const range of this.ranges) {
+      const owner = owners.get(range.owner)!;
+      const position = ownFloatPosition(owner.geometry, 'position'), normal = ownFloatPosition(owner.geometry, 'normal');
+      if (!position || !normal) throw new Error('a cloned equipment buffer lost its float position or normal');
+      clone.ranges.push({ ...range, owner, position, normal, originalPosition: null, originalNormal: null });
+    }
+    return clone;
+  }
+
+  /** 279: the lid spans (first vertex, vertex count) over `geometry`, which the turret seat's split leaves whole
+   * (turretSeatRace.ts protectedSpans), and whether any lid still reads it (the factory's stale-span check). */
+  spansOf(geometry: THREE.BufferGeometry): [number, number][] {
+    const owner = this.owners.find((candidate) => candidate.geometry === geometry);
+    return owner ? this.ranges.filter((range) => range.owner === owner).map((range) => [range.start, EQUIPMENT_DAMAGE_LIMITS.verticesPerPart]) : [];
+  }
+  holds(geometry: THREE.BufferGeometry): boolean { return this.owners.some((owner) => owner.geometry === geometry); }
+
+  /** The turret seat drew a mesh on its own copy of its geometry (turretSeatRace.ts onSeated): the lid ranges over the
+   * built buffers follow the copy. Bound before any damage, so no lid holds an original yet. */
+  follow(built: THREE.BufferGeometry, seated: THREE.BufferGeometry): void {
+    const owner = this.owners.find((candidate) => candidate.geometry === built);
+    if (!owner) return;
+    const position = ownFloatPosition(seated, 'position'), normal = ownFloatPosition(seated, 'normal');
+    if (!position || !normal) throw new Error('a seated equipment buffer lost its float position or normal');
+    owner.geometry = seated;
+    for (const range of this.ranges) {
+      if (range.owner !== owner) continue;
+      range.position = position;
+      range.normal = normal;
+    }
+  }
+
   /** One bounded nearest-part buckle per hit; no frame-loop work or mesh copies. */
   apply(event: EquipmentDamageEvent): boolean {
     if (this.disposed || !isLocalEquipmentHit(event)) return false;

@@ -1,6 +1,7 @@
 // Independent source-sized flank equipment. The left rear carrier is open;
 // the starboard forward housing is closed and substantially wider.
 import * as THREE from 'three';
+import {markFixedPaintedPanel} from './fixedPaintedPanel.ts';
 import { KIT } from './kit.ts';
 import { sectionSolid } from './sectionSolid.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
@@ -10,7 +11,10 @@ const { box } = KIT;
 
 function part(P: TankBuilderPort, pivot: Pivot, geometry: THREE.BufferGeometry,
   x: number, y: number, z: number, yaw = 0): void {
-  P.addEquipment('turretDetail', geometry, x - pivot[0], y - pivot[1], z - pivot[2], 0, yaw);
+  // Welded stowage cases carry the turret camouflage; only straps/latches
+  // stay in the flat detail tone.
+  P.addEquipment('turretPaintedDetail', markFixedPaintedPanel(geometry, 'chieftain10-x-stowage', 'turretDetail'),
+    x - pivot[0], y - pivot[1], z - pivot[2], 0, yaw);
 }
 
 function rearBody(P: TankBuilderPort, pivot: Pivot): void {
@@ -51,13 +55,22 @@ function rightCases(P: TankBuilderPort, pivot: Pivot): void {
   // Source ex_decor_06 main case is an oblique rectangular body. Its
   // repeated outer normal is [.93301,~0,-.35985], not a Z-parallel wall.
   const angle = Math.atan2(.3598466, .9330107);
-  part(P, pivot, box(.354, .408261, .837), 1.462898, 2.1476045, -.829497, angle);
-  part(P, pivot, box(.365, .011, .846), 1.462898, 2.351425, -.829497, angle);
+  // 2026-10-19 (owner float sweep): the long case stood 57 mm off the housing's rear return, touching nothing; case
+  // and lid move (+46, +38) mm to bear on that return
+  part(P, pivot, box(.354, .408261, .837), 1.508898, 2.1476045, -.791497, angle);
+  part(P, pivot, box(.365, .011, .846), 1.508898, 2.351425, -.791497, angle);
   // Independent aft can and restrained upper handle; the central void
   // above the long case is left open rather than filled to its highest lid.
-  part(P, pivot, box(.218, .407, .275), 1.31506, 2.14727, -1.44543, .588);
-  part(P, pivot, box(.205, .040, .225), 1.3293, 2.384, -1.42545, .588);
+  // 2026-10-19 (owner float sweep): the can stood 219 mm off the aft casting and its handle 13 mm over its lid; the
+  // handle beds 1 mm into the lid and the pair is seated on the nearest stock (the long case ahead)
+  P.snapGroup('chieftain10-aft-can', () => {
+    part(P, pivot, box(.218, .407, .275), 1.31506, 2.14727, -1.44543, .588);
+    part(P, pivot, box(.205, .040, .225), 1.3293, 2.370, -1.42545, .588);
+  }, { reachM: .15 });
   part(P, pivot, box(.51, .277, .105), 1.56166, 2.237, -.29086, .035);
+  // 270 (B2 on the Mk 9 and Mk 10): the plan read the ground through the 8 cm between that case's outer end and the
+  // housing's rear face, inside the return; a bracket plate under the case's foot spans case, housing and return
+  part(P, pivot, box(.15, .02, .20), 1.77, 2.10, -.25);
 }
 
 function leftOpenCarrier(P: TankBuilderPort, pivot: Pivot): void {

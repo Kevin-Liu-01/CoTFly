@@ -1,4 +1,7 @@
-import { acquireCaptureLock as acquireLock, refreshCaptureLock, releaseCaptureLock as releaseLock } from './capture-lock.mjs';
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { eachBrowserChunk } from './browser-id-chunks.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
+import { uniqueIds } from './id-list.mjs';
 // RENDER-TRUTH AUDIT driver (BUILD-STANDARD §C.1, owner order 2026-08-06;
 // law banked 1017339, yaw-stranded amendment 8e1de63). Official fleet tool:
 // drives tools/winding-audit.html per procedural-source id and reports
@@ -28,26 +31,25 @@ import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
-// ---- cot-shots FIFO lock (track-clip-audit protocol: 15-digit tickets) ----
-
-process.on('exit', releaseLock);
-const refresher = setInterval(() => { refreshCaptureLock(); }, 60 * 1000);
-refresher.unref();
+// ---- cot-shots FIFO lock: one hold per tank, through the one hold wrapper (tools/capture-hold.mjs openCaptureHold,
+// 2026-11-02 audit U38, round 3: refresh, cap, signals and the release at exit in one place) ----
 
 // ---- CLI ----
 const arg = (k) => { const a = process.argv.find((x) => x.startsWith(`--${k}=`)); return a ? a.slice(k.length + 3) : null; };
 const idArg = arg('ids');
+// A repeated --ids entry fails before the server, the browser and any capture hold (2026-10-16, test-speed R4c)
+uniqueIds(idArg?.split(','), 'winding-audit --ids');
 const viewsArg = arg('views');
 const sizeArg = arg('size');
 const CHECK = process.argv.includes('--check');
 
 // ---- HARD/flag thresholds (calibrated 2026-08-06 on the validation set:
-// ariete/leclerc clean controls read <=51 px / <=0.09% deficit and 0 yaw
-// candidates; the real one-sided remnants on t80u/challenger1 read ~200 px /
-// 0.31-0.33%; t72b3m (owner case) reads 11227 yaw-candidate px vs <=72 on
+// c1_ariete_preserie/leclerc clean controls read <=51 px / <=0.09% deficit and 0 yaw
+// candidates; the real one-sided remnants on t80uk/challenger1 read ~200 px /
+// 0.31-0.33%; t72b3m_2022 (owner case) reads 11227 yaw-candidate px vs <=72 on
 // every negative control) ----
 const DEF_HARD_FRAC = 0.02;    // worst-view deficit >= 2% of the gate silhouette
-const DEF_FLAG_FRAC = 0.0025;  // >= 0.25% (t80u/challenger1 class ~0.31%)
+const DEF_FLAG_FRAC = 0.0025;  // >= 0.25% (t80uk/challenger1 class ~0.31%)
 const DEF_MIN_PX = 100;        // absolute speckle floor at 768^2
 const YAW_HARD_PX = 900;       // adjudication-candidate pixels (768^2 top view)
 const YAW_FLAG_PX = 250;
@@ -59,14 +61,18 @@ const server = await createServer({
 });
 await server.listen();
 const port = server.config.server.port;
-const browser = await puppeteer.launch({
+const launchOptions = {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
-});
-const page = await browser.newPage();
-page.setDefaultTimeout(240000);
+};
 let lastPageError = null;
-page.on('pageerror', (e) => { lastPageError = e.message; });
+/** A page of `browser` with the run's timeout and page-error capture. */
+async function auditPage(browser) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(240000);
+  page.on('pageerror', (e) => { lastPageError = e.message; });
+  return page;
+}
 
 const results = [];
 const S = Math.max(256, Math.min(1024, Number(sizeArg) || 768));
@@ -97,43 +103,59 @@ try {
   if (idArg) {
     ids = idArg.split(',').map((s) => s.trim()).filter(Boolean);
   } else {
-    await page.goto(`http://localhost:${port}/tools/winding-audit.html?mode=list`, { waitUntil: 'domcontentloaded' });
-    await page.waitForFunction('window.__WIND_READY === true', { polling: 50 });
-    ids = (await page.evaluate('window.__WIND_RESULT')).ids;
-  }
-  console.log(`[winding-audit] auditing ${ids.length} ids (size ${S}${viewsArg ? `, views ${viewsArg}` : ''})`);
-  for (const id of ids) {
-    // one FIFO ticket per tank (§C.1 amendment): live lanes interleave
-    await acquireLock(45 * 60 * 1000);
+    // the procedural roster from a short-lived list page, so the audit below can chunk it
+    const browser = await launchGuardedBrowser(puppeteer, launchOptions);
     try {
-      lastPageError = null;
-      const qs = [`id=${encodeURIComponent(id)}`, `size=${S}`];
-      if (viewsArg) qs.push(`views=${encodeURIComponent(viewsArg)}`);
-      await page.goto(`http://localhost:${port}/tools/winding-audit.html?${qs.join('&')}`, { waitUntil: 'domcontentloaded' });
+      const page = await auditPage(browser);
+      await page.goto(`http://localhost:${port}/tools/winding-audit.html?mode=list`, { waitUntil: 'domcontentloaded' });
       await page.waitForFunction('window.__WIND_READY === true', { polling: 50 });
-      const r = await page.evaluate('window.__WIND_RESULT');
-      if (lastPageError && !r) throw new Error(lastPageError);
-      results.push(r);
-      if (r.skipped) {
-        console.log(`[winding-audit] ${id.padEnd(18)} SKIP ${r.skipped}`);
-      } else {
-        const v = verdictOf(r);
-        const c = r.census;
-        const d = r.deficit;
-        const yv = r.yaw;
-        const yawCol = yv?.skipped
-          ? `yaw skip(${yv.skipped})`
-          : `yaw cand ${String(yv.candidatePx).padStart(6)} static ${String(yv.staticPx).padStart(6)} coinc ${String(yv.coincidencePx).padStart(6)}`;
-        const top = yv?.candidates?.[0];
-        console.log(`[winding-audit] ${id.padEnd(18)} rev ${String(c.reversed).padStart(3)} mix ${String(c.mixed).padStart(3)} calls ${String(r.slabCalls.flaggedCalls).padStart(3)} | deficit ${String(d.worstViewDeficit).padStart(6)}px ${(100 * d.worstViewDeficitFrac).toFixed(2).padStart(6)}% @${(d.worstView || '-').padEnd(10)} | ${yawCol} | m1 ${v.m1} m2 ${v.m2}${top ? ` | top ${top.rig}/${top.node}(${top.px})` : ''}`);
-      }
-    } catch (e) {
-      results.push({ id, error: (lastPageError || e.message).slice(0, 200) });
-      console.log(`[winding-audit] ${id.padEnd(18)} ERROR ${(lastPageError || e.message).slice(0, 120)}`);
+      ids = (await page.evaluate('window.__WIND_RESULT')).ids;
     } finally {
-      releaseLock();
+      await browser.close();
     }
   }
+  console.log(`[winding-audit] auditing ${ids.length} ids (size ${S}${viewsArg ? `, views ${viewsArg}` : ''})`);
+  // A fresh browser per chunk of ids (tools/browser-id-chunks.mjs); the FIFO ticket stays per tank.
+  await eachBrowserChunk('tools/winding-audit.mjs', ids, async (chunk, { launch }) => {
+    const browser = await launch(puppeteer, launchOptions);
+    try {
+      const page = await auditPage(browser);
+      for (const id of chunk) {
+        // one FIFO ticket per tank (§C.1 amendment): live lanes interleave
+        const hold = await openCaptureHold({ label: 'winding-audit', timeoutMs: 45 * 60 * 1000 });
+        try {
+          lastPageError = null;
+          const qs = [`id=${encodeURIComponent(id)}`, `size=${S}`];
+          if (viewsArg) qs.push(`views=${encodeURIComponent(viewsArg)}`);
+          await page.goto(`http://localhost:${port}/tools/winding-audit.html?${qs.join('&')}`, { waitUntil: 'domcontentloaded' });
+          await page.waitForFunction('window.__WIND_READY === true', { polling: 50 });
+          const r = await page.evaluate('window.__WIND_RESULT');
+          if (lastPageError && !r) throw new Error(lastPageError);
+          results.push(r);
+          if (r.skipped) {
+            console.log(`[winding-audit] ${id.padEnd(18)} SKIP ${r.skipped}`);
+          } else {
+            const v = verdictOf(r);
+            const c = r.census;
+            const d = r.deficit;
+            const yv = r.yaw;
+            const yawCol = yv?.skipped
+              ? `yaw skip(${yv.skipped})`
+              : `yaw cand ${String(yv.candidatePx).padStart(6)} static ${String(yv.staticPx).padStart(6)} coinc ${String(yv.coincidencePx).padStart(6)}`;
+            const top = yv?.candidates?.[0];
+            console.log(`[winding-audit] ${id.padEnd(18)} rev ${String(c.reversed).padStart(3)} mix ${String(c.mixed).padStart(3)} calls ${String(r.slabCalls.flaggedCalls).padStart(3)} | deficit ${String(d.worstViewDeficit).padStart(6)}px ${(100 * d.worstViewDeficitFrac).toFixed(2).padStart(6)}% @${(d.worstView || '-').padEnd(10)} | ${yawCol} | m1 ${v.m1} m2 ${v.m2}${top ? ` | top ${top.rig}/${top.node}(${top.px})` : ''}`);
+          }
+        } catch (e) {
+          results.push({ id, error: (lastPageError || e.message).slice(0, 200) });
+          console.log(`[winding-audit] ${id.padEnd(18)} ERROR ${(lastPageError || e.message).slice(0, 120)}`);
+        } finally {
+          await hold.release();
+        }
+      }
+    } finally {
+      await browser.close();
+    }
+  });
 
   // ---- ranked report + JSON ----
   const ok = results.filter((r) => !r.error && !r.skipped);
@@ -159,7 +181,7 @@ try {
     generated: new Date().toISOString(),
     size: S,
     views: viewsArg || 'all',
-    note: 'BUILD-STANDARD §C.1 render-truth audit. Mode 1: REVERSED/MIXED = closed connected pieces wound inside-out/partially (invisible or holed in every FrontSide render, fully visible to the gate DoubleSide masks); deficitPx = per-view pixels the gate silhouette has that the game render lacks (catches ANY game-vs-gate divergence, incl. open one-sided planes the census cannot classify). REVERSED with deficit 0 = latent occluded core (merkava4 class). slabCalls are call-site ATTRIBUTION HINTS via the leftprobe centroid heuristic — it misfires on concave/tall rings (type90/leo2_revolution calibration); the mesh census (edge balance + signed volume) is authoritative. Mode 2 (amendment 8e1de63): yaw-stranded CANDIDATES (adjudicate, never automatic defects) — pixel-static mass across turret yaw 0/90/180 inside the ring-centered plan disc at h >= ringY+0.20 (engine decks sit at/just above ring height fleet-wide; deck band counted as deckStaticPx), id-attributed; turret-subtree/same-camo statics = coincidencePx (§J false-flag law); vertex census per candidate. Merkava tail packs are the documented ORACLE-REGISTRATION-PINNED certified class — adjudicate as certified when flagged. NEVER a ledger writer; census reflects the live tree at generation time.',
+    note: 'BUILD-STANDARD §C.1 render-truth audit. Mode 1: REVERSED/MIXED = closed connected pieces wound inside-out/partially (invisible or holed in every FrontSide render, fully visible to the gate DoubleSide masks); deficitPx = per-view pixels the gate silhouette has that the game render lacks (catches ANY game-vs-gate divergence, incl. open one-sided planes the census cannot classify). REVERSED with deficit 0 = latent occluded core (merkava4 class). slabCalls are call-site ATTRIBUTION HINTS via the leftprobe centroid heuristic — it misfires on concave/tall rings (type90_kyumaru/leo2_revolution calibration); the mesh census (edge balance + signed volume) is authoritative. Mode 2 (amendment 8e1de63): yaw-stranded CANDIDATES (adjudicate, never automatic defects) — pixel-static mass across turret yaw 0/90/180 inside the ring-centered plan disc at h >= ringY+0.20 (engine decks sit at/just above ring height fleet-wide; deck band counted as deckStaticPx), id-attributed; turret-subtree/same-camo statics = coincidencePx (§J false-flag law); vertex census per candidate. Merkava tail packs are the documented registration-pinned certified class — adjudicate as certified when flagged. NEVER a ledger writer; census reflects the live tree at generation time.',
     thresholds: { DEF_HARD_FRAC, DEF_FLAG_FRAC, DEF_MIN_PX, YAW_HARD_PX, YAW_FLAG_PX },
     rankedByDeficit: byDeficit.map((r) => r.id),
     rankedByYaw: byYaw.map((r) => r.id),
@@ -171,7 +193,5 @@ try {
   if (CHECK && hard.length) process.exitCode = 2;
   if (errs.length) process.exitCode = process.exitCode || 1;
 } finally {
-  await browser.close();
   await server.close();
-  releaseLock();
 }

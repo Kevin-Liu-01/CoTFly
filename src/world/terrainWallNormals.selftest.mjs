@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { terrainSourceText } from './terrainSourceText.mjs'; // (terrain.ts with roadSurfaceShader.ts's road chunks in place)
 
-const source = readFileSync(new URL('./terrain.ts', import.meta.url), 'utf8');
+const source = terrainSourceText();
 // Execute the shader's scalar expressions, not a second implementation of
 // its projection formula. Native WebGL compilation remains a separate gate.
 const body = source.match(/vec3 wallNormalDelta\(vec2 xNormal, vec2 zNormal\) \{([\s\S]*?)\n\}/)?.[1];
@@ -28,7 +28,10 @@ for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
 assert.match(source, /sA\.z = 0\.5; sB\.z = 0\.5/);
 assert.match(source, /pnn\.z = 0\.5/);
 assert.match(source, /nG\.z = 0\.5/);
-assert.match(source, /max\(gN\.y, 0\.02\) \+ dN\.z \* dk/);
+// the detail perturbation in world axes (packed X, Z, Y: its third channel is the world Y), then over the geometric
+// normal with the vertical floor (Caldera's backlit ash: the volcanic sun-ward tilt is taken off pN between them)
+assert.match(source, /vec3 pN = vec3\(dN\.x, dN\.z, dN\.y\) \* dk;/);
+assert.match(source, /vec3 wN = normalize\(vec3\(gN\.x \+ pN\.x, max\(gN\.y, 0\.02\) \+ pN\.y, gN\.z \+ pN\.z\)\);/);
 assert.doesNotMatch(source, /wall(?:Samp|Tex)\(uNrm/,
   'Wall normal samples must convert basis before blending');
 assert.match(source, /n\.xyz \+= rn \* farRock/);

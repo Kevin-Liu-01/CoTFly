@@ -3,10 +3,13 @@
 //   node tools/world-vehicle-visual-audit.mjs --map=urban --out=/tmp/urban-car.png
 //   node tools/world-vehicle-visual-audit.mjs --map=desert --kind=pickup --out=/tmp/pickup.png
 
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { createServer } from 'vite';
 import puppeteer from 'puppeteer';
+import { BOOT_LOADED_EXPRESSION } from './game-readiness.mjs';
+import { cotEvidencePath } from './durable-paths.mjs';
 
 const args = process.argv.slice(2);
 const option = (name, fallback = '') => {
@@ -17,7 +20,7 @@ const option = (name, fallback = '') => {
 };
 const mapId = option('map', 'urban');
 const requestedKind = option('kind', 'auto');
-const outputPath = resolve(option('out', `/tmp/cot-${mapId}-vehicle-audit.png`));
+const outputPath = resolve(option('out', cotEvidencePath(`cot-${mapId}-vehicle-audit.png`)));
 const width = Number(option('width', '1600'));
 const height = Number(option('height', '1000'));
 mkdirSync(dirname(outputPath), { recursive: true });
@@ -27,7 +30,7 @@ const server = await createServer({
   logLevel: 'error',
   server: {
     host: '127.0.0.1',
-    port: 7980 + (process.pid % 80),
+    port: 0, // OS-assigned (capture-ports.mjs): a pid-spread guess could still collide
     strictPort: true,
     hmr: false,
     watch: null,
@@ -36,7 +39,7 @@ const server = await createServer({
 await server.listen();
 const address = server.httpServer.address();
 const port = typeof address === 'object' && address ? address.port : server.config.server.port;
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -53,7 +56,7 @@ try {
     waitUntil: 'domcontentloaded',
     timeout: 120000,
   });
-  await page.waitForFunction('window.__GAME_READY === true && window.__DEBUG', { timeout: 120000 });
+  await page.waitForFunction(`${BOOT_LOADED_EXPRESSION} && !!window.__DEBUG`, { timeout: 120000 });
   const receipt = await page.evaluate(async ({ selectedMap, preferredKind }) => {
     const viewMapId = selectedMap === 'titan_gorge' ? 'titan_gorge' : selectedMap;
     const view = selectedMap === 'verdant' ? 'battlefield' : `battlefield_${viewMapId}`;

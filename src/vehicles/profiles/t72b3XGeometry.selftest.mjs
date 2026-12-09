@@ -1,15 +1,18 @@
+import {assertHollowMuzzle} from '../../../tools/physical-muzzle.test-support.mjs';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import {createTank} from '../tankFactory.ts';
 import {getSpec} from '../specs.ts';
 import {measureTurretBarrelCircularity} from '../turretBarrelCircularity.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 // Independent source scalars, not imported candidate dimensions or a donor
 // fallback. The source's 15.6mm-proud marker and conical hole are not targets.
 const SOURCE={yaw:[.0000002374,1.457100315,.065591405],gun:[.006050285,1.758750301,1.096549988],
   muzzle:5.798749804,floor:4.505949855,roof:2.274000205,
   wheels:[-1.70205,-.91970,-.12865,.67990,1.47690,2.28460]};
-const near=(a,b,t,label)=>assert.ok(Number.isFinite(a)&&Math.abs(a-b)<=t,`${label}: actual${a}, source${b} ±${t}`);
+const ridesUnder=(o,a)=>{for(let p=o.parent;p;p=p.parent)if(p===a)return true;return false;};
 function visibleMeshes(root){
   const meshes=[];
   root.traverseVisible(object=>{
@@ -23,7 +26,7 @@ function checkFrames(tank){
     const position=tank.root.getObjectByName(name).getWorldPosition(new THREE.Vector3());
     expected.forEach((v,i)=>near(position.getComponent(i),v,.000002,`${name} source datum`));
   }
-  near(getSpec('t72b3_x').dims.heightM,SOURCE.roof,.000002,'physical cast roof, not5.457m whip');
+  near(getSpec('t72b3').dims.heightM,SOURCE.roof,.000002,'physical cast roof, not5.457m whip');
   const turret=tank.root.getObjectByName('rig_turret'),gun=tank.root.getObjectByName('rig_gun');
   for(const yaw of [0,-1.3,.8])for(const pitch of [0,-.08,.18]){
     turret.rotation.y=yaw;gun.rotation.x=pitch;tank.root.updateMatrixWorld(true);
@@ -34,19 +37,13 @@ function checkFrames(tank){
   }
   turret.rotation.y=0;gun.rotation.x=0;tank.root.updateMatrixWorld(true);
   assert.ok(gun.getObjectByName('gunMount')?.isMesh,'actual pitching mount, not an empty joint');
-  assert.equal(gun.getObjectByName('rig_recoil').parent,gun);
+  assert.ok(gun.getObjectByName('rig_recoil').parent === gun);
 }
 function checkBore(tank){
   const cannon=tank.root.getObjectByName('gun'),all=visibleMeshes(tank.root);
   near(new THREE.Box3().setFromObject(cannon).max.z,SOURCE.muzzle,.000002,'physical metal tip');
-  for(const [dx,dy]of [[0,0],[.03,0],[-.03,0],[0,.03],[0,-.03]]){
-    const ray=new THREE.Raycaster(new THREE.Vector3(SOURCE.gun[0]+dx,SOURCE.gun[1]+dy,SOURCE.muzzle+.2),new THREE.Vector3(0,0,-1),0,2);
-    near(ray.intersectObject(cannon,false)[0]?.point.z,SOURCE.floor,.00002,'real1.293m-deep physical bore');
-    const first=ray.intersectObjects(all,false)[0];
-    assert.equal(first?.object.name,'muzzleBoreShadowFallbackDisc');
-    near(first?.point.z,SOURCE.floor+.0012,.00002,'complete opaque bore keeps shared1.2mm floor lining only');
-  }
-  const result=measureTurretBarrelCircularity(tank,{requireMeasurement:true});
+  assertHollowMuzzle(tank.root,SOURCE.muzzle);
+    const result=measureTurretBarrelCircularity(tank,{requireMeasurement:true});
   assert.ok(result.pass,'source stock spans with physically circular centered125mm bore');
   near(result.muzzleZ,SOURCE.muzzle-SOURCE.gun[2],.000002,'circularity actually samples full stock length');
 }
@@ -94,19 +91,25 @@ function checkGearAndMachineGun(tank){
   assert.equal(tire.count,12);
   for(let i=0;i<tire.count;i++){
     tire.getMatrixAt(i,matrix);point.setFromMatrixPosition(matrix).applyMatrix4(tire.matrixWorld);
-    near(point.y,.395,.000002,'actual source road-wheel rest height');
+    // 2026-09-17 ground datum + 28 mm band re-seat the road wheels; the source measurement stays in the note.
+    near(point.y,0.423799991607666,.000002,'actual source road-wheel rest height (source .395 before the datum)');
     assert.ok(SOURCE.wheels.some(z=>Math.abs(z-point.z)<.000002),'actual source axle station');
   }
-  const gunMesh=tank.root.getObjectByName('sourceMachineGun_turretDark'),group=gunMesh.parent;
-  assert.equal(group.parent,tank.root.getObjectByName('rig_turret'));
-  assert.deepEqual(group.userData.barrelAxisLocal,[0,0,1]);
-  const axis=new THREE.Vector3(0,0,1).transformDirection(group.matrixWorld);
-  near(axis.distanceTo(new THREE.Vector3(0,0,-1)),0,.000002,'authentic aft stock and declared fitting axis agree');
-  near(new THREE.Box3().setFromObject(gunMesh).min.z,-2.2026498318,.00002,'independently measured source aft-pointing AA muzzle end');
+  // 264 (owner 2026-10-28: the roof guns are the fleet's true-scale library guns, libraryRoofMg.ts): the commander's
+  // NSVT is the library NSVT on its own working station on the cupola's rear rim, pointing aft as the source's gun lies.
+  // 2026-10-16 (226 gate): it rides the turret (an ancestor test: assert.equal on two scene graphs made node inspect both
+  // whole and ran the process past 40 GB)
+  const station=tank.root.getObjectByName('t72b3CommanderNsvtStation');
+  assert.ok(station&&ridesUnder(station,tank.root.getObjectByName('rig_turret')),'the AA station rides the turret');
+  let fit=null;station.traverse(o=>{if(!fit&&o.userData?.fittingRoot&&o.userData.fitting==='pintleMG')fit=o;});
+  assert.ok(fit&&/browningDerived/.test(fit.name),`the fleet's NSVT (${fit?.name})`);
+  const axis=new THREE.Vector3(0,0,1).transformDirection(fit.matrixWorld);
+  near(axis.distanceTo(new THREE.Vector3(0,0,-1)),0,.000002,'the gun lies aft along its declared +Z, as the source stock did');
 }
 for(const quality of ['high','low']){
-  const tank=createTank('t72b3_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('t72b3',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false,camoSeed:4242});
   try{tank.root.updateMatrixWorld(true);checkFrames(tank);checkBore(tank);checkCassettePlanes(tank);checkGearAndMachineGun(tank);}
   finally{tank.dispose();}
 }
-console.log('t72b3XGeometry: actual high/low source frames, true bore, cassette faces/backing, six axles and coherent aft AA stock pass; full visual gates remain separate');
+console.log('t72b3XGeometry: actual high/low source frames, true bore, cassette faces/backing, six axles and the aft-lying library AA gun pass; full visual gates remain separate');

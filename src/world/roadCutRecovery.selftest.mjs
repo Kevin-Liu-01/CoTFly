@@ -129,15 +129,32 @@ function crossSlope(field, x, z, nx, nz, span = 2) {
     - field.getHeightAt(x - nx * span / 2, z - nz * span / 2)) / span;
 }
 const failures = [
-  { id: 'alpine', seed: 1337, x: -142, z: -510, nx: 1, nz: 0, span: 2, limit: 2, old: 2.046130209195251 },
-  { id: 'alpine', seed: 2025, x: -50, z: 510, nx: 1, nz: 0, span: 2, limit: 2, old: 2.2056770037931983 },
-  { id: 'alpine', seed: 2025, x: -28, z: 472, nx: 1, nz: 0, span: 2, limit: 1.4, old: 1.5010676125114628 },
-  { id: 'reservoir', seed: 1337, x: -446, z: -72, nx: 1, nz: 0, span: 4, limit: .35, old: .42576754093170166 },
-  { id: 'reservoir', seed: 2025, x: -446, z: -72, nx: 1, nz: 0, span: 4, limit: .35, old: .40824294090270996 },
+  // 2026-10-03 (the Glacier Pass redesign, docs/MAP-LAYOUT-BRIEF.md): the base hill noise fell from 1.46 to 1.25 and
+  // road 1's south exit moved from x = -112 to x = -160, so the two north witnesses are re-measured on the new ground
+  // (were 2.2056770037931983 and 1.5010676125114628) and the south one retires: the predecessor program no longer
+  // fails within 70 m of any alpine gate at seed 1337 (0.625 at (-142, -510), under the limit 2).
+  // 2026-10-03 (bravo's block, docs/MAP-LAYOUT-BRIEF.md "Equivalent deployments"): the block's pads and corridor move
+  // the ground at both north witnesses by a hair, so they are re-measured (were 2.15548358326841 and 1.4196802831775939);
+  // the predecessor still fails both gates.
+  // 2026-10-15 (the horizons stream's Glacier item: Glacier Pass's rim 52 -> 30 m under its Hinterland): the
+  // predecessor's compounded banks come down with the rim, so both north witnesses retire. On the 30 m rim it no longer
+  // fails either gate: 1.4597 at (-50, 510) under the limit 2 (was 2.1555) and 1.0502 at (-28, 472) under 1.4 (was
+  // 1.4193). A search of every metre within 70 m across and 90 m along each alpine gate in the rim band (both seeds,
+  // both axes) finds it failing only around (-50, 509) on seed 2025, against 1.4 (at most 1.300 on seed 1337); that
+  // witness carries the negative, where the program reads 1.073 and the border landform 0.489.
+  { id: 'alpine', seed: 2025, x: -50, z: 509, nx: 1, nz: 0, span: 2, limit: 1.4, old: 1.4819366374570073 },
+  // 2026-10-02 (the apron bank law): Highland Reservoir's western apron now rises 5 % to the west with its hillside
+  // (docs/MAP-LAYOUT-BRIEF.md, "Apron banks"), so the plane its west gate continues is the hill's own. The predecessor
+  // program no longer fails there: 0.080 and 0.050 at (-446, -72), and at most 0.092 and 0.120 anywhere on the road
+  // west of the apron, all under the 0.35 limit (the witnesses were 0.583 and 0.529). Alpine's witnesses carry the
+  // negative; Reservoir keeps its pad, lake-centre and alignment checks below.
 ];
 const records = [], errors = [];
 for (const id of ['alpine', 'reservoir']) for (const seed of [1337, 2025]) {
-  const config = getMapConfig(id), old = before.createHeightField(seed, config), next = createHeightField(seed, config);
+  // the map-borders lane (2026-10-03): the retained failures are banks on the CLASSIC rim; the predecessor and the current
+  // program are replayed on it (terrain.border.classic) and the limits are checked on the border landform as well
+  const landform = getMapConfig(id), config = { ...landform, terrain: { ...landform.terrain, border: { classic: true } } };
+  const old = before.createHeightField(seed, config), next = createHeightField(seed, config), live = createHeightField(seed, landform);
   assert.deepEqual(next._layout.roads, old._layout.roads, 'no new road alignment changes');
   assert.deepEqual(next._layout.roadStations, old._layout.roadStations);
   assert.deepEqual(Object.keys(next), Object.keys(old), 'no returned owner fields');
@@ -148,6 +165,8 @@ for (const id of ['alpine', 'reservoir']) for (const seed of [1337, 2025]) {
     assert.ok(prior > fixture.limit, 'actual old-bug negative fails the unchanged physical gate');
     records.push({ ...fixture, prior, current });
     if (current > fixture.limit) errors.push(`${id}/${seed} fixed physical failure (${current} > ${fixture.limit})`);
+    const onLandform = crossSlope(live, fixture.x, fixture.z, fixture.nx, fixture.nz, fixture.span);
+    if (onLandform > fixture.limit) errors.push(`${id}/${seed} physical failure on the border landform (${onLandform} > ${fixture.limit})`);
   }
   for (const p of [config.spawns.player, ...config.spawns.enemies, ...(config.terrain.lakes ?? [])]) {
     assert.equal(next.getHeightAt(p.x, p.z), old.getHeightAt(p.x, p.z), 'actual pad and lake-centre height precedence remains exact');
@@ -155,7 +174,7 @@ for (const id of ['alpine', 'reservoir']) for (const seed of [1337, 2025]) {
   if (id === 'alpine') {
     // x=-50 is32m from the adjacent north road(-18), not152m from an isolated
     // owner. Check both sides of that real neighboring outlet, no owner filter.
-    const z = seed === 1337 ? -510 : 510, x = seed === 1337 ? -112 : -18;
+    const z = seed === 1337 ? -510 : 510, x = seed === 1337 ? -160 : -18; // road 1's south and north exits
     let maximum = 0;
     for (const side of [-1, 1]) for (let offset = 4; offset <= 64; offset += 2) {
       maximum = Math.max(maximum, crossSlope(next, x + side * offset, z, 1, 0));

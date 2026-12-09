@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 function hit(root,origin,direction,far=8) {
   return new THREE.Raycaster(new THREE.Vector3(...origin),new THREE.Vector3(...direction),0,far)
@@ -16,7 +17,8 @@ function near(h,axis,source,tolerance,label) {
 }
 
 for(const quality of ['high','low']) {
-  const tank=createTank('t90sm_x',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('t90sm',null,{quality,proceduralOnly:true,geometryReceipt:true,batchStatic:false});
   try {
     tank.root.updateMatrixWorld(true);
     for(const [y,z]of [[1.93831,-2.922269],[1.99279,-2.920161],[2.05251,-2.922269],

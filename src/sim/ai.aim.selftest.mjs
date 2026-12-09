@@ -18,8 +18,8 @@ function mkEntity(id, specId, x, z, yaw, hf) {
 }
 
 function runScenario(name, hf, obsPos, tgtPos, maxS = 30) {
-  const shooter = mkEntity('shooter', 'tiger1', obsPos[0], obsPos[1], Math.atan2(tgtPos[0] - obsPos[0], tgtPos[1] - obsPos[1]), hf);
-  const target = mkEntity('target', 'm4a3e8', tgtPos[0], tgtPos[1], 0, hf);
+  const shooter = mkEntity('shooter', 't90am', obsPos[0], obsPos[1], Math.atan2(tgtPos[0] - obsPos[0], tgtPos[1] - obsPos[1]), hf);
+  const target = mkEntity('target', 'm1a1_abrams_hc', tgtPos[0], tgtPos[1], 0, hf);
   const ai = createAI(shooter, {
     difficulty: 'normal',
     rng: mulberry32(42),
@@ -94,14 +94,14 @@ const c = runScenario('flat-control', flat, [0, 0], [0, 150]);
 // cannot silently widen it back into the old wallhack:
 //   D) 0 shots and 1 shot from a concealment-hidden player: NEVER target.
 //   E) 2 shots (hardClaim, personal ray blocked): target claimed, but the
-//      chase intel stays at the notifyPlayerFired MUZZLE stamp while the
+//      chase intel stays at the notifyEnemyFired MUZZLE stamp while the
 //      player moves unspotted — the live position must not leak.
 //   F) control: a sim-SPOTTED player is acquired through the normal scan.
 // ---------------------------------------------------------------------------
 function acquisitionScenario(name, { spotted, shots, blockRay, moveAfter, startTimeS = 0 }) {
-  const bot = mkEntity('bot', 'tiger1', 0, 0, 0, flat);
+  const bot = mkEntity('bot', 't90am', 0, 0, 0, flat);
   bot.team = 'enemy';
-  const player = mkEntity('player', 'm4a3e8', 0, 250, 0, flat);
+  const player = mkEntity('player', 'm1a1_abrams_hc', 0, 250, 0, flat);
   player.team = 'player';
   player.isPlayer = true;
   const muzzle = { x: player.state.pos.x, z: player.state.pos.z };
@@ -127,7 +127,7 @@ function acquisitionScenario(name, { spotted, shots, blockRay, moveAfter, startT
   step(1.0);                       // settle: no intel yet
   const preShot = ai.debugInfo().targetId;
   for (let s = 0; s < shots; s++) {
-    ai.notifyPlayerFired(player, 0); // rank 0 = nearest earshot enemy
+    ai.notifyEnemyFired(player); // rank 0 = nearest earshot enemy
     step(0.5);
   }
   if (moveAfter) {
@@ -137,7 +137,6 @@ function acquisitionScenario(name, { spotted, shots, blockRay, moveAfter, startT
   }
   const d = ai.debugInfo();
   console.log(`${name}: preShotTarget=${preShot} target=${d.targetId} ` +
-    `locked=${d.playerLocked} shotsInWindow=${d.playerShotsInWindow} ` +
     `lastSeen=(${d.lastSeenX.toFixed(1)},${d.lastSeenZ.toFixed(1)}) muzzle=(${muzzle.x},${muzzle.z})`);
   return { preShot, d, muzzle, player };
 }
@@ -154,20 +153,21 @@ const req = (cond, label) => {
     { spotted: false, shots: 1, blockRay: false, moveAfter: false });
   req(preShot === null, 'hidden + 0 shots: no target');
   req(d.targetId === null, 'hidden + 1 shot: still no target (no first-flash wallhack)');
-  req(d.playerLocked === false, 'hidden + 1 shot: no return-fire lock');
 }
 
-// E) hidden player, 2 shots, personal ray blocked — hardClaim engages on the
-// MUZZLE stamp only; live position never leaks while unspotted.
+// E) hidden player, 2 shots, personal ray blocked. Bot philosophy r1 (owner
+// 2026-09-17: "retaliate only if spotted") retired the r2 hard claim: the
+// repeat shooter is a SUSPECT — the hull moves onto the MUZZLE stamp, the gun
+// claims no target; live position never leaks while unspotted.
 {
-  const { d, muzzle, player } = acquisitionScenario('guard-hardclaim-muzzle',
+  const { d, muzzle, player } = acquisitionScenario('guard-suspect-muzzle',
     { spotted: false, shots: 2, blockRay: true, moveAfter: true });
-  req(d.targetId === 'player', 'hardClaim (2 shots): player claimed as target');
-  req(d.playerLocked === false, 'hardClaim with blocked ray: no lock');
+  req(d.targetId === null, 'suspect rule (2 shots, unspotted): no target claimed');
+  req(d.suspectId === 'player', 'the unseen repeat shooter is held as a suspect');
   req(Math.hypot(d.lastSeenX - muzzle.x, d.lastSeenZ - muzzle.z) < 1e-6,
-    'hardClaim chase intel == notifyPlayerFired muzzle stamp');
+    'suspect move-to-contact intel == notifyEnemyFired muzzle stamp');
   req(Math.hypot(d.lastSeenX - player.state.pos.x, d.lastSeenZ - player.state.pos.z) > 50,
-    'hardClaim chase intel != live position while hidden');
+    'suspect intel != live position while hidden');
 }
 
 // F) control — a sim-spotted player is acquired with zero shots fired.

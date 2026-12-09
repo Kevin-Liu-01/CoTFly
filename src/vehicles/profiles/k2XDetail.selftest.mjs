@@ -4,17 +4,16 @@ import { createTank } from '../tankFactory.ts';
 import '../sourceXFleetSpecs.ts';
 import { registerProfiledBuilders } from '../tankFactoryCore.ts';
 import { K2_X_PROFILES } from './k2X.ts';
+import { near } from '../../../tools/receipt-kit.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-registerProfiledBuilders({ k2_x: K2_X_PROFILES.k2_x.build });
-const near=(actual,expected,tolerance,label)=>assert.ok(
-  Number.isFinite(actual)&&Math.abs(actual-expected)<=tolerance,
-  `${label}: ${actual} vs source ${expected} ± ${tolerance}`,
-);
+registerProfiledBuilders({ k2_black_panther: K2_X_PROFILES.k2_black_panther.build });
 const top=(root,x,z)=>new THREE.Raycaster(new THREE.Vector3(x,5,z),
   new THREE.Vector3(0,-1,0),0,6).intersectObject(root,true)[0]?.point.y;
 
 for(const quality of ['high','low']) {
-  const tank=createTank('k2_x',null,{proceduralOnly:true,geometryReceipt:true,quality});
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
+  const tank=createTank('k2_black_panther',null,{proceduralOnly:true,geometryReceipt:true,quality});
   try {
     tank.root.updateMatrixWorld(true);
     const mount=tank.root.getObjectByName('gunMount');
@@ -38,7 +37,7 @@ for(const quality of ['high','low']) {
     near(top(tank.root.getObjectByName('hullDetail'),-.65,2.4),1.4436,.004,
       `${quality}: port service plate follows the glacis plane`);
     const pivot=tank.root.getObjectByName('rig_gun');
-    assert.equal(mount.parent,pivot,`${quality}: shaped armor moves with the actual trunnion`);
+    assert.ok(mount.parent === pivot,`${quality}: shaped armor moves with the actual trunnion`);
   } finally {tank.dispose();}
 }
 console.log('k2XDetail: measured mantlet slopes, real optic cavity/glazing and source-seated hull fittings pass in both LODs');

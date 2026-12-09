@@ -1,5 +1,8 @@
+import { weaponAssembly } from './profiles/weaponStock.ts';
+import { antennaPart } from './profiles/antennaPart.ts';
+import { withSeatRole } from './spareTrackSeat.ts';
 // src/vehicles/modern3.ts — HD procedural builder pack #3 (modern roster).
-// Vehicles (docs/research/modern-roster.md): Chieftain Mk 10 (§19), K2 Black
+// Vehicles (docs/tank-generation/history/modern-roster.md): Chieftain Mk 10 (§19), K2 Black
 // Panther (§23), Type 10 (§24), M2A2 Bradley (§6), BMP-2 (§17), C1 Ariete (§26),
 // K1A1 (§5.38 KOREA round — new build vs the k1a1_kojf print).
 //
@@ -8,10 +11,21 @@
 // modern3Specs.ts so unrelated garages never transfer this geometry pack.
 
 import * as THREE from 'three';
-import { KIT } from './tankFactoryCore.ts';
-import { FITTINGS } from './profiles/kit.ts';
-import { TYPE10_GUN_SEAT, TYPE10_MANTLET_FIT } from './profiles/type10GunSeat.ts';
+import { KIT, type RunningGearConfig, type TankBuilderPort } from './tankFactoryCore.ts';
+import { FITTINGS, convexSlab } from './profiles/kit.ts';
+import { declareLaunchBore, launchCellParts, perforatedPlate } from './profiles/missileCanisterStock.ts';
+import { K2_ROAD_WHEELS, k2WheelGear } from './profiles/k2RoadWheels.ts';
+import { addK1E1DeckFrame, addK1E1FrontFender, addK1E1HullFurniture, buildK1E1Turret, k1e1GunShield } from './profiles/k1e1.ts';
+import { addK2GlacisFurniture, addK2Skirts } from './profiles/xk2Hull.ts';
+import { efficientReturnRoller } from './efficientReturnRoller.ts';
+import { mirrorX } from './runningGearPrimitives.ts';
+import { buildBmp2Turret, buildBmpBoatHull } from './profiles/bmpBoatHull.ts';
 import './modern3Specs.ts';
+import { drainTankBuild, steppedBuilder, type TankProfileBuild } from './tankBuildCooperation.ts';
+import { sectionSolid } from './profiles/sectionSolid.ts';
+import { seatedAdd, seatedStock, type GunSeat, type GunSeatPlace } from './profiles/gunSeat.ts';
+import { markVehicleNightLens } from './vehicleNightLighting.ts';
+import { buildBradleyClassicTurret } from './profiles/bradleyClassicTurret.ts';
 
 type Vec3Tuple = [number, number, number];
 type GeometryScale = number | readonly [number, number, number];
@@ -24,9 +38,10 @@ export interface Modern3BuilderPort {
   readonly turretG: THREE.Group;
   readonly gunG: THREE.Group;
   readonly recoilG: THREE.Group;
-  readonly mats: Record<string, THREE.Material> & { readonly rubber: THREE.Material };
-  readonly disposables: THREE.BufferGeometry[];
+  readonly mats: { readonly rubber: THREE.Material; readonly wheels?: THREE.Material };
+  readonly disposables: TankBuilderPort['disposables'];
   readonly spec: {
+    readonly id: string;
     readonly armor: { readonly gunPivot: readonly [number, number, number] };
     readonly visual: { readonly number?: string };
   };
@@ -55,10 +70,10 @@ export interface Modern3BuilderPort {
     position: Vec3Tuple,
     ...orientation: number[]
   ): void;
-}
-
-interface Type10BuildOptions {
-  compactRightGunnerSight?: boolean;
+  /** Registered like addMudguard, then hung from the hull stock above its top edge (mudguardHangers.ts). */
+  hangMudguard(label: string, slot: string, geometry: THREE.BufferGeometry, ...transform: number[]): void;
+  /** Seats a small fitting group on its own rig group's stock (fittingSnap.ts). */
+  snapGroup: TankBuilderPort['snapGroup'];
 }
 
 const scaledGeometryTransform = KIT.xform as (
@@ -72,197 +87,13 @@ const scaledGeometryTransform = KIT.xform as (
   scale?: GeometryScale,
 ) => THREE.BufferGeometry;
 
-const variablePolyLoft = KIT.polyLoft as (
-  plan: readonly (readonly [number, number])[],
-  bottom: number,
-  top: number | readonly number[],
-  inset?: number | readonly number[],
-) => THREE.BufferGeometry;
 
 // ---------------------------------------------------------------------------
 // Builders
 // ---------------------------------------------------------------------------
 
-// =============================== Chieftain Mk 10 ===========================
-// §19.5: reclined-driver one-piece shallow glacis (no stepped driver plate),
-// tall louvred engine deck, needle-nose cast turret with Stillbrew collar,
-// Horstmann bogies with external coil springs, NO skirts, IR searchlight.
-function buildChieftain(P: Modern3BuilderPort) {
-  const { box, cylX, cylY, cylZ, frustum, buildGun, buildRunningGear, cupola,
-    headlight, liftEye, periscope, pintleMG, smokeCluster, towCable, fenders,
-    openRackGrid, stowage, jerryCan, tarpRoll, ammoCan, spareTrackStrip, polyTurret } = KIT;
-  const { rng } = P;
-  // hull
-  P.add('hull', box(2.30, 0.62, 7.30), 0, 0.72, 0);                             // lower hull
-  // sponson band over the tracks — front face slants parallel to the glacis
-  // so the side profile flows nose lip -> deck in one line
-  P.add('hull', frustum(1.52, 2.49, -3.68, 1.52, 0.62, -3.68, 1.04, 1.68));
-  // ONE continuous shallow glacis: nose lip (0.66, 3.74) -> ring (1.70, 0.55).
-  // §B6/§B4 (uk b6 round, 2026-08-04): both bow plates NARROWED to the
-  // inter-track span (halfW 1.15 < band inner face 1.195) — the old ±1.55
-  // solids ran THROUGH the track channel and the front wrap was buried in
-  // the glacis wedge (track-clip 75 vox front, the owner's §B4 class). The
-  // raised-idler wrap now climbs in the open bow corner under the fender
-  // toe like the real Mk 10 (idler proud of the glacis toe corners).
-  P.add('hull', frustum(1.15, 3.74, 0.50, 1.15, 0.58, 0.50, 0.66, 1.70));
-  P.add('hull', frustum(1.15, 3.42, 3.62, 1.15, 3.74, 3.62, 0.32, 0.66));       // nose plate (between the idlers)
-  // r5 ("rear hull is a featureless container-like box nearly as tall as the
-  // turret"): the raised deck drops to the real Chieftain's LOW engine deck —
-  // a shallow 14 cm louvre platform just proud of the sponson line, sloping
-  // nothing, with the louvre banks reading as deck relief instead of the
-  // walls of a shipping container.
-  P.add('hull', box(3.04, 0.14, 2.30), 0, 1.75, -2.50);                         // low engine deck
-  // big louvred plates across the deck (§19.5) — detail bars over narrow
-  // dark slots, never one big black slab
-  for (let k = 0; k < 7; k++) {
-    P.add('hullDetail', box(2.5, 0.05, 0.17), 0, 1.825, -1.62 - k * 0.28);
-    P.add('hullDark', box(2.4, 0.02, 0.09), 0, 1.83, -1.76 - k * 0.28);
-  }
-  // rear plate: exhaust boxes low on the corners + taillights
-  P.add('hull', box(3.0, 0.7, 0.1), 0, 1.30, -3.68);
-  P.add('hull', box(2.9, 0.18, 0.1), 0, 1.72, -3.66);                           // upper rear plate
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.5, 0.42, 0.22), s * 1.05, 1.22, -3.72);                 // exhaust shroud boxes
-    P.add('hullDark', box(0.34, 0.10, 0.06), s * 1.05, 1.10, -3.85);            // exhaust slots
-    P.add('hullDark', box(0.15, 0.08, 0.05), s * 1.4, 1.62, -3.73);             // taillights
-  }
-  fenders(P, 1.20, 1.83, 1.10, -3.68, 3.55, 0.04);
-  // fender stowage bins — the Chieftain carries its kit along the track guards
-  // r2 ("giant featureless hull stowage boxes"): panel splits, strap bands,
-  // latch blocks and a stowed pioneer roll so the bins read as built kit
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', box(0.30, 0.24, 1.6), s * 1.66, 1.24, 1.5);
-    P.add('hullDetail', box(0.30, 0.24, 1.3), s * 1.66, 1.24, -0.4);
-    P.add('hullDark', box(0.31, 0.02, 1.55), s * 1.66, 1.37, 1.5);              // lid seams
-    P.add('hullDark', box(0.31, 0.02, 1.25), s * 1.66, 1.37, -0.4);
-    for (const zc of [1.05, 1.95, -0.05, -0.75]) {
-      P.add('hullDark', box(0.315, 0.25, 0.025), s * 1.66, 1.24, zc);           // strap bands
-      P.add('hullDetail', box(0.05, 0.06, 0.06), s * 1.815, 1.30, zc);          // latch blocks
-    }
-    P.add('hullDark', box(0.32, 0.025, 0.02), s * 1.66, 1.13, 1.5);             // base seam
-    P.add('hullDark', box(0.32, 0.025, 0.02), s * 1.66, 1.13, -0.4);
-    // r5 ("unpainted beige cylinder floats on the sponson"): the roll now
-    // SITS on the bin lid, lashed with a center strap (hull frame — the r5
-    // first pass parented it to the turret bucket and it levitated)
-    tarpRoll(P, 'hullCloth', s * 1.66, 1.44, 0.9, 0.85, 0.065, false);          // stowed roll on the bin lid
-    P.add('hullDark', box(0.30, 0.14, 0.03), s * 1.66, 1.44, 0.9);              // center lashing strap
-  }
-  // splash-board ridge across the glacis (§19.5)
-  P.add('hullDetail', box(2.0, 0.055, 0.10), 0, 1.29, 1.85, -1.25, 0, 0);
-  // §B6/§B4: headlights + glacis cable pulled INBOARD of the track channel
-  // (old x ±1.30 / ±1.35 sat inside the band span 1.195..1.805 and the
-  // raised idler wrap sweeps that corner — they now sit on the narrowed
-  // glacis plate like the real Mk 10's inboard lamp brackets).
-  headlight(P, -1.06, 0.88, 3.28, -1.1);
-  headlight(P, 1.06, 0.88, 3.28, -1.1);
-  periscope(P, 'hullDetail', 0, 1.63, 0.85);                                    // reclined driver's periscope
-  liftEye(P, 'hullDetail', -1.35, 1.72, 0.3);
-  liftEye(P, 'hullDetail', 1.35, 1.72, 0.3);
-  towCable(P, [[-1.10, 0.86, 3.02], [-0.4, 0.78, 3.40], [0.6, 0.82, 3.28]]);
-  spareTrackStrip(P, 'hull', -0.85, 0.94, 3.0, 2, -1.25, 0);
-  // bridge-class yellow disc "60" stand-in + ZAP plate
-  P.decal('hull', 'number', '60', 0.26, [0.95, 0.82, 3.35], 0, -1.25);
-  // Horstmann bogies: 3 twin blocks per side, external coil springs VISIBLE
-  // between the wheel pairs (§19.5 key detail)
-  for (const [zc, z0, z1] of [[2.15, 2.55, 1.75], [0.15, 0.55, -0.25], [-1.85, -1.45, -2.25]]) {
-    for (const s of [-1, 1]) {
-      P.add('hullDetail', box(0.28, 0.36, 0.72), s * 1.30, 0.52, zc);           // bogie block
-      P.add('hullDark', cylZ(0.09, 0.60, 10), s * 1.48, 0.80, zc);              // external coil spring
-      P.add('hullDark', cylZ(0.06, 0.72, 8), s * 1.48, 0.80, zc);               // spring rod
-      P.add('hullDetail', cylX(0.05, 0.34, 8), s * 1.42, 0.47, z0);             // axle stubs
-      P.add('hullDetail', cylX(0.05, 0.34, 8), s * 1.42, 0.47, z1);
-    }
-  }
-  // tank_models r2 (critic major: "near-rectangular exposed track run — the
-  // Chieftain's top run should slope with a raised rear sprocket", plus "tan
-  // sprocket with dark wheels"): the rear drive sprocket rides HIGH like the
-  // real Mk 10 and the return rollers step down toward the front idler so
-  // the whole top run reads as one descending slope (real trapezoid form);
-  // paintedEnds pulls sprocket/idler onto the same scheme paint as the road
-  // wheels instead of bare dust-steel drums.
-  buildRunningGear(P, {
-    style: 'rubber', wheelR: 0.36, wheelW: 0.155, xc: 1.50, dishR: 0.80,
-    wheelZs: [2.55, 1.75, 0.55, -0.25, -1.45, -2.25],
-    // r5 ("six giant plain green discs with no paired-wheel gap"): BOTH rows
-    // of each Horstmann pair keep scheme paint (recessDepth widens past the
-    // 0.20 row spread) so the visible gap between paired rims reads; dishR
-    // gives every wheel its rubber tire ring + hub separation.
-    layers: [[-0.10, 0.10]], recessDepth: 0.30,                                 // paired steel-rimmed wheels
-    // §B6 TRACK-RUN SILHOUETTE (owner law 2026-08-04): idler RAISED from the
-    // r3 y 0.50 (road-wheel height, wheelY 0.46 — the front curled to ground
-    // for a parallelogram read) to 0.60: wrap bottom 0.265, ~24° approach
-    // ramp from the first road wheel, top wrap 0.935 meeting the stepped
-    // roller line — the \________/ trapezoid at BOTH ends (rear ramp ~18°).
-    sprocket: { z: -3.18, y: 0.70, r: 0.33 }, idler: { z: 3.12, y: 0.60, r: 0.29 },
-    rollers: [[1.55, 0.80], [0.05, 0.88], [-1.6, 0.97]].map(([z, y]) => ({ z, y, r: 0.08 })),
-    // r3: §19.5 "top run covered by shallow fenders with stowage bins" — the
-    // exposed Horstmann wheel line stays (authentic), the horn comb goes.
-    trackW: 0.61, topY: 0.90, paintedEnds: true, coveredTop: true,
-  });
-  // turret: long cast body with the needle-nose front (§19.5)
-  const CTH = 0.78;
-  P.add('turret', polyTurret([
-    [0.18, 1.48], [0.76, 0.76], [1.06, 0.14], [1.10, -0.60], [0.76, -1.16],
-    [0.34, -1.36], [-0.34, -1.36], [-0.76, -1.16], [-1.10, -0.60], [-1.06, 0.14],
-    [-0.76, 0.76], [-0.18, 1.48],
-  ], CTH, 1.07, 0.76), 0, 0, 0);
-  // Stillbrew appliqué collar: blocky slabs wrapped around snout base + cheeks
-  for (const s of [-1, 1]) {
-    P.add('turret', box(0.66, 0.46, 0.30), s * 0.52, 0.26, 0.88, -0.06, s * 0.88, 0); // cheek slab
-    P.add('turret', box(0.54, 0.34, 0.28), s * 0.90, 0.24, 0.30, -0.04, s * 1.05, 0); // shoulder slab
-    P.add('turretDark', box(0.68, 0.03, 0.31), s * 0.52, 0.50, 0.88, -0.06, s * 0.88, 0); // weld bead
-  }
-  P.add('turret', box(0.76, 0.26, 0.66), 0, 0.50, 1.04);                        // collar over the snout
-  // No. 15 commander cupola LEFT with its own episcope ring + GPMG (§19.5)
-  cupola(P, 'turret', -0.52, CTH - 0.02, -0.40, 0.28, 0.22, 7);
-  pintleMG(P, -0.52, CTH + 0.20, -0.55, false);
-  P.add('turret', cylY(0.21, 0.21, 0.05, 12), 0.52, CTH, -0.35);                // loader hatch
-  periscope(P, 'turretDetail', 0.35, CTH + 0.02, 0.15);
-  // IR searchlight box on the turret LEFT cheek with barn door (§19.5)
-  P.add('turret', box(0.44, 0.52, 0.34), -0.94, 0.36, 0.22, 0, -0.5, 0);
-  P.add('turretDark', box(0.36, 0.42, 0.05), -1.06, 0.36, 0.38, 0, -0.5, 0);    // door face
-  P.add('turretDetail', box(0.04, 0.46, 0.04), -1.18, 0.36, 0.28, 0, -0.5, 0);  // hinge
-  // r5 ("add the turret-side stowage bins that define the Mk 10
-  // silhouette"): long shallow bins hung along BOTH turret flanks with lid
-  // seams and strap bands — the Chieftain's turret reads wider than its
-  // casting because of exactly this kit.
-  for (const s of [-1, 1]) {
-    P.add('turret', box(0.24, 0.34, 1.35), s * 1.06, 0.34, -0.72, 0, s * 0.06, 0);
-    P.add('turretDark', box(0.25, 0.02, 1.30), s * 1.06, 0.46, -0.72, 0, s * 0.06, 0);  // lid seam
-    for (const zc of [-0.25, -0.95]) {
-      P.add('turretDark', box(0.255, 0.35, 0.025), s * 1.07, 0.34, zc, 0, s * 0.06, 0); // strap bands
-    }
-  }
-  // long stowage tail: full-width rear bin + bustle basket (§19.5)
-  P.add('turret', box(1.9, 0.44, 0.62), 0, 0.30, -1.62);
-  P.add('turretDark', openRackGrid(1.8, 0.5, 0.020, 5, 8), 0, 0.10, -2.12);    // open basket floor lattice
-  P.add('turretDetail', box(1.9, 0.045, 0.045), 0, 0.42, -2.32);                // basket rails
-  P.add('turretDetail', box(1.9, 0.045, 0.045), 0, 0.10, -2.32);
-  for (let k = 0; k < 9; k++) P.add('turretDetail', box(0.03, 0.32, 0.03), -0.9 + k * 0.225, 0.26, -2.32);
-  stowage(P, 'turretCloth', rng, [
-    [-0.55, 0.30, -2.05, 0.55, 0.34, 0.4], [0.35, 0.28, -2.05, 0.6, 0.3, 0.42],
-  ]);
-  tarpRoll(P, 'turretCloth', 0, 0.58, -1.62, 1.5, 0.10, true);                  // camo net roll
-  jerryCan(P, 'turretCloth', 0.85, 0.28, -2.05, 0.2);
-  ammoCan(P, 'turretDark', -0.95, 0.24, -2.02, 0.1);
-  // 2x6 smoke dischargers on the cheeks
-  smokeCluster(P, 0.80, 0.38, 1.04, 6, 0.85, 0.7);
-  smokeCluster(P, -0.80, 0.38, 1.04, 6, -0.85, 0.7);
-  P.add('turretDetail', box(0.03, 0.55, 0.03), 0.85, 0.95, -1.2, 0, 0, 0.1);    // whip antenna
-  // needle-nose mantlet-less snout: tapered collar the gun emerges from
-  P.addGunExtra(cylZ(0.145, 0.55, 14, 0.21), 0, 0, 0.38);
-  P.addGunExtra(box(0.42, 0.42, 0.28), 0, 0, 0.10);
-  buildGun(P, { len: 6.1, r: 0.082, sleeve: true, evac: 0.58, baseR: 0.16 });   // L11A5, fat full sleeve
-  // white callsign circle stand-ins
-  P.decal('turret', 'number', '22', 0.32, [0.97, 0.30, -1.62], Math.PI / 2);
-  P.decal('turret', 'number', '22', 0.32, [-0.97, 0.30, -1.62], -Math.PI / 2);
-  P.decal('hull', 'soot', null, 0.7, [1.05, 1.3, -3.9], Math.PI);
-  P.decal('hull', 'soot', null, 0.7, [-1.05, 1.3, -3.9], Math.PI);
-  P.topY = 1.10;
-}
-
 // ================================ K2 Black Panther ==========================
-// §5.38 PRINT REBUILD (2026-08-08, owner priority: "fully model a custom k2
+// §5.38 PRINT REBUILD (2026-08-08, owner priority: "fully model a custom xk2_black_panther
 // black panther based on this model"): re-lofted to the measured lines of
 // public/models/community-candidates/k2_black_panther_armored_warfare.glb
 // (LOCAL-ONLY quarantine; receipt docs/references/vertex/k2.json). Frame map:
@@ -279,9 +110,25 @@ function buildChieftain(P: Modern3BuilderPort) {
 // the print's furniture band (pano complex/rail masts/antenna pair) reads
 // 2.66..4.58 — a build honoring the 2.40 datum cannot corroborate it; the
 // divergence is certified, §E furniture-band warp queued as recovery.
-export function buildK2(P: Modern3BuilderPort) {
-  const { box, cylX, cylY, cylZ, frustum, xform, buildGun, buildRunningGear,
-    headlight, liftEye, periscope, smokeCluster, stowage, ammoCan,
+/**
+ * `addOnFront` (267 round 2, the K2B): the K2B's add-on wedge modules (profiles/korea.ts addK2BTurretFront) are the
+ * turret front, so the K2's own blunt nose, cheek side armour and its banks, and the cheek KAPS panels they would
+ * enclose or pierce are not built. The XK2 builds hullOnly; the Garage's K2 exhibit (MODERN3_BUILDERS) builds them all.
+ */
+export function buildK2(P: Modern3BuilderPort,
+  options: { hullOnly?: boolean; addOnFront?: boolean; k2bBow?: boolean; gunSeat?: GunSeat } = {}) {
+  const addOnFront = options.addOnFront === true;
+  // `k2bBow` (267 round 3, the K2B): the guard flares' and canted bow wedge's feet run back so the side profile shows
+  // a raked lower front (about 50 degrees) instead of upright plates, and the K2's glacis lamp housings give way to the
+  // K2B's own corner housings (korea.ts).
+  const k2bBow = options.k2bBow === true;
+  const guardFootY = k2bBow ? 0.86 : 0.90, guardFootZ = k2bBow ? 3.45 : 3.73;
+  const wedgeFootZ = k2bBow ? 3.52 : 3.715;
+  // r269s3 (tools/fleet-surface-overlap-audit.mjs on the K2B): faces of two parts that met in one plane, a coplanar
+  // flicker, stand a few millimetres apart on the K2B's hull (`k2bBow`) and turret (`addOnFront`); the XK2 is unchanged
+  const k2bSeat = k2bBow ? 0.002 : 0, k2bSeam = addOnFront ? 0.0005 : 0;
+  const { box, cylX, cylY, cylZ, xform, buildGun, buildRunningGear,
+    liftEye, periscope, smokeCluster, stowage, ammoCan,
     openRackGrid, torus } = KIT;
   const slab = orientedSlab;                                                   // §C.1 winding guard on every mirrored slab
   const { rng } = P;
@@ -312,24 +159,34 @@ export function buildK2(P: Modern3BuilderPort) {
   // return rollers and rear track contact follow the same forward seat; the
   // idler and sprocket retain their certified locations and contact arcs.
   const k2RoadWheelZs = [2.48, 1.55, 0.62, -0.31, -1.24, -2.17];
+  const wheelPaint = P.mats.wheels;
+  if (!wheelPaint) throw new Error('K2 running gear requires the wheel paint');
   const k2ReturnRollerZs = [1.61, 0.20, -1.21];
-  buildRunningGear(P, {
-    style: 'rubber', wheelR: 0.45, wheelW: 0.23, wheelY: 0.55, xc: 1.375,
-    dishR: 0.80,
+  const k2ReturnRotor = efficientReturnRoller({ quality: P.q ? 'high' : 'low',
+    radiusM: 0.095175, axialWidthM: 0.0826, spindleRadiusM: 0.025, spindleLengthM: 0.1282 });
+  k2ReturnRotor.spindle.dispose();
+  const gearConfig: RunningGearConfig = {
+    style: 'rubber', ...K2_ROAD_WHEELS, xc: 1.375,
+    // 2026-10-25 (the owner: "redo the k2b and xk2's tracks and wheels"): the K2 X source twin wheel, not the generic disc
+    ...k2WheelGear(!!P.q, wheelPaint),
     wheelZs: k2RoadWheelZs,
-    sprocket: { z: -3.08, y: 1.10, r: 0.25 }, idler: { z: 3.10, y: 0.72, r: 0.24 },
-    rollers: k2ReturnRollerZs.map((z) => ({ z, y: 0.93, r: 0.08 })),
+    // 2026-10-25 (the owner: "redo the k2b and xk2's tracks"): the K2's own end wheels and return rotors (k2X.ts measured
+    // r .351/.300 and .095). The old 0.25 m sprocket sat at 1.10 behind the skirt, so the rear course climbed into
+    // nothing, and the 0.24 m idler needed a static 0.34 m disc nested in it to read at all.
+    sprocket: { z: -3.08, y: 0.86, r: 0.33 }, idler: { z: 3.10, y: 0.76, r: 0.29 },
+    rollers: k2ReturnRollerZs.map((z) => ({ z, y: 0.915, r: 0.095175 })),
+    rollerR: 0.095175, returnRollerWidthM: 0.0826, returnRollerInsetM: 0.1905,
+    returnRollerHullHalfWidthM: 1.05, returnRollerGeometry: k2ReturnRotor.rotor,
     trackW: 0.60, topY: 0.96, contactZF: 2.40, contactZR: -2.395,
     containRearRoadWheel: true,
-    paintedEnds: true, coveredTop: 1.0,
-    padHex: 0x25251f, chainHex: 0x34332c,
-  });
-  // The track solver's small end hubs preserve the measured contact arc;
-  // nested visual discs restore the full idler/sprocket mass visible through
-  // the band without moving that certified outer track envelope.
+    paintedEnds: true, coveredTop: true,
+  };
+  const gear = buildRunningGear(P, gearConfig);
+  // Use the same solved ground seat as the animated wheels, including the
+  // smaller tire radius. Fixed inboard ISU knuckles must follow that axle.
+  const roadWheelY = gear.roadWheelLayout?.wheelY;
+  if (roadWheelY === undefined) throw new Error('K2 running gear requires solved road-wheel axles');
   for (const s of [-1, 1]) {
-    P.add('hullRunningGearDark', cylX(0.34, 0.19, P.q ? 22 : 14), s * 1.375, 0.72, 3.08);
-    P.add('hullRunningGearDetail', cylX(0.23, 0.205, P.q ? 18 : 12), s * 1.375, 0.72, 3.08);
     // The canonical animated sprocket owns the complete rear carrier, teeth
     // and hub. Do not layer a static pressed face here: the old 0.34 m disc
     // escaped behind the links and read as a seventh road wheel.
@@ -337,25 +194,13 @@ export function buildK2(P: Modern3BuilderPort) {
     // are nested inside the certified shoe lane, adding the source model's
     // suspension depth without widening the running-gear silhouette.
     for (const z of k2RoadWheelZs) {
-      P.add('hullRunningGearDetail', cylX(0.105, 0.245, P.q ? 16 : 10), s * 1.39, 0.55, z);
-      P.add('hullRunningGearDark', cylX(0.045, 0.258, P.q ? 14 : 8), s * 1.39, 0.55, z);
+      P.add('hullRunningGearDetail', cylX(0.105, 0.245, P.q ? 16 : 10), s * 1.39, roadWheelY, z);
+      P.add('hullRunningGearDark', cylX(0.045, 0.258, P.q ? 14 : 8), s * 1.39, roadWheelY, z);
       P.add('hullRunningGearDetail', box(0.070, 0.075, 0.42), s * 1.46, 0.83, z + 0.16, s * 0.62, 0, 0);
     }
   }
-  // Near-black bay walls behind the wheel line (type10 §B8.1 device).  The
-  // backing follows the measured rising end wraps; the rejected rectangular
-  // wall continued at ground level behind both end wheels and manufactured
-  // the same two "hanging track" strips even after the real band was fixed.
-  for (const s of [-1, 1]) {
-    P.add('hullRunningGearDark', box(0.02, 1.23, 2.70), s * 1.10, 0.69, 0.15);
-    const bayWall = (z0: number, b0: number, z1: number, b1: number) => P.add('hullRunningGearDark', slab(
-      [s * 0.94, b0, z0], [s * 0.96, b0, z0], [s * 0.96, b1, z1], [s * 0.94, b1, z1],
-      [s * 0.94, 1.305, z0], [s * 0.96, 1.305, z0], [s * 0.96, 1.305, z1], [s * 0.94, 1.305, z1]));
-    bayWall(-1.20, 0.075, -2.70, 0.40);
-    bayWall(-2.70, 0.40, -3.10, 0.62);
-    bayWall(1.50, 0.075, 2.70, 0.15);
-    bayWall(2.70, 0.15, 3.10, 0.31);
-  }
+  // The open wheel bays use the real hull and running gear for shade.
+  // Owner 2026-09-30: remove the full-height inboard backdrop walls.
   };
   buildK2RunningGear();
 
@@ -367,16 +212,19 @@ export function buildK2(P: Modern3BuilderPort) {
   P.add('hull', slab(                                                          // rising lower bow; no deep vertical center block
     [-0.98, 0.40, 2.85], [0.98, 0.40, 2.85], [0.98, 0.78, 3.38], [-0.98, 0.78, 3.38],
     [-0.98, 1.02, 2.85], [0.98, 1.02, 2.85], [0.98, 1.08, 3.38], [-0.98, 1.08, 3.38]));
+  const shoulderX = 1.05 - k2bSeat;                                            // K2B: 2 mm inside the belly's side
   P.add('hull', slab(                                                          // central lower shoulder stays between the live shoe lanes
-    [-1.05, 0.46, 2.76], [1.05, 0.46, 2.76], [1.05, 0.68, 3.38], [-1.05, 0.68, 3.38],
-    [-1.05, 1.08, 2.76], [1.05, 1.08, 2.76], [1.05, 1.04, 3.38], [-1.05, 1.04, 3.38]));
+    [-shoulderX, 0.46, 2.76], [shoulderX, 0.46, 2.76], [shoulderX, 0.68, 3.38], [-shoulderX, 0.68, 3.38],
+    [-shoulderX, 1.08, 2.76], [shoulderX, 1.08, 2.76], [shoulderX, 1.04, 3.38], [-shoulderX, 1.04, 3.38]));
   // Full-width shoulder caps visible in the direct-front oracle.  The real
   // plates are thin armor OVER the approach ramps, not a deep solid through
   // the tracks: keep their undersides above the measured shoe envelope and
   // overlap the central shoulder + existing ±1.77 guard roof.
+  // (inner front corners run to z 3.475, 7 mm into the nose lip's raked back face: at 3.46 they stopped 8 mm short
+  // of it, the seam that split the whole upper hull from the belly and nose; owner 2026-10-19 sweep)
   for (const s of [-1, 1]) P.add('hull', slab(
-    [s * 1.05, 1.16, 2.72], [s * 1.77, 1.14, 2.78], [s * 1.77, 1.13, 3.42], [s * 1.05, 1.14, 3.46],
-    [s * 1.05, 1.23, 2.72], [s * 1.77, 1.15, 2.78], [s * 1.77, 1.10, 3.42], [s * 1.05, 1.21, 3.46]));
+    [s * 1.05, 1.16, 2.72], [s * 1.77, 1.14, 2.78], [s * 1.77, 1.13, 3.42], [s * 1.05, 1.14, 3.475],
+    [s * 1.05, 1.23, 2.72], [s * 1.77, 1.15, 2.78], [s * 1.77, 1.10, 3.42], [s * 1.05, 1.21, 3.475]));
   // The frontal shoulder faces are canted across the track lanes.  Surface
   // planes sit on the certified cap front (no new envelope) and replace the
   // old dead-horizontal shelf read with the oracle's inward-high rake.
@@ -403,9 +251,9 @@ export function buildK2(P: Modern3BuilderPort) {
   // The former 0.50 m full-width solid occupied the native sprocket/shoe
   // corridor; this closed cap construction preserves every exterior upper
   // edge and the full side-skirt envelope without hollowing the hull.
-  P.add('hull', box(2.10, 0.50, 2.50), 0, 1.41, -2.25);                        // connected center body, z -3.50..-1.00
+  P.add('hull', box(2.10, 0.50 - k2bSeat, 2.50), 0, 1.41 - k2bSeat / 2, -2.25); // connected center body, z -3.50..-1.00 (K2B: top 2 mm under the sponson roof's)
   P.add('hull', box(3.32, 0.10, 2.50), 0, 1.61, -2.25);                        // full-width sponson roof above the native return
-  P.add('hull', box(3.32, 0.40, 2.30), 0, 1.36, 0.15);                         // lower mid deck, z -1.00..1.30
+  P.add('hull', box(3.32, 0.40, 2.30), 0, 1.36, 0.15);                         // lower mid deck, z -1.00..1.30 (267: kept at 1.56, the turret ring well the guns depress over at the sides)
   P.add('hull', slab(                                                          // raked stern face: lower edge rises into the rear plate
     [-1.66, 1.04, -3.50], [1.66, 1.04, -3.50], [1.66, 1.35, -3.74], [-1.66, 1.35, -3.74],
     [-1.66, 1.66, -3.50], [1.66, 1.66, -3.50], [1.66, 1.65, -3.74], [-1.66, 1.65, -3.74]));
@@ -416,11 +264,16 @@ export function buildK2(P: Modern3BuilderPort) {
   P.add('hull', slab(                                                          // nose lip face — broad, low and receding between the shoulder caps
     [-1.08, 0.90, 3.51], [1.08, 0.90, 3.51], [1.08, 0.90, 3.45], [-1.08, 0.90, 3.45],
     [-1.08, 1.18, 3.555], [1.08, 1.18, 3.555], [1.08, 1.17, 3.47], [-1.08, 1.17, 3.47]));
-  P.add('hull', slab(                                                          // 42° chin plane into the measured high lip
+  // Keep the eight measured datums and broad 42° chin plane. Its side quads
+  // are not coplanar: a fixed diagonal dented only one side inward. Supporting
+  // triangular side facets close the same finite stock symmetrically.
+  const chin = convexSlab(
     [-0.72, 0.40, 3.33], [0.72, 0.40, 3.33], [0.72, 0.40, 3.11], [-0.72, 0.40, 3.11],
-    [-1.08, 0.90, 3.51], [1.08, 0.90, 3.51], [1.08, 0.88, 3.41], [-1.08, 0.88, 3.41]));
+    [-1.08, 0.90, 3.51], [1.08, 0.90, 3.51], [1.08, 0.88, 3.41], [-1.08, 0.88, 3.41]);
+  chin.userData.primaryStockRole = 'k2-bow-chin';
+  P.add('hull', chin);
   P.add('hull', box(1.50, 0.14, 0.22), 0, 0.49, 3.22);                         // narrow toe beam reveals both fender shoulders
-  for (const s of [-1, 1]) P.add('hullDetail', box(0.14, 0.12, 0.16), s * 0.62, 0.55, 3.37); // bow tow hooks
+  // r268b: the bow tow hooks are clevises with shackles under the bolted nose plate (xk2Hull.ts addK2GlacisFurniture)
   };
   buildK2HullBody();
   const buildK2RearHull = (): void => {
@@ -458,9 +311,9 @@ export function buildK2(P: Modern3BuilderPort) {
       // and an offset connector pair on the right.  These enrich dead-rear
       // read without manufacturing new stern silhouette pixels.
       const brace = new THREE.PlaneGeometry(0.34, 0.022); brace.rotateY(Math.PI); brace.rotateZ(-0.42);
-      P.add('hullDetail', brace, -0.74, 1.34, -3.746);
+      P.add('hullDetail', brace, -0.74, 1.34, -3.7425);
       const latch = new THREE.PlaneGeometry(0.10, 0.055); latch.rotateY(Math.PI);
-      P.add('hullDetail', latch, -0.05, 1.34, -3.746);
+      P.add('hullDetail', latch, -0.05, 1.34, -3.7425);
       for (const [x, y, r] of [[0.56, 1.31, 0.032], [0.70, 1.38, 0.026]]) {
         P.add('hullDetail', cylZ(r, 0.010, 10), x, y, -3.746);
         P.add('hullDark', cylZ(r * 0.50, 0.012, 10), x, y, -3.751);
@@ -475,16 +328,16 @@ export function buildK2(P: Modern3BuilderPort) {
     P.add('hullDetail', box(0.07, 0.05, 0.16), s * 1.40, 1.42, -3.64);         // flap hangers
     const convoyFace = new THREE.PlaneGeometry(s < 0 ? 0.32 : 0.26, s < 0 ? 0.21 : 0.18);
     convoyFace.rotateY(Math.PI);
-    P.add('hullDark', convoyFace, s * 1.25, s < 0 ? 1.42 : 1.38, -3.766);
+    P.add('hullDark', convoyFace, s * 1.25, s < 0 ? 1.42 : 1.38, -3.741);      // 1 mm off the stern face (-3.740; it stood 26 mm off)
     if (s < 0) for (let k = -1; k <= 1; k++) {
       const convoyStripe = new THREE.PlaneGeometry(0.22, 0.025);
       convoyStripe.rotateY(Math.PI);
       convoyStripe.rotateZ(-0.65);
-      P.add('hullDetail', convoyStripe, -1.25 + k * 0.010, 1.42 + k * 0.050, -3.769);
+      P.add('hullDetail', convoyStripe, -1.25 + k * 0.010, 1.42 + k * 0.050, -3.742);
     }
   }
-  P.add('hullDetail', box(0.30, 0.18, 0.04), 0, 1.43, -3.728);                 // convoy plate
-  P.add('hullDark', box(1.42, 0.30, 0.026), 0, 0.96, -3.455);                  // broad recessed lower service panel on the boat-tail face
+  P.add('hullDetail', box(0.30, 0.18, 0.04), 0, 1.43 + k2bSeat, -3.728);       // convoy plate (K2B: its foot 2 mm over the datum bracket's)
+  P.add('hullDark', box(1.42, 0.30, 0.026), 0, 0.96, -3.455);                 // broad recessed lower service panel on the boat-tail face
   P.add('hullDetail', box(1.48, 0.025, 0.030), 0, 1.09, -3.468);               // panel upper break
   for (const x of [-0.71, 0, 0.71]) P.add('hullDetail', box(0.025, 0.28, 0.030), x, 0.96, -3.468);
   P.add('hull', box(0.32, 0.15, 0.045), 0, 0.96, -3.475);                      // central access/convoy plate
@@ -492,7 +345,7 @@ export function buildK2(P: Modern3BuilderPort) {
   for (const s of [-1, 1]) {
     P.add('hull', box(0.18, 0.20, 0.08), s * 0.62, 0.80, -3.43);               // tow-clevis boss tied into stern plate
     for (const dx of [-0.055, 0.055]) P.add('hullDetail', box(0.040, 0.18, 0.10), s * 0.62 + dx, 0.73, -3.47);
-    P.add('hullDark', cylX(0.026, 0.15, 10), s * 0.62, 0.68, -3.49);           // clevis pin replaces the schematic circular eye
+    P.add('hullDark', cylX(0.026, 0.15 + 2 * k2bSeat, 10), s * 0.62, 0.68, -3.49); // clevis pin replaces the schematic circular eye (K2B: its heads 2 mm proud of the cheeks)
     P.add('hullDetail', box(0.08, 0.14, 0.05), s * 1.30, 1.08, -3.49);         // basket/support hardpoint
     P.add('hullDark', box(0.28, 0.16, 0.025), s * 1.16, 0.94, -3.50);          // recessed service box
   }
@@ -505,111 +358,86 @@ export function buildK2(P: Modern3BuilderPort) {
   // ±1.72). Wall face 1.80, top plate ties to the band, struts close §B2.
   const buildFrontGuards = (): void => {
   for (const s of [-1, 1]) {
+    // 267 round 2: the flare and guard roof start on the skirt's own lines (top 1.31 = the skirt lip at z 3.18, foot
+    // 0.82 = its raked hem) and fall to the guard nose, one clean sloped cap. They rose 8 cm above the skirt and dropped
+    // 10 cm under its hem, the "<" notch and spike the side view showed; the loose bar on the guard roof is gone.
     P.add('hull', slab(                                                        // articulated raked fender transition
-      [s * 1.77, 0.72, 3.18], [s * 1.80, 0.72, 3.18], [s * 1.80, 0.90, 3.73], [s * 1.77, 0.90, 3.73],
-      [s * 1.77, 1.39, 3.18], [s * 1.80, 1.39, 3.18], [s * 1.80, 1.10, 3.73], [s * 1.77, 1.10, 3.73]));
+      [s * 1.77, 0.82, 3.18], [s * 1.80, 0.82, 3.18], [s * 1.80, guardFootY, guardFootZ], [s * 1.77, guardFootY, guardFootZ],
+      [s * 1.77, 1.31, 3.18], [s * 1.80, 1.31, 3.18], [s * 1.80, 1.10, 3.73], [s * 1.77, 1.10, 3.73]));
     P.add('hull', slab(                                                        // thin guard roof follows the same descending rake
-      [s * 1.64, 1.37, 3.18], [s * 1.77, 1.37, 3.18], [s * 1.77, 1.08, 3.73], [s * 1.64, 1.08, 3.73],
-      [s * 1.64, 1.40, 3.18], [s * 1.77, 1.40, 3.18], [s * 1.77, 1.11, 3.73], [s * 1.64, 1.11, 3.73]));
-    P.add('hullDetail', box(0.05, 0.05, 0.34), s * 1.70, 1.345, 3.46);
-    hullRubberLane(s, box(0.58, 0.22, 0.026), s * 1.40, 1.04, 3.70);           // compact front flap
+      [s * 1.64, 1.28, 3.18], [s * 1.77, 1.28, 3.18], [s * 1.77, 1.08, 3.73], [s * 1.64, 1.08, 3.73],
+      [s * 1.64, 1.31, 3.18], [s * 1.77, 1.31, 3.18], [s * 1.77, 1.11, 3.73], [s * 1.64, 1.11, 3.73]));
+    // 267 round 4: the front mudflap (XK2 photo 1, the K2 photo 5) hangs plumb from the wedge foot over the track front,
+    // its top 2.6-5.4 cm up inside the foot (0.924 inner, 0.896 outer), its level hem at 0.80, between the idler hub
+    // (0.76) and the track top (0.96). The old curtain sat wholly inside the wedge, so neither bow showed a flap.
+    hullRubberLane(s, box(0.58, 0.15, 0.020), s * 1.40, 0.875, k2bBow ? 3.508 : 3.703);
     // The rubber flap is a backing curtain, not the visible bow face.  A
     // flush canted armor skin and inset lamp aperture restore the oracle's
     // continuous fender shoulder while staying behind the 3.82 m guard lip.
-    const fenderFace = new THREE.PlaneGeometry(0.62, 0.36);
-    const fenderPos = fenderFace.attributes.position;
-    for (let vi = 0; vi < fenderPos.count; vi++) {
-      const lx = fenderPos.getX(vi); const ly = fenderPos.getY(vi);
-      const outer = s * lx > 0;
-      fenderPos.setY(vi, ly > 0 ? (outer ? 0.10 : 0.18) : (outer ? -0.18 : -0.15));
+    // FSP-05 (2026-09-25): the canted skin was a one-sided plane over an open
+    // pocket (x 1.09..1.64, z 3.46..3.715, below the fender top and outboard of
+    // the +-1.08 nose lip), so the chase views looked through the shoulder into
+    // its back. The same canted face (inner 0.925..1.255, outer 0.895..1.175 at
+    // z 3.715) now fronts a closed wedge whose rear ring at z 3.50 buries its top
+    // edge in the 1.20..1.24 glacis-lip band and meets the shoulder cap; its
+    // bottom stays 0.17 m above the idler wrap, which has left the lane by 3.43.
+    P.add('hull', slab(
+      [s * 1.09, 0.925, wedgeFootZ], [s * 1.71, 0.895, wedgeFootZ], [s * 1.71, 0.895, 3.50], [s * 1.09, 0.925, 3.50],
+      [s * 1.09, 1.255, 3.715], [s * 1.71, 1.175, 3.715], [s * 1.71, 1.20, 3.50], [s * 1.09, 1.235, 3.50]));
+    if (!k2bBow) {                                                             // flush on the upright wedge face only
+      const fenderBreak = new THREE.PlaneGeometry(0.016, 0.22);
+      fenderBreak.rotateZ(s * 0.16);
+      P.add('hullDark', fenderBreak, s * 1.56, 1.075, 3.718);
+      const lampWell = new THREE.PlaneGeometry(0.105, 0.055);
+      P.add('hullDark', lampWell, s * 1.17, 1.205, 3.716);
+      const lampLens = new THREE.PlaneGeometry(0.070, 0.030);
+      P.add('hullGlass', lampLens, s * 1.17, 1.205, 3.717);
     }
-    fenderPos.needsUpdate = true; fenderFace.computeVertexNormals();
-    P.add('hull', fenderFace, s * 1.40, 1.075, 3.715);
-    const fenderBreak = new THREE.PlaneGeometry(0.016, 0.22);
-    fenderBreak.rotateZ(s * 0.16);
-    P.add('hullDark', fenderBreak, s * 1.56, 1.075, 3.718);
-    const lampWell = new THREE.PlaneGeometry(0.105, 0.055);
-    P.add('hullDark', lampWell, s * 1.17, 1.205, 3.719);
-    const lampLens = new THREE.PlaneGeometry(0.070, 0.030);
-    P.add('hullGlass', lampLens, s * 1.17, 1.205, 3.721);
-    P.add('hull', box(0.03, 0.10, 0.09), s * 1.785, 0.95, 3.775);              // physical guard leading lip
-    P.add('hullDark', box(0.025, 0.42, 0.035), s * 1.802, 1.10, 3.47, 0.12, 0, 0); // transition seam
     hullRubberLane(s, box(0.025, 0.50, 0.35), s * 1.725, 1.05, -3.30);         // outer rear guard retucks the end wheel
   }
-  P.add('hull', box(0.22, 0.62, 0.15), 0, 1.01, 3.75);                        // one-column structural bow datum bracket
-  P.add('hull', box(0.04, 0.68, 1.76), 1.72, 1.01, 2.50);                    // asymmetric right front skirt stringer
   };
   buildFrontGuards();
-  // K2 skirts DE-LADDERED to the print-true ±1.72 run (batch-52b, the §5.66
-  // ladder-anchor coupling: the r7 "front-half ±1.80" order had anchored on
-  // Object_22's fender-FURNITURE band — excised by the batch-52 surgery;
-  // byte truth is the Object_29 run at raw 1.73-1.78 = build 1.67-1.72,
-  // touching ±1.86 only at the bow flares, which keep the §D ±1.80 anchor
-  // above). HEMS raised to the print's 50:50 wall:gear lines (§5.65 density
-  // residual; byte census receipts in k2.md §E): front block hem 0.67,
-  // mid-run SAWTOOTH of deep teeth (hem 0.67) and notch strips (hem 1.30),
-  // open CUTOUT strip over wheels 4-5, wall resuming 0.71, deep 0.44 rear
-  // panel, rising 0.53->1.10 tail — the wheels now read below the hems
-  // like the print. Side/plan outlines are untouched: the raised bay walls
-  // + tracks carry the silhouette floor.
-  for (const s of [-1, 1]) {
-    P.add('hull', slab(                                                        // front block, outer top follows 1.47 m sponson line
-      [s * 1.70, 0.67, 3.38], [s * 1.72, 0.67, 3.38], [s * 1.72, 0.67, 1.62], [s * 1.70, 0.67, 1.62],
-      [s * 1.70, 1.44, 3.38], [s * 1.72, 1.35, 3.38], [s * 1.72, 1.37, 1.62], [s * 1.70, 1.56, 1.62]));
-    // fwd run ±1.72 as the print's SAWTOOTH: 4 deep teeth alternating with
-    // 3 notch strips (station slice-paint law kept — denser end caps than
-    // the old 4-panel cut; 3 mm face stagger between teeth and strips)
-    for (let k = 0; k < 4; k++) {
-      const z = 1.44 - k * 0.67;
-      P.add('hull', slab(
-        [s * 1.70, 0.67, z + 0.18], [s * 1.72, 0.67, z + 0.18], [s * 1.72, 0.67, z - 0.18], [s * 1.70, 0.67, z - 0.18],
-        [s * 1.70, 1.56, z + 0.18], [s * 1.72, 1.47, z + 0.18], [s * 1.72, 1.47, z - 0.18], [s * 1.70, 1.56, z - 0.18]));
-    }
-    for (let k = 0; k < 3; k++) {
-      const z = 1.105 - k * 0.67;
-      P.add('hull', slab(
-        [s * 1.700, 1.30, z + 0.155], [s * 1.717, 1.30, z + 0.155], [s * 1.717, 1.30, z - 0.155], [s * 1.700, 1.30, z - 0.155],
-        [s * 1.700, 1.56, z + 0.155], [s * 1.717, 1.47, z + 0.155], [s * 1.717, 1.47, z - 0.155], [s * 1.700, 1.56, z - 0.155]));
-    }
-    for (let k = 0; k < 2; k++) {
-      const xo = k % 2 ? 1.717 : 1.72; const z = -0.9875 - k * 0.475;
-      P.add('hull', slab(
-        [s * 1.70, 1.30, z + 0.2375], [s * xo, 1.30, z + 0.2375], [s * xo, 1.30, z - 0.2375], [s * 1.70, 1.30, z - 0.2375],
-        [s * 1.70, 1.56, z + 0.2375], [s * xo, 1.47, z + 0.2375], [s * xo, 1.47, z - 0.2375], [s * 1.70, 1.56, z - 0.2375]));
-    }
-    P.add('hull', slab(
-      [s * 1.70, 0.71, -1.70], [s * 1.72, 0.71, -1.70], [s * 1.72, 0.71, -2.06], [s * 1.70, 0.71, -2.06],
-      [s * 1.70, 1.56, -1.70], [s * 1.72, 1.47, -1.70], [s * 1.72, 1.47, -2.06], [s * 1.70, 1.56, -2.06]));
-    P.add('hull', slab(
-      [s * 1.70, 0.44, -2.06], [s * 1.72, 0.68, -2.06], [s * 1.72, 0.68, -2.85], [s * 1.70, 0.44, -2.85],
-      [s * 1.70, 1.56, -2.06], [s * 1.72, 1.47, -2.06], [s * 1.72, 1.47, -2.85], [s * 1.70, 1.56, -2.85]));
-    P.add('hull', slab(                                                        // rising tail panel (print hem 0.53 -> 1.10 toward the stern)
-      [s * 1.70, 0.53, -2.85], [s * 1.72, 0.68, -2.85], [s * 1.72, 1.10, -3.30], [s * 1.70, 1.10, -3.30],
-      [s * 1.70, 1.56, -2.85], [s * 1.72, 1.47, -2.85], [s * 1.72, 1.47, -3.30], [s * 1.70, 1.66, -3.30]));
-    P.add('hullDark', box(0.018, 0.56, 0.02), s * 1.708, 1.10, 1.62);          // block seam (face 1.717)
-    P.add('hullDark', box(0.015, 0.14, 0.018), s * 1.708, 1.37, -1.225);
-    hullRubberLane(s, box(0.016, 0.10, 1.70), s * 1.708, 0.62, 2.50);          // rubber fringe under the front block (print 0.61..0.73 band)
-    P.add('hullDetail', box(0.020, 0.018, 2.20), s * 1.69, 1.552, -1.60);       // short physical deck-edge rail
-  }
-  P.add('hullDetail', box(0.03, 0.08, 2.90), 1.785, 1.13, 2.18);               // measured surviving right fender strip
-  P.add('hullDetail', box(0.03, 0.06, 0.50), -1.790, 1.13, 1.94);              // left station fender lip closes the measured ±1.80 bow lane
+  // 267 (owner 2026-11-01, "update ... K2B, xK2"): the XK2 photographs' one continuous deep armoured skirt, hem level
+  // at the wheel tops, heavy bolted modules over its front half (profiles/xk2Hull.ts). The print's sawtooth of teeth and
+  // open notches, its asymmetric stringer and fender strips and the bow datum post are gone.
+  // r269: the K2B's bolted add-on run (profiles/k2bHullKit.ts) replaces the heavy modules on its plate
+  addK2Skirts(P, { heavyModules: !k2bBow });
   };
   buildK2Skirts();
   const buildK2HullFurniture = (): void => {
-  // glacis furniture ON the plane: driver station front-LEFT (bed wedge
-  // under the ring — flat ring on the 10.8° slope), splash V-strips,
-  // light clusters on the guard tops (§I fittings), tow cable, links.
+  // glacis furniture ON the plane: driver station front-LEFT (bed plate,
+  // ring and rim all on the 10.8° rake), light clusters on the guard tops
+  // (§I fittings).
+  // 267 round 4 (both blind critics on XK2 and K2B: "a thin dark curved line and a loose stick lie on the glacis";
+  // owner, same class: "stuff on sides not flush with the turret. fix"): the tow cable draped from the turret front
+  // through the plate to the right edge, and the splash V read as a loose bar beside the barrel. XK2 photos 1/5 show a
+  // plain glacis, so both are gone with the V's apex block.
+  // Round 5 (both critics, top view: "a dashed ring" on the front deck): the dark rim torus rode 1 mm over the ring's
+  // top and broke it into dashes. The hatch is now one solid raised ring on the rake: an annulus (r 0.205-0.27) 2 mm
+  // into the bed plate and 38 mm proud of it all the way round, both its shoulders chamfered (continuous bands in plan;
+  // its walls alone are edge-on there), round a lid 20 mm lower with a dark seam at its rim; all of it inside the old
+  // ring's cylinder, so no gun pose comes nearer the hull.
   P.add('hull', box(0.60, 0.045, 0.60), -0.42, 1.505, 2.02, 0.19, 0, 0);       // hatch bed plate on the rake
-  P.add('hull', cylY(0.27, 0.27, 0.04, P.q ? 20 : 12), -0.42, 1.545, 2.02);    // driver hatch ring
-  P.add('hullDark', torus(0.27, 0.014, P.q ? 20 : 12), -0.42, 1.552, 2.02);
-  periscope(P, 'hullDetail', -0.58, 1.625, 1.52);
-  periscope(P, 'hullDetail', -0.30, 1.635, 1.50);
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', box(0.95, 0.06, 0.09), s * 0.52, 1.23, 2.58, 0.19, s * 0.35, 0); // splash rail follows low crest
+  {
+    const bedTop = new THREE.Vector3(-0.42, 1.505, 2.02)                       // the bed plate's top-face centre
+      .addScaledVector(new THREE.Vector3(0, Math.cos(0.19), Math.sin(0.19)), 0.0225);
+    const seg = P.q ? 24 : 14;
+    // closed (r, y) section, wound outward, swept round the hatch axis
+    const lathe = (...rz: [number, number][]): THREE.LatheGeometry =>
+      new THREE.LatheGeometry([...rz, rz[0]].map(([r, y]) => new THREE.Vector2(r, y)), seg);
+    const place = [bedTop.x, bedTop.y, bedTop.z, 0.19, 0, 0] as const;
+    P.add('hull', lathe([0.270, -0.002], [0.270, 0.004], [0.242, 0.038], [0.226, 0.038], [0.205, 0.018],
+      [0.205, -0.002]), ...place);                                                                            // ring
+    P.add('hull', cylY(0.205, 0.205, 0.020, seg).translate(0, 0.008, 0), ...place);                          // lid
+    P.add('hullDark', lathe([0.205, 0.016], [0.205, 0.022], [0.180, 0.022], [0.180, 0.016]), ...place);      // lid rim seam
   }
-  P.add('hullDetail', box(0.14, 0.055, 0.10), 0, 1.29, 2.24, 0.19, 0, 0);      // V apex block
+  // r268b (owner 2026-11-02: "add more upper glacis and roof details"): the driver's three periscopes in one armoured
+  // frame, the hatch hinge and handle, lifting eyes on the plate's front corners and the tow clevises; the plate itself
+  // stays smooth, as photographed (xk2Hull.ts addK2GlacisFurniture)
+  addK2GlacisFurniture(P);
   {
     for (const s of [-1, 1]) {
+      if (k2bBow) continue;                                                    // the K2B's own corner housings carry its lamps (korea.ts)
       P.add('hull', box(0.26, 0.13, 0.11), s * 1.36, 1.25, 3.375);             // headlight housing
       P.add('hullDetail', box(0.02, 0.15, 0.02), s * 1.27, 1.26, 3.46);
       P.add('hullDetail', box(0.02, 0.15, 0.02), s * 1.45, 1.26, 3.46);
@@ -617,18 +445,14 @@ export function buildK2(P: Modern3BuilderPort) {
       lc.position.set(s * 1.36, 1.26, 3.44);
       P.hullG.add(lc);
     }
-    const tc = FITTINGS.towCable({ mats: P.mats, r: 0.020, seed: 7,
-      pts: [[0.70, 1.56, 1.70], [1.12, 1.47, 2.30], [1.38, 1.30, 2.86]] });    // re-routed to the right glacis edge (critic r1: the V must read alone)
-    P.hullG.add(tc);
-    const links = FITTINGS.spareTrackLinks({ mats: P.mats, links: 3, width: 0.52, seed: 9 });
-    links.position.set(-1.28, 1.55, -3.30);
-    P.hullG.add(links);
+    // 267 round 2: the spare-link run is gone. Its stern seat fails the seat rules, so the solver racked it on the
+    // lower bow plate, where it hung at an angle in front of the left track (critic: "reads as a loose part").
     const rack = FITTINGS.stowageRack({ mats: P.mats, w: 2.20, d: 0.26, h: 0.26, fill: 0.75, seed: 17, rotation: [0, Math.PI, 0] });
     rack.position.set(0, 1.30, -3.60);                                         // stern rack row
     P.hullG.add(rack);
   }
   // deck: louvred engine field, fan rings, filler caps — ALL tops ≤1.69
-  // (the turret shell bottom rides at 1.69; sweep law, type10 precedent).
+  // (the turret shell bottom rides at 1.69; sweep law, type10_tk_x precedent).
   // Corner kit (bin, lift eyes, links) lives OUTSIDE the 2.62 swing radius.
   P.add('hullDark', box(2.40, 0.02, 1.20), 0, 1.663, -2.70);
   for (const k of KIT.grilleIndices(P.q, 5, 3)) {
@@ -645,10 +469,20 @@ export function buildK2(P: Modern3BuilderPort) {
   // deck shadow lane around the ring (critic r1 carve: the visible deck
   // shelf between turret wall and hull edge reads turret-ON-hull)
   for (const s of [-1, 1]) {
-    P.add('hullDetail', box(0.08, 0.010, 1.25), s * 1.57, 1.664, -0.35);
+    P.add('hullDetail', box(0.08, 0.010, 1.25), s * 1.57, 1.564, -0.35);     // on the 1.56 mid deck (it hung 0.10 m over it)
   }
   };
   buildK2HullFurniture();
+
+  const addHullDecals = (): void => {
+    P.decal('hull', 'number', '325', 0.24, [1.725, 1.00, 2.50], Math.PI / 2);
+    P.decal('hull', 'number', '325', 0.24, [-1.725, 1.00, 2.50], -Math.PI / 2);
+    P.decal('hull', 'soot', null, 0.8, [0.92, 1.30, -3.74], Math.PI);
+  };
+  if (options.hullOnly) {
+    addHullDecals();
+    return;
+  }
 
   // ---- turret: the K2 arrowhead to the PRINT's lines (§B1/§B1.1). Pivot
   // world [0, 1.66, -0.30] = the shell's plan center (spin law); local
@@ -708,28 +542,38 @@ export function buildK2(P: Modern3BuilderPort) {
     [-2.15, 1.36, 0.12, 1.16, 0.60],
     [-2.62, 0.60, 0.14, 0.48, 0.34],
   ];
+  // Each station is convex armor stock. A fixed quad diagonal previously
+  // dimpled one flank inward and chose a different physical face on its mirror.
+  // Preserve every silhouette datum and let the supporting planes own faces.
+  const addShellStock = (...corners: [Vec3Tuple, Vec3Tuple, Vec3Tuple, Vec3Tuple, Vec3Tuple, Vec3Tuple, Vec3Tuple, Vec3Tuple]) =>
+    seatedStock((g) => P.add('turret', g), convexSlab(...corners), options.gunSeat, 'k2-turret-shell'); // r3: gunSeat.ts
   const turretRoofLift = -0.05;
   for (let k = 0; k < turretStations.length - 1; k++) {
     const [za, bwa, bya, twa, tya] = turretStations[k];
     const [zb, bwb, byb, twb, tyb] = turretStations[k + 1];
-    P.add('turret', slab(
+    addShellStock(
       [-bwa, bya, za], [bwa, bya, za], [bwb, byb, zb], [-bwb, byb, zb],
       [-twa, tya + turretRoofLift, za], [twa, tya + turretRoofLift, za],
-      [twb, tyb + turretRoofLift, zb], [-twb, tyb + turretRoofLift, zb]));
+      [twb, tyb + turretRoofLift, zb], [-twb, tyb + turretRoofLift, zb]);
   }
   // Measured two-stage roof skin: the structural loft terminates below these
   // joined armor planes so the hatches, KCPS and panel rails stand proud.
   // This is the Leclerc construction rule applied literally: first the long
   // raked face, then the small brow/roof plane, never one inflated box.
-  P.add('turret', slab(
+  if (!addOnFront) addShellStock(
     [-0.42, 0.57, 2.65], [0.42, 0.57, 2.65], [1.12, 0.57, 1.05], [-1.12, 0.57, 1.05],
-    [-0.35, 0.71, 2.62], [0.35, 0.71, 2.62], [1.05, 0.71, 1.08], [-1.05, 0.71, 1.08]));
-  P.add('turret', slab(
+    [-0.35, 0.71, 2.62], [0.35, 0.71, 2.62], [1.05, 0.71, 1.08], [-1.05, 0.71, 1.08]);
+  // The K2B's add-on wedges are its forward roof either side: this stage is then only the central crown between them,
+  // behind the brow, its top flush with the wedges' inner tops.
+  else addShellStock(
+    [-0.45, 0.57, 1.80], [0.45, 0.57, 1.80], [0.45, 0.57, 1.05], [-0.45, 0.57, 1.05],
+    [-0.45, 0.70, 1.80], [0.45, 0.70, 1.80], [0.45, 0.70, 1.08], [-0.45, 0.70, 1.08]);
+  addShellStock(
     [-1.15, 0.54, 1.10], [1.15, 0.54, 1.10], [1.20, 0.54, -0.10], [-1.20, 0.54, -0.10],
-    [-1.05, 0.69, 1.10], [1.05, 0.69, 1.10], [1.12, 0.56, -0.10], [-1.12, 0.56, -0.10]));
-  P.add('turret', slab(
+    [-1.05, 0.69, 1.10], [1.05, 0.69, 1.10], [1.12, 0.56, -0.10], [-1.12, 0.56, -0.10]);
+  addShellStock(
     [-1.20, 0.54, -0.10], [1.20, 0.54, -0.10], [1.20, 0.54, -1.80], [-1.20, 0.54, -1.80],
-    [-1.12, 0.56, -0.10], [1.12, 0.56, -0.10], [1.10, 0.69, -1.75], [-1.10, 0.69, -1.75]));
+    [-1.12, 0.56, -0.10], [1.12, 0.56, -0.10], [1.10, 0.69, -1.75], [-1.10, 0.69, -1.75]);
   // Leclerc-method datum split: the closed armor mass is low, while a close-
   // fitted bevel rises to the print's high roof boundary.  The first cut used
   // hairline bars here and read as a stand-off rack; these joined wedge bands
@@ -751,12 +595,13 @@ export function buildK2(P: Modern3BuilderPort) {
       [ox0, yOuter, z0], [ox1, yOuter, z1], [ix1, yInner, z1], [ix0, yInner, z0]));
   };
   for (const s of [-1, 1]) {
-    roofBevel(s, 0.35, 2.62, 1.08, 1.08);
+    if (!addOnFront) roofBevel(s, 0.35, 2.62, 1.08, 1.08);
     roofBevel(s, 1.08, 1.08, 1.18, -0.10);
     roofBevel(s, 1.18, -0.10, 1.14, -1.75);
     roofBevel(s, 1.14, -1.75, 0.48, -2.58, 0.718, 0.680, 0.05);
   }
   for (const [z, w, y] of [[1.08, 2.10, 0.715], [-0.10, 2.30, 0.705], [-1.75, 2.18, 0.705]]) {
+    if (addOnFront && z > 1) continue;
     P.add('turretDark', box(w, 0.014, 0.032), 0, y, z);                       // embedded stage boundary, not a raised cage rail
   }
   return turretRoofLift;
@@ -785,7 +630,7 @@ export function buildK2(P: Modern3BuilderPort) {
       [s * x1, ty + turretRoofLift - 0.10, 1.24], [s * x0, ty + turretRoofLift - 0.10, 1.24]));
   }
   };
-  buildK2TurretNose();
+  if (!addOnFront) buildK2TurretNose();
   const buildK2TurretSideArmor = (): void => {
   // Separate cheek armor is attached to the loft rather than being used as
   // its structural wall.  The left/right footprints are genuinely unequal
@@ -855,7 +700,8 @@ export function buildK2(P: Modern3BuilderPort) {
     }
   }
   };
-  buildK2TurretSideArmor();
+  if (!addOnFront) buildK2TurretSideArmor();
+  const crown = seatedAdd((b, g, ...t) => P.add(b, g, ...t), xform as GunSeatPlace, options.gunSeat);
   const buildK2TurretCrown = (): void => {
   // A shallow crown follows Object_21's second roof component.  It is only
   // the center spine, never a turret-width cap.
@@ -863,7 +709,7 @@ export function buildK2(P: Modern3BuilderPort) {
     [1.05, 0.675], [1.72, 0.700], [2.34, 0.680]];
   for (let k = 0; k < roofSpine.length - 1; k++) {
     const [za, ya] = roofSpine[k]; const [zb, yb] = roofSpine[k + 1];
-    P.add('turret', slab(
+    crown('turret', slab(
       [-0.34, ya - 0.095, za], [0.44, ya - 0.095, za], [0.44, yb - 0.095, zb], [-0.34, yb - 0.095, zb],
       [-0.34, ya + turretRoofLift, za], [0.44, ya + turretRoofLift, za],
       [0.44, yb + turretRoofLift, zb], [-0.34, yb + turretRoofLift, zb]));
@@ -873,28 +719,28 @@ export function buildK2(P: Modern3BuilderPort) {
   // only the vertical span is mapped into the allowed roof band.  The lower
   // face is buried in the nose loft, leaving a genuine mantlet-to-crown step
   // without promoting a broad patch into the P95 population.
-  P.add('turret', slab(
+  crown('turret', slab(
     [-0.293, 0.600, 1.793], [0.407, 0.600, 1.793], [0.407, 0.600, 2.180], [-0.293, 0.600, 2.180],
     [-0.290, 0.704, 1.808], [0.403, 0.704, 1.808], [0.403, 0.738, 2.180], [-0.290, 0.738, 2.180]));
-  P.add('turretDark', box(0.58, 0.016, 0.022), 0.0565, 0.727, 2.168);         // brow break inset from the measured side walls
-  P.add('turretDark', box(0.155, 0.070, 0.018), -0.105, 0.673, 2.189);        // broken recessed face, left bay
-  P.add('turretDark', box(0.118, 0.052, 0.018), 0.205, 0.681, 2.189);         // unequal right bay
-  P.add('turretDetail', box(0.035, 0.105, 0.028), 0.055, 0.683, 2.188);       // central crown rib prevents a broad rectangular patch
+  crown('turretDark', box(0.58, 0.016, 0.022), 0.0565, 0.727, 2.168);         // brow break inset from the measured side walls
+  crown('turretDark', box(0.155, 0.070, 0.018), -0.105, 0.673, 2.189);        // broken recessed face, left bay
+  crown('turretDark', box(0.118, 0.052, 0.018), 0.205, 0.681, 2.189);         // unequal right bay
+  crown('turretDetail', box(0.035, 0.105, 0.028), 0.055, 0.683, 2.188);       // central crown rib prevents a broad rectangular patch
   for (const x of [-0.205, 0.318]) {
-    P.add('turretDetail', box(0.034, 0.105, 0.035), x, 0.683, 2.185);          // unequal side jambs articulate the inner-cheek transition
+    crown('turretDetail', box(0.034, 0.105, 0.035), x, 0.683, 2.185);          // unequal side jambs articulate the inner-cheek transition
   }
-  P.add('turretDetail', box(0.26, 0.025, 0.055), 0.095, 0.744, 1.985, 0, -0.08, 0); // shallow service lid on the raked crown
-  for (const s of [-1, 1]) P.add('turret', slab(                              // small attached inner-cheek wedges below the brow
+  crown('turretDetail', box(0.26, 0.025, 0.055), 0.095, 0.744, 1.985, 0, -0.08, 0); // shallow service lid on the raked crown
+  for (const s of [-1, 1]) crown('turret', slab(                              // small attached inner-cheek wedges below the brow
     [s * 0.10, 0.59, 2.175], [s * 0.25, 0.59, 2.175], [s * 0.34, 0.56, 1.96], [s * 0.16, 0.56, 1.96],
     [s * 0.10, 0.70, 2.160], [s * 0.25, 0.70, 2.160], [s * 0.32, 0.66, 1.96], [s * 0.16, 0.66, 1.96]));
-  P.add('turret', cylY(1.02, 1.02, 0.18, P.q ? 24 : 14), 0, 0.06, 0);          // ring seat aligned to the measured 1.63 m underside
-  P.add('turret', cylY(1.36, 1.30, 0.10, P.q ? 28 : 16), 0, 0.04, -0.06);      // buried interface collar breaks the long turret/hull seam
-  P.add('turretDark', box(0.50, 0.34, 0.05), 0, 0.20, 2.34);                   // gun bay shadow wall behind the boot
+  crown('turret', cylY(1.02, 1.02, 0.18, P.q ? 24 : 14), 0, 0.06, 0);          // ring seat aligned to the measured 1.63 m underside
+  crown('turret', cylY(1.36, 1.30, 0.10, P.q ? 28 : 16), 0, 0.04, -0.06);      // buried interface collar breaks the long turret/hull seam
+  crown('turretDark', box(0.50, 0.34, 0.05), 0, 0.20, 2.34);                   // gun bay shadow wall behind the boot
   // KAPS/KSPAW radar plates riding the cheek planes (§B1.1 — flush by
   // construction via the plane param). Critic r1 RELIEF order: proud
   // frame, RECESSED dark panel inside it, corner studs — panel depth
   // reads instead of a decal.
-  for (const s of [-1, 1]) {
+  if (!addOnFront) for (const s of [-1, 1]) {
     cheekPanel(s, 0.16, 0.52, 0.24, 0.64, 0.052, 'turretDetail');              // KAPS frame (proud)
     cheekPanel(s, 0.205, 0.475, 0.295, 0.585, 0.028, 'turretDark');            // KAPS panel (recessed vs the frame)
     cheekPanel(s, 0.165, 0.205, 0.25, 0.63, 0.062, 'turretDetail');            // frame edge rib inner
@@ -913,7 +759,7 @@ export function buildK2(P: Modern3BuilderPort) {
   // 100 -> 98.9); the broad band now sits AT the published sight-plane
   // datum so no body-population shift can lift the p95 off it. The ONLY
   // spikes stay the pano head (2 cols, 2.77) + crosswind mast (2.39 —
-  // off-budget). K6 rides a LOW right-wall swing mount (type90 height-law
+  // off-budget). K6 rides a LOW right-wall swing mount (type90_kyumaru height-law
   // precedent), FORWARD (§5.07 CROWS-FORWARD). Whips carried FOLDED (stub
   // bases) for the same datum.
   // KGPS gunner sight — a real HOODED housing (critic r1: mass, not flush
@@ -924,8 +770,11 @@ export function buildK2(P: Modern3BuilderPort) {
   P.addEquipment('turret', box(0.63, 0.10, 0.44), 0.865, 0.69, 1.138);         // KGPS housing right-front
   P.add('turret', box(0.07, 0.10, 0.40), 0.56, 0.69, 1.138);                   // left cheek wall
   P.add('turret', box(0.07, 0.10, 0.40), 1.17, 0.69, 1.138);                   // right cheek wall
-  P.add('turretDetail', box(0.65, 0.019, 0.40), 0.865, 0.7305, 1.13);          // brow lid
-  P.add('turretDetail', box(0.64, 0.028, 0.14), 0.865, 0.726, 1.34);           // visor overhang
+  // (K2B, r269s3: the lid 3 mm and the visor 2 mm over the housing's and cheek walls' 0.74 top, the lid over the visor;
+  // all four tops met in one plane, the "ghost patch" left of the gun)
+  const browLift = addOnFront ? 0.003 : 0, visorLift = addOnFront ? 0.002 : 0;
+  P.add('turretDetail', box(0.65, 0.019, 0.40), 0.865, 0.7305 + browLift, 1.13); // brow lid
+  P.add('turretDetail', box(0.64, 0.028, 0.14), 0.865, 0.726 + visorLift, 1.34); // visor overhang
   P.add('turretDark', box(0.48, 0.095, 0.045), 0.865, 0.6875, 1.36);           // cavity back panel
   P.add('turretGlass', box(0.34, 0.065, 0.014), 0.865, 0.687, 1.385, -0.22, 0, 0); // recessed angled glass
   // KAPS/MWR roof equipment, read as mounted assemblies rather than painted
@@ -968,7 +817,7 @@ export function buildK2(P: Modern3BuilderPort) {
       for (const dz of [-d / 2 + 0.015, d / 2 - 0.015]) {
         const endSeam = new THREE.PlaneGeometry(0.48, 0.018);
         endSeam.rotateX(-Math.PI / 2);
-        P.add('turretDark', endSeam, s * 1.2655, 0.692, z + dz);
+        P.add('turretDark', endSeam, s * 1.2655, 0.692 + k2bSeam, z + dz);     // (K2B: over the side seams it crosses)
       }
     }
   }
@@ -1012,10 +861,10 @@ export function buildK2(P: Modern3BuilderPort) {
   // outlined blow-off panels and one transverse equipment frame, not a bare
   // lozenge. Hairline physical bars preserve that hierarchy at every yaw.
   for (const x of [-0.98, 0.98]) P.add('turretDark', box(0.026, 0.018, 1.58), x, 0.745, -0.844);
-  for (const z of [-1.634, -0.054]) P.add('turretDark', box(1.96, 0.018, 0.026), 0, 0.745, z);
+  for (const z of [-1.634, -0.054]) P.add('turretDark', box(1.96, 0.018, 0.026), 0, 0.745 + k2bSeam, z);
   P.add('turretDark', box(0.026, 0.018, 1.50), 0, 0.747, -0.83);               // magazine divider
   for (const z of [-0.845, -0.355]) P.add('turretDetail', box(1.65, 0.020, 0.04), 0, 0.745, z);
-  for (const x of [-0.825, 0.825]) P.add('turretDetail', box(0.04, 0.020, 0.49), x, 0.745, -0.60);
+  for (const x of [-0.825, 0.825]) P.add('turretDetail', box(0.04, 0.020, 0.49), x, 0.745 + k2bSeam, -0.60);
   P.addEquipment('turret', box(0.32, 0.07, 0.10), 0.08, 0.70, -0.60, 0, 0.10, 0);       // low transverse control/weapon receiver
   P.add('turretDark', box(0.24, 0.040, 0.012), 0.08, 0.705, -0.546, 0, 0.10, 0);
   P.add('turretDetail', box(0.24, 0.025, 0.07), commanderX, 0.745, commanderZ, 0, 0, 0.25); // commander-hatch handle
@@ -1029,7 +878,7 @@ export function buildK2(P: Modern3BuilderPort) {
   for (const x of [-0.530, 0.530]) {
     P.add('turret', box(0.632, 0.018, 1.115), x, 0.713, -0.8825);
     for (const dx of [-0.306, 0.306]) P.add('turretDark', box(0.020, 0.010, 1.075), x + dx, 0.727, -0.8825);
-    for (const dz of [-0.5375, 0.5375]) P.add('turretDark', box(0.612, 0.010, 0.020), x, 0.727, -0.8825 + dz);
+    for (const dz of [-0.5375, 0.5375]) P.add('turretDark', box(0.612, 0.010, 0.020), x, 0.727 + k2bSeam, -0.8825 + dz);
     for (const [dx, dz, yaw] of [[-0.18, -0.30, -0.18], [0.17, 0.22, 0.16]]) {
       P.add('turretDetail', box(0.095, 0.018, 0.030), x + dx, 0.738, -0.8825 + dz, 0, yaw, 0); // unequal lid latches
     }
@@ -1062,6 +911,15 @@ export function buildK2(P: Modern3BuilderPort) {
   P.add('turretDark', box(0.94, 0.012, 0.03), 0, 0.653, -1.02);
   P.add('turretDark', box(0.03, 0.012, 0.70), 0.46, 0.653, -1.35);
   P.add('turretDark', box(0.03, 0.012, 0.70), -0.46, 0.653, -1.35);
+  // 267: the flat armoured roof deck the lids, stations and receiver stand on (x ±1.05, z -0.15..-1.80, ending where
+  // the bustle falls away). The lids hovered 6 cm over the loft's falling roof skin, wells the K2B's PL-01 overlay had
+  // hidden; this is the K2B's turret alone (the XK2 builds hullOnly).
+  P.add('turret', box(2.10, 0.06, 1.65), 0, 0.675, -0.975);
+  // r268b (owner 2026-11-02: "add more ... roof details"): the turret's four lifting eyes on that deck's corners, inside
+  // the panel rails and clear of the stations, the whips (x 1.00) and the antenna pair (x 0.79, z -1.72)
+  for (const [x, z] of [[-0.88, -0.24], [0.88, -0.24], [-0.60, -1.60], [0.60, -1.60]] as const) {
+    liftEye(P, 'turretDetail', x, 0.715, z);
+  }
   };
   buildK2RoofStations();
   const buildK2RoofComms = (): void => {
@@ -1080,18 +938,14 @@ export function buildK2(P: Modern3BuilderPort) {
     P.addEquipment('turret', cylY(0.052, 0.058, 0.055, 12), -0.740, 0.749, 1.108);      // rounded pivot over the receiver joint
     P.add('turretDark', box(0.115, 0.048, 0.025), -0.548, 0.748, 1.066);       // recessed receiver face
     P.add('turretGlass', box(0.052, 0.032, 0.014), -0.548, 0.750, 1.080);      // small forward sensor window
-    // Retain the standard fitting marker at sub-visible scale inside the
-    // measured receiver so mandatory equipment census remains machine-readable.
-    const mg = FITTINGS.pintleMG({ mats: P.mats, cls: 'm2', tone: 'dark', scale: 0.12,
-      seed: 12, elev: 0, ammo: false, rotation: [0, 0, 0] });
-    mg.position.set(-0.548, 0.744, 1.0025);
-    P.turretG.add(mg);
+    // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): the sub-visible census marker that sat inside this
+    // measured receiver is gone; the K2's roof gun is the loader's K6 on its working station.
     // antenna mounts FOLDED (heightM p95 law: the pano head + mast own the
     // whole spike budget) — base drums + rods CLIPPED FLAT to the roof
     // (critic r1: the pitched floating rods read as sail fins).
     for (const s of [-1, 1]) {
       P.add('turretDark', cylY(0.035, 0.045, 0.07, 10), s * 1.30, 0.675, -1.97); // whip base drum
-      P.add('turretDetail', box(0.020, 0.020, 0.60), s * 1.24, 0.657, -1.70, 0.015, s * 0.30, 0); // whip rod lying on the roof
+      P.add('turretDark', box(0.020, 0.020, 0.60), s * 1.24, 0.657, -1.70, 0.015, s * 0.30, 0); // whip rod lying on the roof (dark, FSP-06)
       P.add('turretDetail', box(0.05, 0.028, 0.03), s * 1.16, 0.655, -1.48, 0, s * 0.30, 0); // retaining clip
       P.add('turretDetail', box(0.05, 0.028, 0.03), s * 1.06, 0.655, -1.18, 0, s * 0.30, 0);
     }
@@ -1102,8 +956,8 @@ export function buildK2(P: Modern3BuilderPort) {
     for (const [s, z, lowerH] of [[-1, -1.72, 1.47], [1, -1.72, 1.22]]) {
       const upperH = 2.22 - lowerH;
       P.add('turretDark', cylY(0.025, 0.030, 0.10, 10), s * 0.79, 0.74, z);
-      P.add('turretDetail', box(0.014, lowerH, 0.012), s * 0.79, 0.74 + lowerH / 2, z);
-      P.add('turretDetail', box(0.014, upperH, 0.012), s * 0.79, 0.74 + lowerH + upperH / 2, z);
+      P.add('turretDetail', antennaPart(box(0.014, lowerH, 0.012)), s * 0.79, 0.74 + lowerH / 2, z);
+      P.add('turretDetail', antennaPart(box(0.014, upperH, 0.012)), s * 0.79, 0.74 + lowerH + upperH / 2, z);
     }
   }
   };
@@ -1127,13 +981,13 @@ export function buildK2(P: Modern3BuilderPort) {
     const topReel = new THREE.RingGeometry(0.285, 0.355, P.q ? 28 : 18);      // Object_21 left-rear basket reel
     topReel.rotateX(-Math.PI / 2);
     P.add('turretDetail', topReel, -1.098, 0.735, -2.218);
-    P.add('turretDetail', torus(0.320, 0.035, P.q ? 28 : 18), -1.098, 0.700, -2.218); // physical cable depth, top held at datum
+    P.add('turretDark', torus(0.320, 0.035, P.q ? 28 : 18), -1.098, 0.700, -2.218); // physical cable depth, top held at datum (coiled cable: dark, FSP-06)
     P.add('turretDark', cylY(0.045, 0.055, 0.060, 12), -1.098, 0.705, -2.218); // reel axle/hub
     for (const a of [0, Math.PI / 2]) {
       const topSpoke = new THREE.PlaneGeometry(0.62, 0.025);
       topSpoke.rotateX(-Math.PI / 2);
       topSpoke.rotateY(a);
-      P.add('turretDark', topSpoke, -1.098, 0.738, -2.218);
+      P.add('turretDark', topSpoke, -1.098, 0.738 + (a > 0 ? 2 : 1) * k2bSeam, -2.218); // (K2B: over the straps' 0.738 tops, apart)
     }
     P.add('turret', box(1.90, 0.04, 0.24), 0, 0.620, -2.05);                  // low armored core roof, clear of the stand-off cage
   };
@@ -1207,14 +1061,14 @@ export function buildK2(P: Modern3BuilderPort) {
         const cornerRail = new THREE.PlaneGeometry(0.44, 0.030);
         cornerRail.rotateY(Math.PI);
         cornerRail.rotateZ(s * a);
-        P.add('turretDetail', cornerRail, x, 0.41, z - 0.004);
+        P.add('turretDetail', cornerRail, x, 0.41, z - 0.004 - (a > 0 ? k2bSeam : 0));
       }
       const reelOuter = s < 0 ? 0.130 : 0.066;
       const reelInner = s < 0 ? 0.090 : 0.044;
       const cableReel = new THREE.RingGeometry(reelInner, reelOuter, P.q ? 20 : 14);
       cableReel.rotateY(Math.PI);
       P.add('turretDetail', cableReel, x - s * 0.02, 0.42, z - 0.006);
-      P.add('turretDetail', xform(torus(s < 0 ? 0.112 : 0.054, s < 0 ? 0.022 : 0.014, P.q ? 20 : 14),
+      P.add('turretDark', xform(torus(s < 0 ? 0.112 : 0.054, s < 0 ? 0.022 : 0.014, P.q ? 20 : 14),   // coiled cable (dark, FSP-06)
         0, 0, 0, Math.PI / 2, 0, 0), x - s * 0.02, 0.42, z - 0.020);           // asymmetric physical rear reel depth
       P.add('turretDark', cylZ(s < 0 ? 0.022 : 0.014, 0.060, 10), x - s * 0.02, 0.42, z - 0.028);
       for (const a of [-0.78, 0.78]) {
@@ -1249,7 +1103,8 @@ export function buildK2(P: Modern3BuilderPort) {
     for (const s of [-1, 1]) P.add('turretDark', box(0.52, 0.035, 0.045), s * 1.03, 0.41, -2.61, 0, 0, -s * 0.55); // canted corner brace
     for (const s of [-1, 1]) {
       const rackX = s > 0 ? 1.43 : 1.54;                                      // right rack stays inside the short cheek module
-      const rackLen = s > 0 ? 0.50 : 0.88; const rackZ = s > 0 ? -1.70 : -1.90;
+      // (K2B, r269s3: the left rails run 3 mm past their end posts, whose faces they shared)
+      const rackLen = s > 0 ? 0.50 : 0.88 + (addOnFront ? 0.006 : 0); const rackZ = s > 0 ? -1.70 : -1.90;
       for (const y of [0.20, 0.54]) P.add('turretDetail', box(0.045, 0.045, rackLen), s * rackX, y, rackZ);
       for (const z of (s > 0 ? [-1.48, -1.70, -1.92] : [-1.48, -1.76, -2.04, -2.32])) P.add('turretDetail', box(0.04, 0.34, 0.04), s * rackX, 0.37, z);
       stowage(P, 'turretCloth', rng, [[s * (rackX - 0.09), 0.35, -1.92, 0.10, 0.15, 0.38]]);
@@ -1265,8 +1120,15 @@ export function buildK2(P: Modern3BuilderPort) {
     ]);
   };
   finishK2Bustle();
-  ammoCan(P, 'turretDark', -1.50, 0.50, 0.30, 0.15);
-  ammoCan(P, 'turretDark', -1.50, 0.50, 0.64, -0.12);
+  if (addOnFront) {
+    // r268b: on the K2B the right-hand cans ride the tops of its bolted cheek-pod armour boxes (korea.ts addK2BCheekPod,
+    // top 0.42, outer face 1.77), 5 mm into them
+    ammoCan(P, 'turretDark', -1.64, 0.515, 0.21, 0);
+    ammoCan(P, 'turretDark', -1.64, 0.515, -0.19, 0);
+  } else {
+    ammoCan(P, 'turretDark', -1.50, 0.50, 0.30, 0.15);
+    ammoCan(P, 'turretDark', -1.50, 0.50, 0.64, -0.12);
+  }
   };
   buildK2Bustle();
   const buildK2SmokeBanks = (): void => {
@@ -1293,7 +1155,7 @@ export function buildK2(P: Modern3BuilderPort) {
     }
   }
   };
-  buildK2SmokeBanks();
+  if (!addOnFront) buildK2SmokeBanks();                                        // the K2B's add-on cheek modules carry their own banks (korea.ts)
   const buildK2Weapon = (): void => {
   // gun (§B3.1, no prisms): the print's BIG mantlet (±0.42, rising over the
   // tube line) + boot at the bay, CN08 L/55 — sleeve + clamp rings, evac
@@ -1317,7 +1179,8 @@ export function buildK2(P: Modern3BuilderPort) {
   // shared sleeve flooding adjacent silhouette columns.
   const k2GunLen = 5.528;
   buildGun(P, { len: k2GunLen, r: 0.09, sleeve: false, evac: null, collar: false, baseR: 0.17 });
-  for (const x of [-0.21, 0.21]) P.addGunExtra(cylZ(0.035, 1.00, P.q ? 16 : 10), x, 0, 1.60);
+  // 267 round 4: the two 1 m rods that stood 0.21 m either side of the tube (z 1.10-2.10, 0.23 m ahead of the throat
+  // collar, joined to nothing) are gone; over the glacis they read as a loose stick (both critics, K2B).
   for (const [f0, f1] of [[0.16, 0.38], [0.38, 0.43], [0.52, 0.82]]) {
     const length = (f1 - f0) * k2GunLen;
     const root = f0 < 0.2;
@@ -1335,11 +1198,12 @@ export function buildK2(P: Modern3BuilderPort) {
   // at 10.68/1.13% via column quantization; 10.74 sits safely in grace)
   muzzleBore(P, 5.57, 0.10, 0.05, 14);
   P.muzzleZ = 5.57;
-  P.decal('turret', 'number', '325', 0.30, [1.505, 0.30, -0.85], Math.PI / 2, 0, 0.05);
-  P.decal('turret', 'number', '325', 0.30, [-1.505, 0.30, -0.85], -Math.PI / 2, 0, -0.05);
-  P.decal('hull', 'number', '325', 0.24, [1.725, 1.00, 2.50], Math.PI / 2);
-  P.decal('hull', 'number', '325', 0.24, [-1.725, 1.00, 2.50], -Math.PI / 2);
-  P.decal('hull', 'soot', null, 0.8, [0.92, 1.30, -3.74], Math.PI);
+  // (release 240: authored 0.14 m off the seated flank (1.40 at this station), past the surface solver's 0.12 m inner
+  // probe, which otherwise starts inside the armour and ties the outer one at the same hit with its normal turned in;
+  // at 1.505 the K2B's seated flank won that tie inward and both numbers read 0/9 and were dropped)
+  P.decal('turret', 'number', '325', 0.30, [1.54, 0.30, -0.85], Math.PI / 2, 0, 0.05);
+  P.decal('turret', 'number', '325', 0.30, [-1.54, 0.30, -0.85], -Math.PI / 2, 0, -0.05);
+  addHullDecals();
   };
   buildK2Weapon();
   P.topY = 1.20;
@@ -1347,7 +1211,7 @@ export function buildK2(P: Modern3BuilderPort) {
 
 // ==================================== K1A1 ==================================
 // §5.38 KOREA round NEW BUILD (2026-08-08, owner priority: "fully model a
-// custom k1a1 based on this model"): the "baby Abrams" lofted to the
+// custom k1e1 based on this model"): the "baby Abrams" lofted to the
 // k1a1_kojf semantic print (LOCAL-ONLY quarantine; raw meters ×0.979 ≈ gate
 // frame — the print binds width 0% at its ±1.838 bow flares, hullLen −0.1%,
 // overall −1.9%). §5.49 NOTE: the print's turret cluster is under an
@@ -1356,13 +1220,13 @@ export function buildK2(P: Modern3BuilderPort) {
 // masses/heights/widths — post-rebake receipt curves govern the ladder.
 // Identity: near-horizontal 6.4° Abrams-like glacis to a pointed prow (40°
 // chin), raised rear engine deck (1.61) over a 1.475 forward deck, full
-// skirts ±1.75 under ±1.80 flare guards (§D anchor), 6 roadwheels, LOW flat
-// turret (continuous crown 2.01-2.10, bare cupola/doghouse plane 2.20; the 2.58 P95 combat
-// datum includes the correctly cupola-mounted K6) with wrap-around
-// stowage baskets, gunner-sight doghouse right-front, K6 cupola right +
-// loader MG left, big protruding rotor/gunshield, bare KM256 with mid-tube
-// evacuator. §H.4 vs k2: shorter blunter turret, no KAPS cheek radars, no
-// pano tower, bare tube (k2 carries the sleeved L/55 + arrowhead wedge).
+// skirts ±1.75 under ±1.80 flare guards (§D anchor), 6 roadwheels.
+// 267 (owner 2026-11-01, "update ... k1e1"): the turret and gun are the K1E1's, rebuilt from K1E1-era photographs
+// (profiles/k1e1.ts, buildK1E1Gun below): the low angular welded K1 turret (vertical walls with chamfered roof edges
+// and undercut feet, swept cheek blocks either side of a gun slot), the narrow K1 gun shield, the 105 mm KM68A1's
+// sleeved tube with its evacuator a third out, the gunner's doghouse and the commander's cupola with the K6 on the
+// RIGHT (+x is the tank's left; the old rounded loft had them mirrored), the loader's M60 left, 2x3 smoke banks behind
+// the cheek corners and the wrap-around pipe basket. The hull above is unchanged.
 function buildK1A1Hull(P: Modern3BuilderPort) {
   const { box, buildRunningGear } = KIT;
   const slab = orientedSlab;                                                   // §C.1 winding guard on every mirrored slab
@@ -1387,15 +1251,16 @@ function buildK1A1Hull(P: Modern3BuilderPort) {
   // hull: belly tub, sponson band with the print's TWO deck levels (raised
   // 1.61 engine deck aft of −2.00, 1.475 forward deck), §B1 ONE 6.4°
   // glacis plane to the 1.24 bow lip, pointed prow over the 40° chin.
-  P.add('hull', box(1.96, 0.60, 6.90), 0, 0.70, -0.05);                        // closed belly ±0.98: stays inside both native track lanes through the terminal wraps
+  P.add('hull', box(1.96, 0.60, 7.02), 0, 0.70, -0.11);                        // closed belly ±0.98: stays inside both native track lanes through the terminal wraps; runs to -3.62, 10 mm into the rear lower plate (owner 2026-10-19 sweep: the 0.11 m between them stood open from below)
   // Structural lower-side closure. The former pair of full-length dark
   // wheel-well liners sat directly behind the shoes and read as artificial
-  // panels. Remove those liners entirely and close the real hull instead:
-  // this shallow flare overlaps the belly roof at ±0.98/y 1.00, meets the
-  // sponson floor at ±1.42/y 1.22, and rises outside the animated top run.
-  P.add('hull', slab(
-    [-0.98, 1.00, 1.80], [0.98, 1.00, 1.80], [0.98, 1.00, -3.66], [-0.98, 1.00, -3.66],
-    [-1.42, 1.22, 1.75], [1.42, 1.22, 1.75], [1.42, 1.22, -3.70], [-1.42, 1.22, -3.70]));
+  // panels; the real hull closes instead. 274 (§B4): the shallow flare that
+  // ran from ±0.98/y 1.00 out to ±1.42/y 1.22 cut through the top run over its
+  // whole length (track-clip rear 11, strict sweep 105/25, on main since 255).
+  // The hull now rises straight from the belly roof at ±0.98, 45 mm inside each
+  // track lane, to the sponson floor at y 1.22 (the shoulder slab's underside),
+  // so the wheel well stands open over the top run as on the K1.
+  P.add('hull', box(1.96, 0.23, 5.46), 0, 1.105, -0.93);
   P.add('hull', slab(                                                          // outward-canted sponson shoulders replace the former vertical body box
     [-1.42, 1.22, 1.75], [1.42, 1.22, 1.75], [1.42, 1.22, -3.70], [-1.42, 1.22, -3.70],
     [-1.685, 1.475, 1.75], [1.685, 1.475, 1.75], [1.685, 1.475, -3.70], [-1.685, 1.475, -3.70]));
@@ -1428,8 +1293,8 @@ function buildK1A1Hull(P: Modern3BuilderPort) {
       removedInnerTrackPanelCount: 2,
       lowerHullClosure: Object.freeze({
         lowerHalfWidth: 0.98, lowerY: 1.00,
-        upperHalfWidth: 1.42, upperY: 1.22,
-        rearZ: -3.70, frontZ: 1.80,
+        upperHalfWidth: 0.98, upperY: 1.22,
+        rearZ: -3.66, frontZ: 1.80,
       }),
       trackLaneInnerX: 1.31 - 0.57 / 2,
       closureHalfWidth: 0.98,
@@ -1453,7 +1318,7 @@ function buildK1A1Hull(P: Modern3BuilderPort) {
     }
     P.add('hullDetail', box(0.035, 0.40, 0.045), s * 0.55, 1.30, -3.724);       // unequal grille/service divider
     P.add('hullDark', box(0.14, 0.08, 0.05), s * 1.44, 1.53, -3.725);          // taillights
-    P.add('hullRubber', box(0.56, 0.24, 0.026), s * 1.36, 0.95, -3.71);        // rear flaps (ref hem 0.92 at the stern)
+    P.hangMudguard('k1e1-rear-flap', 'hullRubber', box(0.56, 0.24, 0.026), s * 1.36, 0.95, -3.71);        // rear flaps (ref hem 0.92 at the stern)
     P.add('hullDetail', box(0.07, 0.05, 0.15), s * 1.36, 1.12, -3.63);         // flap hangers
     P.add('hullDetail', box(0.07, 0.24, 0.07), s * 0.72, 0.72, -3.735);        // tow-clevis stem
     P.add('hullDetail', box(0.24, 0.07, 0.07), s * 0.72, 0.60, -3.735);        // tow-clevis cross foot
@@ -1471,10 +1336,8 @@ function finishK1A1Hull(P: Modern3BuilderPort) {
     P.add('hull', slab(                                                        // sculpted flare wall follows the falling prow instead of ending as a square box
       [s * 1.77, 0.78, 3.08], [s * 1.80, 0.78, 3.08], [s * 1.80, 0.92, 3.52], [s * 1.77, 0.92, 3.52],
       [s * 1.77, 1.35, 3.08], [s * 1.80, 1.35, 3.08], [s * 1.80, 1.14, 3.52], [s * 1.77, 1.14, 3.52]));
-    P.add('hull', box(0.13, 0.025, 0.49), s * 1.7275, 1.245, 3.30, 0.445, 0, 0); // guard top plate tracks the same prow rake
-    P.add('hullDetail', box(0.05, 0.05, 0.30), s * 1.71, 1.28, 3.28);          // tie strut into the glacis edge
-    P.add('hullRubber', box(0.13, 0.22, 0.024), s * 1.73, 0.93, 3.54, 0.22, 0, 0); // guard flap rises clear of the idler
-    P.add('hullRubber', box(0.30, 0.26, 0.026), s * 1.30, 0.74, 3.66);         // center-lane front flaps
+    P.add('hull', box(0.14, 0.03, 0.42), s * 1.73, 1.31, 2.90, -0.157, 0, 0);  // fender strip carries the skirt top on to the flare
+    addK1E1FrontFender(P, s);                                                  // 267: the K1's boxed front fender and its wide flap (profiles/k1e1.ts)
   }
   // skirts (print): run faces ±1.75, tops following the deck lines (1.475
   // fwd / 1.61 aft third), hems — 0.54 front raked panel, 0.65 mid run,
@@ -1483,6 +1346,12 @@ function finishK1A1Hull(P: Modern3BuilderPort) {
     P.add('hull', slab(                                                        // front raked panel (top follows the glacis edge down)
       [s * 1.70, 0.88, 2.72], [s * 1.75, 0.88, 2.72], [s * 1.75, 0.88, 1.45], [s * 1.70, 0.88, 1.45],
       [s * 1.70, 1.29, 2.72], [s * 1.75, 1.29, 2.72], [s * 1.75, 1.475, 1.45], [s * 1.70, 1.475, 1.45]));
+    // 270 (B2): the fender return inboard of that panel's top over the track's outer edge; the plan read the ground
+    // through the 8 cm between track and skirt from z 1.78 to the boxed front fender (main showed it too). Its foot keeps
+    // the clip audit's 3.6 cm over the rising track top (1.18 m at z 2.94).
+    P.add('hull', slab(
+      [s * 1.57, 1.3995, 1.76], [s * 1.705, 1.3995, 1.76], [s * 1.705, 1.2265, 2.95], [s * 1.57, 1.2265, 2.95],
+      [s * 1.57, 1.4245, 1.76], [s * 1.705, 1.4245, 1.76], [s * 1.705, 1.2515, 2.95], [s * 1.57, 1.2515, 2.95]));
     // main run SEGMENTED into 8 real panels (station slice-paint law —
     // the 3.65 m single box was invisible to mid-span station slabs;
     // 2.5 mm face stagger kills z-fighting, width read unchanged)
@@ -1501,9 +1370,11 @@ function finishK1A1Hull(P: Modern3BuilderPort) {
   }
   // glacis furniture: driver station CENTER-front (the K1 arrangement),
   // splash V-strips, light clusters on the flare guards, cable, links.
-  P.add('hull', box(0.58, 0.04, 0.58), 0, 1.415, 2.30, 0.112, 0, 0);           // hatch bed plate on the 6.4° rake
+  // 267 round 2: a solid hatch housing; the thin plate and the dark ring torus, seen edge-on from the side above the
+  // hull line, read as a loose rod off the turret cheek
+  P.add('hull', box(0.58, 0.07, 0.58), 0, 1.40, 2.30, 0.112, 0, 0);            // hatch bed plate on the 6.4° rake
   P.add('hull', cylY(0.26, 0.26, 0.038, P.q ? 20 : 12), 0, 1.452, 2.30);       // driver hatch ring
-  P.add('hullDark', torus(0.26, 0.013, P.q ? 20 : 12), 0, 1.458, 2.30);
+  P.add('hullDark', new THREE.RingGeometry(0.19, 0.21, P.q ? 20 : 12).rotateX(-Math.PI / 2), 0, 1.4715, 2.30); // flush lid seam
   periscope(P, 'hullDetail', -0.20, 1.50, 1.86);
   periscope(P, 'hullDetail', 0.0, 1.505, 1.82);
   periscope(P, 'hullDetail', 0.20, 1.50, 1.86);
@@ -1511,20 +1382,15 @@ function finishK1A1Hull(P: Modern3BuilderPort) {
     P.add('hullDetail', box(0.88, 0.042, 0.065), s * 0.52, 1.37, 2.72, 0.112, s * 0.32, 0); // splash V-strip
   }
   {
-    for (const s of [-1, 1]) {
-      P.add('hull', box(0.24, 0.12, 0.10), s * 1.50, 1.305, 3.30);             // headlight housing box (critic r1)
-      P.add('hullDetail', box(0.02, 0.14, 0.02), s * 1.42, 1.315, 3.38);       // brush-guard bar
-      P.add('hullDetail', box(0.02, 0.14, 0.02), s * 1.58, 1.315, 3.38);
-      const lc = FITTINGS.lightCluster({ nightKind: 'headlight', mats: P.mats, pods: 2, spacing: 0.14, rake: -0.11, seed: 3 + s });
-      lc.position.set(s * 1.50, 1.315, 3.36);
-      P.hullG.add(lc);
-    }
+    // r268b (research/k1e1 photos 3, 4): the K1's headlights are in housings on the upper nose plate, and each boxed
+    // fender's face carries an amber marker at its outer top corner (profiles/k1e1.ts addK1E1HullFurniture); the
+    // headlight cluster on the fender tops is gone
+    addK1E1HullFurniture(P);
+    // 267 round 2: one tow cable looped across the forward glacis between the fenders (the K1 photos' stowage). The
+    // two cables that ran up the glacis to the turret front read in the side view as a loose rod off the turret cheek.
     const tc = FITTINGS.towCable({ mats: P.mats, r: 0.019, seed: 8,
-      pts: [[0.55, 1.44, 1.90], [1.10, 1.40, 2.30], [1.35, 1.34, 2.80]] });
+      pts: [[-0.62, 1.325, 2.96], [0, 1.31, 3.12], [0.62, 1.325, 2.96]] });
     P.hullG.add(tc);
-    const tcMirror = FITTINGS.towCable({ mats: P.mats, r: 0.019, seed: 9,
-      pts: [[-0.55, 1.44, 1.90], [-1.10, 1.40, 2.30], [-1.35, 1.34, 2.80]] });
-    P.hullG.add(tcMirror);
     const links = FITTINGS.spareTrackLinks({ mats: P.mats, links: 3, width: 0.50, seed: 11 });
     links.position.set(-1.20, 1.62, -3.35);
     P.hullG.add(links);
@@ -1532,10 +1398,14 @@ function finishK1A1Hull(P: Modern3BuilderPort) {
   // decks: louvred engine field on the raised deck (tops ≤1.64 under the
   // bustle sweep), tool bin on the left rear corner (outside the swing),
   // filler caps, lift eyes at the corners.
-  P.add('hullDark', box(2.30, 0.02, 1.30), 0, 1.613, -2.85);
-  for (const k of KIT.grilleIndices(P.q, 5, 3)) {
-    P.add('hullDetail', box(2.20, 0.02, 0.055), 0, 1.619, -3.32 + k * 0.235);
-  }
+  // VEH-13: the louvred engine field is a grille to the spare-link seat solver
+  withSeatRole(P, 'grille', (P) => {
+    P.add('hullDark', box(2.30, 0.02, 1.30), 0, 1.613, -2.85);
+    for (const k of KIT.grilleIndices(P.q, 5, 3)) {
+      P.add('hullDetail', box(2.20, 0.02, 0.055), 0, 1.619, -3.32 + k * 0.235);
+    }
+    addK1E1DeckFrame(P);                                                       // r268b: the grille's frame and edge-plate bolts
+  });
   for (const s of [-1, 1]) {
     P.add('hullDark', torus(0.26, 0.013, P.q ? 22 : 14), s * 0.72, 1.614, -2.35); // fan rings
     P.add('hullDetail', cylY(0.08, 0.08, 0.018, 12), s * 1.30, 1.617, -2.10);     // filler caps
@@ -1548,3022 +1418,710 @@ function finishK1A1Hull(P: Modern3BuilderPort) {
   P.add('hullDark', box(0.045, 0.03, 0.80), 1.30, 1.505, -0.60);
 }
 
-function buildK1A1Turret(P: Modern3BuilderPort) {
-  const { box, cylY, periscope, torus } = KIT;
-  // ---- turret: one LOW continuous K1A1 weldment. The former center box,
-  // outer slabs and stacked cheek wedges produced a tall rectangular
-  // cabinet and an overlong roof. This twelve-station loft follows the
-  // source's short nose, swept cheek, rounded side and tapered bustle in one
-  // connected skin. Pivot world [0, 1.50, 0.10] remains sovereign.
-  P.add('turret', variablePolyLoft([
-    [-0.46, 1.62], [0.46, 1.62], [0.96, 1.40], [1.25, 0.72],
-    [1.32, -0.48], [1.20, -1.16], [0.65, -1.52], [-0.65, -1.52],
-    [-1.20, -1.16], [-1.32, -0.48], [-1.25, 0.72], [-0.96, 1.40],
-  ],
-  0.03,
-  [0.60, 0.60, 0.57, 0.53, 0.51, 0.52, 0.53, 0.53, 0.52, 0.51, 0.53, 0.57],
-  [0.88, 0.88, 0.90, 0.93, 0.95, 0.95, 0.94, 0.94, 0.95, 0.95, 0.93, 0.90]));
-  for (const s of [-1, 1]) {
-    P.add('turret', box(0.22, 0.56, 0.44), s * 0.46, 0.31, 1.56);              // mantlet notch cheek walls, buried into the loft
+// K1E1 gun (267, research/k1e1 photos 1, 3, 6): the 105 mm KM68A1 the K1E1 keeps, on the K1's narrow gun shield
+// standing in the turret's gun slot (profiles/k1e1.ts): a tall tapered shield block, the round mantlet collar, the
+// thermal-sleeved tube with its clamp bands, the fat bore evacuator about a third of the way out, and a plain muzzle.
+// The spec keeps its gun pivot, its 4.35 m barrel and its 0.105 m radius (the sleeve's), and its ballistics.
+function buildK1E1Gun(P: Modern3BuilderPort) {
+  const { cylZ } = KIT;
+  const seg = P.q ? 24 : 12;
+  P.addGunExtra(k1e1GunShield(), 0, 0, 0);
+  // 267 round 2: the shield face sits on the cheek faces' line (gun z 0.20) and the collars stand 0.10 m before it
+  P.addGunExtra(cylZ(0.170, 0.10, seg), 0, 0, 0.25);                           // mantlet collar
+  P.addGunExtra(cylZ(0.135, 0.12, seg), 0, 0, 0.36);                           // cradle collar
+  const coax = new THREE.CircleGeometry(0.030, 10);
+  P.addGunExtraDark(coax, -0.17, -0.05, 0.202);                                // coaxial MG port (right of the gun), flush
+  P.addGunExtraDark(KIT.box(0.09, 0.07, 0.006), 0.17, 0.13, 0.201);            // gunner's auxiliary sight port (left)
+  // tube (recoils): sleeve, evacuator, sleeve, sleeve, muzzle; bands at every sleeve joint
+  for (const [z0, z1, rFront, rBack] of [
+    [0.42, 1.50, 0.105, 0.105], [1.50, 1.62, 0.152, 0.105], [1.62, 2.12, 0.152, 0.152], [2.12, 2.24, 0.100, 0.152],
+    [2.24, 3.10, 0.100, 0.100], [3.10, 4.06, 0.094, 0.094], [4.06, 4.308, 0.088, 0.088],
+  ] as const) P.add('gun', cylZ(rFront, z1 - z0, seg, rBack), 0, 0, (z0 + z1) / 2);
+  for (const [z, r] of [[0.44, 0.113], [1.48, 0.113], [2.26, 0.108], [3.10, 0.106], [4.04, 0.100]] as const) {
+    P.add('gunDark', cylZ(r, 0.04, seg), 0, 0, z);
   }
-  P.add('turret', box(1.06, 0.12, 0.44), 0, 0.04, 1.56);                       // notch floor under the rotor
-  P.add('turretDark', box(0.72, 0.44, 0.05), 0, 0.24, 1.44);                   // notch shadow wall behind the rotor
-  P.add('turret', cylY(0.95, 0.95, 0.16, P.q ? 24 : 14), 0, -0.03, 0);         // sunk ring seat (closes the §B2 ring gap)
-  // critic r1 CARVE devices: ring-gap shadow band along the wall bases +
-  // deck shadow lane around the ring (turret-ON-hull read, m1a1 grammar)
-  for (const s of [-1, 1]) P.add('hullShadow', box(0.11, 0.012, 2.90), s * 1.50, 1.482, -0.10); // deck shadow lane
-  // interior transverse bulkheads every ~0.45 m (station slice-paint law,
-  // bradley §C: the long core boxes are invisible to mid-span station
-  // slabs — these interior caps paint every slice; fully inside the shell)
-  for (let k = 0; k < 7; k++) P.add('turret', box(2.18, 0.46, 0.02), 0, 0.27, -1.52 + k * 0.46);
-  // The bustle roof uses hairline physical panel seams rather than a broad
-  // filled dark rectangle. This preserves the source magazine cadence while
-  // keeping the low K1A1 crown continuous from every yaw.
-  for (const x of [-0.46, 0.46]) {
-    for (const z of [-1.42, -0.92]) P.add('turretDark', box(0.70, 0.012, 0.022), x, 0.536, z);
-    for (const sx of [-0.35, 0.35]) P.add('turretDark', box(0.022, 0.012, 0.50), x + sx, 0.536, -1.17);
-  }
-  // Roof furniture — 2.58 m P95 combat datum: the doghouse/cupola retain
-  // their measured planes while the K6 is restored to the commander cupola.
-  // The broad receiver, not an antenna tip, owns the height row.
-  // gunner-sight doghouse — HOODED housing with cheeks + visor + cavity
-  // (critic r1 mass order), tops ≤2.2725
-  P.addEquipment('turret', box(0.48, 0.07, 0.54), 0.55, 0.565, 0.42);                   // doghouse buried seat / explicit roof load path
-  P.addEquipment('turret', box(0.42, 0.10, 0.50), 0.55, 0.63, 0.42);                    // doghouse right, sunk into the new crown
-  P.add('turret', box(0.06, 0.115, 0.46), 0.33, 0.6325, 0.41);                 // left cheek wall
-  P.add('turret', box(0.06, 0.115, 0.46), 0.77, 0.6325, 0.41);                 // right cheek wall
-  P.add('turretDetail', box(0.46, 0.016, 0.46), 0.55, 0.682, 0.41);            // doghouse lid
-  P.add('turretDetail', box(0.48, 0.022, 0.13), 0.55, 0.677, 0.60);            // visor overhang
-  P.add('turretDark', box(0.30, 0.09, 0.04), 0.55, 0.627, 0.635);              // cavity back panel
-  P.add('turretGlass', box(0.22, 0.055, 0.014), 0.55, 0.622, 0.662, -0.20, 0, 0); // recessed angled glass
-  // Korean commander cupola — raised DRUM with a vision-block band
-  // (critic r1), every top ≤2.2725
-  P.add('turret', cylY(0.27, 0.29, 0.13, 18), 0.58, 0.565, -0.62);             // broad buried cupola seat bridges crown to drum
-  P.add('turret', cylY(0.235, 0.245, 0.052, 16), 0.58, 0.6565, -0.62);         // cupola drum
-  for (let k = 0; k < 8; k++) {                                                // vision-block band around the drum
-    const a = (k / 8) * Math.PI * 2;
-    P.add('turretDark', box(0.10, 0.038, 0.024), 0.58 + Math.cos(a) * 0.225, 0.657, -0.62 + Math.sin(a) * 0.225, 0, -a, 0);
-  }
-  P.add('turretDark', torus(0.20, 0.010, 16), 0.58, 0.6835, -0.62);            // hatch seam ring
-  P.add('turret', cylY(0.185, 0.185, 0.012, 16), 0.58, 0.686, -0.62);          // inset hatch disc
-  P.add('turret', cylY(0.22, 0.24, 0.12, 16), -0.52, 0.56, -0.55);             // loader hatch buried seat
-  P.add('turret', cylY(0.20, 0.20, 0.04, 14), -0.52, 0.65, -0.55);             // loader hatch
-  P.add('turretDark', box(0.28, 0.013, 0.03), -0.52, 0.672, -0.55);
-  P.add('turretDetail', box(0.09, 0.15, 0.09), -0.055, 0.58, -0.79);           // crosswind mast buried pedestal
-  P.add('turretDetail', box(0.07, 0.05, 0.07), -0.055, 0.655, -0.79);          // crosswind mast base
-  P.add('turretDetail', cylY(0.014, 0.02, 0.32, 8), -0.055, 0.84, -0.79);      // mast
-  P.add('turretDark', box(0.045, 0.045, 0.045), -0.055, 1.02, -0.79);          // tip sensor
-  for (const [x, z, ry] of [
-    [0.33, -0.42, -0.30], [0.56, -0.33, 0], [0.79, -0.42, 0.30],
-    [-0.74, -0.40, -0.45], [-0.52, -0.30, 0], [-0.30, -0.40, 0.45],
-  ]) periscope(P, 'turretDetail', x, 0.625, z, ry);                            // Korean cupola/periscope cadence
-  {
-    // K6 HMB — restored to the commander's cupola per owner order. A broad
-    // AA ring, flanged fitting foot and the cupola drum form one continuous
-    // load path; no side-wall stilt or empty-air bridge remains.
-    P.add('turret', cylY(0.255, 0.275, 0.045, 18), 0.58, 0.710, -0.62);
-    P.add('turretDetail', torus(0.235, 0.014, 22), 0.58, 0.735, -0.62);
-    const mg = FITTINGS.pintleMG({ mats: P.mats, cls: 'm2', tone: 'two-tone', seed: 14,
-      elev: 0.02, ammo: true, ring: { r: 0.23, stubs: 4 } });
-    mg.position.set(0.58, 0.734, -0.62);
-    P.turretG.add(mg);
-    // The loader's 7.62 is seated on its hatch ring as well. Its smaller
-    // receiver stays below the K6 datum and retains a visible three-stub base.
-    P.add('turretDetail', torus(0.185, 0.011, 18), -0.52, 0.685, -0.55);
-    const mg2 = FITTINGS.pintleMG({ mats: P.mats, cls: 'mag', tone: 'two-tone', seed: 15,
-      elev: 0.02, ammo: false, ring: { r: 0.17, stubs: 3 } });
-    mg2.position.set(-0.52, 0.690, -0.55);
-    P.turretG.add(mg2);
-    // the print's whip antenna (x +0.40, z_w −1.21, top 3.97 = §B7 cap)
-    // carried FOLDED — an r2 probe spent a third p95 spike on it and paid
-    // −7 dims for +1 curve: the spike budget stays mast-only.
-    P.add('turret', cylY(0.050, 0.055, 0.11, 10), 0.40, 0.555, -1.35);         // buried whip pedestal
-    P.add('turretDark', cylY(0.032, 0.042, 0.045, 10), 0.40, 0.6325, -1.35);   // whip base drum at the print station
-    P.add('turretDetail', box(0.020, 0.020, 0.52), 0.36, 0.635, -1.20, 0.045, 0.26, 0); // folded whip rod
-    // second mount FOLDED (left rear)
-    P.add('turret', cylY(0.050, 0.055, 0.09, 10), -1.10, 0.535, -1.35);        // buried left whip pedestal
-    P.add('turretDark', cylY(0.032, 0.042, 0.045, 10), -1.10, 0.5925, -1.35);  // whip base drum, carried by the tapered bustle
-    P.add('turretDetail', box(0.020, 0.020, 0.48), -1.06, 0.595, -1.22, 0.045, -0.26, 0); // folded whip rod
-    const rack = FITTINGS.stowageRack({ mats: P.mats, w: 2.34, d: 0.46, h: 0.32,
-      mesh: false, fill: 0.72, seed: 23, rotation: [0, Math.PI, 0] });
-    rack.position.set(0, 0.13, -1.86);                                         // bustle basket tied directly into the shortened shell
-    P.turretG.add(rack);
-    for (const [x, seed] of [[-0.61, 24], [0.61, 25]]) {
-      const cans = FITTINGS.jerryCans({ mats: P.mats, count: 3, gap: 0.045,
-        slot: 'canvasCloth', seed, rotation: [0, Math.PI, 0] });
-      cans.position.set(x, 0.14, -2.02);
-      P.turretG.add(cans);
-    }
-  }
-}
-
-function finishK1A1Turret(P: Modern3BuilderPort) {
-  const { box, cylZ, buildGun, smokeCluster, stowage, ammoCan } = KIT;
-  const slab = orientedSlab;
-  const { rng } = P;
-  // wrap-around side baskets — OPEN PIPE-FRAME with spaced stowage
-  // (critic r1: the solid rail read; the m1a1 basket grammar): three
-  // pipe rails + posts + individual duffels/cases with visible gaps.
-  for (const s of [-1, 1]) {
-    const cageX = 1.54;
-    P.add('turretDetail', cylZ(0.016, 3.20, 8), s * cageX, 0.545, -0.35);      // top pipe rail (2.045 world = the ref cage line)
-    P.add('turretDetail', cylZ(0.016, 3.20, 8), s * cageX, 0.36, -0.35);       // mid pipe rail
-    P.add('turretDetail', cylZ(0.016, 3.20, 8), s * cageX, 0.175, -0.35);      // bottom pipe rail
-    for (let k = 0; k < 6; k++) P.add('turretDetail', box(0.024, 0.40, 0.024), s * cageX, 0.36, 1.10 - k * 0.58); // posts
-    for (const [z, shellX] of [[0.90, 1.16], [0.20, 1.28], [-0.50, 1.30], [-1.18, 1.17]]) {
-      // Deep transverse arms overlap both the shell and outer rail; a broad
-      // vertical weld foot at the local loft station makes the load path
-      // visible instead of leaving a narrow bracket suspended in air.
-      P.add('turretDetail', box(0.50, 0.035, 0.035), s * 1.29, 0.36, z);
-      P.add('turretDetail', box(0.055, 0.19, 0.12), s * shellX, 0.36, z);
-    }
-    for (const y of [0.175, 0.36, 0.545]) {
-      P.add('turretDetail', box(0.025, 0.025, 0.56), s * 1.44, y, -1.84, 0, s * 0.76, 0); // chamfered wraparound corner rail
-    }
-    stowage(P, 'turretCloth', rng, [
-      [s * 1.505, 0.36, -1.42, 0.05, 0.155, 0.40],                             // duffel aft
-      [s * 1.505, 0.35, -0.42, 0.05, 0.14, 0.30],                              // duffel mid (gaps between items)
-    ]);
-    P.add('turretDark', box(0.075, 0.20, 0.34), s * 1.505, 0.36, 0.45);        // hard case fwd
-  }
-  ammoCan(P, 'turretDark', -1.505, 0.30, 0.90, 0.12);
-  ammoCan(P, 'turretDark', 1.505, 0.30, -0.95, -0.15);
-  if (P.geometryReceipt) {
-    P.turretG.userData.k1a1SideCageSeating = Object.freeze({
-      outerRailX: 1.54,
-      bracketInnerX: 1.04,
-      bracketOuterX: 1.54,
-      shellFootXs: Object.freeze([1.16, 1.28, 1.30, 1.17]),
-      bracketStationsZ: Object.freeze([0.90, 0.20, -0.50, -1.18]),
-      bracketCount: 8,
-      weldFootCount: 8,
-    });
-  }
-  // twin 6-tube K5 smoke banks seated ON the cheek rake with base plates
-  // (critic r1: the buried banks vanished; print smokecaps z_w +1.4..+2.1)
-  for (const s of [-1, 1]) {
-    P.add('turret', box(0.32, 0.06, 0.22), s * 0.88, 0.48, 1.32, 0.50, s * 0.30, 0); // wedge base plate buried into the swept cheek
-    smokeCluster(P, s * 0.90, 0.56, 1.30, 6, s * 0.82, 0.48);
-  }
-  // gun (§B3.1, no prisms): the K1A1's BIG protruding rotor/gunshield
-  // (print cannonbase ±0.35, y 1.51..2.17, to world +2.65) + boot, bare
-  // KM256 — mid-tube evacuator + MRS collar, coax port right. Muzzle
-  // +5.90 world = 9.64 overall (inside the 1% grace vs the print's −1.9%).
-  P.addGunExtra(box(0.74, 0.60, 0.55), 0, 0.00, 0.32);                         // rotor/gunshield main block
-  P.addGunExtra(box(0.64, 0.48, 0.24), 0, 0.00, 0.70);                         // shield mid block
-  P.addGunExtra(box(0.54, 0.40, 0.20), 0, 0.00, 0.92);                         // shield front cap — PROTRUDING rotor (critic r1; print face 2.64w)
-  P.addGunExtra(box(0.05, 0.34, 0.30), -0.42, 0.02, 0.28);                     // trunnion cheek L
-  P.addGunExtra(box(0.05, 0.34, 0.30), 0.42, 0.02, 0.28);                      // trunnion cheek R
-  P.addGunExtra(slab(                                                          // raked shield top cover
-    [-0.33, 0.30, 0.05], [0.33, 0.30, 0.05], [0.33, 0.30, 0.62], [-0.33, 0.30, 0.62],
-    [-0.33, 0.40, 0.02], [0.33, 0.40, 0.02], [0.33, 0.36, 0.50], [-0.33, 0.36, 0.50]), 0, 0, 0);
-  P.addGunExtra(box(0.54, 0.10, 0.36), 0, -0.28, 0.30);                        // shield chin step
-  P.addGunExtraDark(cylZ(0.030, 0.10, 10), 0.26, 0.06, 0.70);                  // coax KM60 port
-  P.addGunExtra(cylZ(0.145, 0.24, P.q ? 20 : 12, 0.18), 0, 0, 0.88);           // canvas boot collar
-  P.addGunExtraDark(cylZ(0.148, 0.045, P.q ? 20 : 12), 0, 0, 0.74);            // boot seam ring
-  buildGun(P, { len: 4.308, r: 0.105, evac: 0.46, evacR: 1.55, collar: true, baseR: 0.165 }); // KM256 L/44, bare tube (print r 0.115-0.16)
-  // §B3.1 MUZZLE BORE: capped tube ends 4.308; the bored face holds the
-  // 4.35 muzzle line (+5.90 world = 9.64 overall, −0.72% inside grace)
-  muzzleBore(P, 4.35, 0.105, 0.052, 14);
+  // §B3.1 MUZZLE BORE: the capped tube ends 4.308; the bored face holds the 4.35 muzzle line
+  muzzleBore(P, 4.35, 0.088, 0.0525, 14);
   P.muzzleZ = 4.35;
-  P.decal('turret', 'number', '110', 0.28, [1.56, 0.36, -0.80], Math.PI / 2, 0, 0.05);
-  P.decal('turret', 'number', '110', 0.28, [-1.56, 0.36, -0.80], -Math.PI / 2, 0, -0.05);
+  P.decal('turret', 'number', '110', 0.26, [1.49, 0.30, 0.22], Math.PI / 2, 0, 0.05);
+  P.decal('turret', 'number', '110', 0.26, [-1.49, 0.30, 0.22], -Math.PI / 2, 0, -0.05);
   P.decal('hull', 'number', '110', 0.22, [1.755, 1.02, 0.60], Math.PI / 2);
   P.decal('hull', 'number', '110', 0.22, [-1.755, 1.02, 0.60], -Math.PI / 2);
   P.decal('hull', 'soot', null, 0.75, [0.88, 1.28, -3.73], Math.PI);
   P.topY = 1.05;
 }
 
-function buildK1A1(P: Modern3BuilderPort) {
+const buildK1A1 = steppedBuilder(function* (P: Modern3BuilderPort): TankProfileBuild {
   buildK1A1Hull(P);
+  yield 'buildK1A1Hull';
   finishK1A1Hull(P);
-  buildK1A1Turret(P);
-  finishK1A1Turret(P);
-}
-
-// =================================== Type 10 ================================
-// §5.336 OWNER ORDER (verbatim, 2026-08-17): "make the type 10s larger make
-// their tracks much better using our better track system and make their hulls
-// and turrets much mcuh beter" — GROUND-UP UPGRADE of the shared §5.248 base
-// at an OWNER-DECREED ×1.10 ENLARGEMENT (scale judged against the
-// owner-corrected type90 side-by-side in the live garage:
-// shots/type10-enlarge/scale-probe/pair-s11.png reads decisively larger with
-// a balanced stance; ×1.12 added no garage presence beyond it. §5.304-class
-// divergence: every §5.248 print-decoded station below is carried at ×1.10,
-// so the registered oracle print (type-10_main_battle_tank_repaired.glb,
-// md5 c3df50a6) now reads ~9.1% SMALL against this build BY DECREE —
-// adjudicated FALSE-class divergence, never chase the print back. Spec dims
-// re-derived honestly: 7.52 / 10.44 / 3.56 / measured-p95 height.)
-// Print decode receipts (§5.248, world frame BEFORE the ×1.10 law —
-// multiply by 1.10 for authored stations):
-//   hull mask -3.389..3.385 (6.774) | overall 9.478 (muzzle 6.095)
-//   deck: REAR 1.607-1.649, MID 1.52-1.55, glacis knee 1.51@2.20 ->
-//   1.35@2.87 -> nose 0.93@3.385; belly flat 0.00-0.05, bow rise
-//   0.43@2.94, sprocket bay step 0.395@-3.01..-2.92, transom bottom 0.96
-//   turret ring (autoPivot): [0, 1.596, +0.214]; roof plateau 2.19-2.29;
-//   pano head 2.62-2.66; gunner housing 2.59-2.60; slat bustle rack band
-//   1.65..2.07; gun bore axis 1.81-1.82, muzzle 6.095
-// Identity (photo class, §24.5): compact 5-wheel hull, sharp shallow wedge
-// glacis + undercut beak, stepped modular skirts, long modular welded turret
-// with plan-swept cheek wedges meeting a narrow mantlet throat, JSW 120 L/44
-// (full thermal sleeve), pano sight center-LEFT-forward (JGSDF arrangement),
-// gunner sight box center-right-forward, slat-sided loaded bustle rack,
-// M2 12.7mm on a LOW right-side swing mount (type90 precedent).
-// TRACKS (§5.336 order 2): the old flattened-shoe covered course is replaced
-// by the fleet smart track/wheel system (§5.318 amx30 + §5.324 kf51b
-// exemplar grammar): five big exposed rubber-tired wheels w/ visible torsion
-// arms, RAISED drive sprocket (rear) + RAISED idler (front) = the §B6
-// trapezoid, four return rollers, fine-pitch integrated detailed shoes with
-// real radial relief, §5.262 gear tones (gearFloor + tireHex + wheelHex so
-// the exposed train never reads ambient-black), §B9 skirt hem at ~49%
-// wheel exposure, rotation-invariant end-drum face anatomy.
-function buildType10Native2026(
-  P: Modern3BuilderPort,
-  { compactRightGunnerSight = true }: Type10BuildOptions = {},
-) {
-  const { box, cylX, cylY, cylZ, frustum, polyMultiLoft, buildGun, buildRunningGear,
-    fenders, headlight, liftEye, periscope, openRackGrid, stowage, ammoCan, torus } = KIT;
-  const slab = orientedSlab;                                                    // §C.1 winding guard on every mirrored slab
-  const { rng } = P;
-  // ---- hull core: tub + sponsons + two-plane glacis + stern ---------------
-  // (all stations = §5.248 print decode ×1.10; §B2: tub->strake->sponson->
-  // deck is one closed chain, no see-through at any angle)
-  const buildType10Native2026RunningGearStage1 = (): void => {
-    P.add('hull', box(1.56, 0.363, 6.16), 0, 0.5555, 0.022);                      // central belly tub remains between the scaled animated shoe lanes
-    P.add('hull', box(3.124, 0.462, 3.556), 0, 1.4575, -0.172);                   // sponson body x +-1.562, underside 1.2265, top at the 1.6885 mid-deck line, z -1.95..+1.606
-    P.add('hull', box(3.124, 0.3685, 0.50), 0, 1.50425, -2.20);                   // sponson REAR STEP (underside 1.32, z -2.45..-1.95): the §B6 rising run to the raised drive crosses y 1.2265 at z -2.40 — the stepped underside keeps 8+ cm above the band line (strict-sweep 16-voxel receipt this round)
-    P.add('hull', box(3.124, 0.1265, 1.026), 0, 1.6253, -2.963);                  // SPROCKET-BAY ROOF: raised rear sponson segment (underside 1.562, z -3.476..-2.45; §5.308-B §B4 split absorbed at ×1.10) — the drive sprocket rides HIGH in the print's own bay (new wrap top ~1.49, 7 cm clear)
-    for (const s2 of [-1, 1]) {
-      P.add('hull', box(0.077, 0.517, 4.73), s2 * 0.780, 0.6325, 0.11);           // lower tub side strake remains inside the scaled shoe lane
-    }
-    P.add('hull', box(3.124, 0.0605, 4.202), 0, 1.6583, 0.154);                   // MID deck plate 1.6885 (z -1.95..+2.26)
-    P.add('hull', box(3.124, 0.154, 1.815), 0, 1.705, -2.8545);                   // REAR engine deck 1.782 (z -3.76..-1.95; the print's raised powerpack roof)
-    P.add('hull', box(2.42, 0.033, 0.55), 0, 1.7985, -2.20);                      // raised intake strip 1.815 (print deck corners ×1.10)
-    P.add('hull', box(1.43, 0.033, 0.44), -0.385, 1.7974, -3.19);                 // raised filler/hatch strip aft
-    P.add('hull', slab(                                                           // deck TRANSITION step 1.6885 -> 1.782 at z -1.95 (one raked face, §B1)
-      [-1.562, 1.6885, -1.782], [1.562, 1.6885, -1.782], [1.562, 1.782, -1.98], [-1.562, 1.782, -1.98],
-      [-1.562, 1.7105, -1.782], [1.562, 1.7105, -1.782], [1.562, 1.804, -1.98], [-1.562, 1.804, -1.98]));
-    // UPPER GLACIS: two-plane fall to the beak (print knees 1.51@2.20 ->
-    // 1.35@2.87 -> 1.22@3.17 -> nose 0.93, all ×1.10). One raked surface per
-    // course (§B1 — the rake motivates the whole bow mass).
-    P.add('hull', slab(
-      [-1.562, 1.43, 2.233], [1.562, 1.43, 2.233], [1.012, 1.276, 3.19], [-1.012, 1.276, 3.19],
-      [-1.562, 1.6885, 2.233], [1.562, 1.6885, 2.233], [1.012, 1.5015, 3.19], [-1.012, 1.5015, 3.19]));
-    P.add('hull', slab(
-      [-1.012, 1.155, 3.168], [1.012, 1.155, 3.168], [0.946, 0.968, 3.74], [-0.946, 0.968, 3.74],
-      [-1.012, 1.5015, 3.168], [1.012, 1.5015, 3.168], [0.946, 1.0505, 3.74], [-0.946, 1.0505, 3.74]));
-    P.add('hull', box(0.484, 0.0825, 0.055), 0, 1.0505, 3.7345);                  // center prow lip (top 1.089 at the 3.762 front plane — the hullLengthM anchor; the print's plan bow is W-shaped)
-    // §5.364 bow-void closures (owner "see through"/"fill up the insides";
-    // receipt shots/type10-fix/after1z-type10/sweep.json rows y 1.38..1.515):
-    // the real hull side runs solid to the bow — close the sponson-front flank
-    // under the deck, and seat the driver's bulkhead behind the glacis so the
-    // bow interior never reads as daylight through the fender gully.
-    for (const s2 of [-1, 1]) {
-      P.add('hull', box(0.055, 0.3583, 0.627), s2 * 1.5345, 1.4792, 1.9195);      // sponson-front side closure 1.30..1.6583, z 1.606..2.233
-    }
-    P.add('hull', box(2.10, 0.748, 0.055), 0, 1.056, 2.2605);                     // driver/bow bulkhead 0.682..1.43 at the glacis knee (±1.05 — inside the 1.0757 band inner faces; the first full-width cut read 18 strict-sweep voxels in the top-run lane)
-    for (const s2 of [-1, 1]) {
-      P.add('hull', slab(                                                         // swept beak shoulders back to the 3.51 plan line (§B1 one plane each)
-        [s2 * 0.242, 0.968, 3.762], [s2 * 0.946, 0.968, 3.509], [s2 * 0.946, 0.968, 3.355], [s2 * 0.242, 0.968, 3.608],
-        [s2 * 0.242, 1.0945, 3.762], [s2 * 0.946, 1.0505, 3.509], [s2 * 0.946, 1.0505, 3.355], [s2 * 0.242, 1.0945, 3.608]));
-    }
-    P.add('hull', slab(                                                           // LOWER glacis: bow rise (print belly corners ×1.10);
-      [-0.946, 0.462, 3.19], [0.946, 0.462, 3.19], [0.946, 0.935, 3.586], [-0.946, 0.935, 3.586], //  plan-tapers to the 3.51 side line — the print bow is W-shaped
-      [-0.946, 0.682, 3.19], [0.946, 0.682, 3.19], [0.946, 1.0505, 3.509], [-0.946, 1.0505, 3.509]));
-    P.add('hull', slab(                                                           // center prow wedge carries the 3.762 hullLengthM anchor at |x|<=0.242
-      [-0.242, 0.66, 3.41], [0.242, 0.66, 3.41], [0.242, 0.935, 3.762], [-0.242, 0.935, 3.762],
-      [-0.242, 0.88, 3.41], [0.242, 0.88, 3.41], [0.242, 1.0505, 3.762], [-0.242, 1.0505, 3.762]));
-    P.add('hull', slab(                                                           // bow belly rise stays between the animated shoe lanes
-      [-0.82, 0.374, 2.31], [0.82, 0.374, 2.31], [0.82, 0.473, 3.234], [-0.82, 0.473, 3.234],
-      [-0.82, 0.572, 2.31], [0.82, 0.572, 2.31], [0.82, 0.682, 3.234], [-0.82, 0.682, 3.234]));
-    // STERN: raised undercut + transom at the -3.762 plane
-    P.add('hull', slab(                                                           // rear belly rise (print corners ×1.10, raised floor)
-      [-0.9405, 0.374, -2.233], [0.9405, 0.374, -2.233], [0.9405, 0.924, -3.432], [-0.9405, 0.924, -3.432],
-      [-0.9405, 0.572, -2.233], [0.9405, 0.572, -2.233], [0.9405, 1.21, -3.432], [-0.9405, 1.21, -3.432]));
-    P.add('hull', box(1.881, 0.726, 0.33), 0, 1.419, -3.5915);                    // transom block (face -3.757, bottom 1.056 = the print's rear overhang)
-    P.add('hull', box(3.124, 0.462, 0.0605), 0, 1.54, -3.7318);                   // full-width transom plate (top 1.771, face -3.762 = the rear hullLengthM anchor)
-    // fender shelves (outer 1.672 — BELOW the plan column window; §D width
-    // anchor is the +-1.782 lobes; rear end -2.42 clear of the raised wrap
-    // corridor [-3.49..-2.80], §5.308-B trim carried at the new stations)
-    fenders(P, 1.496, 1.672, 1.32, -2.42, 3.17, 0.0385);                          // front end 3.17 meets the raked skirt-panel end — closes the 6 cm skirt/band top-down slit (§B2 5-cell receipt this round)
-    for (const s of [-1, 1]) {
-      P.add('hull', box(0.077, 0.11, 0.44), s * 1.7435, 0.561, 2.442);            // §D WIDTH ANCHOR lobe x 1.705..1.782 at the ref's side band ×1.10 — widthM 3.56 anchor, both station caps inside one slab
-      P.add('hull', box(0.0605, 0.11, 5.731), s * 1.7133, 0.561, 0.2365);         // low guard strip x 1.683..1.744, z -2.63..3.10
-      P.add('hull', box(0.044, 0.066, 0.44), s * 1.6357, 1.122, 3.465);           // bow guard tip strip
-      P.add('hull', box(0.10, 0.04, 0.58), s * 0.995, 1.06, 3.39);                // inner fender ledge over the idler (the print's own fender-lobe mass at |x| 0.81-1.13 ×1.10): closes the beak-flank/band top-down channel (§B2 9-cell receipt); outer face 1.045 = 3.1 cm clear of the 1.0758 band inner face (§B4 voxel-margin receipt: 1.070 read 36 band vox)
-    }
-    // ---- stepped modular skirts (identity: straight hem, module seams,
-    // raked front panel, bolt studs) — §B4: skirt inner 1.6556 clears the
-    // 1.595 shoe/pin-cap outer envelope by 6.1 cm; §B9 (§5.269 law): hem at
-    // 0.42 exposes ~49% of the 0.77 wheel discs (fleet 40-70 band) so the
-    // five-station train reads at garage angles. §5.364 owner seal ("see
-    // through" + "big black line"): the skirt TOP rises 1.175 -> 1.2265 to
-    // meet the sponson underside (photos: the real panels hang from the
-    // fender line) — the hem/§B9 exposure is untouched -----------------------
-    for (const s of [-1, 1]) {
-      P.add('hull', box(0.0385, 0.8065, 5.115), s * 1.6413, 0.82325, -0.8525);    // straight skirt course, band 0.42..1.2265 (§B9 hem held; top meets the sponson floor, §5.364); inner face 1.622 = 3.0 cm off the 1.592 band outer face — the certified sub-scan slit class (§B2 rear-slit receipt: the 6.4 cm slit read 5 enclosed cells/side, and no cap fits over the climbing run)
-      P.add('hull', slab(                                                         // front stepped panel, raked leading edge (one plane, §B1); top 1.301 meets the fender underside (§5.364 bow-quarter window seal)
-        [s * 1.622, 0.572, 2.882], [s * 1.6605, 0.572, 2.882], [s * 1.6605, 0.572, 1.705], [s * 1.622, 0.572, 1.705],
-        [s * 1.622, 1.301, 3.168], [s * 1.6605, 1.301, 3.168], [s * 1.6605, 1.301, 1.705], [s * 1.622, 1.301, 1.705]));
-      P.add('hull', box(0.0385, 0.572, 0.132), s * 1.7023, 0.825, -3.245);        // compact rear panel (inner 1.683 rides 8.8 cm outside the raised wrap band)
-      for (const zs of [0.792, -0.462, -1.716, -2.574]) P.add('hullDark', box(0.0462, 0.308, 0.0176), s * 1.6424, 0.96, zs); // module seams (aft seam -2.574 — the raised sprocket wrap corridor [-3.49..-2.80] is §B4-clear)
-      if (P.q) for (let k = 0; k < 7; k++) {
-        P.add('hullDark', cylX(0.0154, 0.0198, 6), s * 1.6693, 1.089, 1.408 - k * 0.572); // bolt studs
-      }
-      P.add('hullRubber', box(0.352, 0.242, 0.0308), s * 1.067, 1.012, 3.7125);   // front mud flaps carry the print's fender-lobe plan line ×1.10, track-clear
-      P.add('hullRubber', box(0.352, 0.22, 0.0308), s * 1.298, 0.77, -3.355);     // rear flaps inside the transom outline
-      // §5.364 BLACK-LINE FIX (owner: "big black line on each side of hull";
-      // attribution receipt shots/type10-fix/before-type10/attrib.json — flank
-      // rows y 1.393..1.486 read 66/72 rays hullShadow #0b0c0a): the 11.5 cm
-      // full-length pure-black "fender-line relief" AO fake is RETIRED. The
-      // skirt/sponson junction seam and a 3.3 cm fender support rail carry the
-      // panel definition in honest gunmetal (§5.262 — never ambient-black).
-      P.add('hullDark', box(0.0462, 0.033, 4.345), s * 1.6424, 1.2265, -0.484);   // skirt-top junction seam (ends -2.657, clear of the wrap corridor)
-      P.add('hullDark', box(0.0198, 0.033, 5.94), s * 1.5664, 1.43, 0.495);       // fender support rail (real hardware read; ends -2.475, §5.308-B trim ×1.10)
-    }
-    // ---- running gear (§5.336 order 2 — the fleet smart course): FIVE big
-    // exposed wheels (hard identity) + visible torsion arms + four return
-    // rollers + RAISED drive sprocket (rear) and RAISED idler (front) = the
-    // §B6 \________/ trapezoid; fine-pitch integrated detailed shoes with
-    // real radial relief (the old shoeRadialScale 0.20 flattened course is
-    // retired); §5.262 tones: gearFloor ambient hook + hooked tire/wheel
-    // hexes so the exposed train never reads ambient-black behind the skirt
-    // shade. All terminal stations = §5.248 print wrap reads ×1.10. ----------
-    buildRunningGear(P, {
-      style: 'rubber', dishR: 0.82,
-      wheelR: 0.385, wheelW: 0.275, wheelY: 0.462, xc: 1.3337,
-      wheelZs: [2.2358, 1.1957, 0.1555, -0.8845, -1.9247],
-      // Terminal wheel rim and tread course share one visible engagement radius.
-      // Keep the front idler near road-wheel scale, but move its complete station
-      // aft/down so the larger wrap remains inside the certified bow envelope.
-      // The old bug paired a 0.385 m painted idler with a 0.231 m wrap, letting
-      // the olive disc physically pierce the shoes at low front angles.
-      sprocket: { z: -3.146, y: 1.155, r: 0.22 },
-      // idlerGeo's contact rim ends at 97.5% of its nominal radius, so this
-      // tiny compensation seats that real rim exactly at the 0.33 m band bore.
-      idler: { z: 3.17, y: 0.82, r: 0.33 / 0.975, trackR: 0.33 },
-      // The leading return roller meets the enlarged idler at exactly the same
-      // 1.195 m track centerline. That makes the upper run tangent at 12 o'clock
-      // instead of kinking downward immediately behind the wheel.
-      rollers: [
-        { z: 2.80, y: 1.0565, r: 0.0935 },
-        ...[1.595, 0.165, -1.32].map((z) => ({ z, y: 0.8525, r: 0.0935 })),
-      ],
-      // §5.364 owner order ("make the tracks beefier and have the same
-      // decorations as other tracks"): the fine-pitch course keeps its Type 10
-      // identity but at fleet gauge — band 0.055 -> 0.072, shoe relief
-      // 0.55 -> 0.85 of the fleet shoe (the full default connector-rail /
-      // guide-horn / pin-cap anatomy every other track carries, no longer
-      // half-squashed), pitch 0.112 -> 0.138 for chunkier links. botY rises
-      // 9 mm so the thicker band still clears the ground plane. Lateral
-      // stations (trackW/xc/pinCapOuter) are §B4-certified — untouched. The
-      // 90 mm band grows inward only: botY rises by half the thickness delta,
-      // preserving the exact 6 mm lower belt surface and -6 mm shoe centerline
-      // while giving the road-wheel rims a robust 19 mm seat instead of a
-      // sub-2 mm near-tangent that flickered through the band. The loaded run
-      // ends at the outer half-radius of the terminal road wheels so its ramps
-      // leave the wheel train cleanly rather than climbing from stale pins.
-      trackW: 0.5159, trackTh: 0.09, topY: 0.935, botY: 0.051,
-      contactZF: 2.4283, contactZR: -2.1172,
-      arms: true, paintedEnds: true, coveredTop: true,
-      // Recess every painted terminal-wheel face well behind the 1.5857 m tread
-      // plane. Merely clearing the shoes by a few millimetres still read as a
-      // green plate in front at low oblique angles; this keeps 5+ cm of visible
-      // depth between the tread face and both the idler and sprocket faces.
-      sprocketDepthScale: 0.68, idlerDepthScale: 0.78,
-      frontArcSteps: 12, tautFrontSpan: true,
-      linkPitchM: 0.138, shoeRadialScale: 0.85,
-      pinCapOuter: 0.252,                                                         // caps outer 1.586 (2 mm proud of the 1.5837 pad face; 3.6 cm inside the 1.622 skirt inner — §B4 voxel-margin law)
-      padHex: 0x31322a, chainHex: 0x292a24,
-      gearFloor: true, tireHex: 0x24261f, wheelHex: 0x3f4837,
-    });
-  };
-  buildType10Native2026RunningGearStage1();
-  // end-drum face anatomy (§5.324/leo1a5 grammar): ROTATION-INVARIANT dished
-  // rings + hub caps only — bodies of revolution stay visually identical
-  // while the drums spin. Radially inside the shoe guide-horn sweep
-  // (annulus inner ~0.17 from each axis; rings <=0.155) and laterally at
-  // the band face, 5 cm inside the 1.6556 skirt inner (§B4).
-  const endFaceX = 1.515; // rim outer edge 1.5355: 50.2 mm behind shoe face
-  const buildType10Native2026HullStage1 = (): void => {
-    for (const s of [-1, 1]) {
-      P.add('hullTrack', KIT.xform(torus(0.148, 0.0205, P.q ? 20 : 12), 0, 0, 0, 0, 0, Math.PI / 2), s * endFaceX, 0.82, 3.17);   // inset idler rim dress; native spinner supplies full-size rim
-      P.add('hullTrack', KIT.xform(torus(0.080, 0.0165, P.q ? 16 : 10), 0, 0, 0, 0, 0, Math.PI / 2), s * endFaceX, 0.82, 3.17);   // idler inner ring
-      P.add('hullTrack', cylX(0.050, 0.038, 10), s * endFaceX, 0.82, 3.17);          // idler hub cap
-      P.add('hullTrack', KIT.xform(torus(0.150, 0.0195, P.q ? 20 : 12), 0, 0, 0, 0, 0, Math.PI / 2), s * endFaceX, 1.155, -3.146); // sprocket carrier ring
-      P.add('hullTrack', KIT.xform(torus(0.078, 0.0155, P.q ? 16 : 10), 0, 0, 0, 0, 0, Math.PI / 2), s * endFaceX, 1.155, -3.146);
-      P.add('hullTrack', cylX(0.048, 0.036, 10), s * endFaceX, 1.155, -3.146);       // sprocket hub cap
-    }
-    // §5.364 BAY FILL (owner: "see through" + "fill up the insides"): the old
-    // 0.616-tall near-black hullShadow liner topped out at 1.10, leaving a
-    // 12.6 cm cross-hull daylight corridor under the 1.2265 sponson floor
-    // (before-receipt shots/type10-fix/before-type10/sweep.json: y 1.20 read
-    // 60/103 rays clean through). Real inner bay WALLS now seal liner-top ->
-    // sponson floor and the raised rear/idler bays, in suspension gunmetal
-    // (§5.262 — not pure black), still inboard of the 1.0757 band inner face.
-    for (const s of [-1, 1]) {
-      P.add('hullRunningGearDark', box(0.022, 0.816, 5.39), s * 1.0395, 0.892, 0.11);  // inner bay wall 0.484..1.30 (meets the sponson floor; ends clear of both wrap corridors)
-      P.add('hullRunningGearDark', box(0.022, 0.94, 1.06), s * 1.0395, 1.09, -2.97);   // rear bay wall 0.62..1.56 under the sprocket-bay roof (front edge -2.44 meets the rear step)
-      P.add('hullRunningGearDark', box(0.022, 0.56, 0.42), s * 1.0395, 0.97, 3.00);    // bow bay wall 0.69..1.25 behind the idler run
-      // Real suspension structure in the opened bays (§5.364 "fill the bay
-      // with real geometry": hydropneumatic strut heads + mounts between the
-      // wheel stations — the Type 10's in-arm units; inboard of the band).
-      for (const z of [2.2358, 1.1957, 0.1555, -0.8845, -1.9247]) {
-        P.add('hullRunningGearDetail', cylX(0.046, 0.11, 10), s * 1.005, 1.06, z + 0.52); // strut head
-        P.add('hullRunningGearDetail', box(0.09, 0.14, 0.12), s * 1.0, 1.13, z + 0.52);   // strut mount block
-      }
-    }
-    // ---- hull furniture (print stations ×1.10; every top follows the deck
-    // lines; §B3.2 density: the type's full common kit) -----------------------
-    P.add('hull', box(0.682, 0.0495, 0.462), -0.44, 1.7358, 1.936);               // driver plateau front-LEFT
-    P.add('hull', cylY(0.286, 0.286, 0.0286, 16), -0.44, 1.7732, 1.958);          // driver hatch on the plateau
-    P.add('hullDark', torus(0.286, 0.0132, 16), -0.44, 1.7842, 1.958);
-    periscope(P, 'hullDetail', -0.605, 1.683, 2.134);
-    periscope(P, 'hullDetail', -0.44, 1.6885, 2.145);                             // center driver periscope (real three-block fan)
-    periscope(P, 'hullDetail', -0.286, 1.694, 2.156);
-    for (const s of [-1, 1]) {                                                    // splash V on the upper glacis plane (flush)
-      P.add('hullDetail', box(0.792, 0.0495, 0.0605), s * 0.418, 1.5785, 2.662, 0.19, s * 0.40, 0);
-    }
-    P.add('hullDark', box(0.858, 0.0242, 0.0242), -1.221, 1.6962, 2.20);          // glacis fold line
-    P.add('hullDark', box(1.738, 0.0242, 0.0242), 0.781, 1.6962, 2.20);
-    {
-      const lcL = FITTINGS.lightCluster({ nightKind: 'headlight', mats: P.mats, pods: 2, spacing: 0.154, rake: -0.30, seed: 3 });
-      lcL.position.set(-1.408, 1.21, 3.652);
-      P.hullG.add(lcL);
-      const lcR = FITTINGS.lightCluster({ nightKind: 'headlight', mats: P.mats, pods: 2, spacing: 0.154, rake: -0.30, seed: 4 });
-      lcR.position.set(1.408, 1.21, 3.652);
-      P.hullG.add(lcR);
-      const cable = FITTINGS.towCable({ mats: P.mats, r: 0.0209, seed: 7,
-        pts: [[1.474, 1.7072, 1.265], [1.5125, 1.7072, -0.055], [1.474, 1.7072, -1.375]] });
-      P.hullG.add(cable);
-      const cable2 = FITTINGS.towCable({ mats: P.mats, r: 0.0209, seed: 8,        // §B3.2 second run, LEFT deck edge lane
-        pts: [[-1.474, 1.7072, 1.10], [-1.5125, 1.7072, -0.15], [-1.474, 1.7072, -1.32]] });
-      P.hullG.add(cable2);
-      const links = FITTINGS.spareTrackLinks({ mats: P.mats, links: 3, width: 0.55, seed: 9 });
-      links.position.set(-1.122, 1.7875, -3.146);                                 // flat on the engine deck
-      P.hullG.add(links);
-    }
-    // welded brush-guard frames over both lamp clusters (§5.318 amx grammar:
-    // side rails stand ON the glacis shoulder, brow ties the crowns — one
-    // load path, no air-hung bars)
-    for (const s of [-1, 1]) {
-      P.add('hullDetail', box(0.026, 0.15, 0.20), s * 1.56, 1.235, 3.60, -0.30, 0, 0);
-      P.add('hullDetail', box(0.026, 0.15, 0.20), s * 1.25, 1.235, 3.60, -0.30, 0, 0);
-      P.add('hullDetail', box(0.36, 0.026, 0.11), s * 1.405, 1.325, 3.575, -0.30, 0, 0); // brow over the pod crowns
-    }
-    // side MIRRORS, FOLDED combat configuration (JGSDF road-fit mirrors stow
-    // flat at the deck corners in the field — §B3 named equipment without a
-    // tall float-risk mast): hinge bracket + folded housing lying on the deck
-    // shoulder, arm stub tucked along the edge.
-    for (const s of [-1, 1]) {
-      P.add('hullDetail', box(0.055, 0.05, 0.066), s * 1.485, 1.7145, 2.42);      // hinge bracket on the 1.6885 deck
-      P.add('hullDark', box(0.242, 0.044, 0.11), s * 1.43, 1.727, 2.29);          // folded mirror housing (face down)
-      P.add('hullDetail', box(0.026, 0.026, 0.24), s * 1.474, 1.716, 2.145);      // folded arm stub along the deck edge
-    }
-    P.add('hullDark', cylZ(0.052, 0.09, 10), -0.85, 1.03, 3.58);                  // horn pod seated on the left beak shoulder plane
-    for (const s of [-1, 1]) {
-      P.add('hullDetail', torus(0.0825, 0.0165, 10), s * 0.77, 1.034, 3.74, Math.PI / 2, 0, 0); // bow tow eyes on the beak
-      P.add('hullDetail', box(0.121, 0.055, 0.055), s * 0.77, 0.99, 3.729);
-    }
-    liftEye(P, 'hullDetail', -1.474, 1.705, 1.21);
-    liftEye(P, 'hullDetail', 1.474, 1.705, 1.21);
-    liftEye(P, 'hullDetail', -1.474, 1.7985, -3.355);
-    liftEye(P, 'hullDetail', 1.474, 1.7985, -3.355);
-    // engine deck: flush radiator field + louvres + intake mesh + filler caps
-    // + access seams (real Type 10 powerpack grammar)
-    P.add('hullDark', box(2.53, 0.0198, 1.276), 0, 1.7908, -2.662);
-    for (const k of KIT.grilleIndices(P.q, 5, 3)) {
-      P.add('hullDetail', box(2.42, 0.0176, 0.055), 0, 1.7952, -3.146 + k * 0.242);
-    }
-    P.add('hullDetail', box(2.46, 0.022, 0.033), 0, 1.796, -2.035);               // radiator field fore frame
-    P.add('hullDetail', box(2.46, 0.022, 0.033), 0, 1.788, -3.29);                // aft frame
-    P.add('hullDark', box(1.76, 0.0176, 0.605), 0, 1.6995, -1.562);
-  };
-  buildType10Native2026HullStage1();               // intake mesh ahead of the step
-  const buildType10Native2026MarkingsStage1 = (): void => {
-    for (const s of [-1, 1]) P.add('hullDetail', cylY(0.088, 0.088, 0.0176, 12), s * 1.298, 1.7028, -1.43);
-    P.add('hullDetail', box(0.90, 0.0165, 0.033), 0.55, 1.799, -1.87);            // access panel seams
-    P.add('hullDetail', box(0.90, 0.0165, 0.033), -0.55, 1.799, -1.87);
-    P.add('hullDark', box(0.066, 0.11, 0.935), -1.5785, 1.6225, -2.882);          // exhaust louvre bank, left flank HIGH on the bay-roof side (§5.308-B §B4 fix carried ×1.10: the low band sat inside the raised sprocket-wrap corridor — measured again this round, 33 band / 18 shoe voxels)
-    for (let k = 0; k < 2; k++) P.add('hullDetail', box(0.0682, 0.0418, 0.264), -1.5807, 1.5895 + k * 0.0605, -2.882);
-    KIT.shovelTool(P, 1.30, 1.797, -2.35, 0.62);                                  // pioneer shovel, right rear deck shelf
-    // stern stowage rack (hull-side; rails at the engine-deck line)
-    P.add('hullDetail', box(3.08, 0.0385, 0.0385), 0, 1.8095, -2.7995);
-    P.add('hullDetail', box(3.08, 0.0385, 0.0385), 0, 1.8095, -3.4485);
-    for (const s of [-1, 1]) P.add('hullDetail', box(0.0385, 0.0385, 0.66), s * 1.529, 1.8095, -3.124);
-    stowage(P, 'hullCloth', rng, [
-      [-0.792, 1.793, -3.08, 0.935, 0.11, 0.528],
-      [0.33, 1.7952, -3.058, 0.968, 0.121, 0.506],
-    ]);
-    ammoCan(P, 'hullDark', 1.298, 1.7985, -3.036, 0.12);
-    // §5.364 fender toolboxes (JGSDF common kit): long tool stowage riding the
-    // front fenders — real geometry closing the fender-gully daylight cells
-    // (receipt after1z sweep y 1.38, z 2.28..2.49) on both flanks.
-    for (const s of [-1, 1]) {
-      P.add('hullEquipment', box(0.286, 0.132, 0.77), s * 1.386, 1.4092, 2.585);  // fender tool box (lid 1.4752 under the glacis edge)
-      P.add('hullDark', box(0.292, 0.022, 0.045), s * 1.386, 1.412, 2.345);       // cinch strap
-      P.add('hullDark', box(0.292, 0.022, 0.045), s * 1.386, 1.412, 2.815);       // cinch strap
-    }
-    P.decal('hull', 'number', '99-4083', 0.286, [0, 1.034, 3.7565], 0, -0.10);
-    P.decal('hull', 'number', '99-4083', 0.242, [0.935, 1.43, -3.7675], Math.PI);
-    // rear plate furniture (§B3.2)
-    for (const s of [-1, 1]) {
-      P.add('hullDark', box(0.176, 0.099, 0.0264), s * 1.364, 1.474, -3.7697);    // taillight clusters (every rear face <=1.5 cm proud of the -3.757 plate)
-      P.add('hullDetail', box(0.198, 0.0198, 0.0286), s * 1.364, 1.54, -3.7708);  // light guards
-      P.add('hullDetail', box(0.099, 0.154, 0.0308), s * 0.682, 1.122, -3.7719);  // tow hooks
-      P.add('hullDark', box(0.055, 0.088, 0.022), s * 0.682, 1.133, -3.7752);
-    }
-    P.add('hullDark', box(1.012, 0.33, 0.022), -0.682, 1.386, -3.7708);           // cooling exhaust grille (left)
-    for (let k = 0; k < 4; k++) P.add('hullDetail', box(0.968, 0.0385, 0.0242), -0.682, 1.276 + k * 0.0792, -3.7719);
-    P.add('hullWood', box(0.308, 0.143, 0.0286), 0.33, 1.056, -3.773);            // jack block
-    P.add('hullDetail', box(0.374, 0.055, 0.0264), 1.122, 1.10, -3.773);          // spare-link hanger rail
-    P.add('hullTrack', box(0.33, 0.176, 0.022), 1.122, 1.188, -3.7752);           // hung spare links
-    P.add('hullDetail', box(0.20, 0.20, 0.020), 0.02, 1.50, -3.774);              // convoy plate
-    P.add('hullDark', box(0.16, 0.16, 0.012), 0.02, 1.50, -3.782);
-    P.decal('hull', 'soot', null, 0.605, [-0.682, 1.386, -3.7774], Math.PI);
-    // ---- turret: compact modular wedge at the PRINT ring ×1.10 (vertex REG
-    // turretPivot [0, 1.596, +0.214] -> authored [0, 1.672, +0.2354]) ---------
-    P.turretG.position.set(0, 1.672, 0.2354);
-    P.add('turret', cylY(1.122, 1.166, 0.11, P.q ? 24 : 14), 0, -0.033, -0.2354);
-  };
-  buildType10Native2026MarkingsStage1(); // ring riser seals the deck gap (§B2; seated on the 1.6885 mid deck)
-  const shellLift = 0;
-  const bustleRackSeatShift = 0.1364;                                           // closes the former 125 mm shell-to-rack air gap
-  // Eighteen-station welded shell lofted to the print plan ×1.10: tight
-  // mantlet throat, swept cheek V, broad +-1.43 walls, vertical mid-side
-  // break, tapered bustle (the slat rack carries the mass aft of it).
-  const type10ShellPlan = [
-    [-0.308, 2.123], [0.308, 2.123], [0.946, 1.518], [1.364, 0.946],
-    [1.43, 0.33], [1.43, -1.21], [1.32, -1.705], [1.155, -2.145],
-    [0.935, -2.475], [0.66, -2.596], [-0.66, -2.596], [-0.935, -2.475],
-    [-1.155, -2.145], [-1.32, -1.705], [-1.43, -1.21], [-1.43, 0.33],
-    [-1.364, 0.946], [-0.946, 1.518],
-  ];
-  const buildType10Native2026TurretStage1 = (): void => {
-    P.add('turret', polyMultiLoft(type10ShellPlan, [
-      // underside: mid undercut, rising to the bustle tail and over the
-      // cheeks (print yMin bands ×1.10)
-      { height: [0.11, 0.11, 0.099, 0.066, 0.022, -0.011, 0.022, 0.055, 0.088, 0.11,
-        0.11, 0.088, 0.055, 0.022, -0.011, 0.022, 0.066, 0.099].map((y) => y + shellLift), inset: 1 },
-      // shoulder ring at the wall top
-      { height: [0.506, 0.506, 0.528, 0.572, 0.605, 0.605, 0.572, 0.55, 0.506, 0.484,
-        0.484, 0.506, 0.55, 0.572, 0.605, 0.605, 0.572, 0.528].map((y) => y + shellLift),
-        inset: [0.98, 0.98, 0.98, 0.99, 0.99, 0.98, 0.97, 0.96, 0.95, 0.94,
-          0.94, 0.95, 0.96, 0.97, 0.98, 0.99, 0.99, 0.98] },
-      // crown: plateau + falling bustle (print roof rows ×1.10)
-      { height: [0.55, 0.55, 0.583, 0.616, 0.627, 0.627, 0.594, 0.55, 0.506, 0.462,
-        0.462, 0.506, 0.55, 0.594, 0.627, 0.627, 0.616, 0.583].map((y) => y + shellLift),
-        centerHeight: 0.649 + shellLift,
-        inset: [0.88, 0.88, 0.87, 0.88, 0.90, 0.92, 0.93, 0.93, 0.92, 0.91,
-          0.91, 0.92, 0.93, 0.93, 0.92, 0.90, 0.88, 0.87] },
-    ]));
-    // MODULAR SIDE ARMOR (identity): stepped outboard courses to the print's
-    // wide band ×1.10; asymmetric module split (photo class) + seam/handle
-    // dressing so every module reads as a fitted cassette, not a bare box
-    for (const s of [-1, 1]) {
-      if (s < 0) {
-        P.add('turret', box(0.143, 0.33, 1.43), s * 1.5015, 0.396 + shellLift, -0.33); // L bin module A (outer 1.573 — the print is ASYMMETRIC)
-        P.add('turret', box(0.165, 0.286, 0.99), s * 1.364, 0.374 + shellLift, -1.705);  // L aft module on the bustle taper
-        P.add('turretDark', box(0.1474, 0.022, 1.386), s * 1.5015, 0.567, -0.33);  // L module lid seam
-      } else {
-        P.add('turret', box(0.165, 0.286, 0.836), s * 1.5125, 0.407 + shellLift, -0.682); // R forward module (outer 1.595)
-        P.add('turret', box(0.165, 0.286, 0.792), s * 1.364, 0.396 + shellLift, -1.672);  // R aft module
-        P.add('turretDark', box(0.1518, 0.198, 0.0198), s * 1.5037, 0.407 + shellLift, -1.21); // R module seam
-        P.add('turretDark', box(0.1694, 0.022, 0.792), s * 1.5125, 0.556, -0.682); // R module lid seam
-      }
-      P.add('turretDark', box(0.022, 0.055, s < 0 ? 2.31 : 1.76), s * 1.4685, 0.572 + shellLift, -0.77); // undercut shadow strip
-      P.add('turretDetail', box(0.033, 0.033, 0.33), s * 1.562, 0.396 + shellLift, s < 0 ? -0.275 : -0.935); // grab handle on the module face
-    }
-    // under-cheek V shadow rods (front read: converging plane w/ shadow toe)
-    for (const s of [-1, 1]) {
-      P.add('turretDark', box(0.0286, 0.022, 1.43), s * 0.748, 0.132 + shellLift, 1.452, 0, s * -0.675, 0);
-    }
-  };
-  buildType10Native2026TurretStage1();
-  // ---- mantlet + gun (§B3.1 — the moving mask fits inside the compact
-  // +-0.308 m turret throat instead of covering the cheek V; recessed canvas
-  // boot, clamp-ringed, in a real cradle; bore 1.991) -------------------------
-  const type10MuzzleLocalZ = TYPE10_GUN_SEAT.certifiedMuzzleWorldZ
-    - P.turretG.position.z - P.spec.armor.gunPivot[2];
-  const type10GunLen = type10MuzzleLocalZ - 0.033;
-  const buildType10Native2026TurretStage2 = (): void => {
-    P.add('turretDark', box(0.638, 0.55, 0.055), 0, 0.319, 1.98, 0.55, 0, 0);     // embrasure shadow plate on the prow rake
-    P.addGunExtra(box(TYPE10_MANTLET_FIT.housingWidth, TYPE10_MANTLET_FIT.housingHeight, 0.605), 0, 0.011, 0.462); // compact armored mantlet housing nested in the cheek V
-    for (const s of [-1, 1]) {
-      P.addGunExtra(slab(                                                         // cradle side cheeks hugging the housing (§B1 raked, one plane each)
-        [s * 0.285, -0.231, 0.187], [s * 0.308, -0.220, 0.187], [s * 0.295, -0.180, 0.737], [s * 0.270, -0.191, 0.737],
-        [s * 0.285, 0.253, 0.187], [s * 0.308, 0.242, 0.187], [s * 0.295, 0.214, 0.737], [s * 0.270, 0.225, 0.737]));
-    }
-    P.addGunExtra(box(TYPE10_MANTLET_FIT.faceWidth, TYPE10_MANTLET_FIT.faceHeight, 0.198), 0, 0.022, 0.836); // face plate course
-    P.addGunExtra(box(TYPE10_MANTLET_FIT.topCoverWidth, 0.044, 0.55), 0, 0.225, 0.484); // flush top cover over the trunnion throat
-    P.addGunExtraDark(box(0.09, 0.022, 0.055), -0.15, 0.244, 0.484);              // its lift lugs
-    P.addGunExtraDark(box(0.09, 0.022, 0.055), 0.15, 0.244, 0.484);
-    P.addGunExtra(cylZ(0.1705, 0.33, P.q ? 18 : 12, 0.22), 0, 0, 1.045);          // canvas boot collar tapering to the tube
-    P.addGunExtraDark(cylZ(0.1782, 0.055, P.q ? 18 : 12), 0, 0, 0.946);           // boot seam ring
-    P.addGunExtraDark(cylZ(0.180, 0.033, P.q ? 18 : 12), 0, 0, 1.18);             // boot clamp ring fore (on the cone surface)
-    P.addGunExtraDark(cylZ(0.209, 0.033, P.q ? 18 : 12), 0, 0, 1.062);            // boot clamp ring mid (on the cone surface)
-    P.addGunExtraDark(cylZ(0.033, 0.066, 8), TYPE10_MANTLET_FIT.auxiliaryPortX, 0.11, 0.935); // coax port, flush in the mantlet face
-    P.addGunExtra(box(0.112, 0.121, 0.154), TYPE10_MANTLET_FIT.auxiliaryPortX, 0.11, 0.858); // coax armored fairing behind the port
-    P.addGunExtra(cylZ(0.1705, 0.308, P.q ? 16 : 10), 0, 0, type10MuzzleLocalZ - 0.2354); // muzzle reference collar
-    P.addGunExtraDark(cylZ(0.1727, 0.044, P.q ? 16 : 10), 0, 0, type10MuzzleLocalZ - 0.385); // collar seam ring
-    // The mantlet now seats at the marked turret throat. Shorten only the
-    // gun-local run by the same longitudinal correction so both variants keep
-    // their certified muzzle station and overall vehicle length.
-    buildGun(P, { len: type10GunLen, r: 0.1045, sleeve: true, evac: 0.52, evacR: 1.6, collar: true, baseR: 0.187 }); // JSW 120 L/44 in its full thermal sleeve
-    muzzleBore(P, type10MuzzleLocalZ, 0.1045, 0.0605, 14);                         // §B3.1 recessed bore at the tube terminus
-    P.muzzleZ = type10MuzzleLocalZ;
-    // ---- roof suite at the print's measured stations ×1.10 ------------------
-    // One CONTINUOUS central complex (§5.248 print receipt): gunner housing +
-    // conduit spine + pano head in line — §B3 sight grammar: hooded windows,
-    // framed lenses, seated pedestals.
-    // GUNNER SIGHT HOUSING. The production Type 10 now carries the owner's
-    // compact RIGHT-side lamp/optic treatment; the Type 10B keeps the taller
-    // print-derived housing because its Kai roof package is authored around it.
-    // Both variants penetrate the crown by 12 mm instead of balancing above it.
-    if (compactRightGunnerSight) {
-      const sightX = 0.70;
-      const sightZ = 1.16;
-      const roofY = 0.635;
-      const embed = 0.012;
-      const bodyW = 0.32;
-      const bodyH = 0.28;
-      const bodyD = 0.34;
-      const bodyY = roofY + bodyH * 0.5 - embed;
-      P.add('turret', box(bodyW, bodyH, bodyD), sightX, bodyY, sightZ);
-      P.add('turret', box(0.345, 0.035, 0.365), sightX, bodyY + bodyH * 0.5, sightZ);
-      P.addEquipment('turret', box(0.255, 0.035, 0.060),
-        sightX, bodyY + 0.055, sightZ + bodyD * 0.5 + 0.024, -0.10, 0, 0);
-      P.add('turretDark', box(0.225, 0.105, 0.025),
-        sightX, bodyY + 0.005, sightZ + bodyD * 0.5 + 0.013);
-      P.add('turretGlass', box(0.165, 0.065, 0.015),
-        sightX, bodyY + 0.005, sightZ + bodyD * 0.5 + 0.034);
-      P.add('turretDark', box(0.018, 0.235, 0.31),
-        sightX - bodyW * 0.5 - 0.009, bodyY, sightZ);
-      // Low armored cable shoe closes the sight into the crown without
-      // recreating the former tall center-left spine.
-      P.add('turret', box(0.34, 0.055, 0.28), 0.42, roofY + 0.015, 0.87, 0, -0.22, 0);
-    } else {
-      P.add('turret', box(0.572, 0.528, 0.616), -0.176, 0.88, 1.221);             // housing body (bottom 0.616 overlaps the 0.627 crown)
-      P.add('turret', box(0.605, 0.0495, 0.638), -0.176, 1.1682, 1.21);           // proud lid
-      P.addEquipment('turret', box(0.44, 0.055, 0.088), -0.22, 1.078, 1.545, -0.22, 0, 0); // window brow hood (§B3 sight tell)
-      P.add('turretDark', box(0.396, 0.11, 0.033), -0.22, 0.99, 1.54);            // recessed window band on the front face
-      P.add('turretGlass', box(0.308, 0.066, 0.0198), -0.22, 0.99, 1.551);
-      P.add('turretDark', box(0.033, 0.088, 0.0165), -0.22, 0.902, 1.554);        // wiper stub under the band
-      P.add('turretDark', box(0.0242, 0.484, 0.594), -0.484, 0.88, 1.221);        // side lid seam
-      // CONDUIT SPINE bridging housing -> pano (print side band continuous)
-      P.add('turret', box(0.374, 0.264, 0.396), -0.22, 1.0505, 0.726);            // spine
-      P.add('turretDark', box(0.33, 0.033, 0.33), -0.22, 1.1913, 0.726);
-    }
-    // PANORAMIC COMMANDER SIGHT (center-left front, head to the P95 datum):
-    P.add('turret', box(0.33, 0.22, 0.44), -0.275, 0.737, 0.242);                 // pedestal plinth on the roof
-    P.add('turret', cylY(0.0935, 0.1045, 0.286, 12), -0.275, 0.99, 0.297);        // pedestal column
-    P.add('turretDark', torus(0.0902, 0.0132, 12), -0.275, 1.111, 0.297, Math.PI / 2, 0, 0); // head slew ring
-    P.addEquipment('turret', box(0.154, 0.1595, 0.385), -0.275, 1.1946, 0.2431);  // pano head body (top 2.947 physical -> the ~2.96 P95 datum carrier)
-    P.add('turretDark', box(0.286, 0.0605, 0.0495), -0.275, 1.199, 0.4565);       // glazed head window (front face)
-    P.add('turretGlass', box(0.22, 0.0418, 0.022), -0.275, 1.199, 0.473);
-    P.add('turretDark', box(0.176, 0.0209, 0.308), -0.275, 1.2804, 0.297);        // head cap (top 2.963 physical — PIXEL-CENTER law)
-    // COMMANDER CUPOLA CLUSTER on the LEFT roof edge (print band ×1.10):
-    P.add('turret', cylY(0.297, 0.308, 0.099, 16), -0.506, 0.6765, -0.572);       // cupola collar (on the lowered crown)
-    P.add('turret', cylY(0.286, 0.297, 0.0352, 16), -0.506, 0.7425, -0.572);      // hatch ring
-    P.add('turretDark', torus(0.2805, 0.0121, 16), -0.506, 0.7568, -0.572);
-    P.add('turret', cylY(0.253, 0.264, 0.0242, 16), -0.506, 0.7755, -0.572);      // hatch lid (closed, proud)
-    P.add('turretDark', box(0.088, 0.0242, 0.055), -0.506, 0.79, -0.792);         // lid hinge lugs
-    P.add('turretDetail', box(0.154, 0.022, 0.033), -0.506, 0.792, -0.396);
-  };
-  buildType10Native2026TurretStage2();       // lid grab bar
-  const buildType10Native2026TurretStage3 = (): void => {
-    for (let k = 0; k < 6; k++) {                                                 // episcope ring
-      const a = (k / 6) * Math.PI * 2 - 0.5;
-      P.add('turretDark', box(0.0902, 0.0528, 0.0528), -0.506 + Math.cos(a) * 0.2145, 0.7997, -0.572 + Math.sin(a) * 0.2145, 0, -a, 0);
-    }
-    P.addEquipment('turret', box(0.308, 0.44, 0.363), -1.067, 0.803, -0.726);     // commander flank sight/display box on the LEFT roof edge
-    P.add('turret', box(0.143, 0.22, 0.33), -0.8525, 0.6765, -0.704);             // its inboard step (meets the cupola ring line, §B2)
-    P.add('turretDark', box(0.143, 0.033, 0.033), -1.001, 0.9735, -0.528);
-    P.add('turretDark', box(0.242, 0.099, 0.0242), -1.067, 0.858, -0.5445);       // flank sight window frame
-    P.add('turretGlass', box(0.187, 0.066, 0.0132), -1.067, 0.858, -0.5335);
-    // LOADER hatch (right, FLUSH ring — the print's right roof is bare)
-    P.add('turret', cylY(0.264, 0.275, 0.121, 16), 0.506, 0.7205, -0.55);         // loader collar raised
-    P.add('turret', cylY(0.253, 0.264, 0.0264, 16), 0.506, 0.7942, -0.55);
-    P.add('turretDark', box(0.352, 0.0132, 0.0352), 0.506, 0.8107, -0.55);
-    P.add('turretDetail', box(0.176, 0.022, 0.033), 0.506, 0.8151, -0.352);       // loader grab bar
-    periscope(P, 'turretDetail', 0.22, 0.55, -0.022);
-    periscope(P, 'turretDetail', 0.792, 0.539, -0.66);
-    // M2 12.7mm on the right cluster shelf (§B3 census; LOW swing mount —
-    // type90 precedent keeps the receiver under the roof-kit p95 band)
-    P.add('turretDetail', box(0.055, 0.264, 0.242), 1.309, 0.594, -0.055);        // wall bracket
-    P.add('turretDetail', box(0.242, 0.0385, 0.286), 1.276, 0.484, -0.055);       // swing platform
-    {
-      const mg = FITTINGS.pintleMG({ mats: P.mats, cls: 'm2', tone: 'two-tone', scale: 0.99, seed: 12, elev: -0.02, ammo: false, rotation: [0, -0.28, 0] });
-      mg.position.set(1.32, 0.5038, -0.055);
-      P.turretG.add(mg);
-      const smL = FITTINGS.smokeBank({ mats: P.mats, count: 4, r: 0.044, len: 0.242, splay: -0.75, pitch: -0.45, seed: 5 });
-      smL.position.set(-1.21, 0.66, 0.176);
-      P.turretG.add(smL);
-      const smR = FITTINGS.smokeBank({ mats: P.mats, count: 4, r: 0.044, len: 0.242, splay: 0.75, pitch: -0.45, seed: 6 });
-      smR.position.set(1.21, 0.66, 0.176);
-      P.turretG.add(smR);
-      // LEFT command whip at the print's own station ×1.10 (VERTICAL — the
-      // §5.248 raked-run p95 receipt carries over; tip ~3.84 world, ONE col)
-      const w1 = FITTINGS.antennaWhip({ mats: P.mats, h: 1.265, r: 0.0198, rake: 0.02, seed: 4, base: false, rotation: [0.02, 0, -0.02] });
-      w1.position.set(-1.4388, 0.77, -2.0174);
-      P.turretG.add(w1);
-      const w2 = FITTINGS.antennaWhip({ mats: P.mats, h: 0.528, r: 0.0121, rake: 1.24, seed: 5, rotation: [0, -Math.PI / 2, 0] });
-      w2.position.set(1.276, 0.572, -2.145);
-      P.turretG.add(w2);
-    }
-    P.add('turretDetail', box(0.0396, 0.869, 0.0396), -1.4388, 0.9405, -2.0174);  // LEFT whip MAST BASE — solid run seated THROUGH the rack shoulder
-    P.add('turretDetail', box(0.0275, 0.0275, 0.462), -1.4388, 1.133, -2.222, -0.86, 0, 0); // antenna STAY off the mast raked aft-down (under the datum)
-    P.add('turretDetail', box(0.0495, 0.0495, 0.286), 1.243, 0.6078, -2.6334 + bustleRackSeatShift); // forward rail stub off the rack's front post (§B2)
-    P.add('turretDetail', box(0.264, 0.0495, 0.0495), 1.364, 0.6078, -2.5124 + bustleRackSeatShift); // mast seat arm on the stub
-    P.add('turretDetail', box(0.0396, 0.726, 0.0396), 1.4388, 0.9955, -2.5124 + bustleRackSeatShift); // RIGHT STOWED ANTENNA MAST seated on the arm (PHYSICAL-SEAT gate)
-    P.add('turretDark', box(0.0352, 0.066, 0.0352), 1.4388, 1.3915, -2.5124 + bustleRackSeatShift); // its cap joint
-    // crosswind sensor on the bustle crown (print roof dip zone)
-    P.add('turretDetail', box(0.099, 0.055, 0.099), 0, 0.726, -1.705);
-    P.add('turretDark', box(0.0572, 0.0176, 0.0572), 0, 0.7645, -1.705);
-    P.add('turretDetail', cylY(0.0165, 0.0165, 0.132, 8), 0, 0.847, -1.705);      // its mast stub
-    P.addEquipment('turret', cylY(0.066, 0.0715, 0.044, 12), 0.88, 0.594, -1.32); // GPS dome seated on the right crown
-    // wall rails + blow-off seams
-    for (const s of [-1, 1]) {
-      P.add('turretDetail', box(0.0385, 0.0385, 1.43), s * 1.3695, 0.66, -0.495); // wall rail
-      P.add('turretDetail', box(0.033, 0.033, 0.242), s * 1.21, 0.616, -1.925);   // bustle handles
-      P.add('turretDetail', box(0.033, 0.242, 0.033), s * 1.3695, 0.506, -0.055); // rail support posts (§B2 no-air)
-      P.add('turretDetail', box(0.033, 0.242, 0.033), s * 1.3695, 0.506, -0.935);
-    }
-    P.add('turretDark', box(0.726, 0.0132, 0.506), 0.418, 0.7205, -1.595);        // blow-off panel seams
-    P.add('turretDark', box(0.726, 0.0132, 0.506), -0.418, 0.7205, -1.595);
-    P.add('turretDark', box(0.0242, 0.0132, 0.506), 0, 0.7216, -1.595);
-    liftEye(P, 'turretDetail', -0.902, 0.638, -1.98);                             // turret lifting eyes on the bustle shoulders
-    liftEye(P, 'turretDetail', 0.902, 0.638, -1.98);
-    // roof-edge weld trim (top-view outline)
-    for (const s of [-1, 1]) {
-      P.add('turretDark', box(0.0264, 0.0154, 1.573), s * 1.32, 0.6215, -0.605);  // side roof edges (on the lowered crown)
-      P.add('turretDark', box(0.0264, 0.0154, 0.726), s * 1.122, 0.495, -2.035, 0, s * 0.20, 0); // bustle taper edges
-      P.add('turretDark', box(0.022, 0.0154, 1.485), s * 0.726, 0.5995, 1.122, 0, s * -0.675, 0); // cheek top edges
-    }
-  };
-  buildType10Native2026TurretStage3();
-  // ---- SLAT-SIDED BUSTLE RACK (the Type 10 identity cue): print band
-  // ×1.10 — horizontal rails + vertical slats + mesh floor + corner
-  // gussets + cross-brace, LOADED (JGSDF field config) ----------------------
-  const buildType10Native2026MarkingsStage2 = (): void => {
-    {
-      const yLo = 0.165, yHi = 0.583;                                             // world 1.837 / 2.255
-      const zF = -2.7214 + bustleRackSeatShift;
-      const zR = -3.5134 + bustleRackSeatShift;
-      const zMid = (zF + zR) * 0.5;
-      P.add('turretDetail', box(2.53, 0.0495, 0.0495), 0, yLo, zR + 0.022);       // lower rear rail
-      P.add('turretDetail', box(2.53, 0.0495, 0.0495), 0, yHi, zR + 0.022);       // upper rear rail
-      for (const s of [-1, 1]) {
-        P.add('turretDetail', box(0.0495, 0.0495, 0.682), s * 1.243, yLo, zMid);  // lower side returns
-        P.add('turretDetail', box(0.0495, 0.0495, 0.682), s * 1.243, yHi, zMid);  // upper side returns
-        P.add('turretDetail', box(0.044, 0.462, 0.044), s * 1.243, 0.374, zF - 0.022); // forward posts into the bustle shoulder (§B2)
-        P.add('turretDetail', box(0.044, 0.462, 0.044), s * 1.243, 0.374, zR + 0.022); // rear corner posts
-        P.add('turretDetail', box(0.066, 0.066, 0.033), s * 1.243, yHi + 0.044, zR + 0.022); // corner gussets
-        P.add('turretDetail', box(0.033, 0.62, 0.033), s * 0.55, 0.374, zR + 0.022, 0, 0, s * 0.75); // rear-face X-brace ties both rails
-      }
-      for (let k = 0; k < 9; k++) {                                               // VERTICAL SLATS across the rear face (identity)
-        const x = -1.144 + k * 0.286;
-        P.add('turretDetail', box(0.0308, 0.44, 0.0308), x, 0.374, zR + 0.022);
-      }
-      for (let k = 0; k < 3; k++) {                                               // side slats
-        for (const s of [-1, 1]) P.add('turretDetail', box(0.0308, 0.44, 0.0308), s * 1.243, 0.374, zF - 0.1386 - k * 0.176);
-      }
-      P.add('turretDark', openRackGrid(2.42, 0.638, 0.018, 6, 10), 0, yLo + 0.022, zMid); // open mesh floor
-      stowage(P, 'turretCloth', rng, [
-        [-0.66, 0.363, -2.992 + bustleRackSeatShift, 0.792, 0.286, 0.55],
-        [0.33, 0.374, -3.036 + bustleRackSeatShift, 0.726, 0.308, 0.572],
-        [1.10, 0.341, -2.97 + bustleRackSeatShift, 0.44, 0.242, 0.506],
-      ]);
-      P.add('turretCloth', cylX(0.088, 0.72, 10), -0.30, yHi - 0.055, -3.245 + bustleRackSeatShift); // rolled tarp on the load
-      ammoCan(P, 'turretDark', -1.122, 0.33, -2.882 + bustleRackSeatShift, 0.2);
-
-      P.turretG.userData.type10RoofBustleReceipt = {
-        opticVariant: compactRightGunnerSight ? 'compact-right' : 'type10b-standard-left',
-        opticCenterX: compactRightGunnerSight ? 0.70 : -0.176,
-        opticScaleRatio: compactRightGunnerSight ? 0.56 : 1,
-        opticBottomY: compactRightGunnerSight ? 0.623 : 0.616,
-        roofCarrierY: compactRightGunnerSight ? 0.635 : 0.627,
-        bustleShellRearZ: -2.596,
-        bustleForwardContactZ: zF,
-        bustleOverlapM: zF - (-2.596),
-      };
-    }
-    P.decal('turret', 'number', '73', 0.264, [1.5752, 0.407, -0.55], Math.PI / 2, 0, 0.05); // on the module face
-    P.decal('turret', 'number', '73', 0.264, [-1.5752, 0.407, -0.33], -Math.PI / 2, 0, -0.05);
-    P.topY = 1.32;
-  };
-  buildType10Native2026MarkingsStage2();
-}
-
-// ============================ Type 10B shared base ==========================
-// §5.336 (owner order 2026-08-17): the §5.299/§5.308 verbatim byte-pin
-// (77870ef0) is RETIRED BY OWNER AUTHORITY — "make the type 10s larger ...
-// tracks much better ... hulls and turrets much mcuh beter" upgrades the
-// SHARED base for BOTH marks, so the B base now delegates to the rebuilt
-// ×1.10 base above. The pinned copy's two §B4 deltas (sprocket-bay roof
-// split, trimmed fender/relief ends) are absorbed into the shared base at
-// the new stations. The B-variant identity delta (cheek shell, cassette
-// rows, high side cassettes, EO pair, RWS, Kai mask, basket/whips) stays in
-// profiles/japan.ts addType10BPackage, re-seated at the ×1.10 frame.
-export function buildType10BBase(P: Modern3BuilderPort) {
-  buildType10Native2026(P, { compactRightGunnerSight: false });
-}
+  yield 'finishK1A1Hull';
+  buildK1E1Turret(P);
+  yield 'buildK1E1Turret';
+  buildK1E1Gun(P);
+});
 
 // ================================ M2A2 Bradley ==============================
 // §6.5: tall slab aluminum box, one-piece 60° glacis, nose shelf, rear troop
 // ramp, RIGHT-offset two-man turret with 25 mm + elevating twin TOW box,
 // A2 appliqué side slabs with stand-off bolts, front drive sprocket.
-const bradleyGlacisAngleRad = Math.atan(0.5);
-export const BRADLEY_UPPER_GLACIS_SURFACE = Object.freeze({
-  rear: Object.freeze({ y: 1.895, z: 1.66 }),
-  front: Object.freeze({ y: 1.52, z: 2.41 }),
-  referenceCenter: Object.freeze({ y: 1.715, z: 2.02 }),
-  angleRad: bradleyGlacisAngleRad,
-  tangentRearward: Object.freeze({
-    y: Math.sin(bradleyGlacisAngleRad),
-    z: -Math.cos(bradleyGlacisAngleRad),
-  }),
-  normalOutward: Object.freeze({
-    y: Math.cos(bradleyGlacisAngleRad),
-    z: Math.sin(bradleyGlacisAngleRad),
-  }),
+function* buildBradleySteps(P: Modern3BuilderPort): TankProfileBuild {
+  // 268: the Bradleys take the family base measured from the owner's supplied model (BRADLEY_HULL, BRADLEY_GEAR).
+  // (274: the Marder 1A3's pre-268 donor build left with its own hull, profiles/marder1a3.ts.)
+  yield* buildBradleyFamilySteps(P);
+}
+
+// ================= 268: the Bradley family base, measured from the owner's supplied model =================
+// Source: the owner's m2_bradley_ifv.glb (sha256 523dd567…; docs/references/tanks/m2a2_bradley.md), registered with one
+// uniform scale 2.673 (hull length 6.55 m), bow +Z, up +Y, the TOW and the driver on +X (the vehicle's left). Every datum
+// below is that registered source's: hull −3.285..3.265, deck crown 2.06 over ±0.85, the roof falling outboard at
+// 0.70 m per metre to a 1.60 gutter behind the upper side plates, whose tops stand at 1.93 (±1.51..1.57); the upper
+// side over a sponson floor 1.26 (5 cm over the 0.54 m track's 1.21 top run), the belly 0.54
+// between the tracks, the glacis from (z 1.70, 2.06) down to (2.70, 1.52), the nose block's 1.40 shelf to the 3.265 bow,
+// the stern undercut from (−2.80, 0.54) up to the ramp's 1.20 foot at −3.285.
+export const BRADLEY_HULL = Object.freeze({
+  bowZ: 3.265, sternZ: -3.285, belly: 0.54, tubHalfW: 0.93, sponsonY: 1.26, sideX: 1.57,
+  edgeX: 1.51, edgeY: 1.93, crownX: 0.85, crownY: 2.06, gutterDrop: 0.46, rightGutterDrop: 0.39, engineGutterDrop: 0.20,
+  glacisTopZ: 1.70, glacisToeZ: 2.70, glacisToeY: 1.52, noseY: 1.40, noseZ: 2.84,
+});
+const bradleyGlacisSlope = (BRADLEY_HULL.crownY - BRADLEY_HULL.glacisToeY) / (BRADLEY_HULL.glacisToeZ - BRADLEY_HULL.glacisTopZ);
+/** The family's upper glacis plane (fitted armour, the trim vane and the driver's hatch seat on it). */
+export const BRADLEY_GLACIS = Object.freeze({
+  top: Object.freeze({ y: BRADLEY_HULL.crownY, z: BRADLEY_HULL.glacisTopZ }),
+  toe: Object.freeze({ y: BRADLEY_HULL.glacisToeY, z: BRADLEY_HULL.glacisToeZ }),
+  angleRad: Math.atan(bradleyGlacisSlope),
+  yAt: (z: number) => BRADLEY_HULL.crownY - bradleyGlacisSlope * (z - BRADLEY_HULL.glacisTopZ),
+  normalOutward: Object.freeze({ y: Math.cos(Math.atan(bradleyGlacisSlope)), z: Math.sin(Math.atan(bradleyGlacisSlope)) }),
+});
+// The source's running gear: six road wheels r 0.335 at its own uneven pitch (the 3rd–4th gap the widest), the toothed
+// sprocket at the front, the raised idler at the rear, the 0.53 m track (the specs' visual.trackWidthM, which the track
+// contact reads; the source's shoes with their end connectors span 0.977..1.518) centred at ±1.2475.
+const BRADLEY_GEAR = Object.freeze({
+  style: 'rubber', wheelR: 0.335, wheelW: 0.26, xc: 1.2475, dishR: 0.85,
+  wheelZs: [1.90, 1.20, 0.40, -0.60, -1.30, -2.00],
+  sprocket: { z: 2.86, y: 0.86, r: 0.28 }, idler: { z: -2.80, y: 0.87, r: 0.30 },
+  rollers: [[1.50, 1.04], [0.0, 1.04], [-1.50, 1.04]].map(([z, y]) => ({ z, y, r: 0.08 })),
+  trackW: 0.53, topY: 1.16, paintedEnds: true, pinCapOuter: 0.262, contactZF: 2.05, contactZR: -2.20,
 });
 
-function addBradleyUpperHullClosure(P: Modern3BuilderPort) {
-  const { box } = KIT;
+/** One station of the family's hull core: the tub between the tracks, the sponsons over them, the upper side plate
+ *  (its top edgeY, its inner face at edgeX), the gutter where the roof slope meets the plate's inside, and the roof
+ *  crown (counter-clockwise from the tub's left belly corner, viewed from +Z). */
+function bradleyHullRing(belly: number, gutterPlusY: number, gutterMinusY: number, edgeY: number,
+  crownY: number): Array<[number, number]> {
+  const H = BRADLEY_HULL;
+  const half = (gutterY: number): Array<[number, number]> => [[H.tubHalfW, belly], [H.tubHalfW, H.sponsonY],
+    [H.sideX, H.sponsonY], [H.sideX, edgeY], [H.edgeX, edgeY], [H.edgeX, gutterY], [H.crownX, crownY]];
+  const left = half(gutterMinusY).map(([x, y]) => [-x, y] as [number, number]).reverse();
+  return [[-H.tubHalfW, belly], ...half(gutterPlusY), ...left.slice(0, -1)];
+}
 
-  // The Bradley donor is shared by M2A2, M3A3, UA M2A3 and Marder 1A3. Its
-  // exterior was authored as separate tub, flare, camber and glacis skins,
-  // leaving a vehicle-length hollow between the 1.05 m tub roof and the
-  // 1.60 m upper hull. Keep the closure buried inside those sovereign skins:
-  // a narrow center core stays inside the track lanes, flank wedges rise
-  // outward only above the shoe crown, and the front backer follows the
-  // marked upper-glacis underside instead of presenting a flat bulkhead.
-  const centralHalfWidthM = 0.86;
-  const centralFloorY = 1.03;
-  const centralRoofY = 1.61;
-  const centralRearZ = -3.20;
-  const centralFrontZ = 1.62;
-  P.add('hull', box(
-    centralHalfWidthM * 2,
-    centralRoofY - centralFloorY,
-    centralFrontZ - centralRearZ,
-  ), 0, (centralFloorY + centralRoofY) / 2, (centralRearZ + centralFrontZ) / 2);
-
-  const flankInnerHalfWidthM = 0.84;
-  const flankWideFloorHalfWidthM = 0.86;
-  const flankWideFloorY = 1.23;
-  const flankRoofY = 1.61;
-  const flankRearZ = -3.16;
-  const flankFrontZ = 1.65;
-  const flankRoofHalfWidthsM = Object.freeze({ left: 1.375, right: 1.39 });
-  for (const side of [-1, 1]) {
-    const m = (x: number) => side * x;
-    const roofHalfWidthM = side < 0
-      ? flankRoofHalfWidthsM.left
-      : flankRoofHalfWidthsM.right;
-    P.add('hull', orientedSlab(
-      [m(flankInnerHalfWidthM), centralFloorY, flankFrontZ],
-      [m(flankWideFloorHalfWidthM), flankWideFloorY, flankFrontZ],
-      [m(flankWideFloorHalfWidthM), flankWideFloorY, flankRearZ],
-      [m(flankInnerHalfWidthM), centralFloorY, flankRearZ],
-      [m(flankInnerHalfWidthM), flankRoofY, flankFrontZ],
-      [m(roofHalfWidthM), flankRoofY, flankFrontZ],
-      [m(roofHalfWidthM), flankRoofY, flankRearZ],
-      [m(flankInnerHalfWidthM), flankRoofY, flankRearZ],
-    ));
-  }
-
-  const glacisFloorHalfWidthM = 0.86;
-  const glacisFloorY = 1.03;
-  const glacisRearZ = 1.57;
-  const glacisFrontZ = 2.40;
-  const glacisRearRoofHalfWidthM = 1.18;
-  const glacisFrontRoofHalfWidthM = 1.40;
-  const glacisRearRoofY = 1.88;
-  const glacisFrontRoofY = 1.50;
-  const glacisRiseM = glacisRearRoofY - glacisFrontRoofY;
-  const glacisRunM = 2.39 - 1.62;
-  const glacisAngleRad = Math.atan2(glacisRiseM, glacisRunM);
-  P.add('hull', orientedSlab(
-    [-glacisFloorHalfWidthM, glacisFloorY, glacisFrontZ],
-    [glacisFloorHalfWidthM, glacisFloorY, glacisFrontZ],
-    [glacisFloorHalfWidthM, glacisFloorY, glacisRearZ],
-    [-glacisFloorHalfWidthM, glacisFloorY, glacisRearZ],
-    [-glacisFrontRoofHalfWidthM, glacisFrontRoofY, 2.39],
-    [glacisFrontRoofHalfWidthM, glacisFrontRoofY, 2.39],
-    [glacisRearRoofHalfWidthM, glacisRearRoofY, 1.62],
-    [-glacisRearRoofHalfWidthM, glacisRearRoofY, 1.62],
-  ));
-
-  P.hullG.userData.bradleyUpperHullClosureReceipt = Object.freeze({
-    revision: 'continuous-upper-hull-volume-r1',
-    centralCore: Object.freeze({
-      halfWidthM: centralHalfWidthM,
-      floorY: centralFloorY,
-      roofY: centralRoofY,
-      rearZ: centralRearZ,
-      frontZ: centralFrontZ,
-    }),
-    flankWedges: Object.freeze({
-      count: 2,
-      innerHalfWidthM: flankInnerHalfWidthM,
-      wideFloorHalfWidthM: flankWideFloorHalfWidthM,
-      wideFloorY: flankWideFloorY,
-      roofY: flankRoofY,
-      rearZ: flankRearZ,
-      frontZ: flankFrontZ,
-      roofHalfWidthsM: flankRoofHalfWidthsM,
-    }),
-    upperGlacisBacker: Object.freeze({
-      floorHalfWidthM: glacisFloorHalfWidthM,
-      floorY: glacisFloorY,
-      rearZ: glacisRearZ,
-      frontZ: glacisFrontZ,
-      rearRoofHalfWidthM: glacisRearRoofHalfWidthM,
-      frontRoofHalfWidthM: glacisFrontRoofHalfWidthM,
-      rearRoofY: glacisRearRoofY,
-      frontRoofY: glacisFrontRoofY,
-      riseM: glacisRiseM,
-      runM: glacisRunM,
-      angleRad: glacisAngleRad,
-      tangentRearward: Object.freeze({
-        y: Math.sin(glacisAngleRad),
-        z: -Math.cos(glacisAngleRad),
-      }),
-      normalOutward: Object.freeze({
-        y: Math.cos(glacisAngleRad),
-        z: Math.sin(glacisAngleRad),
-      }),
-      outerSurface: BRADLEY_UPPER_GLACIS_SURFACE,
-    }),
-    tubRoofY: 1.05,
-    upperHullFloorY: 1.59,
-    upperGlacisOverlapM: 0.02,
+function addBradleyHullCore(P: Modern3BuilderPort): void {
+  const H = BRADLEY_HULL, g = BRADLEY_GLACIS.yAt;
+  // The gutter sits gutterDrop under the crown on the body stations; over the engine (−X, z 0.25..1.70) the source's
+  // roof falls only 0.20 to the plate, and from the glacis forward the roof runs flat out to the plates (gutter 1 cm
+  // under the plate top). `minus` is the −X gutter's drop where it differs (the right roof stands a little fuller).
+  const station = (z: number, belly: number, top: number, edge = Math.min(H.edgeY, top - 0.005), minus: number = H.gutterDrop) => {
+    const gutter = (drop: number) => z > 2.0 ? edge - 0.01 : Math.max(1.30, Math.min(edge - 0.01, top - drop));
+    return { z, ring: bradleyHullRing(belly, gutter(H.gutterDrop), gutter(minus), edge, top) };
+  };
+  P.add('hull', sectionSolid([
+    // the stern: the ramp foot over the undercut; the roof edge over the track ends falls 1.935 -> 1.556 over the last
+    // 0.3 m (the source's corner slope), the crown holds 2.10 to the ramp
+    station(H.sternZ, 1.20, 2.10, 1.575),
+    station(-3.10, 1.02, 2.10, 1.815),
+    station(-3.00, 0.67, 2.08, H.edgeY, H.rightGutterDrop),
+    station(-2.80, H.belly, H.crownY, H.edgeY, H.rightGutterDrop),
+    station(0.15, H.belly, H.crownY, H.edgeY, H.rightGutterDrop),
+    station(0.25, H.belly, H.crownY, H.edgeY, H.engineGutterDrop),
+    station(H.glacisTopZ, H.belly, H.crownY, H.edgeY, H.engineGutterDrop),
+    station(1.95, H.belly, g(1.95), undefined, H.engineGutterDrop),
+    station(H.glacisToeZ, H.belly, g(H.glacisToeZ)),
+    station(2.75, 0.56, 1.45),
+    station(H.noseZ, 0.68, H.noseY),
+    station(3.18, 0.96, H.noseY),
+    station(H.bowZ, 0.98, 1.32),
+  ], { sideQuadDiagonal: 'convex' }));
+  P.hullG.userData.bradleyHullCoreReceipt = Object.freeze({
+    revision: 'source-measured-core-r2',
+    ...H,
+    glacisAngleRad: BRADLEY_GLACIS.angleRad,
   });
 }
 
-export function buildBradley(P: Modern3BuilderPort) {
-  // AFV r1 REBUILD against the 42manako oracle (vertex report docs/
-  // references/vertex/m2a2_bradley.json — all targets below are that
-  // report's gate-world numbers; batch-38 normalized print, 0%/0%/0% with
-  // width -1.3% documented). Print split: hull roof 1.90, tall two-man
-  // turret CLUSTER 1.89..2.98 (core + bustle rack + twin whips + TOW pod
-  // LEFT + right stowage wing), gun bar 2.23..2.31 to muzzle 2.39.
-  // Packet identity: one-piece raked glacis, driver front-LEFT + wire
-  // cutter, corner headlights, rear troop RAMP with door inset, appliqué
-  // plates, full-length skirts, 2x4 smoke, rear drive + front idler BOTH
-  // raised (§B6; the print carries real ramps at both ends).
-  const { box, cylX, cylY, cylZ, frustum, slab, buildGun, buildRunningGear,
-    liftEye, periscope, stowage } = KIT;
-  const { rng } = P;
-  // ---- hull: narrow tub between the tracks, upper body flared to +-1.62 --
-  const buildBradleyHullStage1 = (): void => {
-    P.add('hull', box(1.72, 0.60, 5.35), 0, 0.75, -0.30);
-  };
-  buildBradleyHullStage1();                         // tub y 0.45..1.05, clear of the shoe inner faces
-  const buildBradleyHullStage2 = (): void => {
-    for (const s of [-1, 1]) {                                                    // flare slabs over the tracks
-      P.add('hull', slab(                                                          // 90-ladder: bottom edge 1.13 ->
-        [s < 0 ? -1.05 : 1.02, 1.25, 2.55], [s < 0 ? -1.02 : 1.05, 1.25, 2.55],    // 1.25 — the idler re-seat (y 0.81)
-        [s < 0 ? -1.02 : 1.05, 1.25, -3.20], [s < 0 ? -1.05 : 1.02, 1.25, -3.20],  // puts the band apex at 1.219;
-                                                                                   // edge is side/front-interior. LEFT
-                                                                                   // flare ends at the print's -1.51
-        [s < 0 ? -1.49 : 1.55, 1.62, 2.30], [s < 0 ? -1.42 : 1.62, 1.62, 2.30],    // (r2 front read)
-        [s < 0 ? -1.42 : 1.55, 1.62, s < 0 ? -2.94 : -2.96],                       // (r4: LEFT top-rear pulled -3.24
-        [s < 0 ? -1.49 : 1.55, 1.62, s < 0 ? -2.94 : -2.96]));                     //   -> -2.94 — the ref left flank
-                                                                                   //   (r3: right REAR-top x 1.62 ->
-                                                                                   //   1.55 — the ref st1 flank reads
-                                                                                   //   1.55; its 1.64 line is st2+)
-                                                                                   //   (r2: RIGHT top-rear -3.24 ->
-                                                                                   //   -2.96 too: the 1.62 edge lit the
-                                                                                   //   plan 1.595 col to -3.24 where
-                                                                                   //   the ref flank ends -2.97)
-                                                                                   //   plan band ends -2.95; the -1.44
-                                                                                   //   col read my flare to -3.25.
-                                                                                   //   Stern corner caps + bumperette
-                                                                                   //   own the rear-left top-down
-                                                                                   //   corner like the ref's)
-    }
-  };
-  buildBradleyHullStage2();
-  const buildBradleyHullStage3 = (): void => {
-    P.add('hull', box(2.10, 0.32, 4.82), 0, 1.75, -0.79);                         // upper spine y 1.59..1.91 (90-ladder:
-                                                                                  //   front 1.80 -> 1.62 with the roof —
-                                                                                  //   the ref glacis knee is z ~1.65)
-    P.add('hull', box(2.04, 0.06, 4.82), 0, 1.875, -0.79);                        // roof plate, top 1.905
-    // r3: camber slabs narrowed to the print's own ROOF EDGE (its front trace
-    // steps 1.90@1.0 -> 1.77@1.42-1.44 then DROPS to the skirt-top band — the
-    // r2 slabs ran the camber out to ±1.58 and, with the wide glacis crest,
-    // printed 1.88 across x 1.35-1.57 vs ref 1.42-1.60). Right edge 1.40 (its
-    // roof edge ends sooner: 1.74@1.38, dip 1.57@1.42).
-    P.add('hull', slab(                                                           // RIGHT camber (r3 line, unchanged)
-      [1.00, 1.60, 1.83], [1.40, 1.60, 1.83],
-      [1.40, 1.60, -3.24], [1.00, 1.60, -3.24],
-      [1.00, 1.905, 1.83], [1.40, 1.755, 1.83],
-      [1.40, 1.755, -3.24], [1.00, 1.905, -3.24]));                               // (r4 outer 1.74 -> 1.755: ref
-                                                                                  //   reads 1.791 at the +1.35 col)
-    // 90-ladder LEFT camber re-line (front_hull instrument: the ref's LEFT
-    // roof edge falls 1.902@-0.98 -> 1.735@-1.27 then to the flare — the r3
-    // single slab (1.905@-1.00 -> 1.76@-1.45) held the cols +0.06..+0.16 high
-    // over x -1.05..-1.31): two segments on the ref's own line.
-    P.add('hull', slab(                                                           // (r2: the ref line is 1.905@-1.00
-      [-1.235, 1.60, 1.83], [-1.00, 1.60, 1.83],                                  //   -> 1.772@-1.235 then FLAT 1.772
-      [-1.00, 1.60, -3.24], [-1.235, 1.60, -3.24],                                //   out to -1.456 — the r1 pass fell
-      [-1.235, 1.772, 1.83], [-1.00, 1.905, 1.83],                                //   too early: -1.38..-1.46 cols
-      [-1.00, 1.905, -3.24], [-1.235, 1.772, -3.24]));                            //   read 1.62..1.67 vs ref 1.772)
-    P.add('hull', slab(                                                           // B1: full-length to -1.385 (stays
-      [-1.385, 1.60, 1.83], [-1.235, 1.60, 1.83],                                 //   out of the -1.433 plan window,
-      [-1.235, 1.60, -3.24], [-1.385, 1.60, -3.24],                               //   whose ref flank is [-2.97..3.11])
-      [-1.385, 1.771, 1.83], [-1.235, 1.772, 1.83],
-      [-1.235, 1.772, -3.24], [-1.385, 1.771, -3.24]));
-    P.add('hull', slab(                                                           // B2: the outer 1.772 band, z-short
-      [-1.46, 1.60, 1.26], [-1.385, 1.60, 1.26],                                  //   per the ref's own left flank
-      [-1.385, 1.60, -2.90], [-1.46, 1.60, -2.90],                                //   plan band
-      [-1.46, 1.77, 1.26], [-1.385, 1.771, 1.26],
-      [-1.385, 1.771, -2.90], [-1.46, 1.77, -2.90]));
-    // raised roof furniture (print tops 2.02/2.06): engine strip + cargo lids
-    P.add('hull', box(1.58, 0.075, 0.87), 0.34, 1.94, 1.09);                      // engine deck raise (top 1.98;
-                                                                                  //   r4: x to 1.13 — the ref deck
-                                                                                  //   band 1.966 reads out to x ~1.13
-                                                                                  //   on the front 1.05-1.13 cols;
-                                                                                  //   z-front 0.655 — the 0.575 face
-                                                                                  //   lit the side 0.55 col, ref 1.903)
-    P.add('hullDark', box(1.18, 0.02, 0.82), 0.20, 1.985, 1.05);
-    for (let k = 0; k < 4; k++) P.add('hullDetail', box(1.10, 0.028, 0.06), 0.20, 1.995, 1.36 - k * 0.21);
-    P.add('hull', box(1.10, 0.155, 0.58), 0.25, 1.985, -2.37);                    // cargo hatch hump (top 2.06;
-                                                                                  //   r2: z -2.08..-2.66 + x to 0.80 —
-                                                                                  //   the ref deck band 2.031-2.068
-                                                                                  //   runs -2.08..-2.66 and its 2.04
-                                                                                  //   front col reads at x 0.72)
-    P.add('hullDark', box(1.04, 0.015, 0.50), 0.25, 1.955, -2.37);
-    P.add('hull', box(1.00, 0.095, 0.30), 0.20, 1.9575, -2.85);                   // rear roof box (top 2.005; r2:
-                                                                                  //   z -2.70..-3.00 — the ref's
-                                                                                  //   1.976..2.013 aft-deck rise; the
-                                                                                  //   -2.71 col read bare 1.921 roof)
-    P.add('hullDark', box(0.72, 0.015, 1.28), 0.20, 1.912, -1.55);                // troop hatch seam
-    P.add('hullDetail', box(0.30, 0.06, 0.4), -0.85, 1.865, -1.3);                // intake vent (90-ladder: top 1.895
-                                                                                  //   + span -1.00..-0.70 — the 1.95
-                                                                                  //   top rode the ref's left roof
-                                                                                  //   camber on the front -1.0..-1.16
-                                                                                  //   cols)
-    // ---- glacis, print two-slope form: steep upper (1.88@1.83 -> 1.52@2.48),
-    // driver/vane plateau 1.57-1.60 over 2.4..2.9, nose shelf 1.36 flat -------
-    P.add('hull', frustum(1.46, 2.41, 2.35, 1.20, 1.66, 1.60, 1.52, 1.895));      // upper glacis (90-ladder: crest
-                                                                                  //   (r4 crest w 1.26 -> 1.20: the
-                                                                                  //   ±1.26 edge AA-lit the front
-                                                                                  //   ±1.235-1.272 cols at 1.883 where
-                                                                                  //   the ref camber reads 1.735-1.772)
-                                                                                  //   1.83 -> 1.65 + toe 2.52 -> 2.46 —
-                                                                                  //   fresh side cols: the ref runs ONE
-                                                                                  //   -0.464 plane from its z~1.65 knee
-                                                                                  //   (1.791@1.832, 1.625@2.202); the
-                                                                                  //   r3 crest read +0.04..+0.09 high
-                                                                                  //   over z 1.87..2.39;
-                                                                                  //   r4e: seam corners 1.50 -> 1.46 —
-                                                                                  //   probe-named: the ±1.50 verts at
-                                                                                  //   y 1.52 / z 2.42-2.55 lit the
-                                                                                  //   -1.51 plan col to z 2.61 where
-                                                                                  //   the ref's left flank band ends
-                                                                                  //   +1.28 (0.68-err col, 2 rows);
-                                                                                  //   r3 crest w 1.60 -> 1.26: the wide
-                                                                                  //   crest edge at y 1.895 owned the
-                                                                                  //   x ±1.29-1.57 front cols — the
-                                                                                  //   camber slabs carry that band)
-    P.add('hull', frustum(1.42, 2.85, 2.80, 1.46, 2.41, 2.35, 1.30, 1.52));       // lower glacis to the shelf (r4e:
-                                                                                  //   r2: ONE -0.50 plane crest 1.66
-                                                                                  //   (ref cols 1.625@2.202 exact) —
-                                                                                  //   top corners follow the seam;
-                                                                                  //   90-ladder: seam 2.55 -> 2.46 +
-                                                                                  //   toe 3.02 -> 2.95 — the same
-                                                                                  //   -0.46 ref plane continues)
-    P.add('hull', box(1.30, 0.12, 0.24), 0, 1.30, 3.05);                          // nose shelf center -> 3.17
-    // 90-ladder corner-slab re-cut (fresh registered plan cols): the ref bow
-    // runs center ~3.18 -> corners 3.26 with the RIGHT corner band out to
-    // x 1.52+ (plan 1.447/1.521 cols front 3.258) while the LEFT corner stays
-    // <=1.40 (the -1.433 col front is the 3.11 fender line, served below).
-    // Center verts pull to 3.19/3.21 (the r3b 3.26 center verts + face plate
-    // owned the 0.11..0.78 plan cols +0.08); tops taper 1.36@2.90 -> 1.28 at
-    // the tip (the z 3.273 side col reads ref 1.274, mine read 1.348).
-    for (const sn of [-1, 1]) {
-      P.add('hull', sn > 0 ? slab(
-        [0.60, 1.24, 3.22], [0.75, 1.24, 3.22], [1.52, 1.24, 3.28], [0.60, 1.24, 2.90],
-        [0.60, 1.355, 3.22], [0.75, 1.355, 3.22], [1.51, 1.27, 3.28], [0.60, 1.36, 2.90],
-      ) : slab(
-        [-0.75, 1.24, 3.22], [-0.60, 1.24, 3.22], [-0.60, 1.24, 2.90], [-1.394, 1.24, 3.28],
-        [-0.75, 1.355, 3.22], [-0.60, 1.355, 3.22], [-0.60, 1.36, 2.90], [-1.386, 1.27, 3.28],
-      ), 0, 0, 0);                                                                // (r5b center verts -> 3.22: the
-                                                                                  //   ref bow center is 3.24 — the r5
-                                                                                  //   3.17 pull read the mirrored
-                                                                                  //   frame; plate face 3.225 pairs)                                                                // (r2 tops: 1.36-class to z~3.2,
-                                                                                  //   1.27 at the 3.28 corners — the
-                                                                                  //   r1 flat-1.28 taper undershot the
-                                                                                  //   3.199 col, ref 1.367)
-    }
-    // two-segment lower bow (ref line: shallow (2.97,0.41)->(3.24,0.70), then
-    // the steep lip curl to the shelf)
-    P.add('hull', frustum(1.29, 3.06, 2.94, 1.31, 3.21, 3.125, 0.475, 0.66));    // (r4: flanks 1.34/1.40 -> 1.29/
-                                                                                  //   r2: toe y 0.42 -> 0.475 — the
-                                                                                  //   z 3.051 side col bottoms read
-                                                                                  //   ref 0.48 vs mine 0.425; the
-                                                                                  //   belly pan still laps (top 0.52)
-    P.add('hull', frustum(1.31, 3.21, 3.125, 1.36, 3.19, 3.14, 0.66, 1.24));     //   1.31/1.36 — the ref's lower bow
-                                                                                  //   (r4 knuckle 0.70@3.195 -> 0.66@
-                                                                                  //   3.21: the z 3.21 side col reads
-                                                                                  //   ref bottom 0.665, mine hit the
-                                                                                  //   0.87 plate line)
-                                                                                  //   90-ladder: knuckle/lip fronts
-                                                                                  //   3.245/3.24 -> 3.195/3.19 — the
-                                                                                  //   registered ref plan center is
-                                                                                  //   ~3.18; corners own 3.26+
-                                                                                  //   NEVER reaches |x| 1.33 below
-                                                                                  //   y 0.876 (its ±1.35-1.46 flank
-                                                                                  //   floor; instrumented r4); the
-                                                                                  //   corner slabs carry the shelf
-                                                                                  //   width above 1.24)
-                                                                                  // (r3b: lip top pulled 3.295 ->
-                                                                                  //   3.24 — the ref plan CENTER is
-                                                                                  //   recessed 3.17; corners own 3.28)
-    // r3 BOW BODY ANCHOR: the ref's z 3.27 side column is 0.39 thick (BODY
-    // under the 12% filter) — mine read 0.19 there, pulling my body-span
-    // front to 3.20 and the side registration to dAlong -0.074 (with the
-    // stern handle knob; see below). This face plate makes the bow column
-    // body-thick at the ref's own band (y 0.87..1.26) — registration snaps
-    // toward 0 and every side mid re-pairs same-column.
-    P.add('hull', box(2.60, 0.39, 0.06), 0, 1.065, 3.195);                       // (r3c face 3.268 -> 90-ladder SPLIT:
-    for (const sn of [-1, 1]) {                                                   //   the full-width 3.268 face owned
-      P.add('hull', box(0.40, 0.39, 0.065), sn * 1.10, 1.065, 3.2675);            //   every plan center col +0.08 vs
-    }                                                                             //   the ref's ~3.18 center; two
-                                                                                  //   x 0.90..1.30 tabs keep the 3.27
-                                                                                  //   side column BODY-thick (dims/
-                                                                                  //   registration anchor, y 0.87..1.26)
-                                                                                  // (r3: tabs z 3.19..3.268 -> 3.235..
-                                                                                  //   3.30 — the gate's own 3.27-col
-                                                                                  //   proc window read past 3.268 and
-                                                                                  //   dropped my front BODY column:
-                                                                                  //   THE standing dAlong -0.036 was
-                                                                                  //   this half-column mid shift, r3c's
-                                                                                  //   unfinished 8 mm)
-    // ---- §B2 NO-AIR BOW CLOSURE (owner order 2026-08-07, AFV under-glacis
-    // round): the glacis stack hung over an OPEN bow cavity — from front-low
-    // the camera read the frustums' bare undersides through the belly slot
-    // (tub front 2.375 -> lower-bow rear 2.94), and the bow corners carried
-    // see-through windows under the lower glacis side edges (probe clusters
-    // +-1.39/1.03 front-low 284 px, -0.25/1.04 right-low 406 px). The real
-    // M2's hull bottom runs to the lower bow plate and its flank armor
-    // closes to the 0.876 ODS-hanger floor (the instrumented r4 ref line:
-    // its 1.495/1.534 front cols bottom 0.876; flank floor x 1.35..1.46).
-    // Pan +-0.945 stays 3.5 cm inside the 0.98 band inner face (§B4
-    // channel-pan class) and laps tub bottom (0.45) + lower-bow rect (0.42).
-    // Corner walls: outer face 1.415 under the +-1.42 glacis rect; inner
-    // face slopes 1.345 (3 cm off the 1.315 band outer face) -> 1.30 riding
-    // 3 cm over the 1.068 shoe-stack top (§B4); top chord sunk into the
-    // lower-glacis underside; bottom at the ref's own 0.876 — front rows
-    // stay top/bottom-neutral (cols already bottom 0.88 via the flap).
-    P.add('hull', box(1.89, 0.08, 0.60), 0, 0.48, 2.66);                          // belly pan y 0.44..0.52, z 2.36..2.96
-                                                                                  //   (bottom 1 cm ABOVE the lower-bow
-                                                                                  //   0.42 rect: the first 0.39 pan
-                                                                                  //   read 2 cm under it in the front
-                                                                                  //   mask — 25 center cols dropped +
-                                                                                  //   reg dy walked 8 mm, front_hull
-                                                                                  //   -2.3; behind the bow's own line
-                                                                                  //   the pan is mask-invisible)
-    for (const s of [-1, 1]) {
-      const m = (x: number) => (s < 0 ? -x : x);
-      P.add('hull', orientedSlab(
-        [m(1.345), 0.876, 2.94], [m(1.415), 0.876, 2.94], [m(1.415), 0.876, 2.50], [m(1.345), 0.876, 2.50],
-        [m(1.30), 1.30, 2.94], [m(1.415), 1.30, 2.94], [m(1.415), 1.50, 2.50], [m(1.30), 1.50, 2.50]));
-      // forward extension to the flap plane (z 2.94..3.13, flat 1.30 top under
-      // the bow corner slab band 1.24..1.36): the 2.94..3.14 slot mouth was a
-      // FrontSide through-tunnel (rays tunnelled the cavity and exited the far
-      // flank's backfaces — right-low 333 px window). z 3.13 IS the ref's own
-      // +-1.44 plan-col top; x-max 1.415 stays out of the 1.423 col bound.
-      P.add('hull', orientedSlab(
-        [m(1.345), 0.876, 3.13], [m(1.415), 0.876, 3.13], [m(1.415), 0.876, 2.94], [m(1.345), 0.876, 2.94],
-        [m(1.345), 1.30, 3.13], [m(1.415), 1.30, 3.13], [m(1.415), 1.30, 2.94], [m(1.345), 1.30, 2.94]));
-    }
-    addBradleyUpperHullClosure(P);
-    // driver hatch front-LEFT on the plateau + periscope row (§6.5)
-    // 90-ladder r2 driver plateau: the ref side line is 1.607 over z 2.42..
-    // 2.56 then 1.57 out to ~2.94, but its STATION tops print 1.564/1.508
-    // (st12/st13) — the ref's own plateau content slice-vanishes. Mechanism:
-    // a LOW hatch plinth box (top 1.55, station-safe) + 28-seg rods carry the
-    // side 1.607/1.57 lines (station slices skip smooth 28-seg cylinders, the
-    // bmp2 r2 law) + one tiny st13 top voter at the ref's own 1.505.
-    P.add('hull', box(0.62, 0.075, 0.30), -0.85, 1.5125, 2.43);                   // hatch plinth, top 1.55
-    P.add('hullDark', box(0.56, 0.02, 0.24), -0.85, 1.545, 2.42);
-    P.add('hull', cylZ(0.033, 0.39, 28), -0.85, 1.575, 2.405);                    // plateau rod, top 1.608, z 2.21..2.60
-    P.add('hull', cylZ(0.027, 0.34, 28), -0.85, 1.543, 2.77);                     // low roll, top 1.57, z 2.60..2.94
-    P.add('hull', box(0.30, 0.03, 0.10), -0.85, 1.49, 2.86);                      // st13 top voter (ref 1.508)
-    for (let k = 0; k < 3; k++) periscope(P, 'hullDetail', -1.05 + k * 0.24, 1.60, 2.28, (1 - k) * 0.12);
-    // wire cutter blade leaned FLAT onto the glacis toe (identity cue; r3:
-    // re-leaned -0.95 rad, tip <=1.45 — the r2 upright read +0.13..+0.15 on
-    // the z 2.97-3.05 cols where the ref shelf is 1.36-1.37; residual ~+0.06
-    // on 2 cols = inside the §C decoration allowance, packet-noted)
-    P.add('hullDetail', box(0.045, 0.38, 0.045), -0.85, 1.26, 3.02, -1.15, 0, 0);
-  };
-  buildBradleyHullStage3(); // (r2: leaned -0.95 -> -1.15 — the
-  const buildBradleyHullStage4 = (): void => {
-    P.add('hullDark', box(0.03, 0.20, 0.07), -0.85, 1.30, 2.96, -1.15, 0, 0);     //   z 3.051 col reads ref 1.367 vs
-                                                                                  //   the old 1.459 tip)
-    // trim-vane stub ridge on the plateau (r3: shortened out of the z>2.9
-    // shelf cols; print 1.56 plateau runs to ~2.93 then drops to the shelf)
-    P.add('hullDetail', box(2.30, 0.045, 0.30), 0, 1.475, 2.72, -0.12, 0, 0);
-    // ---- stern: RAMP face (center recessed to -3.20 like the print) +
-    // undercut wedge (print ramp bottom 0.58 @ -3.04) + corner bumperettes ----
-    // undercut wedge: NARROWED to the inter-track span (§B4 — the r6 full-width
-    // wedge ate 153 voxels of the raised sprocket wrap); outboard corner caps
-    // ride ABOVE the wrap and close the stern corners.
-    // r3 stern re-line to the ref's own measured profile (same-column once the
-    // registration snaps to 0): undercut bottom 0.42@-2.90 -> 0.63@-3.13, aft
-    // face rising to the 1.34 lip at -3.26 (the ref cliff), ramp face bottom
-    // band 1.06..1.24 over -3.19..-3.26.
-    // 90-ladder STERN RE-LINE (fresh side+plan cols): the ref stern is a
-    // RECESSED CENTER (plan center rear ~-3.17 registered) with PROUD CORNER
-    // POSTS (side -3.227/-3.301 cols carry y 1.219..1.902 / 1.311..1.884 —
-    // the r3 full-width -3.26 face + door -3.287 + handle -3.285 owned every
-    // plan center col +0.08, and the old undercut/bumperette bottoms read
-    // 0.98..1.09 where the ref reads 1.22..1.31).
-    P.add('hull', slab(                                                            // undercut wedge (inter-track, §B4):
-      [-0.83, 0.47, -2.90], [0.83, 0.47, -2.90], [0.83, 0.72, -3.13], [-0.83, 0.72, -3.13], // bottoms 0.42/0.63 ->
-      [-0.83, 1.34, -2.94], [0.83, 1.34, -2.94], [0.83, 1.34, -3.18], [-0.83, 1.34, -3.18])); // 0.47/0.72 (ref line),
-                                                                                  //   rear top ring -3.26 -> -3.18
-    for (const s of [-1, 1]) {
-      if (s > 0) P.add('hull', box(0.70, 0.20, 0.38), 1.19, 1.36, -3.10);         // stern corner caps (y 1.24 -> 1.36:
-                                                                                  //   r5 right inner face 0.80 -> 0.84:
-                                                                                  //   its -3.29 rear lit the plan +0.78
-                                                                                  //   col where the ref door-side
-                                                                                  //   recess is -3.16
-      else P.add('hull', box(0.53, 0.20, 0.38), -1.085, 1.36, -3.10);             //   4 cm over the raised idler band
-                                                                                  //   apex 1.219, §B4; r2 left face
-                                                                                  //   -1.41 -> -1.35: its -3.29 rear
-                                                                                  //   lit the -1.433 plan col where
-                                                                                  //   the ref flank ends -2.97)
-      // corner ramp posts: the ref's own -3.23..-3.30 side band (1.31..1.88).
-      // r2 x-spans ASYMMETRIC per the fresh plan cols: the ref stern recesses
-      // to -3.17 right-of-center (its door side) but holds -3.26 to x -0.77
-      // on the left — posts sit outside the door/handle columns.
-      P.add('hull', s > 0 ? box(0.39, 0.59, 0.13) : box(0.51, 0.59, 0.13),
-        s > 0 ? 1.095 : -1.035, 1.605, -3.215);                                   // (r4 y +0.01: ref band 1.311..1.903)
-    }
-    P.add('hull', box(1.30, 0.72, 0.10), 0, 1.54, -3.10);                        // ramp center face -> -3.15 (r5b:
-                                                                                  //   the ref center rear is a UNIFORM
-                                                                                  //   -3.16 shallow recess across
-                                                                                  //   x -0.45..0.75 — the r5 deep-left
-                                                                                  //   split chased a mirror ghost;
-                                                                                  //   corner posts own -3.28, the
-                                                                                  //   bumperettes carry the 1.22-floor
-                                                                                  //   at the -3.22 side col)
-    P.add('hullDark', box(0.66, 0.675, 0.03), 0.42, 1.5625, -3.145);                 // integral door outline (face -3.205
-                                                                                  //   = the registered ref center rear)
-    P.add('hullDetail', cylY(0.045, 0.045, 0.10, 8), 0.70, 1.30, -3.13, Math.PI / 2, 0, 0); // door handle (spans -3.175;
-                                                                                  //   r3 law: NEVER past the -3.33
-                                                                                  //   body column)
-    P.add('hullDetail', box(2.58, 0.06, 0.06), 0, 1.86, -3.13);                   // ramp hinge line (center-recess
-                                                                                  //   depth; corner posts carry the
-                                                                                  //   -3.26 top band)
-    P.add('hullDetail', box(2.6, 0.05, 0.05), 0, 0.70, -3.10);                    // lower hinge bar (r3: off the -3.19
-                                                                                  //   col — it undercut the ref's 1.06
-                                                                                  //   band by 0.44)
-    // corner bumperettes (r3b: ASYMMETRIC per the ref plan — its left stern
-    // corner ends -3.11, the right runs to -3.26; both off the -3.33 body
-    // col. r3e: raised to y 1.04..1.22 — the 0.74-idler wrap top reaches
-    // 1.05 and the old 0.93 bottoms clipped it 86 voxels (§B4); the ref's
-    // own stern-corner band bottoms at 1.06 anyway.)
-    P.add('hull', box(0.66, 0.18, 0.24), 1.20, 1.31, -3.14);                      // right -> -3.26, x out to 1.53
-                                                                                  //   (90-ladder: the plan 1.521 col's
-                                                                                  //   ref rear is -3.28; y raised to
-                                                                                  //   the ref's own 1.22..1.40 band —
-                                                                                  //   old 1.04 bottoms undercut the
-                                                                                  //   ref line AND the §B4 wrap)
-    P.add('hullDark', box(0.15, 0.08, 0.05), 1.24, 1.31, -3.235);
-    P.add('hull', box(0.53, 0.18, 0.35), -1.115, 1.31, -3.075);                   // left -> -3.25 (90-ladder: face
-                                                                                  //   -1.41 -> -1.38 — the -1.433 plan
-                                                                                  //   col's ref rear is the -2.966
-                                                                                  //   flare line, and the 1.41 face
-                                                                                  //   AA-lit it to -3.22)
-    P.add('hullDark', box(0.15, 0.08, 0.05), -1.24, 1.31, -3.13);
-  };
-  buildBradleyHullStage4();
-  // ---- A2 appliqué + skirts. The print is ASYMMETRIC (its right flank
-  // runs full-length wide with tall gear; its left is narrower with a rear
-  // bracket): right skirt to +1.635, left to +-1.545, LEFT REAR RACK BOX at
-  // -1.64 carrying the >=0.35 z-band that keeps widthM on the 3.28 datum. --
-  const buildBradleyHullStage5 = (): void => {
-    for (const s of [-1, 1]) {
-      const buildBradleyHullCourse1 = (): void => {
-        const xa = s < 0 ? 1.478 : 1.575;                                           // appliqué line per side (left
-                                                                                    //   r4: 1.475 -> 1.478 — the face at
-                                                                                    //   -1.4975 sat half a plan pixel
-                                                                                    //   inside the -1.51 col bound and
-                                                                                    //   read AA-partial; -1.5005 is a
-                                                                                    //   full pixel in, so the col reads
-                                                                                    //   the appliqué's own z-band
-        // r3c: the RIGHT appliqué splits in two — its 3.19-wide end caps are the
-        // only slice-paint it has (§C), and they must land in stations whose ref
-        // width can carry them: rear plate caps in st1/st2 (ref 3.23/3.27), the
-        // narrower front plate caps in st12 (ref 3.12).
-        const buildBradleyHullStage6 = (): void => {
-          if (s > 0) {
-            const buildBradleyHullCourse2 = (): void => {
-              P.add('hull', box(0.06, 0.72, 0.40), 1.5825, 1.43, -2.13);                // rear plate, z -2.33..-1.93 (r2:
-                                                                                        //   face 1.6125 — st2 read 3.195 vs
-                                                                                        //   ref 3.23; r3: BOTH caps inside
-                                                                                        //   st2 — the -2.61 cap painted its
-                                                                                        //   1.6125 into st1, whose ref flank
-                                                                                        //   is the 1.55 line: +0.093 dW)
-              P.add('hull', box(0.12, 0.72, 3.15), 1.5125, 1.43, -0.225);
-            };
-            buildBradleyHullCourse2();               // mid band 1.4525..1.5725 (r4:
-                                                                                      //   widened INBOARD — the ref keeps
-                                                                                      //   a 1.78-top band out from x 1.44:
-                                                                                      //   its 1.459/1.495 cols top 1.783
-                                                                                      //   where my thin plate left 1.60;
-                                                                                      //   caps/outer face unchanged,
-                                                                                      //   inner face 10 mm clear of the
-                                                                                      //   1.423 col bound), caps -1.80
-                                                                                      //   (st3, ref 3.13) / 1.35 (st9,
-                                                                                      //   ref 3.12) — st10 stays clear.
-                                                                                      //   (r3d: the r3c FRONT plate at
-                                                                                      //   z 2.38..2.76 broke the side rows
-                                                                                      //   — its 1.79 top rode the glacis
-                                                                                      //   line; st12 width now comes from
-                                                                                      //   the widened low mudguards)
-          } else {
-            const buildBradleyHullCourse3 = (): void => {
-              P.add('hull', box(0.045, 0.50, 4.26), s * xa, 1.35, -0.84);
-            };
-            buildBradleyHullCourse3();               // left appliqué to 1.60 (ref's
-                                                                                      //   skirt-top band tops 1.60)
-                                                                                      //   (r4: front end 1.70 -> 1.29 —
-                                                                                      //   the ref's -1.51 plan col band
-                                                                                      //   is [-2.95..+1.28]: the 1.70 end
-                                                                                      //   overran it 0.42; cap moves
-                                                                                      //   st10 -> st9)
-          }
-        };
-        buildBradleyHullStage6();
-        const buildBradleyHullStage7 = (): void => {
-          if (s > 0) {                                                                // narrow flank); right skirt on the
-            // 90-ladder r3 SKIRT SEGMENTATION (§C station end-cap law — the 6.08 m
-            // monolith was slice-invisible while the ref's own 1.64 skirt line
-            // paints ELEVEN slabs: st2-6 + st9-13 read ref maxX 1.64, mine 1.54-
-            // 1.61). Twelve ODS plate sections, one cap-pair per slab; the st1 and
-            // st7/st8 zones are CAP-LESS spans (the ref line dips to 1.55/1.56-1.58
-            // there). z-span -2.97..+3.11 (the r2 flip stands).
-            const buildBradleyHullCourse4 = (): void => {
-              const cuts = [-2.97, -2.27, -1.81, -1.34, -0.87, -0.40, 1.00, 1.47, 1.94, 2.40, 2.87, 3.11];
-              for (let k = 0; k + 1 < cuts.length; k++) {
-                P.add('hull', box(0.075, 0.48, cuts[k + 1] - cuts[k]), 1.608, 0.86, (cuts[k] + cuts[k + 1]) / 2);
-              }
-            };
-            buildBradleyHullCourse4();
-          }
-          else P.add('hull', box(0.055, 0.92, 4.25), -1.465, 1.095, -0.825);
-        };
-        buildBradleyHullStage7();          // LEFT: VERTICAL deep skirt plate
-                                                                                    //   x -1.445..-1.485, y 0.635..1.555,
-                                                                                    //   z -2.95..1.30 (r3d: the ref's
-                                                                                    //   front band hangs 0.63..1.60 at
-                                                                                    //   x 1.42..1.51 — the r2 TILTED
-                                                                                    //   slab projected only its top
-                                                                                    //   strip there and read +0.36
-                                                                                    //   bottoms; z-span is the ref's
-                                                                                    //   own -1.51 plan column band)
-        const buildBradleyHullStage8 = (): void => {
-          P.add('hullDark', box(0.05, 0.46, 0.02), s * xa, 1.30, -0.24);
-        };
-        buildBradleyHullStage8();              // slab joint seams (r4k: 0.65 ->
-        const buildBradleyHullStage9 = (): void => {
-          P.add('hullDark', box(0.05, 0.46, 0.02), s * xa, 1.30, -1.55);
-        };
-        buildBradleyHullStage9();              //   -0.24 — seam z-caps are st-width
-                                                                                    //   painters at ±1.60/±1.53: at 0.65
-                                                                                    //   they overfed st8 (3.12 vs ref
-                                                                                    //   3.067); at -0.24 they give st6
-                                                                                    //   its missing 3.12 read (ref
-                                                                                    //   3.126, flares alone 3.02). The
-                                                                                    //   -1.55 seam already feeds st3.
-        const buildBradleyHullStage10 = (): void => {
-          for (const zc of (s > 0 ? [-2.4, -1.10, -0.70, 0.8, 2.1, 2.62]
-            : [-1.65, -1.10, -0.70, 0.8])) {                                          // (r4f left -2.4 -> -1.65: st3 read
-                                                                                      //   no-air round: right zc 2.62 —
-                                                                                      //   the ref's ODS hanger row runs to
-                                                                                      //   the bow (its 0.876 flank floor);
-                                                                                      //   caps 2.47/2.77 inside st13, face
-                                                                                      //   1.535 under the skirt's 1.6455
-                                                                                      //   width — closes the right-low
-                                                                                      //   333 px corner window lane
-                                                                                      //   r4m2: -0.70 pair added — st5
-                                                                                      //   collapsed to 2.89-wide with NO
-                                                                                      //   vote (ref 3.046); the -0.70
-                                                                                      //   caps at -0.85/-0.55 sit fully
-                                                                                      //   inside st5 and vote 3.065;
-                                                                                      //   r4m: -0.9 -> -1.10 both sides —
-                                                                                      //   the -0.75 caps were st5's LAST
-                                                                                      //   3.10-width payer (ref 3.046);
-                                                                                      //   at -1.10 the caps vote in st4
-                                                                                      //   whose 3.126 band absorbs them;
-                                                                                      //   3.084 vs ref 3.126 — st3 had no
-                                                                                      //   left cap; st2's reader is the
-                                                                                      //   bag box either way)
-            // r4: RIGHT brackets deepened to y 0.87..1.19 — the ref's 1.495/1.534
-            // front cols bottom at 0.876 (its ODS hanger row) where my skirt line
-            // starts 1.57 outboard; left row stays (the left skirt plate already
-            // carries the 0.64 floor the ref reads there).
-            const buildBradleyHullCourse5 = (): void => {
-              if (s > 0) P.add('hullDetail', box(0.06, 0.32, 0.30), 1.505, 1.03, zc);   // skirt hanger brackets (left
-                                                                                        //   r4k right x 1.52 -> 1.505: the
-                                                                                        //   1.55 cap face fed st8 width
-                                                                                        //   3.08-3.11 vs ref 3.067; 1.535
-                                                                                        //   still lights the front 1.495/
-                                                                                        //   1.534 cols' 0.87 bottoms;
-              else P.add('hullDetail', box(0.06, 0.10, 0.30), -1.48, 1.175, zc);
-            };
-            buildBradleyHullCourse5();        // (90-ladder y +0.035: the front
-                                                                                      //   -1.53 col's ref band bottoms
-                                                                                      //   1.126 — the 1.09 bracket bottoms
-                                                                                      //   under-ran it; r3 xc -1.50 ->
-                                                                                      //   -1.48: the -1.53 cap faces
-                                                                                      //   painted st3-8 minX where the ref
-                                                                                      //   floor line is -1.49 — the BAG
-                                                                                      //   carries the front -1.53 col)
-          }
-        };
-        buildBradleyHullStage10();                                                                           //   1.9 dropped with the skirt
-                                                                                    //   shorten; left row inboard to
-                                                                                    //   bridge the vertical plate)
-        // r4l: bolt rows on EXPLICIT width-safe slabs — cylX 6-seg walls PAINT
-        // in slice renders (§C), so every bolt z is a station-width vote at
-        // ±1.60/±1.51. The old 0.56-pitch row landed votes in st5 (-0.74: the
-        // 2.16-wPct payer once the brackets were fixed), st7 (0.38) and the
-        // st8/st9 boundary (0.94, half-lit). Safe slabs: st9/st6/st4/st3 (+st1
-        // left), whose ref widths carry the 1.60-class read.
-        const buildBradleyHullStage11 = (): void => {
-          if (P.q) for (const bz of (s > 0
-            ? [1.00, 0.38, -0.10, -0.45, -1.00, -1.70]
-            : [1.00, 0.38, -0.10, -0.45, -1.00, -1.70, -2.60])) {                      // (r4m: 0.38 restored — it WAS
-                                                                                      //   st7's 3.06-width reader, its
-                                                                                      //   removal cratered st7 to 6.2)
-            P.add('hullDark', cylX(0.018, 0.03, 6), s * (xa + 0.008), 1.32, bz);      // flush bolt heads
-          }
-        };
-        buildBradleyHullStage11();
-        // front/rear mudguards over the raised end wheels (r3: rear rubber
-        // flaps DELETED — the ref stern corners carry none and their 0.81
-        // bottoms undercut its 1.06-1.24 ramp-lip band on two columns).
-        // r3e: the st12 width cap is a short OUTER TAB (x 1.53..1.575, z 2.46..
-        // 2.94, bridged to the skirt) — the r3d full-width ±1.56 guard polluted
-        // the plan x ±1.44-1.51 columns with its z 3.18 front (the ref's flank
-        // there ends 2.97); the guard proper stays inside ±1.42.
-        const buildBradleyHullStage12 = (): void => {
-          P.add('hull', box(s > 0 ? 0.34 : 0.30, 0.045, 0.72), s * (s > 0 ? 1.25 : 1.23), 1.19, 2.82);
-        };
-        buildBradleyHullStage12(); // (90-ladder y 1.05 -> 1.19: the
-                                                                                    //   r2 left w -> 0.30 (edge -1.38):
-                                                                                    //   the -1.42 edge lit the -1.433
-                                                                                    //   plan col front to 3.18 where the
-                                                                                    //   ref line is the 3.11 fender;
-                                                                                    //   sprocket re-seat (y 0.68) puts
-                                                                                    //   the front shoe stack at ~1.13;
-                                                                                    //   guards ride 3+ cm over it, §B4)
-        const buildBradleyHullStage13 = (): void => {
-          if (s > 0) P.add('hull', box(0.10, 0.045, 0.24), 1.47, 1.19, 2.80);
-        };
-        buildBradleyHullStage13();         // no-air round: fender bridge to
-                                                                                    //   the skirt lane (x 1.42..1.52,
-                                                                                    //   z 2.68..2.92 — inside the ref's
-                                                                                    //   own x 1.44-1.51 plan band that
-                                                                                    //   ends 2.97; §C: caps 109+ mm off
-                                                                                    //   the 2.811 slice boundary)
-        const buildBradleyHullStage14 = (): void => {
-          if (s > 0) P.add('hull', box(0.16, 0.035, 0.24), 1.495, 1.2325, 2.40);
-        };
-        buildBradleyHullStage14();      // no-air round: fender tail over
-                                                                                    //   (90-ladder y +0.12 with the
-                                                                                    //   flare bottom edge 1.13 -> 1.25)
-                                                                                    //   the skirt lane (x 1.415..1.575,
-                                                                                    //   y 1.095..1.13 laps the flare
-                                                                                    //   bottom line; z 2.28..2.52 laps
-                                                                                    //   the flare front) — the rail +
-                                                                                    //   bracket + bridge enclosed the
-                                                                                    //   plan chimney at (1.5, 2.41):
-                                                                                    //   the real fender covers it from
-                                                                                    //   above; §B2 top-down cell -> 0.
-                                                                                    //   Interior to front/side rows
-                                                                                    //   (appliqué band + skirt carry
-                                                                                    //   those cols' tops/bottoms)
-        const buildBradleyHullStage15 = (): void => {
-          if (s > 0) P.add('hull', box(0.055, 0.30, 0.60), 1.4425, 1.026, 2.60);
-        };
-        buildBradleyHullStage15();      // no-air round: skirt-mount rail
-                                                                                    //   (90-ladder h 0.19 -> 0.30: top
-                                                                                    //   laps the raised fender bridge —
-                                                                                    //   bottom stays the ref 0.876 floor)
-                                                                                    //   segment x 1.415..1.47, bottom
-                                                                                    //   0.876 = the ref's own hanger
-                                                                                    //   floor — blocks the 3.5 cm front
-                                                                                    //   through-tunnel inboard of the
-                                                                                    //   hanger row (139 px front-low;
-                                                                                    //   raypick: sky lane ran UNDER the
-                                                                                    //   first 0.955 bottom); row-true:
-                                                                                    //   ref 1.44-1.47 cols bottom 0.876
-                                                                                    //   top 1.79; §B4 10 cm off the
-                                                                                    //   1.31 pin-cap reach
-        const buildBradleyHullStage16 = (): void => {
-          if (s > 0) P.add('hull', box(0.075, 0.045, 0.48), 1.5625, 1.19, 2.70);      // st12 cap tab (right; y 1.19:
-                                                                                      //   r4i: x 1.525..1.60 — BOTH jobs:
-                                                                                      //   st12's 1.60 width read AND the
-                                                                                      //   plan 1.52 col, whose z-max is
-                                                                                      //   the ref's own 3.28 bow-corner
-                                                                                      //   flank (the r4f 1.555 face left
-                                                                                      //   the col 0.46 short);
-          else P.add('hull', box(0.09, 0.045, 0.48), -1.425, 1.19, 2.70);
-        };
-        buildBradleyHullStage16();             // left tab inside the ref flank —
-                                                                                    //   (r4: outer face -1.50 -> -1.47
-                                                                                    //   — the ref's LEFT flank plan band
-                                                                                    //   ends z +1.28: the tab's z 2.94
-                                                                                    //   at x -1.50 owned the -1.51 col's
-                                                                                    //   0.98 err; -1.486 still AA-lit
-                                                                                    //   the col bound -1.494 at plan
-                                                                                    //   pixel pitch — 24 mm now, still
-                                                                                    //   laps the guard + caps st12)
-                                                                                    //   both clear the sprocket wrap
-                                                                                    //   top 0.975 (§B4)
-                                                                                    //   (x to -1.50, lapped onto the
-                                                                                    //   guard so it cannot float)
-        const buildBradleyHullStage17 = (): void => {
-          P.add('hullRubber', box(s > 0 ? 0.34 : 0.30, 0.15, 0.04), s * (s > 0 ? 1.25 : 1.23), 0.955, 3.16);
-        };
-        buildBradleyHullStage17(); // flap 0.88..1.03 (r4: the 0.71
-                                                                                    //   bottom under-ran the ref's
-                                                                                    //   0.876 flank floor at ±1.35-1.40;
-                                                                                    //   no-air round: x 1.40 -> 1.42 —
-                                                                                    //   matches the mudguard edge, kills
-                                                                                    //   the 2 cm front sliver onto the
-                                                                                    //   new corner wall)
-        const buildBradleyHullStage18 = (): void => {
-          if (s > 0) P.add('hull', box(0.34, 0.045, 0.55), 1.25, 1.345, -2.95);       // rear guards (90-ladder y 1.16 ->
-          else P.add('hull', box(0.28, 0.045, 0.55), -1.245, 1.345, -2.95);
-        };
-        buildBradleyHullStage18();
-      };
-      buildBradleyHullCourse1();           //   1.345: 10 cm over the raised
-                                                                                  //   idler band apex 1.219 — the old
-                                                                                  //   1.1375 bottoms were the §B4
-                                                                                  //   rear 45/121 debt; left edge
-                                                                                  //   -1.405 -> -1.385, out of the
-                                                                                  //   -1.433 plan col window)
-    }
-  };
-  buildBradleyHullStage5();
-  // r3b: the r1/r2 "left rear bracket at x -1.62, z -2.0..-2.5" was a
-  // PHANTOM — the ref's plan shows its x -1.59..-1.66 content ONLY at the
-  // bow (z 2.0..2.5 = the bag box, whose own outer face carries the thin
-  // 1.25..1.31 front bands the bracket was built for). The bracket ran a
-  // full-length plan read where the ref has an island: DELETED.
-  // (r3b note: a right rub-rail at x 1.70 would re-center the plan-X
-  // registration toward the ref's +0.11 body mid, but widthM is a PLAN
-  // pixel recipe with a 0.35 m z-band filter — any full-length rail at
-  // 1.70 reads width 3.36 (+2.6%) and breaks dims. The residual plan
-  // dAlong ~+0.05 is the certified cost of the 3.28 width datum.)
-  // REAR-left fender bag box (r3b: the gate's own plan pairing puts the
-  // ref's left bag island at its STERN, z -2.0..-2.5 — the r2 "front-left"
-  // seat came from the workorder's plan-mirror bug and, once the phantom
-  // bracket was deleted, the orientation guard flagged the whole plan row
-  // (mirror 76.8 vs straight 0). Same front-view taper; the rear skirt
-  // hanger bracket carries it; still the widthM left column at x -1.65.)
+// Deck furniture at the source's stations: the engine-deck raise and grille front-right (−X, the engine's side), the
+// troop compartment's raised roof aft (x −0.44..0.72, z −3.0..−2.2, top 2.19) with its cargo-hatch block (2.24), the driver's
+// periscope row front-left (+X), lift eyes, a bedroll at the rear deck's left edge.
+function addBradleyDeckKit(P: Modern3BuilderPort): void {
+  const H = BRADLEY_HULL;
+  const { box, liftEye, periscope, stowage } = KIT;
+  P.add('hull', box(1.24, 0.145, 0.92), -0.34, H.crownY - 0.0225, 1.05);                  // engine-deck raise, top 2.11
+  for (let k = 0; k < 4; k++) P.add('hullDetail', box(1.02, 0.026, 0.06), -0.34, H.crownY + 0.060, 1.38 - k * 0.22);
+  // the raised troop roof (source: 2.19 over x -0.44..0.72, z -3.0..-2.22) and its cargo-hatch block (source: 2.244
+  // over x -0.34..0.59, z -2.62..-2.13; here 1 cm lower, ending at z -2.55, the hatch seam inlaid flush: the A3's lower
+  // 25 mm keeps its pre-268 rear depression, -5.4..-5.8 deg, over it)
+  // (its rear end tapers in and falls to 2.12 at z -3.0, as the source's does)
+  const troopRing = (x0: number, x1: number, top: number): Array<[number, number]> =>
+    [[x0, H.crownY - 0.02], [x1, H.crownY - 0.02], [x1, top], [x0, top]];
+  P.add('hull', sectionSolid([
+    { z: -3.00, ring: troopRing(-0.22, 0.55, 2.12) },
+    { z: -2.90, ring: troopRing(-0.44, 0.68, 2.19) },
+    { z: -2.22, ring: troopRing(-0.44, 0.72, 2.19) },
+  ], { sideQuadDiagonal: 'convex' }));
+  P.add('hull', box(0.93, 0.19, 0.42), 0.125, H.crownY + 0.079, -2.34);
+  P.add('hullDark', box(0.70, 0.004, 0.34), 0.125, H.crownY + 0.1735, -2.34);
+  for (let k = 0; k < 3; k++) periscope(P, 'hullDetail', 0.25 + k * 0.18, H.crownY + 0.02, 1.34, -(1 - k) * 0.20);
+  for (const x of [-0.45, 0.45]) liftEye(P, 'hullDetail', x, H.crownY - 0.005, 0.30);
+  stowage(P, 'hullCloth', P.rng, [[1.24, 1.88, -1.98, 0.30, 0.30, 0.44]]);
+}
+
+/** The family's turret-ring datum on the shared hull, the registered source's: the ring centre 0.14 m right of the
+ *  centreline (−X) at z −0.40, seated on the deck crown (y 2.06). Every Bradley turret's rig_turret (its spec's
+ *  armor.turretPivot) stands here; another turret seats on it. */
+export const BRADLEY_TURRET_RING = Object.freeze({ x: -0.14, z: -0.40, deckY: BRADLEY_HULL.crownY });
+
+/** The Bradley family's hull with no turret group: the measured hull core, the deck furniture, the running gear and the
+ *  glacis spare links (the steps buildBradley runs before its turret). A turret builder seats on BRADLEY_TURRET_RING
+ *  and adds the hull-side armour, bow kit, stern and markings with bradleyFlankDressing(P, { turretSeat: false }). */
+export function* buildBradleyHullSteps(P: Modern3BuilderPort): TankProfileBuild {
+  const { buildRunningGear } = KIT;
+  addBradleyHullCore(P);
+  yield 'buildBradleyHullStage1';
+  addBradleyDeckKit(P);
+  yield 'buildBradleyHullStage3';
   const buildBradleyRunningGearStage1 = (): void => {
-    P.add('hullCloth', slab(
-      [-1.65, 1.24, -2.00], [-1.49, 1.13, -1.98], [-1.49, 1.13, -2.52], [-1.65, 1.24, -2.50],
-      [-1.65, 1.30, -2.00], [-1.49, 1.585, -1.98], [-1.49, 1.585, -2.52], [-1.65, 1.30, -2.50]));
-                                                                                  // (r4 outer top 1.35 -> 1.30: the
-                                                                                  //   front -1.604 col ref tops 1.366)
-                                                                                  // (90-ladder tops 1.33/1.55 ->
-                                                                                  //   1.35/1.585: the front -1.53 col
-                                                                                  //   ref band tops 1.551, mine read
-                                                                                  //   1.495)
-    // 90-ladder LEFT FRONT FENDER (the plan -1.507 col order, err 0.425): the
-    // ref's left flank band at x ~1.51 runs the FULL length to z 3.11 — my
-    // appliqué/skirt line ended at z +1.29 and the col read only bumperette
-    // scraps. Four §C-segmented boxes continue the skirt-line to the bow
-    // (station end-caps at 1.28/1.74/2.20/2.65/3.11 — the 2.65 cap is st12's
-    // missing left width vote, ref 3.12).
-    {                                                                             // (r3: xc -1.4775 -> -1.45 — the
-      const segs = [[1.28, 1.90], [1.90, 2.35], [2.35, 2.78], [2.78, 3.11]];      //   instrument shows only z-CAPS
-      for (let k = 0; k < segs.length; k++) {                                     //   paint front slices, and the ref
-        const [z0, z1] = segs[k];                                                 //   slab minX is -1.48/-1.41 — the
-        P.add('hull', box(0.075, k === 3 ? 0.285 : 0.43, z1 - z0),                //   -1.515 caps overshot every slab;
-          -1.4625, k === 3 ? 1.2675 : 1.34, (z0 + z1) / 2);                        //   (r4 xc -1.45 -> -1.4625: the
-                                                                                  //   -1.4875 face left a 1.6 cm AA
-                                                                                  //   sliver in the plan -1.51 col —
-                                                                                  //   err 0.425 persisted; -1.50 is
-                                                                                  //   2+ px into the window)                         //   segs re-cut so NO cap can land
-      }                                                                           //   in st10 under boundary jitter
-    }                                                                             //   (its ref carries no 1.5-line);
-                                                                                  //   seg4 top 1.41 — the -2.99cam
-                                                                                  //   side col read 1.49 vs ref 1.39)
-    // exhaust on the RIGHT hull side (engine front-right, §6.5)
-    P.add('hullDark', box(0.03, 0.42, 0.95), 1.585, 1.42, 1.45);
-    for (let k = 0; k < 3; k++) P.add('hullDetail', box(0.045, 0.055, 0.85), 1.59, 1.30 + k * 0.13, 1.45);
-    // ---- fittings (§B3 census) ----------------------------------------------
-    {
-      const cable = FITTINGS.towCable({
-        mats: P.mats, eyes: true, seed: 2,
-        pts: [[-1.05, 1.50, 2.42], [-0.1, 1.35, 2.83], [1.05, 1.48, 2.50]],
-      });
-      P.hullG.add(cable);
-      for (const s of [-1, 1]) {
-        const lamp = FITTINGS.lightCluster({ nightKind: 'headlight',
-          mats: P.mats, pods: 2, spacing: 0.16, r: 0.05, rake: -0.25, seed: s + 3,
-        });
-        lamp.position.set(s * 1.22, 1.16, 3.135);
-        P.hullG.add(lamp);
-      }
-      const links = FITTINGS.spareTrackLinks({
-        mats: P.mats, links: 4, width: 0.48, seed: 9, rotation: [0, 0, 0],
-      });
-      links.position.set(0.72, 1.925, 0.80);                                      // laid on the right foredeck (r4:
-      P.hullG.add(links);                                                         //   the glacis seat's ~1.96 top ran
-                                                                                  //   0.4 over the ref's 1.56 crest
-                                                                                  //   band on the side z 2.36-2.47
-                                                                                  //   cols; deck seat hides inside
-                                                                                  //   the engine-raise 1.98 envelope)
-    }
-    liftEye(P, 'hullDetail', -0.35, 1.90, 1.10);                                  // (90-ladder z 0.2 -> 1.10 + r2
-    liftEye(P, 'hullDetail', 0.35, 1.90, 1.10);                                   //   x ±0.98 -> ±0.35: the loops
-                                                                                  //   topped 1.985 on the front -0.98
-                                                                                  //   col (ref 1.902) — inside the
-                                                                                  //   engine-raise footprint both
-                                                                                  //   views read the deck line)
-    stowage(P, 'hullCloth', rng, [[-0.80, 1.845, -2.35, 0.40, 0.13, 1.05]]);      // rolled tarps by the cargo hump
-                                                                                  //   (90-ladder y -0.08: the 2.01 top
-                                                                                  //   owned side -1.82..-1.97 (+0.09
-                                                                                  //   over the ref's 1.921 deck) AND
-                                                                                  //   the front -0.6..-1.0 cols)
-    // ---- running gear: rear drive + front idler, BOTH raised (§B6/packet).
-    // Band 0.85..1.38 (the print's treads reach +-1.385). ---------------------
-    // r3 gear re-line (instrumented): trackW 0.33 -> 0.35 (rig band 0.96..1.31
-    // = the ref's RIGHT tread edges exactly; its left band is 0.82..1.30 — the
-    // spec 0.53 m track is wider than the r2 0.33 read, which left the ref's
-    // ground columns at x 0.83-0.95 unserved); idler raised 0.68 -> 0.74 (ref
-    // rear covered-line 0.43@-2.89); contact pinned 2.14/-2.16 (the ref's own
-    // ramp starts — the default patch overhung to 2.03/-2.02 and read the
-    // approach ramps 0.08-0.14 low).
-    // r4 INSTRUMENT FIND (the ±1.35 order): the shoe PIN CAPS (cylX at
-    // ±trackW*0.49, half-len 0.029) spanned xc±0.1956 = 0.954..1.346 — 26 mm
-    // OUTSIDE the band BOTH sides. They ground-lit the ±1.35 cols (err 0.391,
-    // the front binder: ref left tread STOPS at 1.30, flank bottoms 0.876)
-    // AND the x 0.94 col (ref right-inner tread edge clean at 0.96; its 0.46
-    // bottom is its own tub line — my tub ±0.95 serves it). pinCapOuter
-    // 0.1625 clamps caps inside the band; band 0.98..1.315 (xc 1.1475,
-    // trackW 0.335): outer edge 14 mm clear of the ±1.347 col bound 1.329
-    // (§C 8 mm law), still grounds the ±1.312 cols the ref grounds.
-    buildRunningGear(P, {
-      style: 'rubber', wheelR: 0.30, wheelW: 0.18, xc: 1.1475, dishR: 0.85,
-      wheelZs: [1.88, 1.13, 0.38, -0.37, -1.12, -1.87],
-      sprocket: { z: 2.53, y: 0.63, r: 0.24 }, idler: { z: -2.68, y: 0.81, r: 0.28 },
-      // (r4: sprocket 0.68 -> 0.63 z 2.53 — the r2 raise overshot the ARC
-      // zone: ref arc bottoms 0.23@2.55 / 0.35@2.84, mine read 0.44 flat;
-      // idler z -2.72 -> -2.68: the wrap rear cleared the -3.14 col, whose
-      // ref bottom 0.72 is the undercut wedge line.)
-      // (90-ladder wrap re-seat, instrumented: the ref's climbing bands run
-      // ~0.09-0.13 HIGHER than the r4 wraps at BOTH ends — rear bottoms
-      // 0.24@-2.56 / 0.43@-2.86 / 0.72@-3.15 vs mine 0.15/0.30/0.57, front
-      // 0.185@2.46 / 0.31@2.76 vs mine 0.07/0.24. Idler 0.74 -> 0.81 and
-      // sprocket 0.60 -> 0.68 (z 2.55 -> 2.51 steepens the approach tangent
-      // onto the pinned 2.14 patch). All §B4 furniture over the wraps raised
-      // in the same landing: flare edges 1.25, guards 1.345, caps 1.36,
-      // mudguards 1.19.)
-      rollers: [[1.5, 0.90], [0.0, 0.90], [-1.5, 0.90]].map(([z, y]) => ({ z, y, r: 0.08 })),
-      trackW: 0.335, topY: 0.95, paintedEnds: true, pinCapOuter: 0.1625,
-      contactZF: 2.06, contactZR: -2.12,
-      // (90-ladder r2: contact 2.14/-2.16 -> 2.06/-2.12 — the raised wraps
-      // alone left the NEAR-PATCH ramp cols unchanged (tangent start pinned):
-      // the ref's own lines zero at ~2.06/-2.12, slope ~0.5)
-      // (r4 sprocket y 0.56 -> 0.60: instrumented — the ref's front climbing
-      // band bottoms 0.23@2.55 / 0.29@2.69; my wrap read 0.17-0.22 there.
-      // 0.60 puts the wrap arc at 0.265@2.55 / 0.296@2.69, and the 2.14-patch
-      // tangent then tracks the ref's own 0.13@2.33..0.16@2.40 ramp line.)
+    // VEH-13 spare links on the right upper glacis (the driver's periscopes hold the left), on the family's plane
+    // (268: at the station the seat solver found on the M3A2, where the measured plate meets the family's plane and the
+    // trim vane carries the lower rail; at the old z 2.18 the plate falls 6.7 cm under that plane and the run hovered)
+    const links = FITTINGS.spareTrackLinks({
+      mats: P.mats, links: 4, width: 0.48, seed: 9, rotation: [BRADLEY_GLACIS.angleRad, 0, 0],
     });
-    // (r3e band 0.98..1.32: the ref's RIGHT tread does NOT ground the x 0.92-
-    // 0.96 columns — the 0.96 inner edge lit them via AA; the outer 1.32
-    // stays clear of the ±1.35 col starts)
-    // static shoe rows for the print's ASYMMETRIC tread bands (r2-r4 + r3
-    // instrument: right 0.96..1.46, left 0.82..1.30; track bucket so the §B4
-    // audit measures them as track): right OUTER row carries the right's
-    // extra width; left INNER row grounds the ref's x 0.83..0.95 columns.
-    {
-      // r4: pad rows TRIMMED to the contact patch (k 2..21, z -2.106..2.112 —
-      // the r2 rows ran to ±2.55 and GROUNDED the approach/departure ramp
-      // zones where the ref's tread reads a clear climbing band 0.13..0.45:
-      // 4-5 side cols each end paid 0.10-0.16 bottoms, and §B6's trapezoid
-      // read was flattened by grounded pads past the patch).
-      const pads = [];
-      for (let k = 2; k < 21; k++) pads.push([-2.55 + k * 0.222, 0]);            // (r2: k<21 — the 2.112 pad poked
-      for (const [pz] of pads) {                                                  //   past the new 2.06 patch end and
-        P.add('hullRunningGearTrack', box(0.15, 0.075, 0.16), 1.385, 0.075, pz);  //   grounded the approach ramp; y
-        P.add('hullRunningGearTrack', box(0.16, 0.075, 0.16), -0.90, 0.075, pz);  //   0.092 -> 0.075: the ref treads
-      }                                                                           //   ground to 0 on the 1.35-1.46
-                                                                                  //   front cols, mine read 0.055)
-      P.add('hullRunningGearTrack', box(0.15, 0.05, 4.4), 1.385, 0.60, -0.25);   // return-run cover strip
-    }
-    // ---- turret cluster (ring plane 1.895 at the print's z -0.45 seat) ------
-    // core box (print: bottom 1.89 over world -1.44..+0.36, roof 2.76-2.80)
-    P.add('turret', cylY(0.60, 0.66, 0.09, 22), 0, 0.055, -0.10);                 // base ring collar (90-ladder y
-                                                                                  //   +0.05: the collar's 1.855 world
-                                                                                  //   bottom hung 0.05 under the ref
-                                                                                  //   turret mask floor 1.902 across
-                                                                                  //   ~15 side cols; bottom now 1.905)
-    // core: tall section ends world 0.17 (print roof 2.76 ends there); FRONT
-    // STEP to world 0.60 at 2.44 (the print's mantlet-housing shoulder)
-    // r2 front-row finding: the print's 2.76-2.80 side plateau is its RIGHT
-    // stowage tower; the core roof is STEPPED — 2.72 right of center, 2.55
-    // left (front_whole 96). Core tops out at 2.555 with a right roof riser.
-    P.add('turret', frustum(0.74, 0.66, -1.00, 0.73, 0.61, -0.95, 0.02, 0.565));
-  };
-  buildBradleyRunningGearStage1();  // core, roof 2.46 (r4g: base 0.82
-                                                                                //   -> 0.80 — the rectangular base
-                                                                                //   corner crossed the plan 0.85 col
-                                                                                //   with its full -1.45..0.21 world
-                                                                                //   z-band where the ref cone's rear
-                                                                                //   ends -0.61 at that x; tower fill
-                                                                                //   B keeps the front read)
-                                                                                // (90-ladder: base 0.80 -> 0.74 —
-                                                                                //   the ±0.80 base corner owned the
-                                                                                //   plan ±0.78 cols with its full
-                                                                                //   -1.45 rear where the ref cone
-                                                                                //   tapers -1.17; the bin/rack now
-                                                                                //   carry those cols)
-  // r4i riser SPLIT: the ref's fused print paints its 2.62-class core roof
-  // into station slab 5 (everything faceted paints); my clean box's top face
-  // slice-vanishes — the joint caps at world -0.75 give st5 a 2.72-top
-  // painter (§C slice-paint law, the bmp2 r2 mechanism).
-  const bradleyTurretRoofY = 0.565;
-  const bradleyRiserTopY = 0.825;
-  const bradleyRiserHeight = bradleyRiserTopY - bradleyTurretRoofY;
-  const bradleyRiserCenterY = (bradleyRiserTopY + bradleyTurretRoofY) / 2;
-  const buildBradleyTurretStage1 = (): void => {
-    P.add('turret', box(0.665, bradleyRiserHeight, 0.60),
-      0.3625, bradleyRiserCenterY, -0.60);                                        // rear riser now lands on roof
-    P.add('turret', box(0.655, bradleyRiserHeight, 0.85),
-      0.3575, bradleyRiserCenterY, 0.125);
-  };
-  buildBradleyTurretStage1();                                        // right roof riser, top 2.72 (r3:
-                                                                                //   r2: east 0.695 -> 0.685 — the
-                                                                                //   face sat 8 mm off the front 0.722
-                                                                                //   col window and AA-flickered it
-                                                                                //   east edge 0.71 — the ref dips
-                                                                                //   2.47 at x 0.72 before the tower)
-                                                                                // (r4: west edge -0.05 -> +0.03,
-                                                                                //   east 0.695 — the ref's stepped
-                                                                                //   roof reads 2.46-2.47 at x -0.06
-                                                                                //   ..0.02 AND at 0.72: the step
-                                                                                //   line sits right of center and
-                                                                                //   the 0.71 edge AA-lit the 0.72
-                                                                                //   col, +0.26/+0.14 x3 cols)
-  // Side-interface bridges close the narrow daylight seams between the
-  // turret shell and its right stowage bin / gun-parented left TOW pod at
-  // neutral elevation. Both overlap the adjacent armor instead of merely
-  // touching a coplanar face, so the connections remain raster-stable.
-  const rightBinBridge = Object.freeze({ x: 0.765, y: 0.30, z: -0.015,
-    w: 0.10, h: 0.31, d: 1.24 });
-  const leftTowBridge = Object.freeze({ x: -0.765, y: 0.28, z: -0.15,
-    w: 0.09, h: 0.43, d: 1.22 });
-  const buildBradleyTurretStage2 = (): void => {
-    P.add('turret', box(rightBinBridge.w, rightBinBridge.h, rightBinBridge.d),
-      rightBinBridge.x, rightBinBridge.y, rightBinBridge.z);
-    P.add('turret', box(leftTowBridge.w, leftTowBridge.h, leftTowBridge.d),
-      leftTowBridge.x, leftTowBridge.y, leftTowBridge.z);
-    P.turretG.userData.bradleyA2TurretClosureReceipt = Object.freeze({
-      revision: 'roof-risers-and-side-interfaces-r1',
-      roofY: bradleyTurretRoofY,
-      roofRisers: Object.freeze({
-        count: 2,
-        bottomY: bradleyTurretRoofY,
-        topY: bradleyRiserTopY,
-      }),
-      rightBinBridge,
-      leftTowBridge,
-    });
-    P.add('turret', box(1.36, 0.49, 0.23), 0, 0.2975, 0.775);                     // front step, top 2.44 (90-ladder:
-                                                                                  //   bottom 1.9125 -> 1.9475; r2
-                                                                                  //   z-front 0.60 -> 0.44 — the 0.60
-                                                                                  //   cap painted 2.44 into st8 where
-                                                                                  //   the ref top is 2.38; the chin
-                                                                                  //   wedge below carries the face)
-    P.add('turret', slab(                                                         // r2 CHIN WEDGE: the ref mantlet
-      [-0.70, 0.135, 1.07], [0.70, 0.135, 1.07], [0.70, 0.01, 0.65], [-0.70, 0.01, 0.65], // shoulder underside RISES
-      [-0.70, 0.195, 1.07], [0.70, 0.195, 1.07], [0.70, 0.055, 0.65], [-0.70, 0.055, 0.65]));
-                                                                                  // (r4 x ±0.66 -> ±0.70: the 0.709
-                                                                                  //   plan col's ref front is its own
-                                                                                  //   0.616 cheek line) // 1.902@0.39 -> 2.05@0.69
-                                                                                  //   (world z 0.20..0.62) — one raked
-                                                                                  //   plate, §B1
-    P.add('turretDark', box(0.10, 0.12, 0.06), 0.24, 0.42, 1.045);                // coax M240 slit (right of gun)
-    P.add('turret', box(0.17, 0.16, 0.28), -0.115, 0.37, 1.19);                   // slim M242 rotor housing (r4j:
-                                                                                  //   x -0.33..-0.03 -> -0.20..-0.03 —
-                                                                                  //   its z-front 0.88 crossed the
-                                                                                  //   plan -0.26/-0.33 cols where the
-                                                                                  //   ref's fused rotor band is
-                                                                                  //   x -0.15..0 and its cheek face
-                                                                                  //   ends z +0.61)
-    // A2 turret appliqué cheeks on the step face (thin, sub-column dressing)
-    P.add('turret', box(0.36, 0.38, 0.045), -0.44, 0.33, 1.065);                  // (90-ladder y 0.26 -> 0.33: cheek
-    P.add('turret', box(0.32, 0.38, 0.045), 0.34, 0.33, 1.065);                   //   bottoms 1.965 -> 2.035 — the ref
-                                                                                  //   z 0.61..0.69 side-col bottoms
-                                                                                  //   read 2.031..2.05)
-    // ISU sight hood, low on the LEFT roof + window on the riser face
-    P.add('turret', box(0.40, 0.045, 0.40), -0.32, 0.545, 0.14);
-    P.add('turretDark', box(0.34, 0.09, 0.04), -0.32, 0.50, 0.355);
-    P.add('turretGlass', box(0.28, 0.05, 0.02), -0.32, 0.505, 0.375);
-    P.add('turretDark', box(0.30, 0.10, 0.04), 0.22, 0.77, 0.555);                // riser gunner window
-    // commander hatch flush on the riser (right) + gunner hatch (left roof)
-    P.add('turret', cylY(0.24, 0.24, 0.02, 16), 0.38, 0.833, 0.02);
-    P.add('turretDark', box(0.30, 0.015, 0.30), 0.38, 0.852, 0.02);
-    for (let k = 0; k < 3; k++) {
-      P.add('turretDark', box(0.07, 0.04, 0.05), 0.24 + k * 0.14, 0.845, 0.24);   // periscope arc
-      P.add('turretGlass', box(0.05, 0.022, 0.052), 0.24 + k * 0.14, 0.85, 0.245);
-    }
-    P.add('turret', cylY(0.22, 0.22, 0.02, 14), -0.40, 0.578, -0.30);            // (r4: hatches/sight re-seat on the
-                                                                                  //   2.46 core roof — the flat 2.555
-                                                                                  //   plate read +0.10 on every front
-                                                                                  //   col left of the riser step, ref
-                                                                                  //   2.456; the riser keeps 2.72)
-    P.add('turretDark', box(0.26, 0.015, 0.26), -0.40, 0.595, -0.30);
-    // ---- bustle stowage rack: the print's tall rear cluster (2.90 rails,
-    // duffel fill, twin whip antennas = the print's own 2.98 spikes) ---------
-    {
-      // r4 front-row law: the print's 2.89-2.98 side plateau is a LEFT MAST
-      // CLUSTER (front x -0.77..-1.01 only) — the bustle itself stays under
-      // the 2.72 center-band. Rack rails top 2.70.
-      const rack = FITTINGS.stowageRack({
-        mats: P.mats, w: 1.38, d: 0.55, h: 0.30, rails: 2, fill: 0.40, seed: 11,  // (r4 w 1.42 -> 1.38: the ±0.71
-                                                                                  //   rail posts topped 2.56 in the
-                                                                                  //   front 0.72 col, ref 2.465)
-        rotation: [0, Math.PI, 0],                                                // open face aft (r3e w 1.42: the
-      });                                                                         //   fill lumps poked the plan x0.85
-                                                                                  //   col 0.35 past the ref rack line)
-      rack.position.set(-0.05, 0.36, -0.79);                                      // rails top ~2.56 world (ref front
-                                                                                  //   center band reads 2.46-2.55;
-                                                                                  //   r4: rear -1.56 -> -1.515 world —
-                                                                                  //   the rear face sat inside the
-                                                                                  //   turret-side 1.59 col where the
-                                                                                  //   ref's 2.45 band is 0.19 lower)
-      P.turretG.add(rack);
-      // rack tail shelf duffel (r3c: rear -1.845 — the ref's 2.43 rack band
-      // ends at -1.855 and the side registration settled at -0.036: the r3
-      // -1.87 tail lit one column past the mapped edge)
-      // r4 NEGATIVE RESULT (banked): re-parenting this duffel to hullCloth
-      // (matching a "ref bags are hull-frame" theory) CRATERED front_hull
-      // 85->47 and side_hull 83->73 — the ref's own hull mask tops 1.95 at
-      // center-x and 1.91 at z -1.4..-1.6: its bags ride the TURRET mask.
-      // The turret_plan 0.04/-0.33 rear residual (~0.16) is the certified
-      // price of serving the side_whole 2.43-band at world -1.8.
-      stowage(P, 'turretCloth', rng, [[-0.01, 0.39, -1.1275, 0.82, 0.28, 0.445]]); // rear -1.80: clear of the -1.86
-                                                                                  //   trace column (§C boundary law —
-                                                                                  //   r4i re-proved: extending to
-                                                                                  //   -1.85 lit the 1.88 side col 2.2
-                                                                                  //   where the ref reads its 1.93
-                                                                                  //   roofline; the r3c seat stands.
-                                                                                  //   r4g y 0.40 -> 0.34: lump bulge
-                                                                                  //   crested 2.64 into the side 1.59
-                                                                                  //   col — ref band there is 2.45)
-                                                                                  // (90-ladder re-cut: x -0.44..0.40,
-                                                                                  //   world z -1.355..-1.80, top lump
-                                                                                  //   ~2.455 — fresh cols: the ref
-                                                                                  //   tail band 2.456 runs to world
-                                                                                  //   -1.80 at |x|<0.45 and my old
-                                                                                  //   -1.815 rear at 2.43 read 0.09
-                                                                                  //   short across z -1.6..-1.82;
-                                                                                  //   plan center rear -1.80 exact)
-      // LEFT mast cluster (r3 rebuild from the ref's own stepped profile:
-      // 2.98 plateau world -1.10..-1.48, 2.87 step -0.94..-1.06, 2.78 east
-      // step -0.64..-0.92, 2.86 west end block to -1.55): a three-step STAIR
-      // of chunky mount boxes on the tower column (all overlap in y+z so the
-      // cluster is one connected mass) + twin whips = the print's 2.98 spikes.
-      P.add('turretDetail', box(0.20, 0.37, 0.13), -0.855, 0.90, -0.78);          // mount tower, top 2.98 (ref
-      P.add('turretDetail', box(0.16, 0.05, 0.60), -0.88, 0.72, -0.78);           //   front plateau x -0.75..-1.12)
-      P.add('turretDetail', box(0.25, 0.52, 0.36), -1.00, 0.825, -0.83);          // tall step: top 2.98, z -1.46..-1.10
-                                                                                  //   (90-ladder rear -1.50 -> -1.46:
-                                                                                  //   the -1.528 side col reads ref
-                                                                                  //   2.881 — the 2.98 step face lit
-                                                                                  //   it; the 2.86 west block now owns)
-                                                                                  //   (r4: west face -1.10 -> -1.125 —
-                                                                                  //   the ref cluster spans to -1.12
-                                                                                  //   and its -1.13 col reads 2.89-top
-                                                                                  //   vs my bags' 2.53: half-col AA)
-      P.add('turretDetail', box(0.20, 0.42, 0.145), -0.99, 0.77, -0.6025);        // mid step: top 2.875, z -1.125..
-                                                                                  //   -0.98 (r3c: its cap sat ON the
-                                                                                  //   st4/st5 slab boundary -0.91 and
-                                                                                  //   painted 2.88 into slab 5;
-                                                                                  //   90-ladder front -0.925 -> -0.98:
-                                                                                  //   the -0.938 side col reads ref
-                                                                                  //   2.752 — its mast starts <=-0.975)
-      P.add('turretDetail', box(0.18, 0.34, 0.32), -0.90, 0.715, -0.33);          // east step: top 2.78, z -0.94..-0.62
-      P.add('turretDetail', box(0.20, 0.30, 0.085), -0.99, 0.815, -1.0625);       // west end block: top 2.86, to
-                                                                                  //   -1.555 (90-ladder rear -1.58 ->
-                                                                                  //   -1.555: the -1.602 side col
-                                                                                  //   reads ref 2.456 — the tail
-                                                                                  //   duffel band; the 2.86 block was
-                                                                                  //   +0.39 there)
-      for (const [wx, wz] of [[-0.85, -1.00], [-0.97, -0.60]]) {
-        const whip = FITTINGS.antennaWhip({ mats: P.mats, h: 0.62, rake: 0.04, seed: wx < -0.9 ? 5 : 8 });
-        whip.position.set(wx, 0.34, wz);                                          // tops ~2.97 (print spikes 2.98)
-        P.turretG.add(whip);
-      }
-      // side stowage wings: TALL right tower (print front 2.76-2.80 over
-      // x 0.77..1.35, plan front to world 0.19) + left wing shelf behind the
-      // pod. r3: tower raised to the ref's 2.80 top + extended fwd; the rack
-      // duffels dropped to <=2.56 (the ref's 2.55-2.56 center band — the r2
-      // 2.65 tops owned 15 front cols); left wing rail shrunk to the ref's
-      // bags-bracket plan island (world z -0.75..-0.45, top 2.175).
-      // (r3d: the r2 right wing rail is fully deleted — the ref's plan x1.37
-      // column is a tiny z 0.13..0.18 island whose real element must sit in a
-      // y-band that would sweep through the hull roof under turret yaw (§B5);
-      // the bin's own edge column carries the read instead)
-      P.add('turret', box(0.525, 0.30, 1.31), 1.0625, 0.30, -0.015);              // right bin base x 0.80..1.325,
-                                                                                  //   (r4 rear world -1.12: the ref
-                                                                                  //   0.86-1.08 col rear teeters
-                                                                                  //   -1.08/-1.17 run-to-run — split)
-                                                                                  //   world z -1.16..0.19 (r2 rear
-                                                                                  //   -1.05 -> -1.16: the plan 0.783
-                                                                                  //   col ref rear is -1.174 once the
-                                                                                  //   core corner left it)
-                                                                                  //   z world -1.05..0.19 (r4g re-
-                                                                                  //   verify: the plan w-frame is
-                                                                                  //   -z_world-0.04 — the ref inboard
-                                                                                  //   tower DOES run to -1.12, the r4f
-                                                                                  //   front-half split was a frame
-                                                                                  //   misread; the core corner was
-                                                                                  //   the real 0.85-col excess)
-      // r4 TOWER CORNER POST — the r3 "x 1.37 ref plan island (§B5-blocked)"
-      // is NOT a sweep-blocked rail: it is the ref TOWER'S OWN front-right
-      // corner (2.76-tall, z-footprint only 0.10..0.19 world — its "bin front
-      // to world 0.19" r1 read). My bin's flat 1.36 east face lit the whole
-      // -0.6..0.64 z-band into the 1.37 plan col (err 0.589). Re-cut: bin east
-      // 1.325 (clear of the col bound 1.333), corner post carries the 1.35
-      // front col's 2.76-2.80 tower read at the island's own z.
-      P.add('turret', box(0.03, 0.715, 0.075), 1.34, 0.5075, 0.5875);             // post: x 1.325..1.355, world y
-                                                                                  //   2.045..2.76, world z 0.10..0.175
-                                                                                  //   (r4e: east 1.38 -> 1.355 — the
-                                                                                  //   1.38 face lit the front 1.38 col
-                                                                                  //   to 2.79 where the ref tops 1.75;
-                                                                                  //   r3 top 2.80 -> 2.76: its z-caps
-                                                                                  //   painted 2.79 into st7 (ref 2.752)
-                                                                                  //   and the front 1.35 col reads ref
-                                                                                  //   2.746)
-      // (90-ladder r3: the r2 "tower east shoulder" is DELETED — the gate's
-      // own 1.37 plan col re-read the ref as the r4 ISLAND (z 0.10..0.15
-      // only, the corner post's exact seat): the b1 workorder band read was
-      // a mis-paired column (the per-run plan-lottery class). Receipt: the
-      // shoulder scored err 0.377 on that col in r2.)
-      stowage(P, 'turretCloth', rng, [
-        [1.12, 0.665, -0.095, 0.36, 0.38, 1.02],                                  // tower fill A x 0.94..1.30, top
-                                                                                  //   2.805 (ref 2.80; r4f: front
-                                                                                  //   edge world -0.035 — the 0.015
-                                                                                  //   tip painted 2.8 into st7's top;
-                                                                                  //   90-ladder y 0.72 -> 0.665, top
-                                                                                  //   ~2.75: fresh side cols read the
-                                                                                  //   ref 2.752 across z -0.05..-0.35
-                                                                                  //   with its 2.807 patch ONLY at
-                                                                                  //   z -0.42..-0.72 — the 28-seg rail
-                                                                                  //   below carries that patch and
-                                                                                  //   slice-vanishes (station st5-7
-                                                                                  //   tops were paying 2.46/0.72/1.41);
-                                                                                  //   r4: east 1.30 — stowage() DARK
-                                                                                  //   STRAPS bulge ~0.02 past nominal
-                                                                                  //   (probe-named: strap posts at
-                                                                                  //   x 1.34 owned the plan 1.37
-                                                                                  //   col's 0.467); the corner post
-                                                                                  //   carries the front 1.35 col)
-        [-0.98, 0.46, -0.785, 0.30, 0.26, 0.55],                                  // left wing duffels (world z
-                                                                                  //   r4i: front cap -0.95 -> -0.96,
-                                                                                  //   into st4 where the mast's 2.98
-                                                                                  //   envelope hides it (it painted
-                                                                                  //   st5's top at 2.485);
-                                                                                  //   -1.50..-0.95 — the ref bags rear;
-                                                                                  //   r4: west edge -1.15 -> -1.13,
-                                                                                  //   off the -1.16 col the ref tops
-                                                                                  //   at 2.22)
-        [-0.30, 0.53, -0.85, 0.55, 0.26, 0.40],                                   // duffels over the rack (<=2.56)
-        [0.42, 0.51, -0.78, 0.45, 0.22, 0.38],
-        // tower fill B (appended r4f — keep list order: stowage rng draws are
-        // sequential per entry): the ref tower's INBOARD x 0.76..0.95 mass is
-        // FRONT-HALF only (its plan 0.85 col rear ends world -0.61 while the
-        // outboard tower runs to -1.05) — one fill there paid 0.19.
-        [0.855, 0.675, 0.1275, 0.19, 0.38, 0.575],                                // (r2 y -0.045: top 2.76 — the
-                                                                                  //   front +0.76 col reads ref 2.76)
-      ]);
-      P.add('turret', cylZ(0.027, 0.30, 28), 1.10, 0.885, -0.13);                 // tower 2.807 rail: world y top
-                                                                                  //   2.807, z -0.73..-0.43 — the ref
-                                                                                  //   side patch; 28-seg so station
-                                                                                  //   slices skip it (bmp2 r2 law)
-      // 90-ladder tail duffel B (APPENDED stowage call — rng-stream law): the
-      // ref's rounded bustle tail tapers -1.80@center -> -1.73@x0.55 ->
-      // -1.69@x0.63; the rack's flat -1.515 rear left the plan 0.48..0.63
-      // cols 0.25 short.
-      stowage(P, 'turretCloth', rng, [
-        [-0.51, 0.34, -1.04, 0.14, 0.24, 0.38],                                   // r2 tail C: world -1.30..-1.68 at
-                                                                                  //   x -0.44..-0.58 — the ref tail
-                                                                                  //   tapers -1.69@-0.47 (the -0.473
-                                                                                  //   plan col read the rack's -1.51)
-      ]);
-      // r3 tail B as SOLID boxes (the r2 stowage-B lumps undershot their
-      // nominal rear by ~0.25 and the 0.48..0.70 plan cols still read the
-      // rack line; deterministic boxes, tapered per the ref's rounded tail:
-      // -1.75 to x 0.60, -1.60 to x 0.71).
-      P.add('turretCloth', box(0.23, 0.22, 0.45), 0.485, 0.445, -1.075);          // world z -1.30..-1.75
-      P.add('turretCloth', box(0.11, 0.22, 0.30), 0.655, 0.445, -1.00);           // world z -1.30..-1.60
-      // left bags DESCENDING STAIR (ref front: 2.53@x-1.11..-1.19 ->
-      // 2.20-2.14@-1.19..-1.30 -> flank; plan island z -0.77..-0.47): two
-      // chunky steps chained to the mast mid-step (x/y/z all overlap — the
-      // stair is turret furniture and must never anchor on the gun-parented
-      // TOW pod, which elevates away).
-      P.add('turretCloth', box(0.11, 0.43, 0.375), -1.115, 0.42, -0.4625);        // step1: top 2.53, x -1.06..-1.17
-                                                                                  //   (r2: the front -1.161 col reads
-                                                                                  //   ref 2.529 — the r3 ORIGINAL
-                                                                                  //   "2.53@-1.11..-1.19" stair read
-                                                                                  //   was right for this shelf; r4's
-                                                                                  //   2.44 narrow-cut left the col
-                                                                                  //   0.20 short)
-                                                                                  //   (r4f: top 2.53 -> 2.44 + front
-                                                                                  //   cap -0.25 -> -0.275 — its st5
-                                                                                  //   z-cap painted the +2.46 topPct;
-                                                                                  //   ref st5 top is the 2.42 band)
-                                                                                  //   (r4: east of the mast line — the
-                                                                                  //   fresh ref front reads 2.18-2.22
-                                                                                  //   at x -1.16..-1.27: the r3 "2.53@
-                                                                                  //   -1.11..-1.19" read overhung)
-      P.add('turretCloth', box(0.105, 0.245, 0.49), -1.1975, 0.155, -0.245);      // step2 A: top 2.175, x -1.145..
-                                                                                  //   -1.25, world z -0.94..-0.45 (r2:
-                                                                                  //   rear to the ref's own -0.934 at
-                                                                                  //   the -1.212 plan col)
-      P.add('turretCloth', box(0.055, 0.245, 0.34), -1.2775, 0.12, -0.17);        // step2 B: outboard, world z -0.79
-                                                                                  //   (r4 top 2.17 -> 2.14: front
-                                                                                  //   -1.308 col ref tops 2.105)
-                                                                                  //   ..-0.45 (ref -0.787 at -1.286)
-                                                                                  //   (r4: east edge -1.175 -> -1.145
-                                                                                  //   so the -1.16 col reads the 2.175
-                                                                                  //   step, not a half-lit boundary)
-      // pintle M240 stowed on the bustle rail (§B3 MANDATORY MG — kept inside
-      // the print's own 2.9-band so the heightM p95 budget is untouched)
-      const mg = FITTINGS.pintleMG({
-        mats: P.mats, cls: 'mag', scale: 0.85, tone: 'two-tone', elev: 0.03,
-        ammo: true, rotation: [0, -0.45, 0], seed: 12,
-      });
-      mg.position.set(0.15, 0.31, -0.68);                                         // (90-ladder y 0.52 -> 0.31: the MG
-      P.turretG.add(mg);                                                          //   crown at 2.585 owned the front
-                                                                                  //   -0.02/-0.06 cols +0.13 over the
-                                                                                  //   ref's 2.456 left-roof line — §C
-                                                                                  //   pintle allowance is 0.4 pt)
-      // 2x4 smoke launchers on the turret front corners (§6.5)
-      for (const s of [-1, 1]) {
-        const bank = FITTINGS.smokeBank({
-          mats: P.mats, count: 4, r: 0.038, len: 0.24, pitch: -0.28,
-          splay: s * 1.05, spacing: 0.095, seed: 6 + s,                           // (r4 NEGATIVE: splay 0.70 made the
-        });                                                                       //   plan 0.78 col WORSE 0.14->0.24 —
-        bank.position.set(s * 0.52, 0.42, 0.92);                                  //   the flatter row projects MORE x;
-        P.turretG.add(bank);                                                      //   1.05 restored, residual certified)
-                                                                                  // (90-ladder r2: y 0.42 z 0.92 —
-                                                                                  //   the r1 0.99 seat poked the tube
-                                                                                  //   tips to plan-front 0.765 where
-                                                                                  //   the ref cheek line is 0.67;
-                                                                                  //   tips now 2.42-high at z ~0.70,
-                                                                                  //   one certified side col at 0.761)
-      }
-    }
-    // ---- TOW twin-pod on the turret LEFT — elevates with the gun (§6.5;
-    // §B5 satisfied: recoilG rides under rig_turret). Print pod band tops
-    // ~2.1-2.4 at x -0.86..-1.19 — pod seated LOW on the mount arm. ----------
-    // r3: pod front re-cut as the ref's plan diagonal (its erect pod's front
-    // corner slopes z 0.68@x -0.86 -> 0.21@x -1.23 seen from above — the r2
-    // flat 0.44 face read ±0.25 on five plan-turret columns)
-    // 90-ladder pod re-cut (front -1.198/-1.235 cols + plan -0.92/-1.14 cols;
-    // NOTE gun-extra coords are gunPivot-relative: world x = rel - 0.075,
-    // world z = rel + 0.155): the ref pod TOP falls outboard (2.41 inboard ->
-    // ~2.17 at its x -1.27 tip — my flat 2.41 top + 2.46 rib read +0.25 on
-    // the front -1.2 cols) and its front diagonal sits ~0.1 lower than the
-    // r3 cut; the tube muzzle discs sat 0.1 PROUD of the diagonal.
-    P.addGunExtra(slab(
-      [-1.155, -0.32, 0.00], [-0.785, -0.32, 0.34], [-0.785, -0.32, -0.93], [-1.155, -0.32, -0.93],
-      [-1.155, -0.075, 0.00], [-0.785, 0.16, 0.34], [-0.785, 0.16, -0.93], [-1.155, -0.075, -0.93],
-    ), 0, 0, 0);                                                                  // armored pod box (1.93..2.41 east,
-                                                                                  //   top falling to 2.175 west)
-    P.addGunExtra(box(0.22, 0.05, 1.00), -0.90, 0.185, -0.43);                    // lid rib (east half only — its
-                                                                                  //   world -1.205 end lit the front
-                                                                                  //   -1.198 col at 2.46)
-    P.addGunExtraDark(cylZ(0.115, 0.06, 14), -0.97, 0.04, 0.115);                 // upper tube muzzle (flush under
-    P.addGunExtraDark(cylZ(0.115, 0.06, 14), -0.97, -0.20, 0.115);                //   the new diagonal)
-    P.addGunExtra(box(0.32, 0.26, 0.34), -0.65, -0.04, 0.10);                     // elevation arm to the mount
-    P.addGunExtra(box(0.28, 0.16, 0.26), -0.665, 0.06, 0.40);                     // pod root bracket (laps the pod
-                                                                                  //   r4: east world -0.59 — the -0.66
-                                                                                  //   face was 2 mm outside the -0.621
-                                                                                  //   col window, ref front 0.727)
-                                                                                  //   east face — the plan -0.769
-                                                                                  //   col's ref front is 0.691; the
-                                                                                  //   arm alone read 0.414; r3 top
-                                                                                  //   2.45 -> 2.39: it painted st8's
-                                                                                  //   top 2.457 vs ref 2.42)
-    // ---- 25 mm M242: box mantlet/rotor + thin tube (muzzle 2.39) ------------
-    P.addGunExtra(box(0.40, 0.34, 0.42), 0.02, -0.04, 0.23);                      // rotor/mantlet block (r4: front
-                                                                                  //   world 0.695 -> 0.595 — the ref
-                                                                                  //   mantlet face line is ~0.60 on
-                                                                                  //   the plan 0.118/0.413 cols)
-    P.addGunExtra(box(0.165, 0.07, 0.48), -0.0375, -0.02, 0.68);                  // rotor BOOT forward of the block
-                                                                                  //   (r4: front world 1.08 — the ref
-                                                                                  //   -0.18 col read teeters 0.95/1.21
-                                                                                  //   run-to-run; split the band)
-                                                                                  //   (r3: WORLD x -0.03..-0.195 —
-                                                                                  //   the r2 cut forgot the -0.075
-                                                                                  //   gunPivot offset and the -0.255
-                                                                                  //   world face lit the plan -0.26
-                                                                                  //   col err 0.298; front pulled to
-                                                                                  //   world 0.95 = the gate's own ref
-                                                                                  //   rotor line at -0.18)
-                                                                                  //   (90-ladder: the plan -0.178
-                                                                                  //   col's ref front is 1.208 — the
-                                                                                  //   real M242 rotor sleeve runs to
-                                                                                  //   world z ~1.24; y-band 2.195..
-                                                                                  //   2.305 stays under the 2.31 gun-
-                                                                                  //   bar side line, §B3.1 mantlet
-                                                                                  //   grammar)
-    P.addGunExtra(box(0.10, 0.12, 0.42), -0.055, -0.01, 0.62);                    // cradle/gun-bar (r3c: top 2.32 =
-                                                                                  //   r4h: x -0.04..0.08 -> -0.105..
-                                                                                  //   -0.005 — the 0.08 edge crossed
-                                                                                  //   the plan 0.04 col with the bar's
-                                                                                  //   z 0.98 where the ref's fused
-                                                                                  //   tube band stops at x 0 and its
-                                                                                  //   turret face ends z 0.61; now
-                                                                                  //   centred on the gun's own -0.075;
-                                                                                  //   the ref's own 2.31 bar — its old
-                                                                                  //   2.35 cap owned st9's top +0.105)
-    // M242 tube SPLIT (bmp2 r2 law): buildGun's 12-seg tube rasterizes in the
-    // plan/station slice renders where the print's smooth tube vanishes — the
-    // breech stub ends short and a 28-seg extension carries the visible tube.
-    // r3c: tube ends 2.22 rel (tip 2.375 world under the residual -0.036 side
-    // registration — the 2.435 tip printed a 0.45-err column past the ref
-    // muzzle) + a 12-seg thermal-sleeve joint at world 1.45..1.85: the ONLY
-    // gun segment that paints in station slab 10 (ref slab-10 top IS its gun
-    // bar 2.31; the 28-seg tube slice-vanishes, topPct was 9.5).
-    buildGun(P, { len: 0.70, r: 0.038, baseR: 0.075 });                           // (r3 baseR 0.085 -> 0.075: the
-                                                                                  //   base cyl's 2.165 underside read
-                                                                                  //   0.05 below the ref's 2.18 gun-
-                                                                                  //   run bottoms on the 0.78-0.92
-                                                                                  //   side cols)
-    P.addGunExtra(cylZ(0.038, 1.53, 28), 0, 0, 1.425);                            // tube rel 0.66..2.19 (90-ladder
-                                                                                  //   +0.04: the ref's fused tube
-                                                                                  //   reaches world ~2.42 — the 2.386
-                                                                                  //   side col was ONLY-REF err-9
-                                                                                  //   cover in the turret row)
-    P.addGunExtra(cylZ(0.041, 0.40, 12), 0, 0, 1.50);                             // sleeve joint, world 1.45..1.85
-                                                                                  //   (r3 r 0.045 -> 0.041: it IS the
-                                                                                  //   st10 top painter by design — the
-                                                                                  //   ref slab top is 2.291, the 2.30
-                                                                                  //   crown read +0.018)
-    P.muzzleZ = 2.23;
-  };
-  buildBradleyTurretStage2();                                                             // true muzzle anchor
-  const buildBradleyMarkingsStage1 = (): void => {
-    P.add('gunDark', cylZ(0.044, 0.13, 8), 0, 0, 2.15);                           // flash suppressor, tip 2.37 world
-                                                                                  //   (r3 r 0.052 -> 0.044: its 8-seg
-                                                                                  //   facets paint st11/st12 tops —
-                                                                                  //   ref 2.281, the 2.302 crown read
-                                                                                  //   +0.028)
-                                                                                  //   (r3: 2.41 -> 2.37 — frame-safe
-                                                                                  //   under BOTH the -0.036 and the
-                                                                                  //   snapped-0 registration: inside
-                                                                                  //   the ref-muzzle col window, >=16mm
-                                                                                  //   out of the next col either way;
-                                                                                  //   the 2.41/2.425 tips each fed an
-                                                                                  //   ONLY-PROC err-9 cover col)
-    P.add('gunDark', cylZ(0.026, 0.012, 12), 0, 0, 2.2095);                       // §B3.1 muzzle BORE disc flush on
-                                                                                  //   the suppressor face (25 mm
-                                                                                  //   pinhole class: dark end-on read;
-                                                                                  //   interior to the tube silhouette
-                                                                                  //   side/plan, inside the gun AABB)
-    // (r3d: the r1 coax barrel stub is deleted — the real M242 coax is
-    // internal (only the port shows, kept on the step face above) and the
-    // stub's 1.0-1.3 plan reach printed 0.26-0.5 err on the center columns)
-    // callsign + exhaust soot (right side, engine front-right)
-    P.decal('hull', 'number', 'C-21', 0.42, [1.576, 1.43, -0.5], Math.PI / 2);    // on the r3c mid appliqué band
-    P.decal('hull', 'number', 'C-21', 0.42, [-1.505, 1.30, -0.5], -Math.PI / 2);
-    P.decal('hull', 'soot', null, 0.6, [1.612, 1.50, 1.05], Math.PI / 2);         // (r4k z 1.45 -> 1.05: decals ARE
-                                                                                  //   mask geometry (§C) — the 1.612
-                                                                                  //   plane was st10's 3.05-vs-2.99
-                                                                                  //   width payer; at 1.05 it sits in
-                                                                                  //   st9 whose ref width carries it)
-    P.topY = 1.05;
-  };
-  buildBradleyMarkingsStage1();
-}
-
-// OWNER ORDER (2026-08-17): "the bradleys are still not filled internally
-// (see througable) and their side skirts/side armors are not attached to
-// the hulls properly or with attachments" — ONE shared closure + skirt-
-// mount grammar for the three Bradley playables (m2a2_bradley directly,
-// m3a3_bradley + ua_m2a3_bradley via their family wrappers). marder1a3
-// rides the same donor hull but is HARD-GATED (59cb105c) and does NOT take
-// this dressing — its own bow window stays a fenced future round.
-function addBradleySkirtPanels(
-  P: Modern3BuilderPort,
-  side: number,
-  cuts: readonly number[],
-) {
-  const { box } = KIT;
-  for (let panel = 0; panel + 1 < cuts.length; panel++) {
-    const lowered = panel >= 6;
-    P.add('hull', box(0.075, lowered ? 0.63 : 0.80, cuts[panel + 1] - cuts[panel]),
-      side * 1.6145, lowered ? 0.935 : 1.02, (cuts[panel] + cuts[panel + 1]) / 2);
-  }
-}
-
-function addBradleySkirtJoints(
-  P: Modern3BuilderPort,
-  side: number,
-  cuts: readonly number[],
-) {
-  const { box } = KIT;
-  for (let joint = 1; joint + 1 < cuts.length; joint++) {
-    const lowered = joint >= 6;
-    P.add('hullDark', box(0.05, lowered ? 0.56 : 0.70, 0.024),
-      side * 1.655, lowered ? 0.92 : 1.00, cuts[joint]);
-    P.add('hullDetail', box(0.085, 0.10, 0.06),
-      side * 1.6125, lowered ? 1.30 : 1.46, cuts[joint]);
-  }
-}
-
-function addBradleySkirtApron(
-  P: Modern3BuilderPort,
-  segments: Array<{ side: number; rearZ: number; frontZ: number }>,
-  side: number,
-  rearZ: number,
-  frontZ: number,
-) {
-  P.add('hull', orientedSlab(
-    [side * 1.50, 1.565, frontZ], [side * 1.649, 1.40, frontZ],
-    [side * 1.649, 1.40, rearZ], [side * 1.50, 1.565, rearZ],
-    [side * 1.50, 1.605, frontZ], [side * 1.649, 1.44, frontZ],
-    [side * 1.649, 1.44, rearZ], [side * 1.50, 1.605, rearZ]));
-  segments.push({ side, rearZ, frontZ });
-}
-
-function addBradleySkirtApronCourse(
-  P: Modern3BuilderPort,
-  segments: Array<{ side: number; rearZ: number; frontZ: number }>,
-  side: number,
-) {
-  if (side > 0) {
-    addBradleySkirtApron(P, segments, side, -2.90, 0.93);
-    return;
-  }
-  addBradleySkirtApron(P, segments, side, -2.90, -2.55);
-  addBradleySkirtApron(P, segments, side, -1.95, 1.55);
-  // The left donor flank has no exhaust housing to bridge its forward
-  // skirt course. Continue the same raked mounting plane into the bow
-  // shoulder so the upper-glacis edge and its ERA backing cannot expose
-  // two open cells at z~1.95/2.73. The front 0.31 m deliberately nests
-  // behind the bow-corner closure; y>=1.40 remains clear of the track.
-  addBradleySkirtApron(P, segments, side, 1.55, 3.11);
-}
-
-function addBradleySkirtMountCourse(P: Modern3BuilderPort) {
-  const { box } = KIT;
-  const cuts = [-2.97, -2.21, -1.45, -0.69, 0.07, 0.83, 1.59, 2.35, 3.11];
-  const apronSegments: Array<{ side: number; rearZ: number; frontZ: number }> = [];
-
-  for (const side of [-1, 1]) {
-    addBradleySkirtPanels(P, side, cuts);
-    addBradleySkirtJoints(P, side, cuts);
-    addBradleySkirtApronCourse(P, apronSegments, side);
-    // Course end caps close the axial panel-to-hull mounting pockets into
-    // the bow fender and stern corner content.
-    P.add('hull', box(0.076, 0.63, 0.05), side * 1.576, 0.935, 3.085);
-    P.add('hull', box(0.076, 0.80, 0.05), side * 1.576, 1.02, -2.945);
-  }
-
-  P.hullG.userData.bradleySkirtApronReceipt = Object.freeze({
-    revision: 'continuous-left-front-glacis-shoulder-r1',
-    segments: apronSegments.map((segment) => Object.freeze({ ...segment })),
-    leftFront: Object.freeze({
-      side: -1,
-      rearZ: 1.55,
-      frontZ: 3.11,
-      innerX: -1.50,
-      outerX: -1.649,
-      lowestY: 1.40,
-      bowClosureRearZ: 2.80,
-      bowOverlapM: 3.11 - 2.80,
-    }),
-  });
-}
-
-export function bradleyFlankDressing(P: Modern3BuilderPort) {
-  const { box, slab, cylY, polyMultiLoft } = KIT;
-  // All three Bradley playables share the donor's compact bearing beneath
-  // much broader turret furniture. A faceted, turret-owned belly pan and
-  // collar close the low side sight-line while preserving traverse and the
-  // existing hull roof, glacis, skirts, suspension and smart-track course.
-  const turretSeatPlan = [
-    [-0.68, 0.82], [0.68, 0.82], [0.90, 0.45], [0.92, -0.78],
-    [0.70, -1.08], [-0.70, -1.08], [-0.92, -0.78], [-0.90, 0.45],
-  ];
-  P.add('turret', polyMultiLoft(turretSeatPlan, [
-    { height: -0.07, inset: 0.90 },
-    { height: 0.07, inset: 1.00 },
-  ]));
-  P.add('turret', cylY(0.82, 0.87, 0.16, P.q ? 22 : 14), 0, 0.005, -0.10);
-
-  // BRADLEY-ONLY BOW VOLUME: the donor tub ends at z=2.375 while the
-  // lower-bow/glacis stack begins around z=3.125. This buried tapered solid
-  // overlaps both marked faces, rises into the existing upper-glacis backer,
-  // and fans outward into the mirrored bow-corner caps below. Marder keeps
-  // the shared donor closure above but deliberately does not receive this
-  // Bradley-specific nose treatment.
-  const bowClosure = Object.freeze({
-    rearZ: 2.34,
-    frontZ: 3.13,
-    rearHalfWidthM: 0.93,
-    frontHalfWidthM: 0.96,
-    rearFloorY: 0.47,
-    frontFloorY: 0.56,
-    rearRoofY: 1.03,
-    frontRoofY: 1.20,
-  });
-  P.add('hull', slab(
-    [-bowClosure.rearHalfWidthM, bowClosure.rearFloorY, bowClosure.rearZ],
-    [bowClosure.rearHalfWidthM, bowClosure.rearFloorY, bowClosure.rearZ],
-    [bowClosure.frontHalfWidthM, bowClosure.frontFloorY, bowClosure.frontZ],
-    [-bowClosure.frontHalfWidthM, bowClosure.frontFloorY, bowClosure.frontZ],
-    [-bowClosure.rearHalfWidthM, bowClosure.rearRoofY, bowClosure.rearZ],
-    [bowClosure.rearHalfWidthM, bowClosure.rearRoofY, bowClosure.rearZ],
-    [bowClosure.frontHalfWidthM, bowClosure.frontRoofY, bowClosure.frontZ],
-    [-bowClosure.frontHalfWidthM, bowClosure.frontRoofY, bowClosure.frontZ],
-  ));
-  P.hullG.userData.bradleyGlacisClosureReceipt = Object.freeze({
-    revision: 'tub-to-bow-overlap-r1',
-    ...bowClosure,
-    tubFrontZ: 2.375,
-    lowerGlacisRearZ: 3.125,
-    rearOverlapM: 2.375 - bowClosure.rearZ,
-    frontOverlapM: bowClosure.frontZ - 3.125,
-  });
-  for (const s of [-1, 1]) {
-    const m = (x: number) => s * x;
-    // §B2 DONOR BOW-CORNER CLOSURE (type89 §5.341 grammar): the bow
-    // fender/sprocket bay read clean through at [y 0.65, z 2.99] 0.20x0.14
-    // on all three ids (sweep receipts m2a2 205px / m3a3 199 / ua 203).
-    // Side plate on the 1.40..1.44 plane (outboard of the 1.395 shoe reach
-    // — §B4-clear by construction, the raised idler disc stays
-    // §B9-readable), top chord tucked under the 1.19 mudguard line, flat
-    // 0.55 bottom over the wrap taper; the transverse cap (z 3.10..3.16)
-    // seals the front edge into the bow corner slabs.
-    P.add('hull', slab(
-      [m(1.40), 0.55, 2.80], [m(1.44), 0.55, 2.80], [m(1.44), 0.55, 3.14], [m(1.40), 0.55, 3.14],
-      [m(1.40), 1.17, 2.80], [m(1.44), 1.17, 2.80], [m(1.44), 1.02, 3.14], [m(1.40), 1.02, 3.14]));
-    P.add('hull', slab(
-      [m(1.06), 0.55, 3.10], [m(1.44), 0.55, 3.10], [m(1.44), 0.55, 3.16], [m(1.06), 0.55, 3.16],
-      [m(1.06), 1.00, 3.10], [m(1.44), 1.00, 3.10], [m(1.44), 1.00, 3.16], [m(1.06), 1.00, 3.16]));
-  }
-  // SKIRT-MOUNT COURSE (the m3a3 skirt-order treatment promoted to the
-  // shared grammar): 8 mirrored panels per side (uniform cuts, §C end
-  // caps), outer face +-1.652 (6.5mm proud of the donor ODS face — no
-  // coplanar fight), hem 0.62 = the donor's §B9 wheel line, tops 1.42
-  // stepping to 1.25 on the bow pair at the fender line; dark hinge-line
-  // seams and a VISIBLE hanger/bolt block at every joint (the ordered
-  // "with attachments" hardware); raked mounting apron per side closing
-  // the skirt-top-to-flare daylight (outer edge buried in the panel tops,
-  // inner edge landing on the flare slope / tucking under the left
-  // flare's 1.62 corner). Aprons split around the donor's own tall flank
-  // gear which closes its own band (right exhaust z 0.975..1.925; left
-  // stern bag box z -2.52..-1.98). All course content |x| >= 1.4425,
-  // clear of the 1.395 shoe reach (§B4).
-  addBradleySkirtMountCourse(P);
-}
-
-function buildM2A2Bradley(P: Modern3BuilderPort) {
-  buildBradley(P);
-  bradleyFlankDressing(P);
-}
-
-function addBMP2Fenders(P: Modern3BuilderPort): void {
-  const { box, slab } = KIT;
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.21, 0.055, 1.16), s * 1.42, 1.23, 2.44);
-    P.add('hull', box(0.23, 0.055, 1.14), s * 1.43, 1.23, -2.685);
-    P.add('hull', box(0.15, 0.08, 0.46), s * 1.4975, 0.9925, -0.24);
-    P.add('hullRubber', box(0.15, 0.56, 0.60), s * 1.475, 0.955, 2.20);
-    P.add('hullRubber', box(0.15, 0.56, 1.40), s * 1.475, 0.955, -2.40);
-    P.add('hull', box(0.025, 0.21, 0.44), s * 1.5625, 0.955, 2.64);
-    P.add('hull', box(0.05, 0.06, 0.20), s * 1.5475, 0.955, 1.80);
-    for (const [zc, zl] of [[-2.885, 0.43], [-2.44, 0.44], [-2.055, 0.31], [-1.675, 0.44]]) {
-      P.add('hull', box(0.03, 0.21, zl), s * 1.535, 0.955, zc);
-    }
-    for (const zc of [-3.15, -2.35, 2.05, 2.75]) {
-      P.add('hullDark', box(0.215, 0.03, 0.03), s * 1.42, 1.198, zc);
-    }
-    P.add('hull', box(0.29, 0.03, 0.42), s * 1.185, 1.20, 2.79);
-    P.add('hull', orientedSlab(
-      [s * 0.99, 0.88, 2.90], [s * 1.15, 0.88, 2.90], [s * 1.15, 0.98, 3.06], [s * 0.99, 0.98, 3.06],
-      [s * 0.99, 1.28, 2.90], [s * 1.15, 1.28, 2.90], [s * 1.15, 1.28, 3.06], [s * 0.99, 1.28, 3.06]));
-    P.add('hull', s > 0 ? slab(
-      [1.29, 1.30, -0.01], [1.365, 1.30, -0.01], [1.365, 1.30, -0.47], [1.29, 1.30, -0.47],
-      [1.29, 1.52, -0.01], [1.365, 1.42, -0.01], [1.365, 1.42, -0.47], [1.29, 1.52, -0.47],
-    ) : slab(
-      [-1.365, 1.30, -0.01], [-1.29, 1.30, -0.01], [-1.29, 1.30, -0.47], [-1.365, 1.30, -0.47],
-      [-1.365, 1.42, -0.01], [-1.29, 1.52, -0.01], [-1.29, 1.52, -0.47], [-1.365, 1.42, -0.47],
-    ), 0, 0, 0);
-    P.add('hullRubber', box(0.21, 0.34, 0.05), s * 1.42, 1.03, 2.72);
-    P.add('hullRubber', box(0.21, 0.28, 0.045), s * 1.44, 1.10, -3.165);
-  }
-}
-
-function addBMP2TurretProtection(P: Modern3BuilderPort): void {
-  const { box } = KIT;
-  for (const s of [-1, 1]) {
-    for (let k = 0; k < 3; k++) {
-      P.add('turret', box(0.205, 0.145, 0.27),
-        s * (0.27 + k * 0.225), 0.255 - k * 0.012, 0.79 - k * 0.085,
-        0, -s * (0.16 + k * 0.12), 0);
-      P.add('turretDark', box(0.16, 0.022, 0.22),
-        s * (0.27 + k * 0.225), 0.329 - k * 0.012, 0.79 - k * 0.085,
-        0, -s * (0.16 + k * 0.12), 0);
-    }
-    for (const zc of [0.32, 0.01, -0.30]) {
-      P.add('turret', box(0.13, 0.17, 0.25), s * 0.91, 0.22, zc, 0, 0, s * 0.04);
-    }
-    P.add('turret', box(0.34, 0.20, 0.34), s * 0.73, 0.16, -0.72,
-      0, -s * 0.12, 0);
-    P.add('turretDetail', box(0.10, 0.12, 0.38), s * 0.55, 0.14, -0.72,
-      0, -s * 0.12, 0);
-    P.add('turret', box(0.16, 0.13, 0.14), s * 0.73, 0.43, 0.43,
-      -0.10, -s * 0.30, 0);
-    P.add('turretGlass', box(0.105, 0.06, 0.025), s * 0.73, 0.445, 0.505,
-      -0.10, -s * 0.30, 0);
-  }
-}
-
-// ==================================== BMP-2 =================================
-// AFV r2 RE-ANCHOR against the batch-39 WARPED m_bergman print (uniform z
-// x1.0613 about the mask mid; docs/references/vertex/bmp2.json regenerated
-// post-warp — every silhouette target below is a FRESH workorder/extract
-// read, no r1 literals). The warped print now fills the published 6.72
-// envelope (0% on every warped axis), so every feature sits at the print's
-// own stretched line — the r1 mid-vs-ends tension is gone. §17.5 identity:
-// low boat hull, sharp two-plane prow, conical two-man center turret, long
-// thin 2A42 + roof Konkurs tube, twin bulged rear doors, firing ports 4L/3R,
-// 3+3 smoke, FRONT drive sprocket + REAR idler both raised (§B6 trapezoid).
-export function buildBMP2(P: Modern3BuilderPort) {
-  const { box, cylX, cylY, cylZ, frustum, slab, sph, lathe, xform, torus,
-    buildGun, buildRunningGear, periscope, shovelTool, stowage } = KIT;
-  const { rng } = P;
-  // ---- hull core (warped lines): tub +-1.0, sponsons +-1.30, roof plate
-  // top 1.629 out to z 1.68, stern deck step 1.593 over -3.25..-3.06 --------
-  P.add('hull', box(2.08, 1.23, 4.58), 0, 1.025, -0.534);                        // center tub y 0.41..1.64, z -2.82..1.76
-                                                                                //   (front capped UNDER the roof lip:
-                                                                                //   an exposed tub top over the
-                                                                                //   descending glacis cost 8 columns)
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.33, 0.36, 4.89), s * 1.135, 1.45, -0.669);              // sponsons x 0.97..1.30, z -3.19..1.70
-  }
-  P.add('hull', box(2.60, 0.065, 4.78), 0, 1.5965, -0.634);                      // roof plate +-1.30, z -3.10..1.68
-  P.add('hull', box(2.56, 0.05, 0.24), 0, 1.568, -3.084);                        // stern deck step, top 1.593
-  // deck bands (r3c: halfW 0.19 — the ref FRONT deck reads 1.639 flat from
-  // |x| 0.23 out; its raised lids live only at the center strip. Side-view
-  // tops unchanged: side sees the max over x)
-  P.add('hull', box(0.38, 0.058, 0.28), 0, 1.658, -2.034);                       // troop hatch band, top 1.687 (ref -2.24..-1.98)
-  P.add('hull', box(0.38, 0.04, 0.43), 0, 1.648, -2.569);                       // rear lid band, top 1.668 (ref -2.86..-2.43)
-  P.add('hull', box(0.38, 0.04, 0.17), 0, 1.648, -1.679);                       // hinge band, top 1.668 (ref -1.84..-1.67)
-  // ---- stern (fresh warped read): belly ledge 0.36->0.49 out to -3.17,
-  // cliff to 0.96 @ -3.22, upper step to -3.26, door band y 1.14..1.555 over
-  // -3.26..-3.35; plan tail -3.336 only |x|<=0.72, corners pull to -3.24 ----
-  // r3 stern-underside re-phase: the registration settled at +0.114 (gate
-  // samples proc at ref_z+0.114), so the whole ledge->cliff->flap->doorband
-  // bottom profile authors +0.114 forward of the ref's own lines. Targets
-  // (proc frame): 0.35 flat to -2.96, 0.44@-3.03, cliff 0.50->0.97 over
-  // -3.055..-3.125, flap band 0.96 @ -3.14..-3.19, door band 1.135@-3.22+.
-  P.add('hull', slab(                                                            // boat-tail underside ledge —
-    [-1.02, 0.35, -2.754], [1.02, 0.35, -2.754], [1.02, 0.375, -2.96], [-1.02, 0.375, -2.96], // BETWEEN the tracks (§B4)
-    [-1.02, 0.66, -2.754], [1.02, 0.66, -2.754], [1.02, 0.66, -2.96], [-1.02, 0.66, -2.96]));
-  P.add('hull', slab(                                                            // ledge B: rise to the cliff foot
-    [-1.02, 0.375, -2.96], [1.02, 0.375, -2.96], [1.02, 0.47, -3.01], [-1.02, 0.47, -3.01],
-    [-1.02, 0.66, -2.96], [1.02, 0.66, -2.96], [1.02, 0.66, -3.01], [-1.02, 0.66, -3.01]));
-  P.add('hull', box(2.04, 0.54, 0.235), 0, 0.79, -2.9025);                      // stern body lower (inter-track)
-  P.add('hull', box(2.60, 0.54, 0.33), 0, 1.325, -2.949);                       // stern body upper, y 1.055..1.595
-  P.add('hull', slab(                                                            // upper step wedge: cliff bottom
-    [-0.86, 0.50, -3.01], [0.86, 0.50, -3.01], [0.86, 0.97, -3.09], [-0.86, 0.97, -3.09], // rises 0.50 -> 0.97
-    [-0.86, 1.59, -3.01], [0.86, 1.59, -3.01], [0.86, 1.59, -3.09], [-0.86, 1.59, -3.09]));
-  P.add('hull', box(1.56, 0.44, 0.10), 0, 1.355, -3.23);                        // door recess frame: bottom 1.135
-  for (const s of [-1, 1]) {                                                    //   rides the ref tail-band line
-    P.add('hull', box(0.16, 0.58, 0.10), s * 0.92, 1.28, -3.114);               //   (+0.114-mapped)
-  }
-  // ---- two-plane BOAT PROW (warped lines): plane A rides the covered-run
-  // line (1.63,0.066)->(3.06,1.036), knuckle plane B to the (3.36,1.222)
-  // lip; glacis (1.83,1.533)->(2.84,1.319), nose plate to (3.13,1.276) ------
-  P.add('hull', box(2.62, 0.05, 0.19), 0, 1.52, 1.851);                         // crest shoulder plate, top 1.545 (z 1.68..1.87)
-  P.add('hull', frustum(1.06, 2.976, 2.896, 1.31, 1.976, 1.796, 1.295, 1.535));     // upper glacis plane
-  P.add('hull', frustum(1.04, 3.20, 3.11, 1.06, 2.996, 2.876, 1.272, 1.317));     // glacis nose plate
-  P.add('hull', frustum(0.98, 2.276, 2.136, 1.02, 3.176, 3.056, 0.40, 1.03));       // prow plane A (covered-run line;
-                                                                                //   below it the 0.35-wide track's
-                                                                                //   own approach ramp IS the print's
-                                                                                //   covered-run bottom line)
-  P.add('hull', frustum(1.02, 3.176, 3.056, 1.055, 3.365, 3.28, 1.03, 1.225));    // prow plane B (knuckle -> lip)
-  // nose lip band (stowed trim vane): z 3.13..3.365, y 1.00..1.345 — the gate
-  // body filter needs top-bot > 0.12*roughH = 0.297 at the tip columns (AA
-  // shaves ~10 mm, so author 0.345) or hullLengthM reads the ref's own
-  // body-cut 6.589 (dims is sovereign to the PUBLISHED 6.72; the ~2-column
-  // +0.07 top / -0.16 bottom tip residual is the r1 trade re-derived).
-  P.add('hull', slab(                                                           // (r3d: lip top SLOPES 1.42@3.13 ->
-    [-1.065, 1.00, 3.365], [1.065, 1.00, 3.365], [1.065, 1.00, 3.13], [-1.065, 1.00, 3.13],  // 1.32@3.365 — the mapped
-    [-1.065, 1.33, 3.365], [1.065, 1.33, 3.365], [1.065, 1.42, 3.13], [-1.065, 1.42, 3.13])); // ref knuckle falls 1.44->
-                                                                                //   1.30 toward the tip; tip band
-                                                                                //   0.33 holds the 0.297 dims body
-                                                                                //   filter with AA margin)
-  P.add('hullDetail', box(2.04, 0.055, 0.085), 0, 1.405, 3.061, -0.20, 0, 0);   // trim-vane roll (ref 1.446 @ 2.90..3.07)
-  // bow corner wedges: the warped print's plan steps at x +-1.07 (nose beam
-  // end) then runs a fender-tip diagonal to (+-1.56, 2.99); tops taper from
-  // the glacis chamfer (1.40 @ rear-inner) under the side line to 1.28
-  for (const s of [-1, 1]) {
-    P.add('hull', s > 0 ? slab(
-      [1.00, 1.12, 3.26], [1.13, 1.12, 3.26], [1.545, 1.10, 2.97], [1.00, 1.10, 2.97],
-      [1.00, 1.28, 3.26], [1.13, 1.28, 3.26], [1.51, 1.24, 2.97], [1.00, 1.40, 2.97],
-    ) : slab(
-      [-1.13, 1.12, 3.26], [-1.00, 1.12, 3.26], [-1.00, 1.10, 2.97], [-1.545, 1.10, 2.97],
-      [-1.13, 1.28, 3.26], [-1.00, 1.28, 3.26], [-1.00, 1.40, 2.97], [-1.51, 1.24, 2.97],
-    ), 0, 0, 0);
-  }
-  // ---- §B2 NO-AIR BOW CLOSURE (owner order 2026-08-07, AFV under-glacis
-  // round): the boat bow was three floating planes — from low side/quarter
-  // views the whole triangle between the glacis underside, prow plane A and
-  // the tub front read as a see-through cave (probe: 1301/1702 enclosed px
-  // per side-low view, clusters y 1.37/1.22/0.36 over z 2.1..2.4), and a
-  // belly slot z 1.756..2.136 opened the cavity from below. The real BMP-2
-  // boat bow is CLOSED: side plates run from the sponson line forward to
-  // the nose (ref covered-run line (1.63,0.066)->(3.06,1.036); ref side
-  // bottoms read 0.25..0.39 over this z — the proc's 0.675 skirt bottom was
-  // the SHORT read, so closure moves side rows TOWARD the ref). All pieces
-  // interior to front/plan masks: plates at x 0.92..0.98 hide behind plane
-  // A/B (+-0.98..1.055) and under the glacis (+-1.06 min); pan +-0.98 rides
-  // behind plane A's own bottom rect. Edge lines are sunk 12-40 mm INTO the
-  // neighbour solids (frustum faces are planar at constant x — straight
-  // chords stay interior, merkava roofSolid mechanism). §B4: band inner
-  // face 1.055 — plates clear by 7.5 cm, pan by 7.5 cm; the sprocket wrap
-  // (z 1.99..2.52 at x 1.055..1.355) is outboard of every piece.
-  P.add('hull', box(1.96, 0.06, 0.56), 0, 0.435, 1.98);                         // belly pan: tub front -> plane A
-                                                                                //   bottom rect (y 0.405..0.465,
-                                                                                //   z 1.70..2.26, both seams lapped;
-                                                                                //   see-through round 2026-08-08
-                                                                                //   true-up: the 0.36 bottom hung
-                                                                                //   4.5 cm under the ref belly line
-                                                                                //   0.411 and owned procBot -0.86
-                                                                                //   on every center front column —
-                                                                                //   0.405 rides the ref's own line;
-                                                                                //   plane-A rect (0.40) + tub
-                                                                                //   (0.41) + S-plate laps all hold)
-  for (const s of [-1, 1]) {
-    const m = (x: number) => (s < 0 ? -x : x);
-    // S1 rear plate: inside the tub/crest-shoulder overlap band
-    P.add('hull', orientedSlab(
-      [m(0.92), 0.38, 1.90], [m(0.98), 0.38, 1.90], [m(0.98), 0.38, 1.72], [m(0.92), 0.38, 1.72],
-      [m(0.92), 1.518, 1.90], [m(0.98), 1.518, 1.90], [m(0.98), 1.518, 1.72], [m(0.92), 1.518, 1.72]));
-    // S2: crest-to-mid — top chord parallel to the glacis underside (+14 mm)
-    P.add('hull', orientedSlab(
-      [m(0.92), 0.38, 2.16], [m(0.98), 0.38, 2.16], [m(0.98), 0.38, 1.90], [m(0.92), 0.38, 1.90],
-      [m(0.92), 1.470, 2.16], [m(0.98), 1.470, 2.16], [m(0.98), 1.527, 1.90], [m(0.92), 1.527, 1.90]));
-    // S3: mid-to-nose — top chord under the glacis, bottom chord riding
-    // INSIDE prow plane A (rear-face line -0.03); front edge tucks into the
-    // glacis nose-plate band at z 2.94
-    P.add('hull', orientedSlab(
-      [m(0.92), 0.92, 2.94], [m(0.98), 0.92, 2.94], [m(0.98), 0.386, 2.16], [m(0.92), 0.386, 2.16],
-      [m(0.92), 1.298, 2.94], [m(0.98), 1.298, 2.94], [m(0.98), 1.470, 2.16], [m(0.92), 1.470, 2.16]));
-  }
-  // wave-breaker ribs on the glacis plane (ref sawtooth peaks +0.03)
-  P.add('hullDetail', box(2.00, 0.026, 0.065), 0, 1.553, 2.026, -0.22, 0, 0);
-  P.add('hullDetail', box(2.00, 0.026, 0.065), 0, 1.50, 2.19, -0.22, 0, 0);
-  P.add('hullDetail', box(2.00, 0.026, 0.065), 0, 1.475, 2.356, -0.22, 0, 0);
-  P.add('hullDetail', box(2.00, 0.026, 0.065), 0, 1.44, 2.50, -0.22, 0, 0);
-  P.add('hullDetail', box(2.00, 0.026, 0.065), 0, 1.407, 2.656, -0.22, 0, 0);
-  P.add('hullDetail', box(2.00, 0.026, 0.065), 0, 1.385, 2.78, -0.22, 0, 0);
-  addBMP2Fenders(P);
-  // ---- deck furniture (warped deck reads FLUSH: bumps <=1.64 forward of
-  // the ring; driver furniture sinks to the ref's own 1.60-1.63 micro-band) -
-  P.add('hull', cylY(0.24, 0.24, 0.022, 16), -0.62, 1.6265, 1.576);              // driver hatch, top 1.638
-  P.add('hullDark', torus(0.24, 0.010, 18), -0.62, 1.639, 1.576);
-  for (let k = 0; k < 3; k++) periscope(P, 'hullDetail', -0.84 + k * 0.21, 1.596, 1.536, (k - 1) * -0.10);
-  P.add('hull', cylY(0.22, 0.22, 0.022, 14), -0.62, 1.6255, 0.736);              // infantry hatch behind driver
-  P.add('hullDark', torus(0.22, 0.010, 16), -0.62, 1.638, 0.736);
-  // engine deck RIGHT: louvred grille + SMALL intake mushrooms both sides
-  // (fresh front read: caps r ~0.08 at x +-1.09..1.19 top 1.763 — the r1
-  // r-0.19 cap smeared 4 side cols and 6 front cols) + exhaust louvre
-  P.add('hullDark', box(0.90, 0.02, 1.10), 0.66, 1.632, 1.136);
-  for (let k = 0; k < 5; k++) P.add('hullDetail', box(0.82, 0.024, 0.055), 0.66, 1.641, 1.556 - k * 0.21);
-  // intake mushrooms (r3b instrument: the ref's tall 1.75 cap reads at
-  // x +1.10..1.14 ONLY — engine right; the left deck is flat 1.62-1.66):
-  // one tall RIGHT mushroom on the exact ref column, a flush LEFT pot.
-  P.add('hull', cylY(0.05, 0.065, 0.06, 12), 1.125, 1.664, 0.696);
-  P.add('hull', cylY(0.05, 0.05, 0.022, 12), 1.125, 1.725, 0.696);              // cap top 1.736 (ref col 1.754)
-  P.add('hull', cylY(0.05, 0.065, 0.02, 12), -1.16, 1.639, 0.696);
-  P.add('hull', cylY(0.05, 0.05, 0.012, 12), -1.16, 1.655, 0.696);
-  P.add('hullDark', box(0.28, 0.02, 0.85), 1.13, 1.634, 1.326);                  // exhaust louvre
-  for (let k = 0; k < 3; k++) P.add('hullDetail', box(0.24, 0.024, 0.05), 1.13, 1.642, 1.576 - k * 0.25);
-  // splash rib ahead of the ring + filler caps (flush band)
-  P.add('hullDetail', box(2.0, 0.03, 0.06), 0, 1.618, 1.436);
-  P.add('hullDetail', cylY(0.07, 0.07, 0.02, 10), -0.95, 1.6395, 0.236);
-  // ---- troop compartment (lids flush INSIDE the 1.687 band) ---------------
-  for (const s of [-1, 1]) {
-    P.add('hullDark', box(0.14, 0.014, 0.24), s * 0.105, 1.683, -2.034);         // lid seams on the band (r3c: seams
-    P.add('hullDetail', box(0.06, 0.03, 0.08), s * 0.15, 1.670, -2.034);         //   + hinges follow the 0.19 band)
-  }
-  // firing ports 4 LEFT / 3 RIGHT with vision blocks above (packet identity;
-  // z re-anchored x1.0613 with the warp)
-  const ports = (s: number, zs: readonly number[]) => zs.forEach((zc) => {
-    P.add('hullDark', scaledGeometryTransform(sph(0.055, 10), 0, 0, 0, 0, 0, 0, [0.6, 1, 1]), s * 1.305, 1.40, zc);
-    P.add('hullDark', box(0.05, 0.045, 0.10), s * 1.306, 1.52, zc + 0.10);      // vision block
-    P.add('hullGlass', box(0.052, 0.02, 0.08), s * 1.307, 1.525, zc + 0.10);
-  });
-  ports(-1, [-0.504, -1.144, -1.784, -2.414]);
-  ports(1, [-0.824, -1.464, -2.104]);
-  // ---- BMP-2M owner modernization package (2026-08-14) --------------------
-  // Keep the certified boat hull, fenders and complete smart-track course.
-  // The new protection is an ADDITIVE, visibly supported upper-side/glacis
-  // package: every cassette bottoms above the 1.06 m return run and seats on
-  // a continuous rail or the upper-glacis plane.  The troop firing ports are
-  // deliberately covered, as on a field-modernized protection fit.
-  for (const s of [-1, 1]) {
-    P.add('hullDetail', box(0.055, 0.10, 4.16), s * 1.325, 1.285, -0.43);        // cassette carrier, buried in sponson
-    const sideZ = [1.36, 0.78, 0.20, -0.38, -0.96, -1.54, -2.12];
-    sideZ.forEach((zc, k) => {
-      const depth = k === 0 || k === sideZ.length - 1 ? 0.48 : 0.52;
-      P.add('hull', box(0.145, 0.30, depth), s * 1.385, 1.31, zc,
-        0, s * (k < 2 ? 0.035 : k > 4 ? -0.025 : 0), 0);
-      P.add('hullDark', box(0.018, 0.035, depth - 0.06), s * 1.466, 1.31, zc);
-    });
-    P.add('hullDetail', box(0.08, 0.12, 0.36), s * 1.33, 1.30, 1.72,
-      0, -s * 0.18, 0);                                                         // forward return into shoulder
-  }
-  const glacisCassetteRows: ReadonlyArray<readonly [number, number, readonly number[]]> = [
-    [2.18, 1.505, [-0.76, -0.255, 0.255, 0.76]],
-    [2.52, 1.415, [-0.72, -0.24, 0.24, 0.72]],
-  ];
-  for (const [zc, yc, xs] of glacisCassetteRows) {
-    xs.forEach((xc, k) => {
-      const w = k === 0 || k === xs.length - 1 ? 0.42 : 0.40;
-      P.add('hull', box(w, 0.115, 0.31), xc, yc, zc, -0.255, 0, 0);
-      P.add('hullDark', box(w - 0.05, 0.018, 0.025), xc, yc + 0.055, zc + 0.155,
-        -0.255, 0, 0);                                                          // cassette edge / visible seating seam
-    });
-  }
-  // ---- stern doors: twin outward-opening leaves IN the tail band (y
-  // 1.135..1.555 over -3.26..-3.35, plan tail -3.336, bulge tips y 1.13..1.51
-  // — the r1 doors ran a full-width diagonal to -3.40 and poisoned the
-  // proc hull-span: every station slab re-phased off the ref's) -------------
-  for (const s of [-1, 1]) {
-    P.add('hull', box(0.70, 0.42, 0.05), s * 0.36, 1.345, -3.30, -0.02, 0, 0);  // door leaf y 1.135..1.555: the
-                                                                                //   tail columns must stay >0.30 y-
-                                                                                //   thick under ANY trace grouping
-                                                                                //   (dims body filter) so the read
-                                                                                //   holds the published 6.72
-    P.add('hull', scaledGeometryTransform(sph(0.26, 14, Math.PI / 2), 0, 0, 0, Math.PI / 2, 0, 0, [1, 0.80, 0.13]),
-      s * 0.36, 1.32, -3.325);                                                  // fuel-cell bulge, tip -3.368 (just
-                                                                                //   proud of the leaf; ref's own tail
-                                                                                //   pixels light -3.362 too)
-    P.add('hullDark', box(0.04, 0.40, 0.055), s * 0.745, 1.34, -3.28, -0.073, 0, 0); // hinge posts (plan 0.73..0.81)
-    P.add('hullDark', box(0.15, 0.07, 0.04), s * 0.93, 1.40, -3.247);           // taillights on the corner caps
-  }
-  P.add('hullDark', box(0.03, 0.40, 0.06), 0, 1.345, -3.295, -0.02, 0, 0);      // center door seam
-  P.add('hullDark', xform(cylX(0.045, 0.05, 8), 0, 0, 0, 0, 0, Math.PI / 2), -0.30, 1.32, -3.295); // door firing port
-  P.add('hullDetail', cylY(0.04, 0.04, 0.08, 8), 0.55, 1.20, -3.30, Math.PI / 2, 0, 0); // door handle
-  // ---- fittings (§B3 census + §I workflow) ---------------------------------
-  {
-    const cable = FITTINGS.towCable({
-      mats: P.mats, eyes: false, seed: 3,
-      pts: [[-0.95, 1.50, 2.096], [-0.15, 1.38, 2.646], [0.85, 1.46, 2.306]],
-    });
-    P.hullG.add(cable);
-    const lampL = FITTINGS.lightCluster({ nightKind: 'headlight', mats: P.mats, pods: 2, spacing: 0.14, r: 0.05, rake: -0.22, seed: 2 });
-    lampL.position.set(-1.05, 1.415, 2.516);
-    P.hullG.add(lampL);
-    const lampR = FITTINGS.lightCluster({ nightKind: 'headlight', mats: P.mats, pods: 2, spacing: 0.14, r: 0.05, rake: -0.22, seed: 5 });
-    lampR.position.set(1.05, 1.415, 2.516);
-    P.hullG.add(lampR);
-    for (const s of [-1, 1]) {
-      P.add('hullDetail', box(0.30, 0.16, 0.15), s * 1.05, 1.405, 2.45, -0.22, 0, 0);
-      P.add('hullDark', box(0.34, 0.035, 0.05), s * 1.05, 1.48, 2.44, -0.22, 0, 0);
-    }
-    // NOTE r1: no whip antenna — the print carries none and a 0.6 m whip cost
-    // 0.35-err columns in side_hull (curve masks see thin geometry even when
-    // the dims 12%-band filter does not). Antenna BASE POT only, flattened
-    // INTO the troop band (r2: the warped deck line is 1.657-1.687 here — a
-    // proud pot printed +0.06 on two columns).
-    P.add('hullDark', cylY(0.03, 0.04, 0.04, 10), 1.20, 1.665, -2.024);
-    P.add('hullDark', cylY(0.018, 0.018, 0.022, 8), 1.20, 1.696, -2.024);
-    const links = FITTINGS.spareTrackLinks({ mats: P.mats, links: 3, width: 0.30, pitch: 0.15, seed: 7 });
-    links.position.set(1.38, 1.272, -2.60);                                     // laid FLAT on the rear plank
+    const lz = 2.444, lift = 0.03;
+    links.position.set(-0.62, BRADLEY_GLACIS.yAt(lz) + BRADLEY_GLACIS.normalOutward.y * lift, lz + BRADLEY_GLACIS.normalOutward.z * lift);
     P.hullG.add(links);
+    buildRunningGear(P, { ...BRADLEY_GEAR, wheelZs: [...BRADLEY_GEAR.wheelZs],
+      rollers: BRADLEY_GEAR.rollers.map((r) => ({ ...r })) });
+  };
+  buildBradleyRunningGearStage1();
+  yield 'buildBradleyRunningGearStage1';
+}
+/** The family's hull with no turret group, drained (see buildBradleyHullSteps). */
+export function buildBradleyHull(P: Modern3BuilderPort): void {
+  drainTankBuild(buildBradleyHullSteps(P));
+}
+
+function* buildBradleyFamilySteps(P: Modern3BuilderPort): TankProfileBuild {
+  const { cylX, cylZ, buildGun } = KIT;
+  yield* buildBradleyHullSteps(P);
+  addBradleyTurretShell(P);
+  yield 'buildBradleyTurretStage1';
+  addBradleyTurretKit(P);
+  addBradleyTowLauncher(P);
+  // ---- 25 mm M242 on the source's gun line (2.525 m, right of the turret's centre) to its own muzzle (z 2.37) -----
+  // The trunnion drum turns on its own axis and fills the bay behind the block; the block's rear corners stay inside it.
+  P.addGunExtra(cylX(0.17, 0.30, P.q ? 24 : 14), 0, 0, 0);
+  P.addGunExtra(KIT.box(0.26, 0.22, 0.44), 0, -0.01, 0.34);
+  P.addGunExtra(cylZ(0.078, 0.30, P.q ? 20 : 12), 0, 0, 0.70);
+  buildGun(P, { len: 0.70, r: 0.038, baseR: 0.075 });
+  P.addGunExtra(cylZ(0.038, BRADLEY_MUZZLE_Z - 0.66 - 0.15, 28), 0, 0, (0.66 + BRADLEY_MUZZLE_Z - 0.15) / 2);
+  P.muzzleZ = BRADLEY_MUZZLE_Z;
+  yield 'buildBradleyTurretStage2';
+  P.add('gunDark', cylZ(0.046, 0.16, 12), 0, 0, BRADLEY_MUZZLE_Z - 0.08);           // flash suppressor
+  P.add('gunDark', cylZ(0.026, 0.012, 12), 0, 0, BRADLEY_MUZZLE_Z - 0.0055);        // dark bore disc on its face
+  P.topY = 1.05;
+}
+
+export function buildBradley(...args: Parameters<typeof buildBradleySteps>): void {
+  drainTankBuild(buildBradleySteps(...args));
+}
+
+// ============================ 268: the Bradley turret (source-measured) ===================================
+// The registered source's turret (docs/references/tanks/m2a2_bradley.md): the ring 0.14 m right of the hull centre
+// (−X) at z −0.40 on the 2.06 deck; walls to the 2.94–2.97 roof; a forward beak at the gun line; the gun right of the
+// turret's centre on the 2.525 m line; the TOW launcher erect on the LEFT (+X) side, its box over x 0.75..1.37 m and
+// y 2.75..3.30; the stowage bin on the right (−X); the antenna mast at the right rear. Turret-local frame: ring plane y 0,
+// +z forward (turretPivot [−0.14, 2.06, −0.40]). Below 0.22 m the shell keeps inside the raised troop roof's 1.21 m
+// reach and above the engine-deck raise, so nothing low meets the deck as it turns. 269: the M3A3's A3 turret
+// (profiles/bradleyA3Turret.ts) stands on this same shell, gun and launcher (the A3 kept the A2 turret's structure).
+export const BRADLEY_TURRET = Object.freeze({
+  rearZ: -1.20, faceZ: 0.70, beakZ: 1.15,
+  // the source's roof plate stands at 2.83 (0.77 over the ring) behind a 3 cm chamfer from the walls' 2.79 tops; its
+  // hatch rings rise to 2.93-2.99 and the sight head to 3.19
+  bottomY: 0.12, rearBottomY: 0.24, chineY: 0.32, edgeY: 0.73, roofY: 0.77,
+  bottomHalfW: 0.86, halfW: 0.98, edgeHalfW: 0.96, roofHalfW: 0.78,
+  beakBottomY: 0.43, beakTopY: 0.50, beakHalfW: 0.70,
+  // the source's shell is off its ring: the left (+X) wall stands 0.70 m off the hull's centre (0.84 from the pivot),
+  // the right (−X) wall 1.10 (0.98), so every +X half-width is the −X one less this inset
+  plusInset: 0.14,
+  // the M242 bay between the cheeks (gun axis x −0.06): the mantlet's −9..+30 sweep stays inside it
+  bayLeftX: -0.24, bayRightX: 0.12,
+});
+// The 25 mm muzzle (gun frame): the source's own muzzle at world z 2.37.
+const BRADLEY_MUZZLE_Z = 2.17;
+// The TOW launcher as the source carries it erected (turret frame): box and its two side-by-side tubes; built stowed
+// (addBradleyTowLauncher folds it about the box's inner lower edge x0, y0).
+const BRADLEY_TOW = Object.freeze({ x0: 0.89, x1: 1.51, y0: 0.84, y1: 1.27, z0: -0.70, z1: 0.60, tubeY: 1.055,
+  tubeXs: [1.05, 1.35] as const, plateZ: 0.56 });
+
+function bradleyTurretRing(bottomHalfW: number, halfW: number, edgeHalfW: number, roofHalfW: number,
+  bottomY: number, chineY: number, edgeY: number, roofY: number): Array<[number, number]> {
+  const i = BRADLEY_TURRET.plusInset;
+  return [[-bottomHalfW, bottomY], [bottomHalfW - i, bottomY], [halfW - i, chineY], [edgeHalfW - i, edgeY],
+    [roofHalfW - i, roofY], [-roofHalfW, roofY], [-edgeHalfW, edgeY], [-halfW, chineY]];
+}
+
+// One cheek of the beak: a welded wedge from the wall face forward to the beak edge; its inner face is the gun bay's.
+// Its floor stays level (bottomY) to the stowage bin's nose (z 0.80) before it rises to the beak: rising from 0.72, the
+// right cheek's underside roofed a 2-4 cm slot over the bin's nose (roof-pocket census, 268 round 4: 200 cm2).
+const BRADLEY_CHEEK_KNEE_Z = 0.80;
+function bradleyTurretCheek(side: number): THREE.BufferGeometry {
+  const T = BRADLEY_TURRET, knee = BRADLEY_CHEEK_KNEE_Z;
+  const inner = side > 0 ? T.bayRightX : -T.bayLeftX, inset = side > 0 ? T.plusInset : 0;
+  const lower = (z: number) => z <= knee ? T.bottomY : T.bottomY + (T.beakBottomY - T.bottomY) * (z - knee) / (T.beakZ - knee);
+  const upper = (z: number) => z <= T.faceZ ? T.roofY : T.roofY - (T.roofY - T.beakTopY) * (z - T.faceZ) / (T.beakZ - T.faceZ);
+  const outer = (z: number) => (z <= 0.66 ? T.halfW : T.halfW - (T.halfW - T.beakHalfW) * (z - 0.66) / (T.beakZ - 0.66)) - inset;
+  const station = (z: number) => {
+    const yb = lower(z), yt = upper(z), xo = outer(z), h = yt - yb;
+    const right: Array<[number, number]> = [[inner, yb], [xo - 0.12, yb], [xo, yb + 0.28 * h],
+      [xo - 0.02, yb + 0.91 * h], [xo - 0.08, yt], [inner, yt]];
+    return { z, ring: side > 0 ? right : right.map(([x, y]) => [-x, y] as [number, number]).reverse() };
+  };
+  return sectionSolid([0.62, 0.72, knee, 0.94, T.beakZ].map(station), { sideQuadDiagonal: 'convex' });
+}
+
+/** A cheek's upper front plate (turret frame, side +1 the left): its inner edge by the gun bay, its outer edge and top
+ *  surface by z, its slope and outward normal (0, nY, nZ), and `at` a point `lift` off the cheek's surface along that
+ *  normal. The ODS appliqué and the A3's reactive tiles (profiles/bradleyA3Turret.ts) seat on it. */
+export function bradleyCheekPlateFrame(side: number) {
+  const T = BRADLEY_TURRET;
+  const inner = (side > 0 ? T.bayRightX : -T.bayLeftX) + 0.03;
+  const slope = Math.atan((T.roofY - T.beakTopY) / (T.beakZ - T.faceZ));
+  const nY = Math.cos(slope), nZ = Math.sin(slope);
+  const topY = (z: number) => T.roofY - (T.roofY - T.beakTopY) * (z - T.faceZ) / (T.beakZ - T.faceZ);
+  const outerX = (z: number) => T.halfW - (T.halfW - T.beakHalfW) * (z - 0.66) / (T.beakZ - 0.66) - 0.12
+    - (side > 0 ? T.plusInset : 0);
+  const at = (x: number, z: number, lift: number): [number, number, number] => [side * x, topY(z) + nY * lift, z + nZ * lift];
+  return { inner, slope, nY, nZ, topY, outerX, at, z0: 0.74, z1: 1.08, thickness: 0.035 };
+}
+
+// ODS appliqué bolted on a cheek's upper front plate: 35 mm proud on the plate's own plane, two rows of three bolts.
+function bradleyTurretCheekPlate(side: number): { plate: THREE.BufferGeometry; bolts: THREE.BufferGeometry } {
+  const { inner, slope, outerX, at } = bradleyCheekPlateFrame(side);
+  const [z0, z1] = [0.74, 1.08], t = 0.035;
+  const plate = orientedSlab(
+    at(inner, z1, -0.005), at(outerX(z1), z1, -0.005), at(outerX(z0), z0, -0.005), at(inner, z0, -0.005),
+    at(inner, z1, t), at(outerX(z1), z1, t), at(outerX(z0), z0, t), at(inner, z0, t));
+  const bolts: THREE.BufferGeometry[] = [];
+  for (const z of [z0 + 0.06, z1 - 0.06]) {
+    for (let k = 0; k < 3; k++) {
+      const x = inner + 0.06 + (outerX(z) - inner - 0.12) * k / 2;
+      bolts.push(KIT.xform(KIT.cylY(0.018, 0.018, 0.018, 6), ...at(x, z, t + 0.004), slope, 0, 0));
+    }
   }
-  shovelTool(P, -1.42, 1.238, 2.42, 0.9);                                       // pioneer tools, sunk into the plank
-  stowage(P, 'hullCloth', rng, [[-1.42, 1.278, -2.62, 0.20, 0.07, 0.66]]);      // low duffel, under the fender line
-  // ---- running gear: FRONT sprocket + REAR idler, both raised (§B6).
-  // r3: idler re-seated -2.554 -> -2.44 (+0.114 registration law — the r2
-  // seat rode the ref's RAW wrap line and the gate read the wrap 0.08-0.16
-  // deep over 5 stern-ramp columns). Post-shift wrap line vs the mapped ref
-  // covered-run: +0.02..+0.05. Sprocket keeps the covered-run kiss; the
-  // certified §B6 wrap-bulge residual stays 2-3 approach-ramp columns.
-  buildRunningGear(P, {
-    style: 'rubber', wheelR: 0.30, wheelW: 0.16, xc: 1.205, dishR: 0.82,
-    wheelZs: [1.506, 0.786, 0.066, -0.654, -1.374, -2.094],
-    sprocket: { z: 2.256, y: 0.80, r: 0.26 }, idler: { z: -2.44, y: 0.60, r: 0.24 },
-    rollers: [[1.086, 1.00], [-0.194, 1.00], [-1.414, 1.00]].map(([z, y]) => ({ z, y, r: 0.07 })),
-    trackW: 0.30, topY: 1.06, arms: true, paintedEnds: true,
-    contactZF: 1.566, contactZR: -2.094,                                          // pin the patch at the ref's own
-  });                                                                            // contact ends (default overhung
-                                                                                 // wheelR*0.5 past the last wheel)
-  // ---- conical two-man turret, ring plane 1.66 at hull z 0 (WARPED dome:
-  // plan ellipse x-radius ~1.02 / z-radius ~1.05; front wall rises
-  // (1.0,1.66)->(0.95,2.0) — the r1 revolution profile was 0.15-0.2 low at
-  // the shoulders in front view, so the base wall is steepened and the
-  // whole solid z-stretched with the print) ---------------------------------
-  // r3 REGISTRATION RE-SEAT (+0.114 law): the gate samples proc at
-  // ref_z+0.114, so every turret element authored at the ref's RAW line in
-  // r2 read ~0.1 aft. Basket/riser/crest/stack shift +0.08..+0.10; the dome
-  // z-radius shrinks 1.045 -> 0.97 (its smooth 30-seg plan overhung the
-  // print's faceted dome at the diagonals AND its rear rim lit 2 cover
-  // columns past the mapped ref rear falloff).
-  P.add('turret', scaledGeometryTransform(cylY(0.90, 0.915, 0.05, 30), 0, 0, 0, 0, 0, 0, [1, 1, 0.85]), 0, -0.02, 0.02);
-  P.add('turret', scaledGeometryTransform(lathe([
-    [0.93, 0.0], [0.948, 0.06], [0.955, 0.16], [0.948, 0.25], [0.93, 0.35],
-    [0.775, 0.385], [0.625, 0.425], [0.455, 0.45], [0.23, 0.485], [0.0, 0.50],
-  ], 30), 0, 0, 0, 0, 0, 0, [1.02, 1, 1.031]), 0, 0, 0.01);                    // warped cone (z-scale 1.031: the
-                                                                                //   r4 profile's 0.955 max radius
-                                                                                //   needs it — rear extreme -0.9746
-                                                                                //   back inside the r3 legal window
-                                                                                //   [-0.975,-0.972] (slab-4's 1.86
-                                                                                //   painter; st4 topPct hit 12.3
-                                                                                //   when the re-cut left it -0.963);
-                                                                                //   ONLY legal window — rear rim
-                                                                                //   stays inside proc slab 4
-                                                                                //   (<= -0.972, its 1.86-top painter)
-                                                                                //   AND clear of the side -1.02
-                                                                                //   cover column (>= -0.975))
-                                                                                // r4 DOME RE-CUT (the ±1.04 order,
-                                                                                //   instrumented): the r3 wall
-                                                                                //   (1.0149 max at world 1.72) lit
-                                                                                //   the ±1.01 front cols where the
-                                                                                //   print's faceted dome is CLEAR
-                                                                                //   until y 1.735, and read only
-                                                                                //   1.898 at ±0.973 where the print
-                                                                                //   wall rises 1.735..2.004. New
-                                                                                //   barrel profile: max 0.9741 at
-                                                                                //   world 1.82 (clears the ±1.01
-                                                                                //   window by 18 mm), wall spans
-                                                                                //   ~1.71..1.96 at ±0.973, and the
-                                                                                //   z-extreme 0.9731 keeps the r3
-                                                                                //   slab-4/side-col legal window.
-  P.add('turret', scaledGeometryTransform(cylY(0.56, 0.56, 0.78, 20), 0, 0, 0, 0, 0, 0, [1, 1, 0.9964]), 0, -0.39, 0.113); // basket z -0.445..+0.671
-                                                                                //   (r3d: both edges pulled INSIDE
-                                                                                //   trace-column bounds — the AA-lit
-                                                                                //   partial columns at ±0.72/-0.49
-                                                                                //   read junk bottoms, §C boundary law)
-                                                                                // r4 NEGATIVE (banked): two basket
-                                                                                //   re-spans (0.79-scale front-trim;
-                                                                                //   1.0536 symmetric) cratered
-                                                                                //   turret_side 84.9 -> 69.9/79.2 —
-                                                                                //   the two ~0.2 residual cols at
-                                                                                //   ±0.6 are the certified price of
-                                                                                //   the print's lumpy basket read;
-                                                                                //   the r3d span is the measured
-                                                                                //   optimum. DO NOT RE-SPAN.
-  // rear roof riser (crown +0.08 re-seat: crest band lands at proc
-  // -0.68..-0.51 = the ref's own 2.14 cols -0.79..-0.64 mapped +0.114)
-  P.add('turret', box(1.36, 0.415, 0.30), 0, 0.2075, -0.65);
-  P.add('turret', box(1.20, 0.075, 0.175), 0, 0.4535, -0.605);
-  // mantlet boss (the ref's plan root blob x +-0.25 to z 1.13) + coax PKT
-  // housing RIGHT (ref right-front plan lobe to z 1.17) + sight drum LEFT
-  P.add('turret', box(0.50, 0.26, 0.30), 0, 0.22, 0.86);                        // (r3c: boss front 1.04 — the ref
-  P.add('turretDark', box(0.10, 0.10, 0.10), 0.20, 0.255, 0.86);                //   plan front line at x<=0.25 is
-  P.add('turretDark', cylZ(0.028, 0.34, 8), 0.20, 0.255, 0.87);                 //   0.97, not the r2 1.13 read)
-                                                                                // coax PKT, tip 1.07
-  P.add('turretDetail', cylZ(0.05, 0.14, 10), -0.28, 0.30, 0.90);               // gunner day sight, tip 0.97
-  P.add('turretDark', cylZ(0.04, 0.02, 10), -0.28, 0.30, 0.975);
-  // commander cupola RIGHT (r3: tiers dropped a further 0.075 — the ref
-  // front saddle climbs 2.105@x0.2 / 2.14@0.24-0.31 / 2.17@0.34; the r2
-  // 2.25-flat stack owned the x 0.16-0.30 front-saddle order) + TKN-3 head
-  // at the ref's own 2.286 x 0.59..0.73
-  // see-through round 2026-08-08 SADDLE TRUE-UP: co-axial tiers are a
-  // front-view RECTANGLE — every covered column read the full 2.178 top
-  // and the r3 saddle targets above never landed (front col 0.2 paid
-  // +0.073, the standing p95 payer; 0.24-0.31 paid +0.04). Tiers 2-3 now
-  // step EAST (0.44/0.46, r 0.20/0.21) so each ref column reads its own
-  // tier line: 2.105@0.20 (tier-1 top), 2.1425@0.24-0.31, 2.1665@0.34+.
-  // Side/plan free: the hatch lid (2.186, z to 0.065) and housing own the
-  // side trace over the cupola z-band; tier-1 (r 0.285) stays plan-widest.
-  P.add('turret', cylY(0.24, 0.285, 0.09, 18), 0.38, 0.40, -0.11);
-  P.add('turret', cylY(0.20, 0.20, 0.04, 18), 0.44, 0.4625, -0.11);
-  P.add('turret', cylY(0.21, 0.21, 0.024, 18), 0.46, 0.4945, -0.11);
-  P.add('turret', box(0.06, 0.14, 0.06), 0.64, 0.475, 0.16);                    // TKN-3 mount stalk
-  P.add('turret', box(0.13, 0.085, 0.16), 0.66, 0.585, 0.20);                   // TKN-3 binocular head, top 2.288
-  P.add('turretGlass', box(0.10, 0.03, 0.02), 0.66, 0.598, 0.27);
-  P.add('turret', cylY(0.235, 0.235, 0.036, 16), -0.42, 0.49, -0.17);           // gunner hatch lid, top 2.168 (r3:
-  P.add('turretDark', torus(0.235, 0.011, 16), -0.42, 0.510, -0.17);            //   x -0.35 -> -0.42 — its 2.186 rim
-                                                                                //   carries the ref's 2.17 front
-                                                                                //   shelf out to x -0.65)
-  P.addEquipment('turret', box(0.16, 0.10, 0.18), -0.33, 0.46, 0.26);                    // BPK sight hood, top 2.17
-  P.add('turretGlass', box(0.12, 0.035, 0.02), -0.33, 0.48, 0.355);
-  // right-front OU-3GA2 spotlight housing (ref plan lobe x 0.49..0.66 to
-  // z 0.98, side band 2.03-2.09 over z 0.76..0.98) + left mirror lug (ref
-  // front 2.029 @ x -0.79..-0.92, plan left lobe to z 0.77)
-  P.add('turret', box(0.16, 0.13, 0.22), 0.58, 0.36, 0.78);                     // (r4: z 0.87 -> 0.78 — the lens at
-  P.add('turretDark', cylZ(0.052, 0.02, 12), 0.58, 0.38, 0.895);                //   0.985 overran the fresh ref plan
-                                                                                //   front 0.83 on the 0.49-0.65
-                                                                                //   cols; the r2 "lobe to z 0.98"
-                                                                                //   read was the mirror-bug class)
-  for (const s of [-1, 1]) {                                                    // shoulder lugs BOTH sides (ref
-    P.add('turret', box(0.23, 0.10, 0.30), s * 0.775, 0.32, 0.32);              // front band 2.0-2.03 x 0.66..0.89;
-    P.add('turretDark', box(0.10, 0.06, 0.03), s * 0.775, 0.33, 0.475);         // plan lobes end rest-z ~0.50)
+  return { plate, bolts: KIT.mergeAll(bolts) };
+}
+
+// The right-wall stowage bin (turret frame): inner face inside the wall, a floor chamfered up to the upright outer face,
+// a lid sloping up to the wall; the front quarter tapers into the cheek. Floor 0.14 (world 2.20): 5.5 cm over the engine-deck raise
+// (2.145) where its 0.99..1.64 m sweep crosses it; the troop roof (2.24) lies 1.70 m and more from the pivot.
+const BRADLEY_BIN = Object.freeze({ innerX: -0.94, outerX: -1.35, bottomY: 0.14, shoulderY: 0.38, lidY: 0.62,
+  lidInnerX: -1.08, z0: -0.55, z1: 0.58, noseZ: 0.80, noseX: -1.00 });
+function bradleyStowageBin(): THREE.BufferGeometry {
+  const B = BRADLEY_BIN;
+  const ring = (outer: number, lidInner: number): Array<[number, number]> => [[Math.max(outer, -1.10), B.bottomY],
+    [B.innerX, B.bottomY], [B.innerX, B.lidY], [lidInner, B.lidY], [outer, B.shoulderY], [outer, B.bottomY + 0.10]];
+  return sectionSolid([
+    { z: B.z0, ring: ring(B.outerX, B.lidInnerX) },
+    { z: B.z1, ring: ring(B.outerX, B.lidInnerX) },
+    { z: B.noseZ, ring: ring(B.noseX, -0.96) },
+  ], { sideQuadDiagonal: 'convex' });
+}
+
+export function addBradleyTurretShell(P: Modern3BuilderPort): void {
+  const T = BRADLEY_TURRET;
+  const { box } = KIT;
+  const ring = (bottomY: number) => bradleyTurretRing(T.bottomHalfW, T.halfW, T.edgeHalfW, T.roofHalfW, bottomY, T.chineY, T.edgeY, T.roofY);
+  P.add('turret', sectionSolid([
+    { z: T.rearZ, ring: bradleyTurretRing(0.66, 0.84, 0.86, 0.70, 0.26, 0.40, 0.69, 0.73) },
+    { z: T.rearZ + 0.08, ring: ring(T.rearBottomY) },
+    { z: -0.72, ring: ring(T.rearBottomY) },
+    { z: -0.40, ring: ring(T.bottomY) },
+    { z: T.faceZ, ring: ring(T.bottomY) },
+  ], { sideQuadDiagonal: 'convex' }));
+  for (const side of [-1, 1]) {
+    P.add('turret', bradleyTurretCheek(side));
+    P.add('turret', bradleyTurretCheekPlate(side).plate);
   }
-  // dome shoulder handrails (ref side band 2.065-2.095 over z 0.81..1.03)
-  P.add('turretDetail', box(0.03, 0.03, 0.22), 0.58, 0.38, 0.92);               // (r4: x 0.65 -> 0.58 — the rails'
-                                                                                //   z 1.03 tips printed the plan
-                                                                                //   ±0.64 cols 0.2 past the ref's
-                                                                                //   0.80 front line; inboard they
-                                                                                //   still paint the side 2.065-2.095
-                                                                                //   band (side sees any x))
-  // §B2 left-rail seat (see-through round 2026-08-08): the RIGHT rail's
-  // rear end embeds in the OU-3GA2 housing, but the LEFT rail hovered in
-  // free air (dome plan at z 0.92 spans only x +-0.35 — the rail was a
-  // pure ref-band painter and read as a 619px -T / 98px full-view island
-  // at yaw 45). A gunner's stowage bin mirrors the spotlight mass: dome
-  // flank laps its inner-lower corner (dome reaches x -0.55 at y 0.35,
-  // z 0.78), front 0.80 respects the ref's 0.77 left plan lobe (+AA), lid
-  // seam on top (§B3 named-thing tell). The rail lengthens rearward
-  // (z 0.76..1.03) to embed in the bin — its certified 0.81..1.03 side
-  // band + plan tips are unchanged; the new 0.76..0.81 paint hides inside
-  // the ref's own 2.03-2.09 spotlight side band.
-  P.add('turret', box(0.14, 0.11, 0.20), -0.58, 0.355, 0.70);
-  P.add('turretDark', box(0.12, 0.014, 0.16), -0.58, 0.405, 0.70);
-  P.add('turretDetail', box(0.03, 0.03, 0.27), -0.58, 0.38, 0.895);
-  // plan-widest handle stubs (the ref's x +-1.02..1.05 sliver at z 0.10..0.14)
-  P.add('turretDetail', box(0.05, 0.03, 0.09), 0.99, 0.135, 0.12);              // (r4: the ref's ±1.01 front-col
-  P.add('turretDetail', box(0.05, 0.03, 0.09), -0.99, 0.135, 0.12);             //   islands read y 1.775..1.808 at
-                                                                                //   x <= 1.015 — the r2 stubs sat
-                                                                                //   0.04 wider and 0.07 lower and
-                                                                                //   lit the ±1.045 cols the print
-                                                                                //   keeps clear)
-  // KONKURS launcher (THE BMP-2 tell) — r3: whole stack +0.08 (the +0.114
-  // sampling law; the r2 seat rode the ref's raw z lines). Tube top 2.39,
-  // muzzle ring to 2.40; stack band now proc -0.48..+0.18, matching the
-  // ref's 2.387 band -0.565..-0.07 sampled at +0.114.
-  // r3b STATION-LAW CAP on the shift: +0.015 only (not the side-ideal
-  // +0.08) — the tube's REAR CAP must stay inside proc station slab 5
-  // (<= -0.483 world; the slab-5 top IS the 2.39 tube — pulling it out
-  // cost topPct 9.3, the r2 packet's proc-fractional law). The muzzle
-  // ring still lands on the side row's mapped 2.405 column.
-  P.add('turretDetail', box(0.12, 0.14, 0.13), 0.05, 0.50, -0.385);             // pedestal
-  P.add('turretDetail', box(0.10, 0.06, 0.09), 0.05, 0.60, -0.315);             // yoke
-  P.add('turretDark', xform(cylZ(0.072, 0.66, 12), 0, 0, 0, -0.02, 0, 0), 0.05, 0.655, -0.175); // 9M113 tube
-  P.add('turretDark', xform(cylZ(0.10, 0.05, 12), 0, 0, 0.33, -0.02, 0, 0), 0.06, 0.655, -0.175); // muzzle ring
-  P.add('turretDetail', xform(cylZ(0.076, 0.04, 12), 0, 0, -0.32, -0.02, 0, 0), 0.05, 0.655, -0.175); // rear cap
-  // §B2 NO-AIR cradle riser (see-through round 2026-08-08): the 9M113 tube
-  // rode ONLY the -0.385 pedestal point — dome-to-tube air forward of the
-  // yoke stayed flood-enclosed (pedestal rear / TKN-3 front / housing west)
-  // in every side view. Real 9P135M cradle base: the pedestal column
-  // carried forward under the rail AND bridged west to the sight-housing
-  // wall (r2: the narrow -0.01..0.11 riser closed yaw-0 but the riser-to-
-  // housing x-channel flood-enclosed at yaw 45/90 — 1374px y45-side-l-T).
-  // GATE RECEIPT (r5-r7, banked per §K): the print's OWN launcher floats —
-  // ref front cols -0.27..-0.04 read 2.15-2.18 (dome/lid line) under its
-  // 2.39 tube, so the §5.18 closure is an owner-law-over-print trade paid
-  // on those columns. MEASURED LADDER: flat 2.25 bridge -> 81/194px seam
-  // wedges survive (-T); flat 2.29 -> ALL views sweep 0 but front_whole
-  // 84 -> 82.5 (-1.5, over the hold-or-improve budget); r5 raked wedge
-  // (2.181 -> 2.25) re-opened the pocket 557px (any surface under the
-  // 2.243 tube chord floods at some yaw); belly-pan bottom true-up was
-  // measurement-invisible (the front bot line is the r3-certified stern
-  // ledge peeking under the tub). r7 splits the seal: WEST SLAB tops
-  // 0.585 (2.245 — 2 mm over the tube chord, the minimum sealing plane)
-  // across x -0.28..-0.02, and the under-tube CRADLE alone carries the
-  // 0.63 (2.29) chord burial, hidden inside the tube's own 2.387 front
-  // silhouette (x -0.02..0.12). z -0.46..-0.15 pedestal line to housing
-  // band; bottoms 0.43 (2.09) buried in the dome (2.100 worst corner);
-  // the hatch-lid east rim butts flush into the slab flank.
-  // r8 FINAL SHAPE — the measured frontier (full ladder in the packet):
-  // every lower/split/raked variant (2.245 slab, slab+cradle step, step
-  // chamfer) left a 110-557px pocket at SOME yaw between the housing
-  // wall, the tube flank arc and the MG silhouette — the channel only
-  // dies with the flat 2.29 cradle deck across the full strip. That deck
-  // pays 4-6 front columns (ref reads 2.151-2.181 there: THE PRINT'S OWN
-  // LAUNCHER FLOATS — §5.18 owner law over print, §B7 class; measured
-  // whole 84.0 -> ~82.9 net of the cupola true-up above). Trade flagged
-  // for ratification; the zero-cost route is a §E launcher re-seat warp
-  // on the oracle. Revert line if the tolerance is ruled binding:
-  // box(0.26,0.155,0.31)@(-0.15,0.5075,-0.305) + box(0.14,0.20,0.31)@
-  // (0.05,0.53,-0.305) = sweep-clean-except-193px-y90-fql-T at 83.2.
-  P.add('turretDetail', box(0.39, 0.20, 0.31), -0.085, 0.53, -0.305);
-  P.add('turretDetail', box(0.09, 0.09, 0.05), -0.26, 0.66, -0.125);            // IR sight stub (ref left-stack
-                                                                                //   east flank 2.37 @ x -0.23;
-                                                                                //   see-through round 2026-08-08:
-                                                                                //   widened west -0.265 -> -0.305
-                                                                                //   to lap the housing wall (-0.27)
-                                                                                //   — the 5 mm x-gap read as a
-                                                                                //   509px floating island at yaw
-                                                                                //   90; east flank -0.215 holds
-                                                                                //   the ref column)
-  // 902V smoke: 3+3 on the front cheeks — fresh plan read: the print's
-  // front bumps live at x +-0.33..0.49 reaching z ~1.0 (the r1 +-0.58 seat
-  // was a column off outboard)
+  // gun-bay floor between the cheeks, outside the mantlet's swept envelope; the bay stays open above the mantlet, as the
+  // source's is (268 round 4: the 14 cm roof lip that stood over it here, which the source does not carry, roofed a 10 cm
+  // slot over the mantlet's sweep: roof-pocket census, 432 cm2)
+  const bayX = (T.bayLeftX + T.bayRightX) / 2, bayW = T.bayRightX - T.bayLeftX;
+  P.add('turret', box(bayW, 0.10, 0.30), bayX, T.bottomY + 0.05, 0.84);
+  P.add('turretDark', box(0.06, 0.05, 0.08), bayX - 0.20, 0.52, 1.03);                     // M240C coax port
+  // round 3: the floor under the right wall stays level (0.12) where the shell's floor rises aft to the rear's 0.24,
+  // closing the pocket over the collar's rim there (roof-pocket census); round 4: in to x -0.44, over the collar's rim
+  // (from -0.60 it left a 2 cm slot between its inner face and the collar: 68 cm2)
+  P.add('turret', box(0.50, 0.12, 0.32), -0.69, T.bottomY + 0.06, -0.56);
+  P.turretG.userData.bradleyA2TurretClosureReceipt = Object.freeze({
+    revision: 'source-turret-r3',
+    roofY: T.roofY,
+    shell: Object.freeze({ rearZ: T.rearZ, faceZ: T.faceZ, beakZ: T.beakZ, halfWidthM: T.halfW, plusInsetM: T.plusInset,
+      bottomY: T.bottomY, rearBottomY: T.rearBottomY }),
+    gunBay: Object.freeze({ leftX: T.bayLeftX, rightX: T.bayRightX }),
+    // the source's erected box and its pivot; built stowed (folded 90° out and down about the pivot)
+    towLauncher: Object.freeze({ ...BRADLEY_TOW, tubeXs: [...BRADLEY_TOW.tubeXs], pose: 'stowed',
+      pivot: Object.freeze([BRADLEY_TOW.x0, BRADLEY_TOW.y0]),
+      stowedMouths: Object.freeze(BRADLEY_TOW.tubeXs.map((x) => Object.freeze([...bradleyTowStowed(x, BRADLEY_TOW.tubeY),
+        BRADLEY_TOW.plateZ + 0.04]))) }),
+    stowageBin: Object.freeze({ innerX: BRADLEY_BIN.innerX, outerX: BRADLEY_BIN.outerX, bottomY: BRADLEY_BIN.bottomY }),
+  });
+}
+
+/** The commander's station on the turret's RIGHT, the A2's and the A3's: raised ring, hatch lid, four vision blocks round
+ *  its front (source: its ring to 2.975 over world x −0.91..−0.30, z −1.15..−0.35). */
+export function addBradleyCommanderStation(P: Modern3BuilderPort): void {
+  const T = BRADLEY_TURRET;
+  const { cylY, periscope } = KIT;
+  P.add('turret', cylY(0.31, 0.33, 0.13, P.q ? 22 : 14), -0.42, T.roofY + 0.055, -0.40);
+  P.add('turretDetail', cylY(0.28, 0.29, 0.04, P.q ? 22 : 14), -0.42, T.roofY + 0.14, -0.40);
+  for (const a of [-0.9, -0.3, 0.3, 0.9]) {
+    periscope(P, 'turretDetail', -0.42 + 0.31 * Math.sin(a), T.roofY + 0.085, -0.40 + 0.31 * Math.cos(a), a);
+  }
+}
+
+/** The stowage bin low on the turret's right wall (source: out to world x −1.50 over y 2.20..2.42, its lid sloping up to
+ *  the wall at 2.68, z −0.95..0.30 tapering into the cheek), its lid seam and two latches. */
+function addBradleyStowageBin(P: Modern3BuilderPort): void {
+  const { box } = KIT;
+  P.add('turret', bradleyStowageBin());
+  const B = BRADLEY_BIN;
+  P.add('turretDark', box(0.014, 0.016, B.z1 - B.z0 - 0.08), B.outerX - 0.008, B.shoulderY, (B.z0 + B.z1) / 2 - 0.08);
+  for (const z of [-0.20, 0.30]) P.add('turretDetail', box(0.03, 0.06, 0.07), B.outerX - 0.012, (B.bottomY + B.shoulderY) / 2, z);
+}
+
+/** The 2x4 smoke dischargers on the cheek fronts (§6.5). */
+export function addBradleySmokeBanks(P: Modern3BuilderPort): void {
+  const T = BRADLEY_TURRET;
   for (const s of [-1, 1]) {
     const bank = FITTINGS.smokeBank({
-      mats: P.mats, count: 3, r: 0.040, len: 0.22, pitch: -0.45,
-      splay: s * 0.30, spacing: 0.105, seed: 3 + s,
+      mats: P.mats, count: 4, r: 0.038, len: 0.24, pitch: -0.28, splay: s * 1.05, spacing: 0.095, seed: 6 + s,
     });
-    bank.position.set(s * 0.41, 0.30, 0.72);                                    // (r3c splay 0.30: tube tips ended
-                                                                                //   x 0.65 where the ref bumps stop
-                                                                                //   at 0.49; r4: z 0.80 -> 0.72,
-                                                                                //   len 0.26 -> 0.22 — the tips at
-                                                                                //   z ~1.03-1.07 overran the ref's
-                                                                                //   0.80-0.83 plan front line on
-                                                                                //   the ±0.49-0.65 cols by 0.2)
+    bank.position.set(s * 0.70 - (s > 0 ? T.plusInset : 0), 0.52, 0.93);
     P.turretG.add(bank);
   }
-  addBMP2TurretProtection(P);
-  // Independent commander's thermal head, seated on a broad ring at the
-  // right-rear roof.  It complements rather than obscures the 9M113 cradle.
-  P.add('turret', cylY(0.14, 0.16, 0.08, 14), 0.57, 0.45, -0.39);
-  P.add('turret', box(0.19, 0.18, 0.20), 0.57, 0.58, -0.35, 0, -0.08, 0);
-  P.add('turretGlass', box(0.13, 0.09, 0.025), 0.57, 0.60, -0.238, 0, -0.08, 0);
-  // Twin radio stations complete the modernized roof cadence.  Each whip
-  // terminates in a collar and a wide buried shoe, never directly in air.
-  for (const [x, h, seed] of [[-0.79, 0.72, 14], [0.82, 0.60, 15]]) {
-    P.add('turret', box(0.14, 0.10, 0.18), x, 0.36, -0.51);
-    P.add('turretDark', cylY(0.055, 0.07, 0.10, 12), x, 0.45, -0.51);
-    const whip = FITTINGS.antennaWhip({ mats: P.mats, h, r: 0.010, rake: x < 0 ? -0.03 : 0.03, seed });
-    whip.position.set(x, 0.50, -0.51);
+}
+
+function addBradleyTurretKit(P: Modern3BuilderPort): void {
+  const T = BRADLEY_TURRET;
+  const { box, cylY, stowage } = KIT;
+  // the gunner's Integrated Sight Unit on the LEFT front of the roof (source: world x −0.05..0.70, z −0.40..0.15, top
+  // 3.19): the armoured box, its window, two door leaves
+  P.add('turret', box(0.60, 0.36, 0.46), 0.50, T.roofY + 0.17, 0.30);
+  P.add('turretDark', box(0.44, 0.15, 0.02), 0.50, T.roofY + 0.21, 0.532);
+  P.add('turretGlass', box(0.38, 0.10, 0.012), 0.50, T.roofY + 0.21, 0.542);
+  for (const dx of [-0.15, 0.15]) P.add('turretDetail', box(0.28, 0.025, 0.42), 0.50 + dx, T.roofY + 0.36, 0.28);
+  for (const side of [-1, 1]) P.add('turretDetail', bradleyTurretCheekPlate(side).bolts);
+  addBradleyCommanderStation(P);
+  // the gunner's hatch on the left rear (source: 2.92-2.93)
+  P.add('turret', cylY(0.25, 0.26, 0.10, P.q ? 20 : 12), 0.40, T.roofY + 0.04, -0.62);
+  P.add('turretDark', box(0.10, 0.03, 0.05), 0.40, T.roofY + 0.10, -0.87);
+  addBradleyStowageBin(P);
+  // (round 3, blind A/B b2: the source's tall mast box at the right rear is gone, the M2A2 ODS carries none; the two
+  // whips stand on the roof's rear corners)
+  addBradleySmokeBanks(P);
+  // bustle rack on the rear wall, open aft, with bags; the whips
+  // (source: the rack 1.0 m wide centred over the hull, 0.24..0.74 over the ring, to world z -1.85)
+  const rack = FITTINGS.stowageRack({
+    mats: P.mats, w: 1.00, d: 0.38, h: 0.42, rails: 3, fill: 0.55, seed: 11, rotation: [0, Math.PI, 0],
+  });
+  rack.position.set(0.14, 0.28, T.rearZ - 0.20);
+  P.turretG.add(rack);
+  stowage(P, 'turretCloth', P.rng, [[0.14, 0.50, T.rearZ - 0.20, 0.80, 0.30, 0.30]]);
+  for (const [x, y, z, seed] of [[-0.62, T.roofY, -1.02, 5], [0.50, T.roofY, -1.02, 8]] as const) {
+    const whip = FITTINGS.antennaWhip({ mats: P.mats, h: 0.62, rake: 0.04, seed });
+    whip.position.set(x, y, z);
     P.turretG.add(whip);
   }
-  // roof PKT on the gunner ring (§B3 decoration law: tastefully-integrated
-  // pintle MG even though the print carries none). r2: the MG now CARRIES
-  // the print's own tall LEFT stack element (front x -0.55..-0.30 to 2.463,
-  // side apex 2.476 at z -0.07..+0.01) — raised seat, apex 2.47 < ref 2.476,
-  // aligned with the ref's own spike columns (heightM p95 law).
-  {
-    // r3: MG re-seated z +0.06 (apex on the +0.114-mapped spike band, proc
-    // 0.08..0.155) and re-aimed AFT (stowed) — the r2 forward-right yaw ran
-    // the barrel tip to proc z 0.19..0.31 / x -0.20 at 2.44-2.46, printing
-    // +0.06..+0.25 on three side cols AND the front x -0.226 col (the
-    // roof-stack saddle order's east face). Aft barrel hides inside the
-    // 2.39 Konkurs band.
-    const mg = FITTINGS.pintleMG({
-      mats: P.mats, cls: 'mag', scale: 0.58, tone: 'two-tone', elev: 0.02,
-      ammo: true, rotation: [0, Math.PI, 0], seed: 6,
-    });
-    mg.position.set(-0.42, 0.68, 0.06);                                         // apex 2.47 on the mapped spike
-    P.turretG.add(mg);                                                          // columns; the sight housing below
-    // gunner day-sight housing: carries the ref's tall LEFT stack west flank
-    // (front 2.42-2.44 over x -0.56..-0.32; top dropped 2.4575 -> 2.4425 to
-    // the ref's own 2.443 shoulder, z re-seated +0.08)
-    // §B2 NO-AIR ROOF SEAT (see-through round 2026-08-08, sweep §5.35
-    // fleet-#1 finding): the housing FLOATED 0.17 over the dome — bg read
-    // through the roof notch in PLAIN side views (243px y0-side-l, 1879px
-    // side-l-T) and the housing+MG blob was a 3098px front-low sky-island.
-    // Extended DOWN into the casting (bottom 0.4125 rel = 2.0725 world;
-    // dome surface under the footprint reads 2.093..2.135 — every wall
-    // buried >=20 mm, §K merkava seat mechanism). Top face + all wall
-    // lines above the dome UNCHANGED (2.4425 apex holds the certified ref
-    // shoulder); the gunner-hatch lid's front rim now butts flush into
-    // the plinth wall (the lid disc always sat half under this footprint).
-    P.add('turret', box(0.29, 0.37, 0.30), -0.415, 0.5975, -0.02);              // (r3c: east edge -0.27 — the ref's
-  }                                                                             //   2.44 band runs to x -0.26)
-  // ---- 2A42: long thin tube to the WARPED muzzle 3.245 (ref tube band
-  // 1.877..2.005 out to z 3.26; root collar to z 1.93 matches the ref's own
-  // st10 slice paint; rails give the plan halfW ~0.115 fused-gun read) ------
-  P.addGunExtra(box(0.18, 0.20, 0.35), 0, -0.02, 0.18);                         // cradle
-  P.addGunExtra(box(0.23, 0.15, 0.47), 0, 0, 0.60);                            // root collar, z 0.95..1.42, top 2.02
-                                                                                //   — ends INSIDE station slab 9: the
-                                                                                //   gate's slice renders show the ref
-                                                                                //   tube paints NOTHING in slabs
-                                                                                //   10-12 (the vertex-JSON station
-                                                                                //   table is a different instrument)
-  P.addGunExtra(cylZ(0.016, 2.13, 28), 0.098, 0.0, 1.565);                      // plan rails, z 1.05..3.18 (28-seg
-  P.addGunExtra(cylZ(0.016, 2.13, 28), -0.098, 0.0, 1.565);                     //   walls vanish from slice renders)
-  // 2A42 tube SPLIT: buildGun carries the breech/root stub (its 12-seg tube
-  // slice-paints, so it ends inside slab 9); the visible tube is our own
-  // 28-seg smooth extension that vanishes from slabs 10-12 like the ref's.
-  buildGun(P, { len: 0.84, r: 0.036, baseR: 0.088 });
-  P.addGunExtra(cylZ(0.055, 1.91, 28), 0, 0, 1.745);                            // tube z 1.37..3.28 world (fat like
-                                                                                //   the print's fused read: its side
-                                                                                //   band is 1.875..2.0)
-  P.muzzleZ = 2.785;                                                            // restore the true muzzle anchor
-  P.add('gunDark', cylZ(0.060, 0.15, 10, 0.050), 0, 0, 2.705);                  // conical flash hider, tip 3.36
-                                                                                //   (r3: the ref gun reads to 3.26
-                                                                                //   and the gate samples +0.114 —
-                                                                                //   the r2 3.275 tip left the gun
-                                                                                //   band a full column short; the
-                                                                                //   3.365 lip still owns overallLen)
-  P.decal('turret', 'number', '245', 0.24, [0.965, 0.20, 0.05], Math.PI / 2, 0, 0.20);
-  P.decal('turret', 'number', '245', 0.24, [-0.965, 0.20, 0.05], -Math.PI / 2, 0, -0.20);
-  P.decal('hull', 'soot', null, 0.5, [1.32, 1.45, 0.9], Math.PI / 2);           // exhaust stain, right side
-  P.topY = 0.85;
+}
+
+// The TOW launcher on the turret's LEFT, STOWED (its travel and default state): the source carries it erected for firing,
+// its box (BRADLEY_TOW, the source's erected frame) over the roof's rear left; it folds 90° down and out about its
+// elevation pivot, the box's inner lower edge (x0, y0) on the wall top, so the box lies along the left wall with its top
+// flush with the roof and its two cells stacked one over the other. The pack: four walls, a back plate, a perforated
+// front plate 1 cm inside them, two cells whose rim collars stand 4 cm proud around dark liners and sealed terminals
+// 45 cm deep (170 mm bore; 2026-10-21 owner: launch tubes "like the object 695, and tagil"), a lid rib (outboard when
+// stowed), the hinge mount and drum on the wall top and two standoffs to the wall. fleetLauncherMuzzles.ts fires TOW
+// from the stowed mouths (bradleyTowStowed of the erected ones).
+const BRADLEY_TOW_FOLD = new THREE.Matrix4().makeTranslation(BRADLEY_TOW.x0, BRADLEY_TOW.y0, 0)
+  .multiply(new THREE.Matrix4().makeRotationZ(-Math.PI / 2))
+  .multiply(new THREE.Matrix4().makeTranslation(-BRADLEY_TOW.x0, -BRADLEY_TOW.y0, 0));
+/** A point of the erected launcher (turret frame) in its stowed pose. */
+function bradleyTowStowed(x: number, y: number): [number, number] {
+  return [BRADLEY_TOW.x0 + (y - BRADLEY_TOW.y0), BRADLEY_TOW.y0 - (x - BRADLEY_TOW.x0)];
+}
+
+/** 269: the turret's centre plane between its two walls (the shell stands plusInset off its ring); a launcher built on
+ *  the right wall (`side` −1, the M3A3's second) is the left one mirrored about it. */
+const BRADLEY_TOW_MIRROR_X = -BRADLEY_TURRET.plusInset / 2;
+
+export function addBradleyTowLauncher(P: Modern3BuilderPort, side: 1 | -1 = 1): void {
+  const W = BRADLEY_TOW;
+  const { box, cylZ, xform } = KIT;
+  const cx = (W.x0 + W.x1) / 2, cy = (W.y0 + W.y1) / 2, cz = (W.z0 + W.z1) / 2;
+  const w = W.x1 - W.x0, h = W.y1 - W.y0, d = W.z1 - W.z0;
+  const fold = (g: THREE.BufferGeometry) => g.applyMatrix4(BRADLEY_TOW_FOLD);
+  const mirror = (g: THREE.BufferGeometry) => side > 0 ? g
+    : mirrorX(g.translate(-BRADLEY_TOW_MIRROR_X, 0, 0)).translate(BRADLEY_TOW_MIRROR_X, 0, 0);
+  const add = (bucket: string, g: THREE.BufferGeometry, x = 0, y = 0, z = 0) => P.add(bucket, mirror(fold(xform(g, x, y, z))));
+  const fixed = (bucket: string, g: THREE.BufferGeometry, x: number, y: number, z: number) => side > 0
+    ? P.add(bucket, g, x, y, z) : P.add(bucket, mirror(xform(g, x, y, z)));
+  weaponAssembly(P, () => {
+    for (const x of [W.x0 + 0.015, W.x1 - 0.015]) add('turretDetail', box(0.03, h, d), x, cy, cz);
+    for (const y of [W.y0 + 0.015, W.y1 - 0.015]) add('turretDetail', box(w, 0.03, d - 0.002), cx, y, cz);
+    add('turretDetail', box(w - 0.03, h - 0.03, 0.03), cx, cy, W.z0 + 0.015);
+    add('turretDetail', perforatedPlate(w - 0.03, h - 0.03, 0.02,
+      W.tubeXs.map((x) => [x - cx, W.tubeY - cy] as const), 0.0965, P.q ? 24 : 12), cx, cy, W.plateZ);
+    for (const x of W.tubeXs) {
+      const tube = launchCellParts({ bore: 0.085, wall: 0.02, proud: 0.04, behind: 0.02, depth: 0.45,
+        segments: [24, 12] }, P.q, x, W.tubeY, W.plateZ);
+      add('turretDetail', tube.rim); add('turretDark', tube.bore);
+    }
+    add('turretDetail', box(w - 0.10, 0.04, d - 0.20), cx, W.y1 + 0.02, cz - 0.05);                // lid rib
+  });
+  // the hinge mount on the wall top inboard of the stowed box, the hinge drum on the pivot, and the cradle plate the
+  // box lies against, from the wall's lower slope up under the hinge (it closes the slot between wall and box)
+  fixed('turretDetail', box(0.12, 0.16, 0.66), W.x0 - 0.06, W.y0 - 0.06, 0.0);
+  fixed('turretDetail', cylZ(0.05, 0.74, P.q ? 16 : 10), W.x0, W.y0, 0.0);
+  fixed('turretDetail', box(0.11, 0.60, d - 0.04), W.x0 - 0.045, W.y0 - 0.34, cz);
+}
+
+// ============================ 268: the Bradley hull shell (source-measured) ===================================
+// The registered source's sides: the upper hull side at ±1.57 m carries the bolted appliqué; a skirt course at ±1.70
+// hangs from a ledge (1.16..1.27) to a 0.69 m hem, its middle panels lifted to 1.07 over the third to fifth wheels as
+// the source has them, its front panel rising into the 1.534 m fender box that falls to 1.27 at the bow; stowage
+// boxes stand proud on both sides aft of the turret; the stern's corner boxes reach 2.08 over the track ends.
+const BRADLEY_SIDE = Object.freeze({
+  faceX: BRADLEY_HULL.sideX, skirtIn: 1.665, skirtOut: 1.70, ledgeIn: 1.565, hem: 0.69, ledgeY: 1.16, ledgeTop: 1.27,
+  raisedHem: 1.07, raisedZ: [-0.30, 1.10] as const, rear: -3.05, fenderRear: 2.15, fenderTop: 1.534, bowTop: 1.27,
+  bowZ: 3.22, bandSeams: [1.70, 0.20, -1.20, -2.40],
+  skirtCuts: [-3.05, -2.20, -1.30, -0.30, 0.40, 1.10, 2.15, 3.22],
+});
+
+// An upright plate whose side profile is drawn in the (z, y) plane and which spans x0..x1 (x0 < x1): crisp edges, one
+// closed shell, the profile is the silhouette.
+function bradleySideProfileSolid(profile: ReadonlyArray<readonly [number, number]>, x0: number, x1: number): THREE.BufferGeometry {
+  const shape = new THREE.Shape(profile.map(([z, y]) => new THREE.Vector2(z, y)));
+  const geometry = new THREE.ExtrudeGeometry(shape, { depth: x1 - x0, bevelEnabled: false, steps: 1, curveSegments: 1 });
+  geometry.rotateY(-Math.PI / 2);                  // shape (u = z, v = y), extrusion w  ->  world (x1 - w, v, u)
+  geometry.translate(x1, 0, 0);
+  return geometry;
+}
+
+/** The roof edge's height along the hull (the upper side's top). */
+function bradleyEdgeY(z: number): number {
+  const H = BRADLEY_HULL;
+  return z <= H.glacisTopZ ? H.edgeY : Math.min(H.edgeY, BRADLEY_GLACIS.yAt(z)) - 0.005;
+}
+
+function addBradleySideArmor(P: Modern3BuilderPort, sideFittings = true): void {
+  const S = BRADLEY_SIDE;
+  const { box, cylX, mergeAll, xform } = KIT;
+  const skirtProfile: Array<[number, number]> = [
+    [S.rear, S.hem], [S.raisedZ[0], S.hem], [S.raisedZ[0] + 0.05, S.raisedHem], [S.raisedZ[1] - 0.05, S.raisedHem],
+    [S.raisedZ[1], S.hem], [2.85, S.hem], [S.bowZ, 1.13], [S.bowZ, S.bowTop], [2.75, S.fenderTop],
+    [S.fenderRear, S.fenderTop], [S.fenderRear, S.ledgeTop], [S.rear, S.ledgeTop],
+  ];
+  for (const side of [-1, 1]) {
+    const span = (a: number, b: number): [number, number] => side > 0 ? [a, b] : [-b, -a];
+    P.add('hull', bradleySideProfileSolid(skirtProfile, ...span(S.skirtIn, S.skirtOut)));
+    // the ledge the skirt hangs from, and the front fender box filling up to the bow
+    P.add('hull', box(S.skirtIn - S.ledgeIn + 0.005, S.ledgeTop - S.ledgeY, S.fenderRear - S.rear),
+      side * (S.ledgeIn + S.skirtIn + 0.005) / 2, (S.ledgeY + S.ledgeTop) / 2, (S.rear + S.fenderRear) / 2);
+    P.add('hull', bradleySideProfileSolid([[S.fenderRear, S.ledgeTop], [S.bowZ - 0.02, S.ledgeTop],
+      [2.75, S.fenderTop], [S.fenderRear, S.fenderTop]], ...span(1.30, S.skirtIn + 0.005)));
+    const faceX = side * (S.faceX + 0.002), skirtFace = side * (S.skirtOut + 0.002);
+    for (const z of S.bandSeams) {
+      const top = bradleyEdgeY(z) - 0.04;
+      P.add('hullDark', box(0.008, top - S.ledgeTop - 0.02, 0.022), faceX, (top + S.ledgeTop + 0.02) / 2, z);
+    }
+    for (const z of S.skirtCuts.slice(1, -1)) {
+      const hem = z > S.raisedZ[0] && z < S.raisedZ[1] ? S.raisedHem : S.hem;
+      const top = z > S.fenderRear ? S.fenderTop : S.ledgeTop;
+      P.add('hullDark', box(0.008, top - hem - 0.03, 0.022), skirtFace, (top + hem) / 2, z);
+    }
+    // bolt rows: two along the upper side's plates, two heads at the top of each skirt panel
+    const bolts: THREE.BufferGeometry[] = [];
+    const head = (x: number, y: number, z: number) => bolts.push(xform(cylX(0.020, 0.016, 6), x, y, z));
+    const plates = [S.rear + 0.04, ...[...S.bandSeams].reverse(), 2.10];
+    for (let i = 0; i + 1 < plates.length; i++) {
+      const z0 = plates[i] + 0.08, z1 = plates[i + 1] - 0.08, n = Math.max(2, Math.round((z1 - z0) / 0.30) + 1);
+      for (let k = 0; k < n; k++) {
+        const z = z0 + (z1 - z0) * k / (n - 1);
+        if (z > -2.05 && z < -1.15) continue;                                   // the side stowage box covers these
+        head(side * (S.faceX + 0.005), S.ledgeTop + 0.07, z);
+        head(side * (S.faceX + 0.005), bradleyEdgeY(z) - 0.07, z);
+      }
+    }
+    for (let i = 0; i + 1 < S.skirtCuts.length - 1; i++) {
+      for (const z of [S.skirtCuts[i] + 0.10, S.skirtCuts[i + 1] - 0.10]) head(side * (S.skirtOut + 0.005), S.ledgeY - 0.04, z);
+    }
+    P.add('hullDetail', mergeAll(bolts));
+    // a grab handle on every full-depth skirt panel (legs into the plate, bar 4.5 cm proud)
+    for (let i = 0; i + 1 < S.skirtCuts.length - 1; i++) {
+      const z = (S.skirtCuts[i] + S.skirtCuts[i + 1]) / 2;
+      const y = z > S.raisedZ[0] && z < S.raisedZ[1] ? 1.11 : 0.92;
+      P.add('hullDetail', box(0.012, 0.018, 0.24), side * (S.skirtOut + 0.045), y, z);
+      for (const dz of [-0.11, 0.11]) P.add('hullDetail', box(0.047, 0.018, 0.018), side * (S.skirtOut + 0.0215), y, z + dz);
+    }
+    // (sideFittings false: a full-length tile course covers the side, its boxes, vent and grille: the Ukrainian BRAT)
+    if (!sideFittings) continue;
+    // side stowage box aft of the turret (source: both sides, z -2.0..-1.2, out to 1.655)
+    P.add('hull', box(0.10, 0.655, 0.80), side * (S.faceX + 0.04), 1.5925, -1.60);           // down on to the ledge
+    P.add('hullDark', box(0.012, 0.50, 0.012), side * (S.faceX + 0.091), 1.61, -1.60);
+    if (side > 0) {
+      // left: the louvred vent and the dark detector-paper panel (research/m2a2_bradley 2-side)
+      P.add('hull', box(0.03, 0.42, 0.74), side * (S.faceX + 0.013), 1.60, 0.24);
+      for (let k = 0; k < 6; k++) P.add('hullDark', box(0.014, 0.028, 0.66), side * (S.faceX + 0.03), 1.43 + k * 0.07, 0.24);
+      P.add('hullDark', box(0.006, 0.36, 0.78), side * (S.faceX + 0.003), 1.62, 1.10);
+    } else {
+      // right: the engine exhaust grille at the front of the upper side (the engine front-right)
+      P.add('hull', box(0.03, 0.34, 0.66), side * (S.faceX + 0.013), 1.50, 1.30);
+      for (let k = 0; k < 4; k++) P.add('hullDark', box(0.014, 0.028, 0.58), side * (S.faceX + 0.03), 1.38 + k * 0.08, 1.30);
+    }
+  }
+}
+
+// Bow kit: the armoured lamp housings on the fender boxes, the rubber flaps under their noses, the folded trim vane on
+// the lower glacis, the driver's hatch on the LEFT (+X) deck behind his periscopes, two tow shackles on the nose.
+function addBradleyBowKit(P: Modern3BuilderPort): void {
+  const S = BRADLEY_SIDE, G = BRADLEY_GLACIS, H = BRADLEY_HULL;
+  const { box, cylY, cylZ, torus, xform } = KIT;
+  for (const side of [-1, 1]) {
+    const m = (x: number) => side * x;
+    // (source: the housings at x 1.1..1.5 up to 1.71 over z 2.7..2.9, on the fender box and the nose shoulder)
+    const hz = 2.78, hx = 1.30, hy = 1.59;
+    P.add('hull', box(0.24, 0.24, 0.24), m(hx), hy, hz);
+    P.add('hullDark', box(0.20, 0.19, 0.02), m(hx), hy, hz + 0.118);
+    P.add('hullGlass', markVehicleNightLens(cylZ(0.052, 0.03, P.q ? 16 : 10), 'headlight'), m(hx + 0.045), hy - 0.035, hz + 0.125);
+    P.add('hullGlass', markVehicleNightLens(cylZ(0.036, 0.03, P.q ? 12 : 8), 'marker', { tint: 'warm' }),
+      m(hx - 0.055), hy + 0.05, hz + 0.125);
+    P.add('hullDetail', box(0.26, 0.02, 0.07), m(hx), hy + 0.125, hz + 0.11);
+    P.add('hullRubber', box(0.42, 0.24, 0.03), m(1.25), 1.14, S.bowZ + 0.02);
+    P.add('hullDetail', box(0.12, 0.10, 0.06), m(0.42), 1.12, H.bowZ - 0.02);
+    P.add('hullDetail', xform(torus(0.065, 0.017, 12), 0, 0, 0, Math.PI / 2, 0, 0), m(0.42), 1.02, H.bowZ - 0.012);
+  }
+  const vaneZ = 2.48, vaneLen = 0.36 / Math.cos(G.angleRad), lift = 0.0225 + 0.008;
+  P.add('hull', box(2.24, 0.045, vaneLen), 0, G.yAt(vaneZ) + G.normalOutward.y * lift, vaneZ + G.normalOutward.z * lift, G.angleRad, 0, 0);
+  P.add('hullDark', box(2.10, 0.012, 0.03), 0, G.yAt(vaneZ - 0.12) + G.normalOutward.y * (lift + 0.024),
+    vaneZ - 0.12 + G.normalOutward.z * (lift + 0.024), G.angleRad, 0, 0);
+  // the driver's hatch on the deck behind the glacis break, left of the engine (source: x 0.18..0.68, z 0.78..1.28, top
+  // 2.135); low: the turret's floor (2.18) and the bin's (2.20) pass 4.5 cm and more over its lid as they turn
+  P.add('hull', cylY(0.25, 0.27, 0.04, P.q ? 20 : 12), 0.43, H.crownY + 0.01, 1.03);
+  P.add('hullDetail', cylY(0.23, 0.23, 0.025, P.q ? 20 : 12), 0.43, H.crownY + 0.04, 1.03);
+}
+
+// Stern: the troop ramp with its inset door on the LEFT, the hinge tube at its foot, the corner boxes over the track
+// ends with their tail lamps.
+function addBradleyStern(P: Modern3BuilderPort): void {
+  const H = BRADLEY_HULL;
+  const { box, cylX, cylZ } = KIT;
+  const z = H.sternZ - 0.012;
+  P.add('hull', box(1.70, 0.86, 0.03), 0, 1.65, z);                                     // ramp plate between the boxes
+  P.add('hullDark', box(0.68, 0.74, 0.008), 0.42, 1.62, z - 0.018);                     // door seam
+  P.add('hull', box(0.62, 0.68, 0.016), 0.42, 1.62, z - 0.022);                         // door leaf
+  P.add('hullGlass', box(0.12, 0.05, 0.01), 0.42, 1.86, z - 0.033);                     // door vision block
+  P.add('hullDetail', box(0.04, 0.14, 0.04), 0.16, 1.55, z - 0.026);                    // door handle
+  P.add('hullDetail', cylX(0.035, 1.70, P.q ? 14 : 8), 0, 1.24, z - 0.003);             // ramp hinge tube
+  for (const side of [-1, 1]) {
+    // the stowage boxes either side of the ramp (source: x 0.86..1.16, y 1.60..2.08, z −3.27..−3.00), their lid seams
+    P.add('hull', box(0.30, 0.48, 0.28), side * 1.01, 1.84, -3.14);
+    P.add('hullDark', box(0.30, 0.014, 0.008), side * 1.01, 1.98, -3.284);
+    // the tail-lamp guard at the corner under the falling roof edge (source: x 1.51..1.55, y 1.35..1.65)
+    P.add('hullDetail', box(0.18, 0.24, 0.05), side * 1.44, 1.47, -3.29);
+    P.add('hullGlass', markVehicleNightLens(cylZ(0.040, 0.02, P.q ? 14 : 8), 'marker', { tint: 'red' }),
+      side * 1.48, 1.50, -3.318, 0, Math.PI, 0);
+    P.add('hullGlass', markVehicleNightLens(cylZ(0.030, 0.02, P.q ? 12 : 8), 'marker'), side * 1.40, 1.50, -3.318, 0, Math.PI, 0);
+  }
+}
+
+function addBradleyHullMarkings(P: Modern3BuilderPort, sideMarkings = true): void {
+  if (!sideMarkings) return;
+  const S = BRADLEY_SIDE;
+  const label = P.spec.visual.number ?? 'C-21';
+  for (const side of [-1, 1]) {
+    P.decal('hull', 'number', label, 0.42, [side * (S.faceX + 0.004), 1.60, -0.60], side * Math.PI / 2);
+  }
+  P.decal('hull', 'soot', null, 0.6, [-(S.faceX + 0.003), 1.55, 0.86], -Math.PI / 2);      // aft of the right exhaust
+}
+
+// The turret's seat: the turret-owned seat pan and collar close the sight-line under its overhang (inside the
+// engine-deck raise's 0.99 m reach). Under the source's A2 turret their undersides stand clear of the deck by 5.5 cm
+// (turretSeatClosure), the seam the fleet's race (turretSeatRace.ts, from the regenerated ring receipt) stands in;
+// `flush` keeps the pre-268 seat sunk 7 cm into the deck under a turret that seats its own floor on it (the A3, the M6).
+function addBradleyTurretSeat(P: Modern3BuilderPort, flush = false): void {
+  const { cylY, polyMultiLoft } = KIT;
+  const turretSeatPlan = [
+    [-0.55, 0.78], [0.55, 0.78], [0.78, 0.55], [0.78, -0.55],
+    [0.55, -0.78], [-0.55, -0.78], [-0.78, -0.55], [-0.78, 0.55],
+  ];
+  P.add('turret', polyMultiLoft(turretSeatPlan, [
+    { height: flush ? -0.07 : 0.055, inset: 0.90 },
+    { height: 0.13, inset: 1.00 },
+  ]));
+  if (flush) P.add('turret', cylY(0.82, 0.87, 0.16, P.q ? 22 : 14), 0, 0.005, -0.02);
+  else P.add('turret', cylY(0.82, 0.87, 0.105, P.q ? 22 : 14), 0, 0.1075, -0.02);           // up into the shell's floor
+}
+
+/** The Bradley playables' shared dressing (m2a2_bradley directly; m3a3_bradley, ua_m2a3_bradley and m6_linebacker
+ *  through their wrappers; the Marder takes none of it): the turret seat (`turretSeat`: true under the A2 turret,
+ *  'flush' under a turret seating its own floor on the pre-268 sunk seat, false for a turret that brings its own), the
+ *  side armour, bow kit, stern and markings (`sideFittings` false: the side boxes, vent, grille and side markings stay off
+ *  for a vehicle whose tile course covers the upper side). */
+export function bradleyFlankDressing(P: Modern3BuilderPort,
+  { turretSeat = true, sideFittings = true }: { turretSeat?: boolean | 'flush'; sideFittings?: boolean } = {}): void {
+  if (turretSeat) addBradleyTurretSeat(P, turretSeat === 'flush');
+  addBradleySideArmor(P, sideFittings);
+  addBradleyBowKit(P);
+  addBradleyStern(P);
+  addBradleyHullMarkings(P, sideFittings);
+  const S = BRADLEY_SIDE;
+  P.hullG.userData.bradleySideArmorReceipt = Object.freeze({
+    revision: 'source-side-armor-r2',
+    upperSide: Object.freeze({ faceX: S.faceX, ledgeTop: S.ledgeTop, edgeY: BRADLEY_HULL.edgeY }),
+    skirt: Object.freeze({ innerX: S.skirtIn, outerX: S.skirtOut, hemY: S.hem, raisedHemY: S.raisedHem,
+      ledgeInnerX: S.ledgeIn, panels: S.skirtCuts.length - 1, rearZ: S.rear, bowZ: S.bowZ }),
+    fenderBox: Object.freeze({ rearZ: S.fenderRear, topY: S.fenderTop, innerX: 1.30 }),
+  });
+}
+
+// 269 (owner 2026-11-05: "the m3a2 bradley USA should be m2a2 bradley, and our current m2a2 bradley usa should be the
+// m3a2 bradley"): the M2A2 is the shared hull under the classic turret (the M3A2's 268 build); the M3A2 is the hull under
+// the source turret with the crew bags (the M2A2's 268 build, profiles/m3a2Bradley.ts).
+function buildM2A2Bradley(P: TankBuilderPort): void {
+  buildBradleyHull(P);
+  bradleyFlankDressing(P, { turretSeat: false });
+  buildBradleyClassicTurret(P, { deckY: BRADLEY_TURRET_RING.deckY - P.spec.armor.turretPivot[1] });
+  // 274: the classic turret keeps the rise-limited seat. The foot band's lift (turretSeatRace.ts) opened its lower edge
+  // to the inside (sealed: 7 of 33 views) and the TOW pod beside the gun (gun-junction); its foot stays 2.1 cm into the
+  // hull kit ahead-left at two yaws, carried in fleetPassDefault's turret-deck gate
+  P.turretG.userData.turretSeatFootBand = false;
+}
+
+/** The shared hull under the source-measured turret, its flank dressing and the crew bags: the M3A2 (269). */
+export const buildBradleySourceTurretIfv = steppedBuilder(function* (P: Modern3BuilderPort): TankProfileBuild {
+  yield* buildBradleySteps(P);
+  bradleyFlankDressing(P);
+  // the crew bags hung on the right side's rear, over the skirt ledge (the owner's source: x −1.86..−1.49, y 1.21..1.76,
+  // z −2.62..−2.02); the M3A3's side armour course, the Ukrainian tiles and the M6's kit hold that stretch
+  KIT.stowage(P, 'hullCloth', P.rng, [[-1.70, 1.49, -2.48, 0.30, 0.48, 0.30], [-1.69, 1.50, -2.17, 0.28, 0.46, 0.28]]);
+});
+
+// ==================================== BMP-2 =================================
+// 267 rebuild (owner: "now update the ... bmp2"): the stock Soviet BMP-2 on the shared BMP-1/BMP-2 boat hull and the
+// conical two-man turret (profiles/bmpBoatHull.ts: lofted raked sides, fender bins, ribbed glacis, pillow doors).
+export function buildBMP2(P: Modern3BuilderPort): void {
+  buildBmpBoatHull(P, 'bmp2');
+  buildBmp2Turret(P);
 }
 
 // ---------------------------------------------------------------------------
@@ -4602,27 +2160,31 @@ function orientedSlab(
 
 // ---------------------------------------------------------------------------
 // §B3.1 MUZZLE BORE (owner directive 2026-08-06: "make tips of guns have
-// holes"): open-ended outer wall carries the last ~4cm of the tube/brake to
-// the face, an inward-facing recess funnel (mirrored winding) lines it, and
-// a near-black bore disc plugs the throat ~3cm inside — end-on reads as a
-// drilled bore, side/plan masks unchanged (all interior to the silhouette),
-// no see-through (§B2: the disc + the caller's own capped body close it).
-// Callers end their capped tube/brake body ~4.2cm short of faceZ. rearR
-// lets tapered tips (flash hiders) continue their cone through the wall.
+// holes"): the open-ended outer wall carries the last ~4cm of the tube/brake
+// to the face and one flat dark cap closes it just behind the marker. The
+// visible dark mouth is the factory's universal fallback assembly (rim,
+// annulus, disc), which seats on that cap; it used to sit on top of a
+// carved recess (inward funnel, finish torus and a disc 3cm inside — 24·seg
+// triangles) that it occluded almost entirely. Owner 2026-09-22: "the point
+// of adding holes instead of carving them into the barrel is that we save
+// on triangles" — the helper now costs 3·seg. Side/plan masks unchanged
+// (all interior to the silhouette), no see-through (the cap and the
+// caller's own capped body close the collar). Callers end their capped
+// tube/brake body ~4.2cm short of faceZ. rearR lets tapered tips (flash
+// hiders) continue their cone through the wall; boreR documents the true
+// caliber at the call site (the fallback disc is sized from the spec).
 // ---------------------------------------------------------------------------
 function muzzleBore(
   P: Modern3BuilderPort,
   faceZ: number,
   R: number,
-  boreR: number,
+  _boreR: number,
   seg = 14,
   rearR?: number,
 ) {
-  const { cylY, cylZ, torus, xform } = KIT;
+  const { cylY, xform } = KIT;
   P.add('gun', xform(cylY(R, rearR ?? R, 0.042, seg, true), 0, 0, 0, Math.PI / 2, 0, 0), 0, 0, faceZ - 0.021);
-  P.add('gunDark', scaledGeometryTransform(cylY(R - 0.003, boreR, 0.040, seg, true), 0, 0, 0, Math.PI / 2, 0, 0, [-1, 1, 1]), 0, 0, faceZ - 0.0215);
-  P.add('gun', torus(R - 0.002, 0.0045, seg), 0, 0, faceZ - 0.001, -Math.PI / 2, 0, 0);
-  P.add('gunDark', cylZ(boreR, 0.008, seg), 0, 0, faceZ - 0.034);
+  P.add('gunDark', new THREE.CircleGeometry(R - 0.001, seg), 0, 0, faceZ - 0.002);
 }
 
 // ================================== SPz Puma ================================
@@ -4644,7 +2206,7 @@ function muzzleBore(
 // bmp2 (boat prow + cone) and fv510 (ribbed strakes + manned box turret):
 // the Puma reads as a low wedge wearing a flat robotic turret.
 export function buildPuma(P: Modern3BuilderPort) {
-  const { box, cylX, cylY, cylZ, frustum, buildGun, buildRunningGear,
+  const { box, cylY, cylZ, frustum, buildGun, buildRunningGear,
     liftEye, periscope, stowage, torus } = KIT;
   const slab = orientedSlab;                                                    // §C missing-side law
   const { rng } = P;
@@ -4701,9 +2263,14 @@ export function buildPuma(P: Modern3BuilderPort) {
     // front voxels: pin caps reach x 1.495 and the shoe stack tops
     // 1.482).
     const m = (x: number) => (s < 0 ? -x : x);
-    P.add('hull', slab(
+    // These eight shoulder datums are not corresponding top/bottom rings:
+    // the inward offset made the old caps cross by up to 147 mm. Use their
+    // convex armor envelope so the bow keeps its contour with positive stock.
+    const shoulder = convexSlab(
       [m(1.26), 1.44, 3.58], [m(1.42), 1.46, 3.42], [m(1.66), 1.64, 1.41], [m(1.42), 1.92, 1.63],
-      [m(1.18), 1.48, 3.56], [m(1.34), 1.50, 3.40], [m(1.58), 1.68, 1.43], [m(1.34), 1.96, 1.63]));
+      [m(1.18), 1.48, 3.56], [m(1.34), 1.50, 3.40], [m(1.58), 1.68, 1.43], [m(1.34), 1.96, 1.63]);
+    shoulder.userData.primaryStockRole = 'puma-bow-shoulder';
+    P.add('hull', shoulder);
   }
   // ---- §B2 NO-AIR NOSE CLOSURE (owner order 2026-08-07, AFV under-glacis
   // round, secondary check — class PRESENT): the bow plane hung over an
@@ -4779,11 +2346,13 @@ export function buildPuma(P: Modern3BuilderPort) {
   // engine intake louvres RIDE THE BOW PLANE right of the driver side
   // (§B8 order 2 "driver strip + louvers on it"; powerpack forward —
   // plane surface y(z) = 1.92 - (z - 1.77) * 0.2667)
-  P.add('hullDark', box(1.00, 0.02, 0.72), -0.42, 1.786, 2.35, 0.261, 0, 0);
-  for (let k = 0; k < 4; k++) {
-    P.add('hullDetail', box(0.92, 0.026, 0.06), -0.42, 1.721 + k * 0.0427, 2.62 - k * 0.16, 0.261, 0, 0);
-  }
-  P.add('hullDark', box(0.03, 0.30, 0.62), -1.415, 1.72, 1.95);                // exhaust grille on the left flank
+  withSeatRole(P, 'grille', (P) => {                                          // VEH-13: no seat for spare links
+    P.add('hullDark', box(1.00, 0.02, 0.72), -0.42, 1.786, 2.35, 0.261, 0, 0);
+    for (let k = 0; k < 4; k++) {
+      P.add('hullDetail', box(0.92, 0.026, 0.06), -0.42, 1.721 + k * 0.0427, 2.62 - k * 0.16, 0.261, 0, 0);
+    }
+    P.add('hullDark', box(0.03, 0.30, 0.62), -1.415, 1.72, 1.95);              // exhaust grille on the left flank
+  });
   for (let k = 0; k < 3; k++) P.add('hullDetail', box(0.045, 0.05, 0.56), -1.42, 1.60 + k * 0.12, 1.95);
   // troop roof hatch seams (flush — §B2-safe)
   P.add('hullDark', box(0.66, 0.015, 1.30), -0.55, 2.09, -2.10);
@@ -4913,13 +2482,15 @@ export function buildPuma(P: Modern3BuilderPort) {
     hw.position.set(-1.30, 2.14, -3.45);                                       // stern whip on the print's own
     P.hullG.add(hw);                                                           //   mast corner (its 3.46 spike col)
   }
-  liftEye(P, 'hullDetail', -1.30, 2.06, 2.10);
-  liftEye(P, 'hullDetail', 1.30, 2.06, 2.10);
+  // 2026-10-19 (owner float sweep): the bow eyes stood 174-182 mm over the 1.86 shoulder; set on it (the seat pass
+  // closes the last few millimetres)
+  liftEye(P, 'hullDetail', -1.30, 1.89, 2.10);
+  liftEye(P, 'hullDetail', 1.30, 1.89, 2.10);
   liftEye(P, 'hullDetail', -1.30, 2.12, -2.60);
   liftEye(P, 'hullDetail', 1.30, 2.12, -2.60);
-  stowage(P, 'hullCloth', rng, [[0.55, 2.15, -2.55, 0.42, 0.15, 0.75]]);       // strapped bergen row by the rack
-                                                                               //   (top 2.23 — under the 2.25
-                                                                               //   bustle sweep plane, §B5)
+  // (release 240, the owner: "make sure all tank turrets are clear of hulls": the bergen row 0.67 m aft on the flat
+  // 2.150 rear deck, 1.56 m off the ring's axis, past the turret's floor (2.155 to 1.45 m), which it stood 7 cm in at rest)
+  stowage(P, 'hullCloth', rng, [[0.55, 2.215, -3.22, 0.42, 0.15, 0.60]]);      // strapped bergen row by the rack
   P.decal('hull', 'number', num, 0.34, [1.87, 1.30, -0.35], Math.PI / 2);      // plates on the lower armor course
   P.decal('hull', 'number', num, 0.34, [-1.87, 1.30, -0.35], -Math.PI / 2);
   P.decal('hull', 'soot', null, 0.5, [-1.435, 1.75, 1.55], -Math.PI / 2);      // exhaust stain aft of the grille
@@ -4929,7 +2500,9 @@ export function buildPuma(P: Modern3BuilderPort) {
   // y 0.965; idler z -2.814 y 0.84. coveredTop: the return run rides under
   // the sponson floor behind the armor modules (§B4 audit semantics). -----
   buildRunningGear(P, {
-    style: 'rubber', wheelR: 0.36, wheelW: 0.22, xc: 1.25, dishR: 0.85,
+    // owner 2026-09-23 (round 46 wheel follow-up, census 2R/pitch 0.97): r 0.36 on the 0.743 minimum
+    // pitch left a 2 cm gap; r 0.34 (680 mm) keeps the six Puma wheels separate (2R/pitch 0.92, a 6 cm gap).
+    style: 'rubber', wheelR: 0.34, wheelW: 0.22, xc: 1.25, dishR: 0.85,
     wheelZs: [1.791, 1.009, 0.247, -0.680, -1.430, -2.173],
     sprocket: { z: 2.658, y: 0.965, r: 0.34 }, idler: { z: -2.814, y: 0.84, r: 0.29 },
     rollers: [[1.40, 1.02], [0.0, 1.02], [-1.55, 1.02]].map(([z, y]) => ({ z, y, r: 0.07 })),
@@ -4948,7 +2521,12 @@ export function buildPuma(P: Modern3BuilderPort) {
   // stepped tower. Pivot y/z stay the print's (2.03, -1.374); gun stays at
   // the print's world x 0.085 via the spec gunPivot. All furniture below
   // yaws (§B5); the Spike pod pitches (rig_gun, print shooter00/01). ======
-  P.add('turret', cylY(0.58, 0.64, 0.10, 22), 0, 0.01, 0.10);                  // ring collar on the deck
+  // ring collar on the deck. Release 240 (the owner: "make sure all tank turrets have a proper turret ring/attachment
+  // area"): coaxial with the yaw axis and 16 cm tall, up to the seated turret's 2.155 floor (turretSeatRace.ts), so the
+  // seam over the deck reads as the collar. 10 cm forward of the axis its front reached 0.74 m, past the seat's keep
+  // radius (0.7365): the seat lifted that wall's corners onto its plane, turning it and the cap inside out (the
+  // gun-junction census's openings under the gun).
+  P.add('turret', cylY(0.58, 0.64, 0.16, 22), 0, 0.04, 0);
   // core: low flat wedge — roof descends toward the muzzle (print stepped
   // 2.72->2.60 x1.0444); walls rake inward 11-13 deg (§B1 + §B8 order 3).
   P.add('turret', slab(
@@ -5020,15 +2598,17 @@ export function buildPuma(P: Modern3BuilderPort) {
   // recoilG rides under rig_turret). Print pod: x 1.16..1.62 world, y
   // 2.28..2.65, z -1.66..-0.36 build. Gun frame (pivot world 0.085, 2.55,
   // -0.82): x 1.07..1.53, y -0.27..+0.10, z -0.84..+0.46. ------------------
-  P.addGunExtra(box(0.46, 0.37, 1.30), 1.30, -0.085, -0.19);                   // armored twin-tube box
-  P.addGunExtra(box(0.40, 0.05, 1.20), 1.30, 0.125, -0.19);                    // lid rib
-  P.addGunExtraDark(cylZ(0.105, 0.05, 14), 1.19, -0.02, 0.44);                 // upper-left tube muzzle
-  P.addGunExtraDark(cylZ(0.105, 0.05, 14), 1.41, -0.02, 0.44);                 // upper-right tube muzzle
-  P.addGunExtra(box(0.44, 0.22, 0.30), 0.95, -0.10, -0.30);                    // elevation arm to the turret wall
-                                                                               //   (lengthened: the re-centered
-                                                                               //   core wall sits at world ~0.95,
-                                                                               //   the pod holds its print seat)
-  P.addGunExtraDark(box(0.42, 0.30, 0.05), 1.30, -0.09, -0.86);                // rear door panel
+  weaponAssembly(P, () => {
+    P.addGunExtra(box(0.46, 0.37, 1.30), 1.30, -0.085, -0.19);                   // armored twin-tube box
+    P.addGunExtra(box(0.40, 0.05, 1.20), 1.30, 0.125, -0.19);                    // lid rib
+    P.addGunExtraDark(cylZ(0.105, 0.05, 14), 1.19, -0.02, 0.44);                 // upper-left tube muzzle
+    P.addGunExtraDark(cylZ(0.105, 0.05, 14), 1.41, -0.02, 0.44);                 // upper-right tube muzzle
+    P.addGunExtra(box(0.44, 0.22, 0.30), 0.95, -0.10, -0.30);                    // elevation arm to the turret wall
+                                                                                 //   (lengthened: the re-centered
+                                                                                 //   core wall sits at world ~0.95,
+                                                                                 //   the pod holds its print seat)
+    P.addGunExtraDark(box(0.42, 0.30, 0.05), 1.30, -0.09, -0.86);                // rear door panel
+  });
   // ---- 30 mm MK30-2/ABM (§B3.1: cylinders only — cast collar, slim tube,
   // stepped muzzle brake; the coax MG4 is the census MG, FITTINGS-stamped).
   // Tube axis y 2.55 world at x +0.085 (print fused-tube plan band). -------
@@ -5058,8 +2638,7 @@ export function buildPuma(P: Modern3BuilderPort) {
 }
 
 // ================================= Type 89 IFV ==============================
-// NEW VEHICLE, PHOTO CLASS (owner order 2026-08-06; the dropped War Thunder
-// rip is REFUSED — THE ONE ABSOLUTE RULE; no oracle, so this build NEVER
+// NEW VEHICLE, PHOTO CLASS (owner order 2026-08-06; this build NEVER
 // gates: dims/floaters/§B battery + 14-view self-reads are the bars).
 // Authored to the real vehicle's configuration at published dims (6.8 x 3.2
 // x 2.5, KDE muzzle overhangs to 7.3): boxy welded hull under a LONG
@@ -5095,8 +2674,8 @@ function buildType89ProwSide(P: Modern3BuilderPort, side: number) {
 }
 
 function buildType89Hull(P: Modern3BuilderPort) {
-  const { box, cylX, cylY, cylZ, frustum, buildGun, buildRunningGear,
-    liftEye, periscope, stowage, shovelTool, torus, sph, xform } = KIT;
+  const { box, cylY, frustum, buildRunningGear,
+    liftEye, periscope, stowage, shovelTool, sph } = KIT;
   const slab = orientedSlab;                                                    // §C missing-side law
   const { rng } = P;
   const num = P.spec.visual.number || '';
@@ -5141,6 +2720,7 @@ function buildType89Hull(P: Modern3BuilderPort) {
     P.add('hullDark', box(0.35, 0.014, 0.27), s * 1.28, 1.675, -3.32);
     P.add('hullDetail', box(0.06, 0.09, 0.02), s * 1.28, 1.42, -3.44);         // latches
     P.add('hullDark', box(0.13, 0.06, 0.04), s * 1.10, 0.92, -3.42);           // taillights
+    if (s > 0) P.add('hullDetail', box(0.11, 0.05, 0.04), 1.0, 0.92, -3.40);   // lamp bracket off the door panel edge (the right lamp stood 85 mm off it: owner 2026-10-19 sweep)
     P.add('hullDetail', box(0.05, 0.05, 0.26), s * 0.55, 0.62, -3.16, 0.5, 0, 0); // tow eyes under the door
   }
   // ---- driver front-RIGHT ON the glacis plane (+ periscope row); engine
@@ -5149,10 +2729,13 @@ function buildType89Hull(P: Modern3BuilderPort) {
   P.add('hull', box(0.56, 0.06, 0.56), 0.78, 1.70, 1.95, 0.499, 0, 0);        // hatch plinth on the plane
   P.add('hullDark', box(0.50, 0.02, 0.48), 0.78, 1.74, 1.94, 0.499, 0, 0);
   for (let k = 0; k < 3; k++) periscope(P, 'hullDetail', 0.56 + k * 0.22, 1.87, 1.58, (1 - k) * 0.10);
+  // VEH-13: the engine louvres and their frame are a grille to the spare-link seat solver
+  withSeatRole(P, 'grille', (P) => {
   P.add('hull', box(1.10, 0.055, 1.05), -0.62, 1.505, 2.30, 0.499, 0, 0);     // louvre frame on the plane
   for (let k = 0; k < 5; k++) {
     P.add('hullDark', box(1.00, 0.02, 0.13), -0.62, 1.325 + k * 0.0927, 2.64 - k * 0.17, 0.499, 0, 0);
-  }
+  }  });
+
   P.add('hullDark', box(0.03, 0.26, 0.72), -1.44, 1.50, 0.10);                 // exhaust cowl LEFT flank
   for (let k = 0; k < 3; k++) P.add('hullDetail', box(0.045, 0.05, 0.64), -1.445, 1.40 + k * 0.10, 0.10);
   P.add('hullDetail', box(0.72, 0.025, 0.035), -0.35, 1.28, 2.72, 0.499, -0.20, 0); // splash rail V on the plane
@@ -5185,11 +2768,13 @@ function buildType89Hull(P: Modern3BuilderPort) {
     P.add('hullDark', box(0.014, 0.16, 0.015), s * 1.516, 1.01, 1.40);         //   over the track top edge only
     P.add('hullDark', box(0.014, 0.16, 0.015), s * 1.516, 1.01, -0.10);        //   (panel seams)
     P.add('hullDark', box(0.014, 0.16, 0.015), s * 1.516, 1.01, -1.60);
-    P.add('hullDetail', box(0.05, 0.09, 0.26), s * 1.50, 1.20, 2.95);          // skirt hangers fore/aft
-    P.add('hullDetail', box(0.05, 0.09, 0.26), s * 1.50, 1.20, -2.90);
+    // 2026-10-19 (owner float sweep): the strip hung 45 mm off the hull with its hangers 25-35 mm short of both the
+    // fender plank and the strip (the fore one past the strip's end); the hangers now run plank to strip
+    P.add('hullDetail', box(0.05, 0.16, 0.26), s * 1.50, 1.195, 2.60);         // skirt hangers fore/aft
+    P.add('hullDetail', box(0.05, 0.16, 0.26), s * 1.50, 1.195, -2.90);
     P.addMudguard(`modern3-front-flap-${s}`, 'hullRubber',
       box(0.26, 0.20, 0.035), s * 1.18, 0.98, 3.06);                          // front mudflaps
-    P.addMudguard(`modern3-rear-flap-${s}`, 'hullRubber',
+    P.hangMudguard(`modern3-rear-flap-${s}`, 'hullRubber',
       box(0.26, 0.24, 0.035), s * 1.18, 0.78, -3.28);                         // rear mudflaps
     // Transverse hangers connect the inboard curtains to the fixed skirt
     // rail instead of leaving their outer edges suspended in the track bay.
@@ -5251,7 +2836,9 @@ function buildType89Hull(P: Modern3BuilderPort) {
   // return run — the thin fender strip rides above them). §B6 by
   // construction. -----------------------------------------------------------
   buildRunningGear(P, {
-    style: 'rubber', wheelR: 0.32, wheelW: 0.20, xc: 1.18, dishR: 0.84,
+    // Tire width 0.27 (round 40 axial fit): the Type 90 forging this hull draws is 1.38 x its radius wide; the 0.20
+    // band and the 0.40 track bounded it to 0.66 of its proportion.
+    style: 'rubber', wheelR: 0.32, wheelW: 0.27, xc: 1.18, dishR: 0.84,
     wheelZs: [2.05, 1.23, 0.41, -0.41, -1.23, -2.05],
     sprocket: { z: 2.62, y: 0.60, r: 0.26 }, idler: { z: -2.62, y: 0.70, r: 0.27 },
     rollers: [[1.30, 0.88], [0.0, 0.88], [-1.30, 0.88]].map(([z, y]) => ({ z, y, r: 0.07 })),
@@ -5263,8 +2850,7 @@ function buildType89Hull(P: Modern3BuilderPort) {
 }
 
 function buildType89Turret(P: Modern3BuilderPort) {
-  const { box, cylX, cylY, cylZ, frustum, buildGun, buildRunningGear,
-    liftEye, periscope, stowage, shovelTool, torus, sph, xform } = KIT;
+  const { box, cylY, cylZ, buildGun, stowage, torus, xform } = KIT;
   const slab = orientedSlab;
   const { rng } = P;
   const num = P.spec.visual.number || '';
@@ -5292,14 +2878,30 @@ function buildType89Turret(P: Modern3BuilderPort) {
   // ---- Jyu-MAT LAUNCHER BOXES both flanks (THE identity tell): single-
   // tube armored box on a wall bracket + support strut, tilted up 8 deg,
   // seated at wall-top height so the wings read in side profile ------------
-  for (const s of [-1, 1]) {
-    P.add('turret', box(0.36, 0.36, 0.92), s * 0.92, 0.32, -0.16, -0.14, 0, 0);
-    P.add('turretDark', box(0.30, 0.30, 0.02), s * 0.92, 0.385, 0.295, -0.14, 0, 0); // muzzle door recess
-    P.add('turretDark', cylZ(0.10, 0.04, 14), s * 0.92, 0.385, 0.285, -0.14, 0, 0); // tube mouth
-    P.add('turretDetail', box(0.36, 0.05, 0.06), s * 0.92, 0.17, -0.55);       // rear cap rib
-    P.add('turret', box(0.05, 0.28, 0.52), s * 0.73, 0.30, -0.20);             // wall bracket
-    P.add('turretDetail', box(0.04, 0.04, 0.36), s * 0.85, 0.12, 0.14, 0, 0, s * 0.6); // support strut
-  }
+  // 2026-10-21 (owner: launch tubes "like the object 695, and tagil"): each box is an open pack, four walls and a back
+  // plate around a perforated front plate 4 cm inside them; the tube is a rim collar 1 cm proud of the walls around a
+  // dark liner and sealed terminal 9 cm deep, on the unchanged launch axis (the dark door and disc read as no tube).
+  weaponAssembly(P, () => {
+    for (const s of [-1, 1]) {
+      const at = [s * 0.92, 0.32, -0.16, -0.14, 0, 0] as const;
+      for (const x of [-0.165, 0.165]) P.add('turret', xform(box(0.03, 0.31, 0.92), x, 0, 0), ...at);
+      for (const y of [-0.165, 0.165]) P.add('turret', xform(box(0.36, 0.03, 0.918), 0, y, -0.001), ...at);
+      P.add('turret', xform(box(0.31, 0.31, 0.03), 0, 0, -0.44), ...at);
+      P.add('turretDetail', xform(perforatedPlate(0.31, 0.31, 0.02, [[0, 0]], 0.095, P.q ? 24 : 12), 0, 0, 0.42), ...at);
+      // A sealed terminal 9 cm behind the mouth, Object 695's recess: the pod's 8-degree tilt would let a deep bore read
+      // as enclosed air to the interior-fill voxels, which then box it in.
+      // Critic round: the face plate 4 cm inside the walls, so the collar stands 5 cm proud; terminal unchanged at 0.38.
+      const cell = { bore: 0.085, wall: 0.02, proud: 0.05, behind: 0.02, depth: 0.04, segments: [24, 12] as const };
+      const tube = launchCellParts(cell, P.q, 0, 0, 0.42);
+      P.add('turretDetail', tube.rim, ...at);
+      P.add('turretDark', tube.bore, ...at);
+      declareLaunchBore(P.turretG, new THREE.Matrix4().compose(new THREE.Vector3(at[0], at[1], at[2]),
+        new THREE.Quaternion().setFromEuler(new THREE.Euler(at[3], at[4], at[5])), new THREE.Vector3(1, 1, 1)), cell, 0, 0, 0.42);
+      P.add('turretDetail', box(0.36, 0.05, 0.06), s * 0.92, 0.17, -0.55);       // rear cap rib
+      P.add('turret', box(0.05, 0.28, 0.52), s * 0.73, 0.30, -0.20);             // wall bracket
+      P.add('turretDetail', box(0.04, 0.04, 0.36), s * 0.85, 0.12, 0.14, 0, 0, s * 0.6); // support strut
+    }
+  });
   // ---- commander cupola RIGHT + gunner station LEFT (the 2.5 heightM
   // anchor cluster rides the new roof: lid top 2.52, sight head 2.49) ------
   P.add('turret', cylY(0.24, 0.27, 0.06, 16), 0.33, 0.65, -0.26);              // cupola ring on the roof
@@ -5316,6 +2918,7 @@ function buildType89Turret(P: Modern3BuilderPort) {
   P.add('turretDark', torus(0.20, 0.010, 14), -0.32, 0.655, -0.34);
   P.add('turretDetail', box(0.025, 0.025, 0.72), 0.64, 0.655, -0.14);          // roof grab rails
   P.add('turretDetail', box(0.025, 0.025, 0.72), -0.62, 0.655, -0.14);
+  for (const x of [0.64, -0.62]) for (const dz of [-0.30, 0.30]) P.add('turretDetail', box(0.025, 0.05, 0.025), x, 0.63, -0.14 + dz); // rail legs (the rails stood 22 mm over the roof: owner 2026-10-19 sweep)
   // smoke banks on the rear corners (3-tube, angled out)
   for (const s of [-1, 1]) {
     const bank = FITTINGS.smokeBank({
@@ -5359,19 +2962,12 @@ function buildType89Turret(P: Modern3BuilderPort) {
   // the cone to the face; 35mm-class disc)
   muzzleBore(P, 3.45, 0.070, 0.025, 12, 0.0655);
   P.muzzleZ = 3.45;                                                            // true muzzle anchor (world 3.90)
-  // coax Type 74 7.62 LEFT of the main gun: dark port ring + a recessed
-  // FITTINGS 'mag' body behind it — the census MG (§B3 mg>=1; spz_puma
-  // unmanned-turret precedent — the real vehicle has NO roof pintle)
+  // coax Type 74 7.62 LEFT of the main gun: dark port ring and the barrel stub
+  // (the real vehicle has NO roof pintle)
   P.add('turretDark', cylZ(0.030, 0.02, 10), -0.32, 0.26, 0.705);
   P.add('turretDark', cylZ(0.013, 0.16, 8), -0.32, 0.26, 0.77);
-  {
-    const mg = FITTINGS.pintleMG({
-      mats: P.mats, cls: 'mag', scale: 0.5, tone: 'dark', elev: 0.0,
-      ammo: false, seed: 15,
-    });
-    mg.position.set(-0.32, 0.12, 0.42);                                        // buried at the face — barrel stub
-    P.turretG.add(mg);                                                         //   reads at the port only
-  }
+  // VH.14 (coordinator ruling 2026-10-14): the census gun buried behind the port is gone — the Type 89 carries no roof
+  // weapon (roofWeaponPolicy.ts) and its coaxial 7.62 reads at the port above.
 }
 
 function buildType89(P: Modern3BuilderPort) {
@@ -5379,143 +2975,16 @@ function buildType89(P: Modern3BuilderPort) {
   buildType89Turret(P);
 }
 
-// ================================== C1 Ariete ===============================
-// §26.5: 90s NATO wedge between Leo 2A4 and CR2 — flat-faced angular turret
-// with plan-angled cheeks, narrow vertical mantlet slot flanked by recesses,
-// protruding gunner sight over the right cheek line, TURMS pano, 7 wheels.
-function buildAriete(P: Modern3BuilderPort) {
-  const { box, cylX, cylY, cylZ, frustum, slab, buildGun, buildRunningGear,
-    headlight, liftEye, periscope, pintleMG, smokeCluster, towCable, fenders,
-    openRackGrid, torus } = KIT;
-
-  // Low welded hull: the old build stacked a full-width upper box over the
-  // suspension, making the C1 read as a tall Challenger-shaped rectangle.
-  // Keep the 7.59 m envelope, but put the visual mass in the long glacis and
-  // shallow rear deck as on the production vehicle.
-  P.add('hull', box(2.46, 0.54, 7.18), 0, 0.69, -0.02);                        // lower tub
-  P.add('hull', box(3.18, 0.28, 4.88), 0, 1.29, -1.20);                        // shallow rear sponson/deck
-  fenders(P, 1.25, 1.82, 1.17, -3.66, 3.58, 0.03);
-  P.add('hull', frustum(1.68, 3.70, 1.30, 1.48, 1.34, 1.24, 1.00, 1.46));      // long upper glacis
-  P.add('hull', frustum(1.48, 3.18, 3.70, 1.68, 3.70, 3.70, 0.42, 1.00));      // raked lower bow
-
-  // Driver station is a flush roof hatch with three small vision blocks,
-  // not the oversized central wedge that previously dominated the bow.
-  P.add('hull', box(0.68, 0.055, 0.72), 0.27, 1.445, 1.56, -0.10, 0, 0);
-  P.add('hullDark', box(0.62, 0.015, 0.03), 0.27, 1.478, 1.56, -0.10, 0, 0);
-  for (let k = -1; k <= 1; k++) periscope(P, 'hullDetail', 0.27 + k * 0.17, 1.49, 1.88, k * 0.08);
-
-  // Rear powerpack face, grille and the characteristic left-side exhaust.
-  P.add('hull', box(3.02, 0.44, 0.10), 0, 1.22, -3.68);
-  P.add('hullDark', box(1.78, 0.30, 0.035), 0.12, 1.20, -3.74);
-  for (let k = 0; k < 4; k++) P.add('hullDetail', box(1.68, 0.035, 0.04), 0.12, 1.10 + k * 0.075, -3.765);
-  P.add('hullDark', box(0.25, 0.34, 0.48), -1.68, 1.02, -2.96);
-  for (let k = 0; k < 3; k++) P.add('hullDetail', box(0.035, 0.29, 0.38), -1.815, 1.02, -3.10 + k * 0.14);
-  for (const s of [-1, 1]) {
-    P.add('hullDark', box(0.14, 0.07, 0.035), s * 1.32, 1.36, -3.75);
-    P.add('hullRubber', box(0.48, 0.30, 0.025), s * 1.48, 0.48, -3.72, 0.10, 0, 0);
-    P.add('hullDetail', box(0.05, 0.21, 0.13), s * 1.08, 0.88, -3.75);
-  }
-
-  // Seven separate skirt panels per side preserve the low silhouette and
-  // expose only the lower halves of the seven road wheels.
-  const skirtZ = [2.82, 1.88, 0.94, 0, -0.94, -1.88, -2.82];
-  for (const s of [-1, 1]) {
-    skirtZ.forEach((z, k) => {
-      const h = k === 0 ? 0.50 : 0.58;
-      const y = k === 0 ? 0.85 : 0.82;
-      P.add('hull', box(0.045, h, 0.89), s * 1.79, y, z);
-      P.add('hullDark', box(0.052, h * 0.92, 0.018), s * 1.795, y, z - 0.45);
-    });
-    P.add('hullRubber', box(0.025, 0.075, 6.48), s * 1.795, 0.50, -0.04);
-  }
-
-  // Deck furniture kept deliberately low and sparse.
-  for (const s of [-1, 1]) P.add('hullDetail', box(0.82, 0.035, 0.055), s * 0.38, 1.39, 2.46, -0.25, s * 0.42, 0);
-  P.add('hullDark', box(2.35, 0.018, 1.02), 0, 1.438, -2.47);
-  for (let k = 0; k < 5; k++) P.add('hullDetail', box(2.20, 0.025, 0.055), 0, 1.448, -2.87 + k * 0.20);
-  for (const s of [-1, 1]) P.add('hullDetail', cylY(0.075, 0.075, 0.025, 12), s * 1.22, 1.445, -0.36);
-  headlight(P, -1.30, 1.03, 3.49, -0.34);
-  headlight(P, 1.30, 1.03, 3.49, -0.34);
-  liftEye(P, 'hullDetail', -1.28, 1.43, 0.54);
-  liftEye(P, 'hullDetail', 1.28, 1.43, 0.54);
-  towCable(P, [[-1.14, 1.27, 2.83], [0, 1.40, 2.30], [1.14, 1.27, 2.83]]);
-  P.decal('hull', 'number', 'EI 118', 0.27, [-0.92, 0.78, 3.66], 0, -0.20);
-  buildRunningGear(P, {
-    // SEVEN road wheels (§26.5 identity check)
-    style: 'rubber', wheelR: 0.34, wheelW: 0.20, wheelY: 0.44, xc: 1.50,
-    wheelZs: skirtZ,
-    sprocket: { z: -3.39, y: 0.46, r: 0.30 }, idler: { z: 3.37, y: 0.45, r: 0.29 },
-    rollers: [2.08, 0.69, -0.69, -2.08].map((z) => ({ z, y: 0.83, r: 0.08 })),
-    trackW: 0.58, topY: 0.84, paintedEnds: true, coveredTop: true, arms: true,
-  });
-  // ---- low welded turret with sharply converging cheeks ----
-  const ATH = 0.64;
-  P.add('turret', cylY(1.06, 1.10, 0.10, 24), 0, 0.05, -0.12);                 // turret-ring collar
-  P.add('turret', frustum(1.18, 0.50, -1.62, 1.05, 0.30, -1.54, 0.02, ATH));  // long low body
-  P.add('turret', slab(                                                          // right cheek
-    [0.18, 0.02, 0.94], [1.27, 0.02, 0.43], [1.27, 0.02, 0.17], [0.18, 0.02, 0.69],
-    [0.18, ATH, 0.59], [1.08, ATH, 0.10], [1.08, ATH, -0.10], [0.18, ATH, 0.39]));
-  P.add('turret', slab(                                                          // left cheek
-    [-1.27, 0.02, 0.43], [-0.18, 0.02, 0.94], [-0.18, 0.02, 0.69], [-1.27, 0.02, 0.17],
-    [-1.08, ATH, 0.10], [-0.18, ATH, 0.59], [-0.18, ATH, 0.39], [-1.08, ATH, -0.10]));
-  P.add('turret', box(2.18, 0.48, 0.68), 0, 0.29, -1.57);                      // armored bustle, not an open cage
-
-  // Narrow mantlet and the recessed apertures on either side of it.
-  P.add('turret', box(0.47, 0.55, 0.10), 0, 0.30, 0.72);
-  P.add('turretDark', box(0.13, 0.34, 0.035), 0.31, 0.31, 0.78);
-  P.add('turretDark', box(0.13, 0.34, 0.035), -0.31, 0.31, 0.78);
-
-  // OG14 gunner sight at the right front and TURMS panoramic head behind it.
-  P.add('turret', box(0.34, 0.20, 0.36), 0.68, ATH + 0.06, 0.22);
-  P.add('turretDark', box(0.26, 0.105, 0.035), 0.68, ATH + 0.06, 0.415);
-  P.add('turretGlass', box(0.19, 0.065, 0.018), 0.68, ATH + 0.06, 0.438);
-  P.add('turretDetail', box(0.38, 0.035, 0.40), 0.68, ATH + 0.175, 0.22);
-  P.add('turretDetail', cylY(0.075, 0.09, 0.17, 12), 0.38, ATH + 0.085, -0.58);
-  P.add('turretDark', cylY(0.13, 0.13, 0.18, 14), 0.38, ATH + 0.25, -0.58);
-  P.add('turretGlass', box(0.12, 0.06, 0.018), 0.38, ATH + 0.26, -0.44);
-
-  // Commander and loader stations sit almost flush with the turret roof.
-  P.add('turret', cylY(0.22, 0.22, 0.038, 14), 0.61, ATH + 0.02, -1.00);
-  periscope(P, 'turretDetail', 0.61, ATH + 0.05, -0.74);
-  P.add('turret', cylY(0.20, 0.20, 0.038, 14), -0.60, ATH + 0.02, -0.88);
-  pintleMG(P, -0.60, ATH + 0.035, -1.02, false);
-  smokeCluster(P, 1.12, 0.42, 0.02, 4, 1.12, 0.48);
-  smokeCluster(P, -1.12, 0.42, 0.02, 4, -1.12, 0.48);
-
-  // The production C1 has a shallow rear basket. The previous meter-tall,
-  // full-width rack was the largest source of the floating-box silhouette.
-  const rackTop = 0.42, rackBot = 0.16, rackZ = -2.02;
-  P.add('turretDetail', box(2.26, 0.035, 0.035), 0, rackTop, rackZ);
-  P.add('turretDetail', box(2.26, 0.035, 0.035), 0, rackBot, rackZ);
-  for (let k = 0; k < 9; k++) P.add('turretDetail', box(0.025, rackTop - rackBot, 0.025), -1.06 + k * 0.265, 0.29, rackZ);
-  for (const s of [-1, 1]) P.add('turretDetail', box(0.035, 0.035, 0.42), s * 1.11, rackBot, -1.82);
-  P.add('turretDark', openRackGrid(2.16, 0.36, 0.015, 5, 10),
-    0, rackBot, -1.82);
-  P.add('turretDetail', box(0.025, 0.48, 0.025), -0.94, ATH + 0.20, -1.42, 0, 0, -0.09);
-  P.add('turretDetail', box(0.025, 0.48, 0.025), 0.94, ATH + 0.20, -1.42, 0, 0, 0.09);
-
-  P.addGunExtra(box(0.32, 0.46, 0.24), 0, 0.01, 0.52);
-  P.addGunExtra(cylZ(0.125, 0.27, 12, 0.155), 0, 0, 0.72);
-  buildGun(P, { len: 5.35, r: 0.079, sleeve: true, evac: 0.5, collar: true, baseR: 0.16 }); // OTO 120/44
-  P.decal('turret', 'number', '118', 0.27, [1.18, 0.29, -0.58], Math.PI / 2, 0, 0.04);
-  P.decal('turret', 'number', '118', 0.27, [-1.18, 0.29, -0.58], -Math.PI / 2, 0, -0.04);
-  P.decal('hull', 'soot', null, 0.58, [-1.80, 1.03, -2.95], -Math.PI / 2);
-  P.topY = 1.08;
-}
-
 // ---------------------------------------------------------------------------
 // Constructor table — merged into tankFactory BUILDERS at the extension hook
 // ---------------------------------------------------------------------------
 export const MODERN3_BUILDERS = {
-  chieftain_mk10: buildChieftain,
-  k2: buildK2,
-  type10: buildType10Native2026,
+  // The Garage workshop worker builds its K2 exhibit from this table.
+  xk2_black_panther: buildK2,
   m2a2_bradley: buildM2A2Bradley,
   bmp2: buildBMP2,
-  ariete: buildAriete,
-  // AFV lane 2026-08-06 (owner order): both ride the bradley recipe.
-  spz_puma: buildPuma,
-  type89: buildType89,
+  // AFV lane 2026-08-06 (owner order): rides the bradley recipe.
+  hayate_ifv: buildType89,
   // KOREA round 2026-08-08 (§5.38): new build vs the k1a1_kojf print.
-  k1a1: buildK1A1,
+  k1e1: buildK1A1,
 };

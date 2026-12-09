@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { createTank } from '../tankFactory.ts';
 import { getSpec } from '../specs.ts';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
 const EPS = 1e-4;
 const PIVOT = new THREE.Vector3(0, 0.27, 0.50);
@@ -28,16 +29,21 @@ function findTriangle(mesh, points) {
   return null;
 }
 
+// FSP-06 (2026-09-25) had the canvas mantlet boot on the gun-owned canvas skin (gunMountCanvasSkin). 267 (both photo
+// critics: "an olive crate with three vertical ribs; the real one is a brown housing with a notched top"): the boot is
+// the steel gun housing in the turret's paint on gunMount: since 267 round 4 the face plate, the round cradle and the
+// toothed crown beam; the canvas is the sock on the tube. The crown's top and the cradle's left side move with rig_gun,
+// as do the rotor face and the clamp.
 const movingTriangles = [
   {
     mesh: 'gunMount',
-    label: 'marked boot-cap top',
-    points: [[-0.127, 0.260, 1.708], [-0.127, 0.260, 2.202], [0.127, 0.260, 1.708]],
+    label: 'marked housing crown top',
+    points: [[-0.25, 0.31, 1.71], [-0.25, 0.31, 2.33], [0.25, 0.31, 2.33]],
   },
   {
     mesh: 'gunMount',
-    label: 'marked boot left wall',
-    points: [[-0.21, 0.161, 1.714], [-0.21, -0.119, 1.714], [-0.21, 0.161, 2.196]],
+    label: 'marked cradle left side',
+    points: [[-0.2415, 0.0647, 2.29], [-0.2415, 0.0647, 1.71], [-0.25, 0, 2.29]],
   },
   {
     mesh: 'gunMount',
@@ -47,7 +53,8 @@ const movingTriangles = [
   {
     mesh: 'gunMountDark',
     label: 'marked thermal-clamp face',
-    points: [[-0.13649, -0.05115, 2.545], [-0.10946, -0.10729, 2.545], [0, -0.020, 2.545]],
+    // on the bore since gun-collar-fleet-280 (it stood 20 mm under it)
+    points: [[-0.13649, -0.03115, 2.545], [-0.10946, -0.08729, 2.545], [0, 0, 2.545]],
   },
 ];
 
@@ -90,7 +97,8 @@ const restoredMarkedTriangles = [
   },
 ];
 
-for (const id of ['leclerc', 'leclerc_xlr', 'amx56']) {
+for (const id of ['leclerc_s2', 'leclerc_sxxi', 'leclerc_s1']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank = createTank(id, null, {
     proceduralOnly: true,
     quality: 'high',
@@ -112,10 +120,10 @@ for (const id of ['leclerc', 'leclerc_xlr', 'amx56']) {
       restoredMarkedSurfacePatches: ['surface-2', 'surface-3', 'surface-4',
         'surface-5', 'surface-6', 'surface-8', 'surface-9', 'surface-15', 'surface-19'],
       neutralHousingSurfaceAnchors: [
-        [0.127, 0.53, 2.455],
-        [-0.21, 0.291, 2.455],
+        [0.127, 0.58, 2.455],
+        [-0.25, 0.27, 2.455],
         [0, 0.5855, 2.29],
-        [0, 0.25, 3.045],
+        [0.2, 0.52, 2.83],
       ],
     }, `${id}: explicit housing ownership receipt`);
 

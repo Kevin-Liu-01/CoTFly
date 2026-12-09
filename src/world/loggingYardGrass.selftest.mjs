@@ -4,10 +4,17 @@ import { stripTypeScriptTypes } from 'node:module';
 import * as THREE from 'three';
 import { createHeightField, sampleSplatNoise } from './terrain.ts';
 import { buildGrassTuftGeometry, mulberry32 } from './vegetation.ts';
+import { resolveGroundReduxProfile } from './groundRedux.ts';
+import { swardPatchAt } from './swardPatch.ts';
 import { advanceGrassChunkWork, createGrassChunkWork } from './grassChunkWork.ts';
 import { advanceGrassCarpetWork, createGrassCarpetWork } from './grassCarpetWork.ts';
+import { createCraterFollower, createStaticCoverPatcher, followCraters, reseatCraterTrees, restoreCraterTrees } from './groundCoverCraters.ts';
 import longleaf from './maps/longleaf.ts';
+// (the maps lane, 228) the civic plan's lawn test, rooms and paving test (6cb2579790) the grass stage reads
+// (world/civic; null off a planned map)
+import { civicLawnTest, civicPavedRooms, civicPavementTest } from './civic/plans/index.ts';
 import verdant from './maps/verdant.ts';
+import { pavedGroundTest } from './maps/builtEnvironmentTable.ts'; // (built-env-270b) grass keeps off the row's paved grounds
 
 const source = readFileSync(new URL('./vegetation.ts', import.meta.url), 'utf8');
 function section(start, end) {
@@ -18,7 +25,9 @@ function section(start, end) {
 const treatment = ' * (veg.stubblePatches ? stubbleHeightScale(x, z) : 1)';
 assert.equal(source.split(treatment).length, 2, 'one record-construction application, never a frame update');
 const stages = [
-  section('  // shared placement filter/tint', "  yield { stage: 'grassPrep' }; // perf-r3"),
+  // (garage-env-276) the filter is createTuftFilter's body (module level) up to its return; the craters' patcher stays
+  section('  // shared placement filter/tint', '  return { makeTuft,'),
+  section('  // ---- ground lane (2026-10-08, crater-render-spec §C)', "  yield { stage: 'grassPrep' }; // perf-r3"),
   section('  // ---- midfield grass scatter', '  const spawn = L.spawns.player;'),
   section('  interface CarpetSet {', "  yield { stage: 'grassCarpet' };"),
 ].join('\n');
@@ -28,16 +37,23 @@ const stages = [
 // omitted: this is renderer-free placement evidence, not an atlas/GPU test.
 function compile(legacy) {
   const body = legacy ? stages.replace(treatment, '') : stages;
-  return new Function('THREE', 'sampleSplatNoise', 'buildGrassTuftGeometry',
-    'advanceGrassChunkWork', 'createGrassChunkWork', 'advanceGrassCarpetWork', 'createGrassCarpetWork', `return (${stripTypeScriptTypes(`
+  return new Function('THREE', 'sampleSplatNoise', 'buildGrassTuftGeometry', 'resolveGroundReduxProfile', 'swardPatchAt',
+    'advanceGrassChunkWork', 'createGrassChunkWork', 'advanceGrassCarpetWork', 'createGrassCarpetWork',
+    'createCraterFollower', 'createStaticCoverPatcher', 'followCraters', 'reseatCraterTrees', 'restoreCraterTrees',
+    'civicLawnTest', 'civicPavedRooms', 'civicPavementTest', 'pavedGroundTest', `return (${stripTypeScriptTypes(`
     function build(heightField, config, mobileTier, mulberry32, groundCoverBlocked = null) {
+      const cfg = config; // (the maps lane, 228: the grass stage reads its map's civic plan by the config's id)
+      const lightDesk = false; // (Ultra Low, 2026-10-13) the light-world vegetation is a desktop preset's; the default here
       ${section('const HALF = 512;', 'function treePositionNoise(')}
       const seed = 2001, group = new THREE.Group(), veg = { avoid: null, ...config.vegetation }, deferFarGrass = false;
       const L = heightField._layout, noVeg = heightField._noVeg, _c = new THREE.Color();
+      // (grass r2) the shared sward patch, the fixture's map's own kind (vegetation.ts reads it beside applySnowGrassLaw)
+      const swardKindOf = resolveGroundReduxProfile(config.id ?? null).grass?.kind ?? null;
+      const swardKind = swardKindOf === 'tundra' ? null : swardKindOf, _swardPatch = { r: 1, g: 1, b: 1, cured: 0, value: 1 };
       ${section('  const grassPerChunk =', '  const uWindTime =')}
       const grassVariants = [], grassTex = [null, null], grassFadeEnd = GRASS_FADE_END;
       const makeTuftFarGeometry = (w, h) => buildGrassTuftGeometry(w, h, 1, 1.5);
-      const makeGrassMaterial = () => new THREE.MeshLambertMaterial();
+      const makeGrassMaterial = () => new THREE.MeshLambertMaterial(), engineCtx = null, grassUniforms = null;
       ${section('  function* buildGrassVariants():', '  yield* buildGrassVariants();')}
       for (const _ of buildGrassVariants()) {}
       ${body}
@@ -52,8 +68,10 @@ function compile(legacy) {
       const carpetCell = (ix, iz) => carpetCache.get(ix + ',' + iz);
       return { chunk, carpetCell, rebuildCarpet, carpetSets, carpetWork, group, grassVariants, stubbleHeightScale, makeTuft };
     }
-  `)});`)(THREE, sampleSplatNoise, buildGrassTuftGeometry,
-    advanceGrassChunkWork, createGrassChunkWork, advanceGrassCarpetWork, createGrassCarpetWork);
+  `)});`)(THREE, sampleSplatNoise, buildGrassTuftGeometry, resolveGroundReduxProfile, swardPatchAt,
+    advanceGrassChunkWork, createGrassChunkWork, advanceGrassCarpetWork, createGrassCarpetWork,
+    createCraterFollower, createStaticCoverPatcher, followCraters, reseatCraterTrees, restoreCraterTrees,
+    civicLawnTest, civicPavedRooms, civicPavementTest, pavedGroundTest);
 }
 const build = compile(false), buildLegacy = compile(true);
 

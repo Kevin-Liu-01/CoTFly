@@ -1,10 +1,12 @@
+import { markSmokeTube } from '../vehicleAuxiliaryGeometry.ts';
+import { antennaPart } from './antennaPart.ts';
 // Independent, seated source-file fittings. Hollow rims and channels have
 // physical walls; source material names are not treated as mechanical owners.
 import * as THREE from 'three';
-import { KIT } from './kit.ts';
+import { KIT, FITTINGS } from './kit.ts';
 import { ARIETE_SUPPLIED_X_DATUMS as D, arieteSourceTurret as add } from './arieteXSuppliedFrame.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
-const { box, cylX, cylY, cylZ, torus } = KIT;
+const { box, cylX, cylY, torus } = KIT;
 
 function tube(radius: number, inner: number, height: number, segments = 32): THREE.BufferGeometry {
   return new THREE.LatheGeometry([[inner, -height / 2], [radius, -height / 2],
@@ -70,16 +72,24 @@ function panoramicHead(P: TankBuilderPort): void {
   add(P, 'turretDetail', box(.202, .094, .010), x, 2.398, .226, -.785, -.614);
 }
 
-function emptyMount(P: TankBuilderPort): void {
-  // The supplied Ariete has an empty fork on its port hatch. No receiver or
-  // barrel is invented, and this assembly deliberately gets no MG receipt.
+function loaderMachineGun(P: TankBuilderPort): void {
+  // 2026-09-12 fleet visual standard (owner decision): the supplied model's
+  // empty port-hatch fork is no longer carried as an exception. The Ariete
+  // mounts an MG 42/59 at the loader's hatch; the fork's pintle foot stays
+  // and a fleet GPMG fitting sits on it so the machine-gun census is real.
   const x = -.835, z = -.038;
   add(P, 'turretDetail', box(.036, .135, .045), x, 2.274, -.092);
   add(P, 'turretDetail', box(.066, .010, .150), x, 2.3395, z - .010);
-  for (const dz of [-.038, .007]) add(P, 'turretDetail', box(.145, .128, .011),
-    -.764, 2.408, dz);
-  add(P, 'turretDetail', cylX(.017, .041, 12), -.845, 2.361, -.011);
-  add(P, 'turretDark', box(.038, .272, .029), -.855, 2.3435, -.183);
+  const pivot = D.turretPivot;
+  // The gun sits low on the fork (its base inside the upright) and at .86 so
+  // its receiver top (~2.53) stays under the source roofline height anchor.
+  // VH.14 (coordinator ruling 2026-10-14: every drawn gun works): a working station (the loader's AA gun)
+  const mg = FITTINGS.pintleMG({ mats: P.mats, cls: 'mag58', tone: 'dark', scale: .86, ammo: true, shield: false, ring: false, seed: 7191,
+    working: true, ridingCradle: true });
+  mg.name = 'arieteLoaderGpmg';
+  mg.position.set(x - pivot[0], 2.29 - pivot[1], z - pivot[2]);
+  mg.rotation.y = -.22;
+  P.turretG.add(mg);
 }
 
 function roofFurniture(P: TankBuilderPort): void {
@@ -89,32 +99,38 @@ function roofFurniture(P: TankBuilderPort): void {
     add(P, 'turretDetail', box(.065, .044, .059), x, y - .045, z);
   }
   // Rear crown rails are thin folded stock, not another raised roof slab.
+  // 2026-10-19 (owner float sweep): the rails stood 13-38 mm, the side box 18 mm and the long bar 82 mm over the
+  // falling roof; each drops onto it.
   for (const x of [-.800, -.268, .081, .482]) {
-    add(P, 'turretDetail', box(.018, .052, .322), x, 2.134, -1.324);
+    P.snapGroup(`ariete-crown-rail-${x}`, () => add(P, 'turretDetail', box(.018, .052, .322), x, 2.134, -1.324),
+      { reachM: .05, mode: 'down' });
   }
-  add(P, 'turretDetail', box(.0984, .1035, .7839), -1.032, 2.1158, -1.1792);
-  add(P, 'turretDetail', cylX(.0273, 1.4139, 20), -.1384, 2.1629, -.9715);
+  P.snapGroup('ariete-crown-box', () => add(P, 'turretDetail', box(.0984, .1035, .7839), -1.032, 2.1158, -1.1792),
+    { reachM: .04, mode: 'down' });
+  P.snapGroup('ariete-crown-bar', () => add(P, 'turretDetail', cylX(.0273, 1.4139, 20), -.1384, 2.1629, -.9715),
+    { reachM: .14, mode: 'down' });
   for (const x of [-.230, .183]) add(P, 'turretDetail', cylY(.020, .024, .278, 16),
     x, 2.199, -.834);
   add(P, 'turretDetail', cylY(.067, .067, .273, 24), .87222, 2.1673, -.86465);
-  add(P, 'turretDark', cylY(.004, .0109, 1.265014, 12), .88736, 2.93207, -.86549);
+  add(P, 'turretDark', antennaPart(cylY(.004, .0109, 1.265014, 12)), .88736, 2.93207, -.86549);
 }
 
 function launcher(P: TankBuilderPort, side: -1 | 1, z: number, angle: number): void {
   const root = new THREE.Vector3(side * 1.177, 1.799, z);
   const axis = new THREE.Vector3(side * Math.sin(angle), .07, Math.cos(angle)).normalize();
   const rotation = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis);
-  const stock = tube(.045, .032, .200, 20).applyQuaternion(rotation);
+  const stock = markSmokeTube(tube(.045, .032, .200, 20), [0, 1, 0], true).applyQuaternion(rotation);
   add(P, 'turretDetail', stock, root.x, root.y, root.z);
   const end = root.clone().addScaledVector(axis, -.093);
   add(P, 'turretDark', cylY(.0325, .0325, .010, 20).applyQuaternion(rotation), end.x, end.y, end.z);
   add(P, 'turretDetail', box(.083, .035, .066), side * 1.141, 1.754, z - .048);
 }
 
-export function addArieteXSuppliedEquipment(P: TankBuilderPort): void {
+export function addArieteXSuppliedEquipment(P: TankBuilderPort, modern = false): void {
   hatch(P, -.547, -.133, 2.19611);
   hatch(P, .558, .00757, 2.17256);
-  recessedSight(P); panoramicHead(P); emptyMount(P); roofFurniture(P);
+  if (!modern) { recessedSight(P); panoramicHead(P); }
+  loaderMachineGun(P); roofFurniture(P);
   for (const side of [-1, 1] as const) {
     for (const [z, angle] of [[-.6569, 1.04], [-.4752, .88], [-.29354, .65], [-.045, .25]])
       launcher(P, side, z, angle);

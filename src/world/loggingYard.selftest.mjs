@@ -3,13 +3,17 @@ import { readFileSync } from 'node:fs';
 import { stripTypeScriptTypes } from 'node:module';
 import * as THREE from 'three';
 import { createHeightField } from './terrain.ts';
-import { mulberry32 } from './props.ts';
-import { cloneCollisionRecord, pushHullFromObstacle, setCircleShape, setObbShape } from './collision.ts';
+import { mulberry32, HAY_CRATE_SITES, SLAB_SHELL_KINDS } from './props.ts'; // density pass 2 (2026-09-12): the projected stages read the per-map caps
+// (props lane A #19, 2026-10-15) the field timber's placer and its caps moved to maps/groundDressing.ts
+import { FIELD_LOG_COUNTS, placeFieldLogsAndStumpsOf } from './maps/groundDressing.ts';
+import { localShellSlabs, placeLocalShellSlabs } from './rockCollision.ts'; // the hitbox lane (2026-10-08): the stacks' shell slabs
+import { cloneCollisionRecord, pushHullFromObstacle, setCircleShape, setCrushedRecords, setObbShape } from './collision.ts';
 import { sampleDiscGround, sampleObbGround, planGroundedSegment } from './propPlacement.ts';
 import { scaleUV } from './propGeometry.ts';
-import { DESTRUCTIBLE_TYPES, FENCE_SEG, WALL_SEG } from './maps/inhabitKit.ts';
+import { DESTRUCTIBLE_TYPES, FENCE_SEG, WALL_SEG, civilianVehicleTypes } from './maps/inhabitKit.ts';
 import { DESTRUCTIBLE_BUILDING_TYPES } from './maps/structureKit.ts';
-import { pickCivilianVehicleKind } from './maps/civilianVehicleKit.ts';
+import { CIVILIAN_VEHICLE_RECEIPTS, pickCivilianVehicleKind } from './maps/civilianVehicleKit.ts';
+import { CART_RECEIPTS } from './maps/cartKit.ts';
 import { authoredRoadStationCount, authoredRoadStationIndex } from './maps/roadStations.ts';
 import { deriveRuntimeStructureCollisionWithSolids, deriveRuntimeStructureContactBand,
   applyStructureCollisionBand } from './structureCollision.ts';
@@ -27,13 +31,19 @@ function section(start, end) {
   assert.ok(a >= 0 && b > a, `production stage exists: ${start}`);
   return source.slice(a, b);
 }
-const dependencies = { THREE, mulberry32, cloneCollisionRecord, setCircleShape, setObbShape,
+const dependencies = { THREE, mulberry32, cloneCollisionRecord, setCircleShape, setObbShape, setCrushedRecords,
   sampleDiscGround, sampleObbGround, planGroundedSegment, scaleUV, DESTRUCTIBLE_TYPES,
   DESTRUCTIBLE_BUILDING_TYPES, FENCE_SEG, WALL_SEG, pickCivilianVehicleKind,
   deriveRuntimeStructureCollisionWithSolids, deriveRuntimeStructureContactBand,
   applyStructureCollisionBand, attachGroundCoverSolidProfile, createGroundCoverSolidProfile,
-  GROUND_COVER_PLACEMENT_BYTES, setWorldNightFixtureActive,
-  authoredRoadStationCount, authoredRoadStationIndex };
+  GROUND_COVER_PLACEMENT_BYTES, setWorldNightFixtureActive, SLAB_SHELL_KINDS, localShellSlabs, placeLocalShellSlabs,
+  // (2026-10-07) the destructible stage seats a cart tilted to its ground (props.ts cartGroundPose, CART_KINDS); since
+  // 2026-10-08 a parked vehicle too (GROUND_POSED_KINDS)
+  CART_RECEIPTS, CIVILIAN_VEHICLE_RECEIPTS,
+  authoredRoadStationCount, authoredRoadStationIndex, FIELD_LOG_COUNTS, HAY_CRATE_SITES, placeFieldLogsAndStumpsOf,
+  // props.ts reads its settlement counts through richCount (tier multiplier, 2026-09-14); this
+  // receipt checks the authored counts, i.e. the mobile tier's production value.
+  richCount: (n, fallback = 0) => n ?? fallback };
 // Real source stages, not a replacement placement algorithm. The log stream
 // starts at an explicit test checkpoint; this does not claim a full-world
 // source census. Heavy traffic has its actual dedicated production RNG seed.
@@ -41,7 +51,8 @@ const factory = new Function(...Object.keys(dependencies), `return ${stripTypeSc
   const seed = 2002, P = config.props, mapId = config.id, rng = mulberry32(seed);
   const drng = mulberry32(seed + 9001), vrng = mulberry32(seed + 12007);
   const L = heightField._layout, v = L.village, roads = L.roads, noVeg = heightField._noVeg;
-  const buckets = { wood: [] }, decorationGroundingReceipts = [];
+  // (#19) the field timber draws on the baked material (maps/timberForms.ts)
+  const buckets = { baked: [] }, decorationGroundingReceipts = [];
   const _mat4 = new THREE.Matrix4(), _posv = new THREE.Vector3(), _scalev = new THREE.Vector3();
   const _quat = new THREE.Quaternion(), _upAxis = new THREE.Vector3(0,1,0);
   const PROP_TYPE_REGISTRY = DESTRUCTIBLE_TYPES;
@@ -62,6 +73,7 @@ const factory = new Function(...Object.keys(dependencies), `return ${stripTypeSc
   const dPools = context.pools;
   ${section('  const groundCoverDetails =', '  group.userData.groundCoverDetails =')}
   ${section('  function refitDestructibleColliders(', '  function tintDestructibleInstances(')}
+  ${section('  const _noRecords: CollisionRecord[] = [];', '  /**\n   * Break/topple/toss')}
   ${section('  function restoreDestructibleRecord(', '  function resetDestructibles(')}
   return { ...context, buckets, fieldTimber, decorationGroundingReceipts, refitDestructibleColliders,
     restoreDestructibleRecord, nextRolls: () => [rng(), drng(), vrng()] };
@@ -85,7 +97,7 @@ function recordIdentity(records) {
     ({ kind, cls, sc, r, h, slot, state, propIdx: ob?.propIdx, colPropIdx: col?.propIdx }));
 }
 function cleanup(fixture) {
-  fixture.buckets.wood.forEach(geo => geo.dispose());
+  fixture.buckets.baked.forEach(geo => geo.dispose());
   for (const pool of fixture.pools.values()) {
     pool.imI?.geometry.dispose(); pool.imI?.material.dispose();
   }
@@ -98,7 +110,7 @@ for (const seed of [1337, 2025]) {
   // Capture intact identity before source pool finalization refits footprints.
   const originalRecords = after.records.slice(), originalObs = after.obstacles.slice();
   const originalCols = after.colliders.slice(), originalMatrices = [...after.pools.values()].flatMap(pool => pool.mats4);
-  const oldTopology = after.buckets.wood.map(topology);
+  const oldTopology = after.buckets.baked.map(topology);
   const blockers = [...canonicalBlockers.filter(ob => ob.kind !== 'truckflatbed'), ...after.obstacles, ...after.colliders];
   const receipt = composeLoggingYard(longleaf.props.loggingYard, field, after.fieldTimber, blockers, after.records, after.pools);
   const repeated = composeLoggingYard(longleaf.props.loggingYard, field, replay.fieldTimber,
@@ -106,8 +118,8 @@ for (const seed of [1337, 2025]) {
   assert.deepEqual(receipt, repeated);
   assert.deepEqual(after.nextRolls(), before.nextRolls(), 'all three actual seeded streams remain unchanged');
   assert.deepEqual(recordIdentity(after.records), recordIdentity(before.records));
-  assert.equal(after.buckets.wood.length, before.buckets.wood.length);
-  assert.deepEqual(after.buckets.wood.map(topology), oldTopology, 'same geometry objects, UVs, indices, attribute bytes');
+  assert.equal(after.buckets.baked.length, before.buckets.baked.length);
+  assert.deepEqual(after.buckets.baked.map(topology), oldTopology, 'same geometry objects, UVs, indices, attribute bytes');
   assert.equal(receipt.campsMoved, 0, 'no partial camp or unsupported fire-ring relocation');
   assert.equal(receipt.flatbeds.accepted, Math.min(2, after.records.filter(r => r.kind === 'truckflatbed').length),
     'every available production-stage flatbed moves; absent donors are never fabricated');
@@ -116,13 +128,13 @@ for (const seed of [1337, 2025]) {
   for (const row of [receipt.flatbeds, receipt.bundles, receipt.clearcut]) {
     assert.equal(row.accepted + row.unsafe + row.unavailable, row.attempted);
   }
-  const geometryChanged = (geo, index) => !geo.attributes.position.array.every((v, at) => v === before.buckets.wood[index].attributes.position.array[at]);
+  const geometryChanged = (geo, index) => !geo.attributes.position.array.every((v, at) => v === before.buckets.baked[index].attributes.position.array[at]);
   after.fieldTimber.forEach((piece, index) => {
-    assert.equal(piece.geometry, after.buckets.wood[index]);
+    assert.ok(piece.geometry === after.buckets.baked[index]);
     assert.equal(piece.radius, before.fieldTimber[index].radius);
     assert.equal(piece.length, before.fieldTimber[index].length);
     assert.equal(piece.height, before.fieldTimber[index].height);
-    assert.deepEqual(piece.geometry.attributes.position.array, replay.buckets.wood[index].attributes.position.array);
+    assert.deepEqual(piece.geometry.attributes.position.array, replay.buckets.baked[index].attributes.position.array);
     if (!geometryChanged(piece.geometry, index)) return;
     const { x, z, relief, kind } = piece.grounding;
     assert.equal(field._noVeg(x, z), false); assert.ok(field._roadDist(x, z) >= 7);
@@ -164,56 +176,84 @@ for (const seed of [1337, 2025]) {
       assert.ok(Math.hypot(record.ob.shape2.cx - record.x, record.ob.shape2.cz - record.z) < 0.3);
       assert.equal(pushHullFromObstacle(record, 0, 1, 1, 0, 1, 0.7, record.ob, { x: 0, z: 0 }), true);
       assert.ok(Math.abs(record.ob.min[1] - record.y) < 1e-9);
-      assert.ok(record.groundSupport.spread <= 0.45);
+      // Only the first two accepted donors belong to the authored yard.
+      // Additional road traffic keeps its original pitched ground support.
+      const yardIndex = pool.records.indexOf(record);
+      if (yardIndex < receipt.flatbeds.accepted) {
+        assert.ok(record.groundSupport.spread <= 0.45);
+        const bay = longleaf.props.loggingYard.flatbeds[yardIndex];
+        assert.ok(Math.hypot(record.x - bay.x, record.z - bay.z) < 1e-9);
+      } else {
+        const original = before.records[after.records.indexOf(record)];
+        assert.deepEqual(record.groundSupport, original.groundSupport);
+        assert.deepEqual([record.x, record.y, record.z, record.yaw],
+          [original.x, original.y, original.z, original.yaw], 'non-yard traffic retains its actual supported pose');
+      }
       const canonicalPose = pool.mats4[record.slot].clone();
       record.state = 1; record.ob.crushed = true;
       if (record.col) record.col.dead = true;
       pool.imI.setMatrixAt(record.slot, new THREE.Matrix4().makeScale(0,0,0));
       after.restoreDestructibleRecord(record);
       const restored = new THREE.Matrix4(); pool.imI.getMatrixAt(record.slot, restored);
-      restored.elements.forEach((value, i) => assert.ok(Math.abs(value - canonicalPose.elements[i]) < 0.00001));
+      restored.elements.forEach((value, i) => assert.equal(value, Math.fround(canonicalPose.elements[i]),
+        'restored Float32 instance matrix exactly matches the canonical pose'));
       assert.equal(record.state, 0); assert.equal(record.ob.crushed, false);
       if (record.col) assert.equal(record.col.dead, false);
     }
   }
   console.log(JSON.stringify({ seed, receipt, actualStageTimber: after.fieldTimber.length,
     actualStageVehicles: after.records.filter(r => r.kind.startsWith('truck')).length,
-    vertexCount: after.buckets.wood.reduce((n, g) => n + g.attributes.position.count, 0) }));
+    vertexCount: after.buckets.baked.reduce((n, g) => n + g.attributes.position.count, 0) }));
   cleanup(before); cleanup(after); cleanup(replay);
 }
 
-// Explicit PRE-layout donor envelopes from the preserved native Longleaf
-// capture (terrain1337/props2002), shard SHA256
-// 0919a68451128ff2d0e59cf00447bd53b78fb3c113b70487c01eda7216f55f42.
-// The current canonical corpus is the OUTPUT of composition. Reconstructing
-// donors at its already-relocated AABB centers runs this one-shot construction
-// backwards: their own shell colliders occupy the requested loading bays.
-// These are envelope-center test inputs, not claims of captured mesh origins
-// or yaw; the actual record builder still owns shape, pool and lifecycle data.
+// 2026-09-29 curved-road native capture. Independent replay of the actual
+// heavy-traffic stage (props2002, terrain1337) establishes these PRE-layout
+// origins and scales. Capture rounds the two vertical endpoints separately;
+// the stable height below is their measured native difference, not a looser
+// scale tolerance. The corpus is composition's output, never its input.
+// 2026-10-02 (maps lane B): Longleaf Crossing's gentler relief (hillScale 0.88, microScale 0.76) and its new swell
+// move the same two donors: the replay without the logging yard puts them at the origins below, and the canonical
+// shard's packed heights at the bays are 2.0045 and 1.9812 (was (-149.2308, -173.9215) and (-80.6038, 239.7031), 1.9813).
+// 2026-10-05 (the map-vehicles lane): the flatbeds collide as the Louisiana fleet's own flatbed (its contact band, not
+// the legacy box truck's), so the second donor's packed height rounds to 1.9813 (was 1.9812) and its footprint's
+// bounds centre stands off the record by the band's own asymmetry (the cab forward of the bed), which the bay check
+// below applies through the production transform.
 const preLayoutTraffic = [
-  { propIdx: 268, bounds: [307.7485, 1.2493, 357.2405, 312.394, 3.136, 363.634] },
-  { propIdx: 280, bounds: [45.7761, -2.1775, 226.462, 52.6585, -0.1724, 230.2845] },
+  { x: -149.2563437955792, z: -173.84073125534042, height: 2.0045 },
+  { x: -80.53000567837782, z: 239.67939683819532, height: 1.9813 },
 ];
-const currentTraffic = canonical.filter(ob => ob.kind === 'truckflatbed');
-assert.equal(currentTraffic.length, 2, 'canonical Longleaf genuinely preserves two donors');
+const flatbedBand = civilianVehicleTypes('longleaf', false).truckflatbed.contactBand;
+/** The bounds centre a flatbed's footprint takes at a seat (the band through the production transform). */
+function seatedBandCentre(x, z, yaw, sc) {
+  const scaled = { ...flatbedBand, parts: flatbedBand.parts.map((part) => (part.points
+    ? { ...part, cx: part.cx * sc, cz: part.cz * sc, points: part.points.map((v) => v * sc) }
+    : { ...part, cx: part.cx * sc, cz: part.cz * sc, ...(part.hw ? { hw: part.hw * sc, hl: part.hl * sc } : {}), ...(part.r ? { r: part.r * sc } : {}) })) };
+  const probe = applyStructureCollisionBand({ min: [0, 0, 0], max: [0, 0, 0] }, scaled, x, z, yaw, 0);
+  return [(probe.min[0] + probe.max[0]) / 2, (probe.min[2] + probe.max[2]) / 2];
+}
+const flatbedBays = longleaf.props.loggingYard.flatbeds;
+const currentTraffic = canonical.filter(ob => ob.kind === 'truckflatbed' && flatbedBays.some(point =>
+  Math.hypot((ob.min[0] + ob.max[0]) / 2 - point.x, (ob.min[2] + ob.max[2]) / 2 - point.z) < 26));
+assert.equal(currentTraffic.length, 2, 'canonical Longleaf genuinely preserves two donors at its loading bays');
 // propIdx is an ordinal in a particular collision corpus: newly admitted road
 // props shift it. Match the two preserved donors by their distinct physical
 // scales, then check their current authored destinations independently.
 const matchedTraffic = new Set();
-const savedTraffic = preLayoutTraffic.map(({ bounds: b }, index) => {
-  const sc = (b[4] - b[1]) / DESTRUCTIBLE_TYPES.truckflatbed.h;
+const savedTraffic = preLayoutTraffic.map(({ x, z, height }, index) => {
+  const sc = height / DESTRUCTIBLE_TYPES.truckflatbed.h;
   const matches = currentTraffic.filter(ob => Math.abs(
     (ob.max[1] - ob.min[1]) / DESTRUCTIBLE_TYPES.truckflatbed.h - sc) < 1e-10);
-  assert.equal(matches.length, 1, 'each historical donor has one unique current physical scale');
+  assert.equal(matches.length, 1, 'each independently replayed donor has one unique native physical scale');
   const current = matches[0];
   assert.ok(!matchedTraffic.has(current)); matchedTraffic.add(current);
   const target = longleaf.props.loggingYard.flatbeds[index];
-  assert.ok(Math.hypot((current.min[0]+current.max[0])/2-target.x,
-    (current.min[2]+current.max[2])/2-target.z) < .1,
+  const [bx, bz] = seatedBandCentre(target.x, target.z, target.yaw, sc);
+  assert.ok(Math.hypot((current.min[0]+current.max[0])/2-bx,
+    (current.min[2]+current.max[2])/2-bz) < .1,
     'matched current donor occupies its authored loading bay');
   assert.ok(Math.abs((current.max[1] - current.min[1]) / DESTRUCTIBLE_TYPES.truckflatbed.h - sc) < 1e-10,
     'composition preserves each captured donor scale');
-  const x = (b[0] + b[3]) / 2, z = (b[2] + b[5]) / 2;
   assert.ok(longleaf.props.loggingYard.flatbeds.every(point => Math.hypot(x - point.x, z - point.z) > 26),
     'donor input must precede, not already occupy, an authored destination');
   return { kind: 'truckflatbed', x, z, sc };
@@ -239,15 +279,15 @@ for (const seed of [1337, 2025]) {
 }
 
 const field = createHeightField(1337, longleaf), original = factory(longleaf, field, buildings);
-const positions = original.buckets.wood.map(g => g.attributes.position.array.slice());
+const positions = original.buckets.baked.map(g => g.attributes.position.array.slice());
 const matrices = [...original.pools.values()].map(p => p.mats4.map(m => m.elements.slice()));
 assert.equal(composeLoggingYard(undefined, field, original.fieldTimber, canonical, original.records, original.pools), null);
-assert.deepEqual(original.buckets.wood.map(g => g.attributes.position.array), positions);
+assert.deepEqual(original.buckets.baked.map(g => g.attributes.position.array), positions);
 assert.deepEqual([...original.pools.values()].map(p => p.mats4.map(m => m.elements)), matrices);
 const rejected = composeLoggingYard(longleaf.props.loggingYard, { ...field, _noVeg: () => true },
   original.fieldTimber, canonical, original.records, original.pools);
 assert.equal(rejected.flatbeds.accepted + rejected.bundles.accepted + rejected.clearcut.accepted, 0);
-assert.deepEqual(original.buckets.wood.map(g => g.attributes.position.array), positions, 'unsafe targets preserve original scenery');
+assert.deepEqual(original.buckets.baked.map(g => g.attributes.position.array), positions, 'unsafe targets preserve original scenery');
 assert.deepEqual([...original.pools.values()].map(p => p.mats4.map(m => m.elements)), matrices);
 cleanup(original);
 const unaffected = factory(verdant, createHeightField(1337, verdant), []);

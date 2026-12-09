@@ -32,8 +32,10 @@ function foreFlap(P: TankBuilderPort, side: number): void {
   const sheet = new THREE.ExtrudeGeometry(shape, { depth: .660, bevelEnabled: false, steps: 1 })
     .rotateY(Math.PI / 2).translate(side < 0 ? -1.620 : .960, 0, 0);
   P.addMudguard(`chieftain5_x_source_front_flap_${side}`, 'hullDark', sheet);
-  for (const x of [.919, 1.635]) {
-    P.addMudguard(`chieftain5_x_source_flap_return_${side}_${x}`, 'hullDark',
+  // Owner 2026-10-19 (flaps sweep): the inner return stood 27 mm inboard of the sheet it folds from (.960); at .949
+  // its outer face runs 3 mm into the sheet.
+  for (const x of [.949, 1.635]) {
+    P.hangMudguard(`chieftain5_x_source_flap_return_${side}_${x}`, 'hullDark',
       slope(side, [[3.195, x - .014, x + .014, .802, .841],
         [3.440, x - .014, x + .014, .842, .887],
         [3.521, x - .014, x + .014, .842, .891]]));
@@ -41,7 +43,9 @@ function foreFlap(P: TankBuilderPort, side: number): void {
 }
 
 function upperBins(P: TankBuilderPort, side: number): void {
-  for (const [back, front, a, b] of [[.467, 1.6797, 1.566, 1.518],
+  // (release 240, the owner's Chieftain lift regression: the forward bins' lids 4 cm lower, under the turret's lower body
+  // seated at 1.566 over them, 1.0-1.55 m off the ring's axis)
+  for (const [back, front, a, b] of [[.467, 1.6797, 1.526, 1.478],
     [1.7819, 2.4120, 1.5184, 1.3983]]) {
     P.addEquipment('hullDetail', slope(side, [[back, 1.023, 1.588, 1.30594, a],
       [front, 1.023, 1.588, 1.30594, b]]));
@@ -50,10 +54,13 @@ function upperBins(P: TankBuilderPort, side: number): void {
     for (const z of [back + .14, front - .15]) P.addEquipment('hullDetail',
       KIT.cylX(.0115, .019, 8), side * 1.606, a - (a - b) * (z - back) / (front - back) - .034, z);
   }
-  P.addEquipment('hullDetail', slope(side, [[-3.2725, 1.378, 1.612, 1.355, 1.7138],
-    [-1.0344, 1.378, 1.612, 1.355, 1.694]]));
-  P.addEquipment('hullDetail', KIT.box(.037, .047, 1.755), side * 1.351, 1.716, -1.506);
-  for (const [z, y] of [[-2.9431, 1.667], [-.8708, 1.647]]) {
+  // (release 240, the owner: "make sure all tank turrets are clear of hulls": the bins 3 cm lower and their top rail
+  // 5.5 cm, under the turret's bustle bins, 1.692 and 2.13 m off the ring's axis, which swept through them)
+  P.addEquipment('hullDetail', slope(side, [[-3.2725, 1.378, 1.612, 1.355, 1.6838],
+    [-1.0344, 1.378, 1.612, 1.355, 1.664]]));
+  // (the rail from -1.05 and the forward cap at -1.30, behind the engine deck's new step and out of the turret's reach)
+  P.addEquipment('hullDetail', KIT.box(.037, .047, 1.3335), side * 1.351, 1.661, -1.71675);
+  for (const [z, y] of [[-2.9431, 1.667], [-1.30, 1.647]]) {
     P.addEquipment('hullDetail', KIT.cylY(.143, .143, .029, 24), side * 1.118, y, z);
     P.addEquipment('hullDetail', KIT.box(.066, .027, .034), side * 1.118, y + .023, z);
   }
@@ -81,13 +88,29 @@ function bowLamps(P: TankBuilderPort): void {
 }
 
 function driver(P: TankBuilderPort): void {
-  const hatch = KIT.cylY(.513, .513, .018, 16).scale(1, 1, 1.42).rotateX(.216);
+  // (release 240: the oval 1.05 long, not 1.42: its rear edge stood 1.58 high over the hump's back slope at z 1.37,
+  // under the turret's front casting; it now ends 1.539 on the hump, z 1.55)
+  const hatch = KIT.cylY(.513, .513, .018, 16).scale(1, 1, 1.05).rotateX(.216);
   P.addHatch('hullDetail', hatch, 0, 1.415, 2.085);
+  // (release 240: the periscope head 1 cm lower, under the turret's front casting seated at 1.566 over it)
   boxSpan(P, -.166, .168, 1.441, 1.468, 1.785, 1.945);
-  for (const x of [-.153, .155]) boxSpan(P, x - .012, x + .012, 1.460, 1.555, 1.785, 1.945);
-  boxSpan(P, -.166, .168, 1.542, 1.555, 1.785, 1.945);
-  boxSpan(P, -.092, .093, 1.474, 1.5345, 1.932, 1.938, 'hullGlass');
-  boxSpan(P, -.102, .103, 1.466, 1.541, 1.923, 1.931, 'hullDark');
+  for (const x of [-.153, .155]) boxSpan(P, x - .012, x + .012, 1.460, 1.545, 1.785, 1.945);
+  boxSpan(P, -.166, .168, 1.532, 1.545, 1.785, 1.945);
+  boxSpan(P, -.092, .093, 1.474, 1.5245, 1.932, 1.938, 'hullGlass');
+  boxSpan(P, -.102, .103, 1.466, 1.531, 1.923, 1.931, 'hullDark');
+}
+
+/** The early marks' engine deck (the Mk 3: "less deck covers and access covers" than the late Mk 3 and Mk 5,
+ * armortek forum): two broad louvred covers over the engine instead of three, one plain forward plate across the deck
+ * without its separate side covers and their hinges, and the same transverse bar. Same plate thicknesses and heights. */
+function earlyEngineDeck(P: TankBuilderPort): void {
+  for (const [x1, x2] of [[-.8932, -.0080], [.0080, .8941]]) {
+    boxSpan(P, x1, x2, 1.674, 1.714, -3.204, -2.500);
+    boxSpan(P, x1 + .003, x2 - .003, 1.714, 1.7281, -3.201, -2.501);
+    for (let i = 0; i < 7; i++) boxSpan(P, x1 + .07, x2 - .07, 1.7281, 1.7381, -3.12 + i * .095, -3.085 + i * .095, 'hullDark');
+  }
+  boxSpan(P, -.8923, .8932, 1.6618, 1.6778, -2.4792, -1.45);
+  boxSpan(P, -.8313, .8322, 1.690, 1.7433, -2.3762, -2.3412);
 }
 
 function engineDeck(P: TankBuilderPort): void {
@@ -95,12 +118,15 @@ function engineDeck(P: TankBuilderPort): void {
     boxSpan(P, x1, x2, 1.674, 1.714, -3.204, -2.500);
     boxSpan(P, x1 + .003, x2 - .003, 1.714, 1.7281, -3.201, -2.501);
   }
-  boxSpan(P, -.8564, .8573, 1.6618, 1.6878, -2.4792, -1.0335);
+  // (release 240: the forward deck's panels 1 cm thinner from the top, under the turret's bustle bins, 1.692, which sat
+  // 2 mm over them)
+  // (release 240: the forward panels start behind the deck's new step at -1.45, past the turret's sweep)
+  boxSpan(P, -.8564, .8573, 1.6618, 1.6778, -2.4792, -1.45);
   for (const side of [-1, 1]) {
     const a = side < 0 ? -.8923 : .213, b = side < 0 ? -.2120 : .8932;
-    boxSpan(P, a, b, 1.663, 1.6896, -2.136, -.989);
-    for (const z of [-1.9858, -1.7805, -1.4588, -1.2535]) {
-      P.addEquipment('hullDetail', KIT.box(.0618, .0099, .1156), side * .1806, 1.6828, z);
+    boxSpan(P, a, b, 1.663, 1.6796, -2.136, -1.45);
+    for (const z of [-2.04, -1.85, -1.66, -1.52]) {
+      P.addEquipment('hullDetail', KIT.box(.0618, .0099, .1156), side * .1806, 1.6728, z);
     }
   }
   boxSpan(P, -.8313, .8322, 1.690, 1.7433, -2.3762, -2.3412);
@@ -129,13 +155,14 @@ function stern(P: TankBuilderPort): void {
   for (const x of [-.217, .185]) P.addEquipment('hullDetail', KIT.box(.0072, .0896, .1506), x, 1.6456, -3.5835);
 }
 
-export function addChieftain5XSourceHullEquipment(P: TankBuilderPort): void {
+/** `early`: the Mk 3's hull (chieftain5X.ts), with the early engine deck. */
+export function addChieftain5XSourceHullEquipment(P: TankBuilderPort, early = false): void {
   for (const side of [-1, 1]) {
     foreFlap(P, side);
     upperBins(P, side);
   }
   bowLamps(P);
   driver(P);
-  engineDeck(P);
+  if (early) earlyEngineDeck(P); else engineDeck(P);
   stern(P);
 }

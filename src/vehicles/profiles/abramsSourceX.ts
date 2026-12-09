@@ -1,24 +1,38 @@
 import { buildAbramsSourceXHullCooperativeSteps } from './abramsSourceXHull.ts';
 import { buildAbramsSourceXEquipmentCooperativeSteps } from './abramsSourceXEquipment.ts';
-import { drainTankBuild, type TankProfileBuild } from '../tankBuildCooperation.ts';
+import { drainTankBuild, withBuildSteps, type TankProfileBuild } from '../tankBuildCooperation.ts';
 // Owner-supplied SEP v2 study, rebuilt as independent first-party solids.
 // This profile never imports a legacy Abrams builder or an external model.
 import { KIT, orientedSlab } from './kit.ts';
 import type { TankBuilderPort } from '../tankFactoryCore.ts';
 import { planeBoundedArmor, type ArmorPlane, type XYZ } from './abramsSourceXGeometry.ts';
 import { bindAbramsSourceXStockEra } from './abramsSourceXEra.ts';
+import { buildAbramsSourceXUkraineKit } from './abramsSourceXUkraineKit.ts';
+import { buildAbramsSourceXSepv3Kit, type Sepv3TrophyFit } from './abramsSourceXSepv3Kit.ts';
 import { ABRAMS_SOURCE_X_FRAME } from '../abramsSourceXDatums.ts';
+import { addVehicleGhillieSuit } from '../ghillieSuit.ts';
+import { addTrackWidthMinePlow } from './abramsMinePlow.ts';
 export { ABRAMS_SOURCE_X_FRAME } from '../abramsSourceXDatums.ts';
 
 // Inferred articulation from the source's bearing circle and level bore.
 // These are authoring joints: OBJ has no skeleton. Their provenance is in
 // the source study, independently of any candidate envelope fitting.
-export function abramsSourceXConfiguration(id: string) {
-  const a1 = id === 'm1a1_x' || id === 'm1a1ha_x' || id === 'ua_m1a1_x';
-  const sepv3 = id === 'm1a2_sepv3_x';
-  const curvedArat = id === 'm1a2_sepv2_x';
-  return { a1, sepv3, curvedArat, urbanArmor: curvedArat || id === 'm1a2_tusk_x',
-    ukrainian: id === 'ua_m1a1_x' };
+function abramsSourceXConfiguration(id: string) {
+  // 2026-09-15: the M1A1 X and M1A1 HA X studies were retired; the Ukrainian M1A1 keeps the A1 kit
+  const a1 = id === 'ua_m1a2_abrams';
+  // release 269: Australia's M1A2 SEPv3 (2024) is the SEPv3 turret, CROWS-LP and hull kit with Trophy "fitted for future
+  // installation" (the brackets, no launcher) and no ARAT: the stock skirts and turret flanks
+  const australian = id === 'm1a2_sepv3_aus';
+  const sepv3 = id === 'm1a2_abrams_sepv3' || australian;
+  const curvedArat = id === 'm1a2_abrams_sepv2';
+  // owner 2026-09-16: the SEPv3 carries all the side turret and skirt armour and attachments — the
+  // rectangular ARAT set with the Trophy launchers taking three stations of each rear course
+  return { a1, sepv3, curvedArat,
+    urbanArmor: curvedArat || id === 'm1a2_abrams_tusk' || id === 'm1a2_abrams_sepv3',
+    trophy: (australian ? 'mounts' : 'fitted') as Sepv3TrophyFit,
+    ukrainian: id === 'ua_m1a2_abrams',
+    // owner 2026-10-22: the UA M1A2 and the SEPv2 carry the track-width mine plow, as the M1A1 HA (and the UA M1A1 on it)
+    minePlow: id === 'ua_m1a2_abrams' || curvedArat };
 }
 
 function turretSlab(P: TankBuilderPort, corners: readonly XYZ[]): void {
@@ -93,8 +107,10 @@ function buildTurretArmor(P: TankBuilderPort): void {
 export function buildAbramsX(P: TankBuilderPort): void {
   drainTankBuild(buildAbramsXCooperativeSteps(P, false));
 }
+// the factory's frame-budgeted builds take it a stage a slice (a whole build was one 8 s task on the 4x phone's Garage)
+withBuildSteps(buildAbramsX, (P: TankBuilderPort) => buildAbramsXCooperativeSteps(P));
 
-export function* buildAbramsXCooperativeSteps(P: TankBuilderPort, cooperative = true): TankProfileBuild {
+function* buildAbramsXCooperativeSteps(P: TankBuilderPort, cooperative = true): TankProfileBuild {
   const frame = ABRAMS_SOURCE_X_FRAME;
   const options = abramsSourceXConfiguration(P.spec.id);
   P.hullG.position.set(0, 0, 0);
@@ -107,9 +123,30 @@ export function* buildAbramsXCooperativeSteps(P: TankBuilderPort, cooperative = 
   yield* buildAbramsSourceXHullCooperativeSteps(P, options, cooperative);
   buildTurretArmor(P);
   if (cooperative) yield "buildAbramsX:buildTurretArmor(P);";
-  bindAbramsSourceXStockEra(P, options.urbanArmor);
-  if (cooperative) yield "buildAbramsX:bindAbramsSourceXStockEra(P, options.urbanArmor);";
+  // The Ukrainian study's reactive zones are the kit's external Kontakt-1 and ARAT cassettes,
+  // not a partitioned stock skin (abramsSourceXUkraineEraArmor.ts).
+  bindAbramsSourceXStockEra(P, options.urbanArmor || options.ukrainian);
+  if (cooperative) yield "buildAbramsX:bindAbramsSourceXStockEra(P, options.urbanArmor || options.ukrainian);";
   yield* buildAbramsSourceXEquipmentCooperativeSteps(P, options, frame, cooperative);
+  if (options.minePlow) {
+    // on the bow before the field kit and the nets are laid over the finished build
+    addTrackWidthMinePlow(P);
+    if (cooperative) yield "buildAbramsX:addTrackWidthMinePlow(P);";
+  }
+  if (options.ukrainian) {
+    // owner 2026-09-15: the M1A2 Abrams UA wears its field kit over the finished study
+    buildAbramsSourceXUkraineKit(P);
+    if (cooperative) yield "buildAbramsX:buildAbramsSourceXUkraineKit(P);";
+    // 2026-10-09 (owner): the field net and garnish (ghillieFleetSuits.ts), laid on the assembled build
+    addVehicleGhillieSuit(P);
+  }
+  if (options.sepv3) {
+    // owner 2026-09-15 (evening): the SEPv3 carries Trophy, the UAAPU and the fielded M1A2C detail
+    buildAbramsSourceXSepv3Kit(P, options.trophy);
+    if (cooperative) yield "buildAbramsX:buildAbramsSourceXSepv3Kit(P);";
+  }
+  // 2026-10-10 (owner): the TUSK's field net and garnish (ghillieFleetSuits.ts Group C); a hull without a row has none
+  addVehicleGhillieSuit(P);
   P.topY = 2.405;
   if (cooperative) yield "buildAbramsX:P.topY = 2.405;";
   P.muzzleZ = 5.809425 - frame.gun[2];

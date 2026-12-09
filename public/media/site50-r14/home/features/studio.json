@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "renderer": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30
+  },
+  "scene": "studio.resolved.json",
+  "source": "shots/media-r5/home-r2/studio-loop/scene-243.json",
+  "master": "studio.webm",
+  "durationMs": 6600,
+  "mimeType": "video/webm",
+  "bytes": 27221883,
+  "captureMode": "studio-ui",
+  "capture": "frame-stepped",
+  "frames": 198,
+  "workspace": "director",
+  "keyframes": [
+    850,
+    1550,
+    2600,
+    4150,
+    5200
+  ],
+  "actors": [
+    {
+      "id": "type10",
+      "name": "shooter"
+    },
+    {
+      "id": "k2_black_panther",
+      "name": "ally1"
+    },
+    {
+      "id": "t90m",
+      "name": "victim"
+    },
+    {
+      "id": "t72b3m_2016",
+      "name": "foe1"
+    }
+  ],
+  "effects": [
+    {
+      "type": "burning",
+      "actor": "foe1",
+      "tMs": 0
+    },
+    {
+      "type": "engine_smoke",
+      "actor": "foe1",
+      "tMs": 0
+    },
+    {
+      "type": "embers",
+      "actor": "foe1",
+      "tMs": 0
+    },
+    {
+      "type": "fire_field",
+      "actor": null,
+      "tMs": 0
+    },
+    {
+      "type": "embers",
+      "actor": null,
+      "tMs": 0
+    },
+    {
+      "type": "fire",
+      "actor": "victim",
+      "tMs": 840
+    },
+    {
+      "type": "explosion",
+      "actor": null,
+      "tMs": 950
+    },
+    {
+      "type": "debris",
+      "actor": null,
+      "tMs": 980
+    },
+    {
+      "type": "fire",
+      "actor": "shooter",
+      "tMs": 1900
+    },
+    {
+      "type": "impact",
+      "actor": "victim",
+      "tMs": 1990
+    },
+    {
+      "type": "tank_kill",
+      "actor": "victim",
+      "tMs": 2110
+    },
+    {
+      "type": "debris",
+      "actor": "victim",
+      "tMs": 2130
+    },
+    {
+      "type": "explosion",
+      "actor": null,
+      "tMs": 2850
+    },
+    {
+      "type": "debris",
+      "actor": null,
+      "tMs": 2880
+    },
+    {
+      "type": "fire",
+      "actor": "ally1",
+      "tMs": 4100
+    },
+    {
+      "type": "explosion",
+      "actor": null,
+      "tMs": 4650
+    },
+    {
+      "type": "debris",
+      "actor": null,
+      "tMs": 4680
+    }
+  ]
+}

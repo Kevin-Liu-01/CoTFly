@@ -6,7 +6,56 @@ export const VEHICLE_MARKING_SEAT_SCHEMA_VERSION = 1;
 import type { VehicleMarkingSeatRecord } from '../vehicleMarkingSeatRegistry.ts';
 
 export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRecord>> = Object.freeze({
-  "chieftain_mk10_x": {
+  "chieftain_mk9": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "designation",
+        "parent": "hull",
+        "size": 0.34,
+        "pos": [
+          1.431,
+          1.4225669,
+          0
+        ],
+        "quaternion": [
+          0,
+          0.7071068,
+          0,
+          0.7071068
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "chieftain_mk9",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0172854
+      },
+      {
+        "kind": "insignia",
+        "parent": "turret",
+        "size": 0.25,
+        "pos": [
+          1.1279499,
+          0.2098691,
+          -0.7618265
+        ],
+        "quaternion": [
+          0.0077995,
+          0.8829293,
+          -0.0041467,
+          0.4694229
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "chieftain_mk9",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0001536
+      }
+    ]
+  },
+  "chieftain_mk10": {
     "schemaVersion": 1,
     "seats": [
       {
@@ -14,31 +63,31 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "turret",
         "size": 0.24,
         "pos": [
-          1.1869506,
-          0.1648771,
-          -0.6742703
+          1.2349048,
+          0.4089105,
+          -0.0291689
         ],
         "quaternion": [
-          0.0053808,
-          0.883133,
-          -0.002858,
-          0.4690831
+          -0.1946513,
+          0.6695351,
+          0.2001134,
+          0.6883228
         ],
         "surfaceMesh": "turret",
-        "anchorProfile": "chieftain_mk10_x",
+        "anchorProfile": "chieftain_mk10",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0000239
+        "maximumSurfaceErrorM": 0.0092659
       },
       {
         "kind": "designation",
         "parent": "turret",
         "size": 0.24,
         "pos": [
-          1.1820524,
-          0.3606622,
-          0.3500575
+          1.1755059,
+          0.3682132,
+          0.3526608
         ],
         "quaternion": [
           -0.1768738,
@@ -47,11 +96,11 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
           0.7770393
         ],
         "surfaceMesh": "turret",
-        "anchorProfile": "chieftain_mk10_x",
+        "anchorProfile": "chieftain_mk10",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0047923
+        "maximumSurfaceErrorM": 0.0041708
       }
     ]
   }

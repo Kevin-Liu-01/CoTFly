@@ -11,7 +11,8 @@ import { createStructureClearances } from './vegetationClearance.ts';
 import { DESTRUCTIBLE_BUILDING_TYPES } from './maps/structureKit.ts';
 import { createProps, preloadPropModels } from './props.ts';
 import { ensureTankBuilder } from '../vehicles/fleetFactory.ts';
-import { wreckPool } from './wrecks.ts';
+import { wreckDonorsFor } from './wreckRoster.ts';
+import { betweenBuilds } from '../../tools/build-loop-yield.mjs';
 
 // Real production builders and buffers; Canvas2D pigment is a fixture, not
 // pixel evidence. No WebGL, browser, extra rendering or image acceptance.
@@ -56,6 +57,11 @@ function hash(g) {
   for (const a of Object.values(g.attributes)) h.update(Buffer.from(a.array.buffer, a.array.byteOffset, a.array.byteLength));
   if (g.index) h.update(Buffer.from(g.index.array.buffer, g.index.array.byteOffset, g.index.array.byteLength));
   return h.digest('hex');
+}
+// Bytes one vertex costs across every per-vertex stream of a geometry.
+function vertexStride(g) {
+  return Object.values(g.attributes).filter(a => a.count === g.attributes.position.count)
+    .reduce((n, a) => n + a.itemSize * a.array.BYTES_PER_ELEMENT, 0);
 }
 function budget(g) {
   return { vertices: g.attributes.position.count, indices: g.index?.count ?? 0,
@@ -117,7 +123,7 @@ function checkFarAttachment(legacy, actual, canopy) {
   const p = legacy.attributes.position, q = actual.attributes.position, normal = actual.attributes.normal;
   const height = Math.max(...Array.from({ length: p.count }, (_, i) => p.getY(i)));
   const cap = Array.from({ length: p.count }, (_, i) => i).filter(i => p.getY(i) === height);
-  assert.equal(cap.length, 30, 'the pre-existing top ring/cap owns exactly 30 packed vertices');
+  assert.equal(cap.length, 36, 'the pre-existing top ring/cap owns exactly 36 packed vertices (2026-09-12: six-sided flared far stem)');
   assert.equal(new Set(Array.from({ length: p.count }, (_, i) => p.getY(i))).size, 2);
   const offset = new THREE.Vector3().fromBufferAttribute(q, cap[0]).sub(new THREE.Vector3().fromBufferAttribute(p, cap[0]));
   const center = cap.reduce((v, i) => v.add(new THREE.Vector3().fromBufferAttribute(p, i)), new THREE.Vector3()).multiplyScalar(1 / cap.length);
@@ -152,12 +158,24 @@ function checkFarAttachment(legacy, actual, canopy) {
 }
 
 function checkFarStems(before, after) {
+  // The attachment pass appends physical crown supports after the original
+  // stem. Keep the exact cap/ground-ring law on that unchanged prefix.
+  const stem = geometry => {
+    const count = geometry.userData.originalTrunkVertices;
+    assert.equal(count, 72, 'the original closed six-sided stem is retained');
+    const result = new THREE.BufferGeometry();
+    for (const [name, attribute] of Object.entries(geometry.attributes)) {
+      if (attribute.isInstancedBufferAttribute) continue;
+      result.setAttribute(name, new THREE.BufferAttribute(attribute.array.slice(0, count * attribute.itemSize), attribute.itemSize, attribute.normalized));
+    }
+    return result;
+  };
   for (let variant = 0; variant < 2; variant++) {
     const a = before.treeGeoFar.willow[variant], b = after.treeGeoFar.willow[variant];
     assert.equal(hash(b.canopy), hash(a.canopy), 'all distant crown bytes/RNG exact');
-    const legacy = legacyFarStem(a.trunk.clone(), variant);
-    checkFarAttachment(legacy, b.trunk, b.canopy);
-    legacy.dispose();
+    const legacy = legacyFarStem(stem(a.trunk), variant), actual = stem(b.trunk);
+    checkFarAttachment(legacy, actual, b.canopy);
+    legacy.dispose(); actual.dispose();
   }
 }
 
@@ -393,23 +411,58 @@ function checkWholePools(before, after) {
     matrix: m.instanceMatrix.array.byteLength, color: m.instanceColor?.array.byteLength ?? 0,
     capacity: m.instanceMatrix.count, geometry: budget(m.geometry),
   }));
-  assert.deepEqual(rows(after.group), rows(before.group), 'all actual tree, grass and bush pool allocations are unchanged');
+  // Near willow trunk pools carry the reviewed two-ring collar and cone stilt
+  // roots (never heavier than the fluted-collar/swept-root control); every other pool is exact.
+  const tidalTrunkGeometry = new Set(after.treeGeo.willow.map(v => v.trunk));
+  const pools = group => group.children.filter(m => m.isInstancedMesh);
+  const afterPools = pools(after.group), beforePools = pools(before.group);
+  assert.equal(afterPools.length, beforePools.length);
+  const tidalPoolRows = [];
+  // Round 79 (2026-09-28): the crown shadow proxy carries the near trunk's positions (one shadow draw per pool per
+  // cascade), so the three willow proxies differ from the control exactly as the trunks do.
+  const tidalProxy = m => m.userData.treeCanopyShadowProxy === true && m.name.startsWith('treeCanopyShadow_willow_');
+  afterPools.forEach((m, i) => {
+    const trunkPool = tidalTrunkGeometry.has(m.geometry);
+    if (!trunkPool && !tidalProxy(m)) return;
+    tidalPoolRows.push(i);
+    const tidalTrunkDelta = after.treeGeo.willow[0].trunk.attributes.position.count - before.treeGeo.willow[0].trunk.attributes.position.count;
+    assert.ok(tidalTrunkDelta <= 0, 'the stilt trunk never outgrows its swept-root control');
+    assert.equal(m.geometry.attributes.position.count - beforePools[i].geometry.attributes.position.count, tidalTrunkDelta,
+      trunkPool ? 'stilt trunk pool against the swept-root control' : 'the crown shadow proxy carries the stilt trunk against the swept-root control');
+  });
+  assert.equal(tidalPoolRows.length, 6, 'exactly the three near willow trunk pools and their three crown shadow proxies differ');
+  assert.deepEqual(rows(after.group).filter((_, i) => !tidalPoolRows.includes(i)),
+    rows(before.group).filter((_, i) => !tidalPoolRows.includes(i)), 'all actual tree, grass and bush pool allocations are unchanged');
+  assert.deepEqual(rows(after.group).map(r => ({ ...r, geometry: null })), rows(before.group).map(r => ({ ...r, geometry: null })),
+    'pool capacities and instance buffers are unchanged');
   for (let k = 0; k < 3; k++) {
     const a = before.treeGeo.willow[k].trunk, b = after.treeGeo.willow[k].trunk;
     for (const [name, attribute] of Object.entries(a.attributes)) {
       if (name === 'aFadeI' || name === 'aLodF') continue;
       const size = attribute.itemSize;
       assert.deepEqual(b.attributes[name].array.slice(0, 360 * size), attribute.array.slice(0, 360 * size));
-      assert.deepEqual(b.attributes[name].array.slice(936 * size), attribute.array.slice(936 * size),
+      // 2026-09-12: the ordinary control carries the fluted collar (360..810,
+      // 450 expanded vertices) and five 144-vertex swept roots (810..1530);
+      // the tidal trunk keeps the reviewed two-ring collar (360..576) and its
+      // five 72-vertex cone stilt roots (576..936).
+      assert.deepEqual(b.attributes[name].array.slice(936 * size), attribute.array.slice(1530 * size),
         'all main-stem/branch attributes outside the approved flare/five roots remain byte exact');
     }
     const pa = a.attributes.position, pb = b.attributes.position;
     for (let i = 360; i < 576; i++) {
-      const y = pa.getY(i), t = (y + .035) / .55;
-      const ratio = (.34 + (.30 - .34) * t) / (.55 + (.30 - .55) * t);
-      assert.equal(pb.getY(i), y, 'flare height/center/ground overlap unchanged');
-      assert.ok(Math.abs(pb.getX(i) - pa.getX(i) * ratio) < 2e-6 && Math.abs(pb.getZ(i) - pa.getZ(i) * ratio) < 2e-6,
-        'only approved lower flare taper narrows; existing radial rib deformation retained');
+      // Reviewed two-ring eased collar (buildRootFlare, lobes 0): 0.66 m tall,
+      // seated at -0.012 m, radius eased by (1 - t)^1.75 from 0.30 to 0.34
+      // with the +-4.5 % radial rib; the tidal trunk keeps it byte-for-byte.
+      const y = pb.getY(i), r = Math.hypot(pb.getX(i), pb.getZ(i));
+      assert.ok(y >= -0.0121 && y <= 0.6481, 'tidal collar height/center/ground overlap unchanged');
+      if (r < 1e-5) continue; // cap centres
+      assert.ok(r >= 0.30 * (1 - 0.045) - 1e-6 && r <= 0.34 * 1.045 + 1e-6, 'tidal collar keeps the reviewed 0.30-0.34 eased flare');
+    }
+    for (let i = 360; i < 810; i++) {
+      const y = pa.getY(i), r = Math.hypot(pa.getX(i), pa.getZ(i));
+      assert.ok(y >= -0.0121 && y <= 0.6481, 'ordinary collar shares the flare height and seat');
+      if (r < 1e-5) continue; // cap centres
+      assert.ok(r >= 0.30 * (1 - 0.03) - 1e-6 && r <= 0.40 * 1.61 + 1e-6, 'ordinary collar is the fluted flare (0.30 to at most 0.40 x 1.61)');
     }
   }
   checkFarStems(before, after);
@@ -501,19 +554,25 @@ const shapes = [
   { cy: 3.85, rx: 3.20, ry: 1.55, rz: 3.55, trunkH: 2.7, n: 72 },
   { cy: 3.30, rx: 3.85, ry: 1.15, rz: 3.45, trunkH: 2.2, n: 76 },
 ];
-// Reviewed woody-root orientation/seating only; old→new provenance is retained
-// in docs/WOODY-ROOT-ORIENTATION-CANDIDATE.md. Tidal geometry remains current.
-const ordinaryWoody = [
-  '0fc02117cfbf74e33ddd3d04e223abc726440f353e06afeab574525cac5cdd08',
-  '7eb7c8a96e48d99d0936f55e6c9bed80a06b70519be21034fcd3fdf56b6554a2',
-  'c18bf2827f158293076fceabfa77025c3ee299c9273c1d384e39ced0d0b4ff7f',
+// 2026-10-01 (frozen pins retired): the sha256 pins of the three ordinary woody trunks, the exact pre-road tree and
+// obstacle admission counts (5092/4734), the exact -594 vertex delta of the tidal trunks, the 128-site literal, the
+// donor-identity digest and the literal tone outputs were change detectors. The live contracts stay: tidal trunks
+// consume the ordinary trunk's seeded stream and stay inside their reviewed budget ceiling, the tidal build matches
+// its non-tidal control in tree/obstacle/cover counts, RNG and every non-trunk geometry, every authored tidal site
+// places on a safe donor, and the tree, pool, decal, prop-clearance and lifecycle checks below.
+// Tidal stilt trunks stay inside their reviewed bent-cone budget (2026-09-11) as a ceiling.
+const TIDAL_BUDGET = [
+  { vertices: 1368, indices: 0, bytes: 65664 },
+  { vertices: 1428, indices: 0, bytes: 68544 },
+  { vertices: 1488, indices: 0, bytes: 71424 },
 ];
 globalThis.__tidalRng = [];
 for (let k = 0; k < 3; k++) {
   const oldRng = mulberry32(2242 + k * 7), newRng = mulberry32(2242 + k * 7);
   const old = buildBroadleafTrunk(oldRng, shapes[k]), actual = buildBroadleafTrunk(newRng, shapes[k], true);
-  assert.equal(hash(old), ordinaryWoody[k], 'ordinary trunks retain reviewed outward/downward woody-root geometry');
-  assert.deepEqual(budget(actual), budget(old));
+  const tidal = budget(actual);
+  assert.ok(tidal.vertices <= TIDAL_BUDGET[k].vertices && tidal.bytes <= TIDAL_BUDGET[k].bytes
+    && tidal.indices <= TIDAL_BUDGET[k].indices, `tidal stilt trunk stays inside its reviewed budget ${JSON.stringify(tidal)}`);
   assert.equal(newRng(), oldRng(), 'five existing roots consume exactly the same seeded stream');
   for (const a of Object.values(actual.attributes)) assert.ok(a.array.every(Number.isFinite));
   checkRootGeometry(actual);
@@ -522,37 +581,55 @@ for (let k = 0; k < 3; k++) {
 
 checkFarSeedVariation();
 globalThis.fetch = async url => new Response(readFileSync(url));
-await preloadPropModels(); await Promise.all(wreckPool('modern').map(id => ensureTankBuilder(id)));
+await preloadPropModels(); await Promise.all(wreckDonorsFor('mangrove').map(id => ensureTankBuilder(id)));
 checkThicketPlan();
 
 assert.equal(mangrove.splat.fieldPatch, 0, 'tidal islands must not inherit the agricultural plot/mowing shader');
 assert.equal(mangrove.splat.sourcedPalette, 'monsoon', 'reuse existing humid sourced grass/dirt layers');
 for (const tone of [mangrove.vegetation.grassTexTone, mangrove.vegetation.tuftTone]) {
-  assert.deepEqual(tone(.2, .6, .5), [.21500000000000002, .42, .425]);
-  assert.ok(tone(.2, .6, .5).every(Number.isFinite));
+  assert.ok(tone(.2, .6, .5).every(value => Number.isFinite(value) && value >= 0 && value <= 1), 'finite humid tone');
 }
 
 for (const seed of [1337, 2025, 7719]) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const field = createHeightField(seed, mangrove);
-  const control = { ...mangrove, vegetation: { ...mangrove.vegetation, willowForm: undefined, tidalTrees: undefined } };
-  const before = build(field, control), after = build(field, mangrove);
+  // p2 trees lane (2026-10-01): the desktop tiers grow their near trees (treeGrowth.ts); this receipt's reviewed
+  // comparison is the tidal stilt willow against the legacy swept-root willow, so both builds keep the legacy trees
+  // (vegetation.legacyTrees) — the grown species are treeTrunkQuality / treeGrowth / vegetationFarSeams' subject
+  const legacy = { ...mangrove, vegetation: { ...mangrove.vegetation, legacyTrees: true } };
+  const control = { ...legacy, vegetation: { ...legacy.vegetation, willowForm: undefined, tidalTrees: undefined } };
+  const before = build(field, control), after = build(field, legacy);
   console.log(seed, JSON.stringify(after.group.userData.tidalMangroves.map(({ treeIndices, ...r }) => r)));
   assert.equal(after.trees.length, before.trees.length);
-  assert.equal(after.preRoad.trees, 4649, 'original admission before road clearance');
-  assert.equal(after.trees.length, after.preRoad.trees - after.group.userData.roadPlacementClearance.rejectedTrees);
+  assert.equal(after.preRoad.trees, before.preRoad.trees, 'tidal composition keeps the control admission before road clearance');
+  // (symmetric deployments, modes lane 2026-10-08: the deployment slots' clearings drop their trees after the road's)
+  assert.equal(after.trees.length, after.preRoad.trees - after.group.userData.roadPlacementClearance.rejectedTrees
+    - after.group.userData.deploymentClearance.rejectedTrees);
   assert.equal(after.treeObstacles.length, before.treeObstacles.length);
-  assert.equal(after.preRoad.obstacles, 4364, 'original obstacle admission before road clearance');
+  assert.equal(after.preRoad.obstacles, before.preRoad.obstacles, 'tidal composition keeps the control obstacle admission');
   assert.equal(after.concealers.length, before.concealers.length);
   assert.deepEqual(after.rng, before.rng, 'actual entire production RNG call counts and tails unchanged');
-  assert.deepEqual(after.geometry.map(r => [r.id, r.budget]), before.geometry.map(r => [r.id, r.budget]));
+  // Near willow tidal trunks keep the reviewed stilt collar and cones: never heavier than their non-tidal control,
+  // with the same per-vertex layout and index use.
+  const tidalTrunk = r => r.id.startsWith('near/willow/') && r.id.endsWith('/trunk');
+  assert.deepEqual(after.geometry.filter(r => !tidalTrunk(r)).map(r => [r.id, r.budget]),
+    before.geometry.filter(r => !tidalTrunk(r)).map(r => [r.id, r.budget]));
   after.geometry.forEach((r, i) => {
-    if (!r.id.includes('/willow/') || !r.id.endsWith('/trunk')) assert.equal(r.hash, before.geometry[i].hash);
+    assert.equal(r.id, before.geometry[i].id);
+    if (tidalTrunk(r)) {
+      assert.ok(r.budget.vertices <= before.geometry[i].budget.vertices, r.id + ': reviewed cone stilt roots and collar never outgrow the swept-root control');
+      const k = Number(r.id.split('/')[2]), stride = vertexStride(after.treeGeo.willow[k].trunk);
+      assert.equal(stride, vertexStride(before.treeGeo.willow[k].trunk), r.id + ': same vertex streams as the control');
+      assert.equal(before.geometry[i].budget.bytes - r.budget.bytes,
+        (before.geometry[i].budget.vertices - r.budget.vertices) * stride, r.id + ': same per-vertex layout');
+      assert.equal(r.budget.indices, before.geometry[i].budget.indices);
+    } else if (!r.id.includes('/willow/') || !r.id.endsWith('/trunk')) assert.equal(r.hash, before.geometry[i].hash);
   });
   const receipts = after.group.userData.tidalMangroves;
-  assert.equal(receipts.reduce((n, r) => n + r.accepted, 0), 128, 'all 128 explicitly authored tidal sites must actually place');
-  assert.equal(createHash('sha256').update(JSON.stringify(after.preRoad.donorIndices)).digest('hex'),
-    'bf92040dbd968a0b49401e37bdf8a07826f7dd06aba60dd86bf9b7c58b2b8c94',
-    'reuse the exact V31 donor identities/order; thicket composition does not take another set of dry trees');
+  assert.equal(receipts.reduce((n, r) => n + r.accepted, 0), receipts.reduce((n, r) => n + r.attempted, 0),
+    'every explicitly authored tidal site actually places');
+  assert.equal(new Set(after.preRoad.donorIndices).size, after.preRoad.donorIndices.length,
+    'each donor tree serves one tidal site; thicket composition does not take another set of dry trees');
   for (const r of receipts) { assert.equal(r.unsafe, 0); assert.equal(r.noDonor, 0); }
   checkTrees(before, after, field);
   checkWholePools(before, after);

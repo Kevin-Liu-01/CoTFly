@@ -1,3 +1,5 @@
+import { DAMAGE_PANEL_CSS } from './damagePanelStyle.ts';
+import { createUiCanvas, scratchCanvas } from './uiCanvas.ts';
 // src/ui/damagePanel.ts — bottom-left player damage panel, WoT panel
 // language. r9 REBUILD (owner: "reflect the actual top down view of the tank,
 // and make the hull move correctly"): the plan view is now the REAL vehicle —
@@ -9,23 +11,32 @@
 // in HULL space (turret modules in TURRET space) so they ride their layer.
 // The healthy panel now keeps a quiet module-location layer visible: every
 // authored damageable system and crew station gets a compact glyph at its real
-// hull/turret volume center. Closely packed markers separate only in final
-// screen space, stay tightly tethered to that exact source point, and resolve
-// across hull/turret ownership. Damage promotes the same marker to the shared
+// hull/turret volume center. Owner rule (2026-09-25): a marker sits EXACTLY on
+// that center projected through its layer's rotation, markers MAY overlap, and
+// every icon is painted upright in panel space, never rotated with its layer —
+// the old screen-space separation solver made markers wiggle around each other
+// as the layers turned. Damage promotes the same marker to the shared
 // orange/red state language; hit-zone floods still come from the real armor
 // model. No letterforms inside the silhouette, ever. HP bar and fire indicator.
+// Covered battle entry awaits the actual vehicle masks. Live tank switches
+// leave the schematic blank while preparing; never draw a generic vehicle.
+// Failed builds retain bounded retries and `hud_mask_failed` telemetry.
 // Contract: docs/ARCHITECTURE.md §3.7.2 (API preserved; setPose added).
 
-import { FONT_STACK, FONT_COND, ensureFonts } from './fonts.ts';
-import { ensureStyle } from './dom.ts';
-import { t } from './i18n.ts';
+import { ensureFonts } from './fonts.ts';
+import { telemetryTankId } from '../game/tankIdBoundaries.ts';
+import { ensureStyle } from './styleLayers.ts';
+import { formatNumber, t } from './i18n.ts';
+import { datumAttr, markDatum } from './dom.ts';
 import {
   getTopDownMasks,
   prepareTopDownMasks,
   type TankMaskSpec,
   type TankMaskVisual,
   type TopDownMaskEntry,
+  type TopDownMaskFailure,
 } from './tankThumbs.ts';
+import { getEntryTelemetry, type TelemetryEvent } from '../entry/telemetry.ts';
 // EQUIPMENT SYSTEM: quiet mounted-loadout readout at the panel foot — the
 // same white-silhouette glyphs as the garage slots, at healthy-pip alpha.
 import { equipIconSVG } from './equipIcons.ts';
@@ -40,14 +51,14 @@ type Vec2 = [number, number];
 type Vec3 = readonly [number, number, number];
 type ModuleStateName = 'ok' | 'yellow' | 'red';
 
-export interface DamagePanelModuleVolume {
+interface DamagePanelModuleVolume {
   module: string;
   min: Vec3;
   max: Vec3;
   turretLocal?: boolean;
 }
 
-export interface DamagePanelCrewVolume {
+interface DamagePanelCrewVolume {
   crew: string;
   min: Vec3;
   max: Vec3;
@@ -110,7 +121,7 @@ interface MaskTints {
   turretBody: Record<string, HTMLCanvasElement>;
 }
 
-export interface ModuleAnchor {
+interface ModuleAnchor {
   kind: 'module';
   name: string;
   x: number;
@@ -120,7 +131,7 @@ export interface ModuleAnchor {
   turretLocal: boolean;
 }
 
-export interface CrewAnchor {
+interface CrewAnchor {
   kind: 'crew';
   name: string;
   x: number;
@@ -130,65 +141,82 @@ export interface CrewAnchor {
   turretLocal: boolean;
 }
 
-export type DamagePanelAnatomyAnchor = ModuleAnchor | CrewAnchor;
+type DamagePanelAnatomyAnchor = ModuleAnchor | CrewAnchor;
 
-export interface DamagePanelScreenAnchorInput {
+/** A marker as last painted: its projected panel point (probe/receipt introspection). */
+interface DamagePanelMarkerDebug {
   kind: 'module' | 'crew';
   name: string;
-  sourcePx: number;
-  sourcePy: number;
-}
-
-export interface DamagePanelScreenAnchor extends DamagePanelScreenAnchorInput {
   x: number;
   y: number;
 }
 
 type ModuleIconPainter = (context: CanvasRenderingContext2D, color: string) => void;
 
+/** The mask pipeline the panel talks to (tankThumbs by default; receipts script it). */
+interface DamagePanelMaskSource {
+  get: typeof getTopDownMasks;
+  prepare: typeof prepareTopDownMasks;
+}
+
+/** Where a terminal mask failure is reported (the entry beacon by default). */
+interface DamagePanelTelemetrySink {
+  send(event: TelemetryEvent): boolean;
+}
+
+interface DamagePanelOptions {
+  maskSource?: DamagePanelMaskSource;
+  /** `null` disables reporting; omitted resolves the page's entry beacon lazily (browser only). */
+  telemetry?: DamagePanelTelemetrySink | null;
+  schedule?: (callback: () => void, delayMs: number) => unknown;
+  cancel?: (handle: unknown) => void;
+}
+
+// Mask retry policy (2026-09-25 owner report: an M1A3 battle kept the vector
+// stand-in until reload). Attempt 1 borrows the live battle visual; attempt 2
+// (after 1.5 s) drops it, so a source disposed mid-build cannot cancel the
+// rebuild and the factory build path owns its resources; attempt 3 follows
+// 8 s later. Then the panel keeps the stand-in, warns once and beacons
+// `hud_mask_failed` with the spec id and the pipeline's failure code.
+export const DAMAGE_PANEL_MASK_RETRY = Object.freeze({
+  maxAttempts: 3,
+  /** Delay before attempt n+1 once attempt n has failed. */
+  delaysMs: Object.freeze([1500, 8000] as const),
+});
+
 export interface DamagePanelController {
   root: HTMLElement;
   prepareTankMasks(spec: DamagePanelTankSpec, sourceVisual?: TankMaskVisual | null): Promise<boolean>;
   setTank(spec: DamagePanelTankSpec, sourceVisual?: TankMaskVisual | null): void;
+  /** The battle is over (2026-11-02 audit, 04-ui-1 #7: the Garage return's clearBattle under the veil, and phase:change
+   *  'garage'): a pending mask retry is cancelled, a build still in flight is ignored when it lands, and the panel lets
+   *  go of the battle's tank, its masks and its visual until the next setTank, which starts afresh. Idempotent. */
+  clear(): void;
+  /** The battle is leaving while its screens stay up (the Garage return's clearBattle with keepScreens: a mid-battle
+   *  Leave, a report that prepares the Garage behind it; integration review r1): a pending mask retry is cancelled, a
+   *  build still in flight is ignored when it lands, and the battle's visual is let go (it moves to the Garage pedestal),
+   *  but the tank and its masks stay, so the panel still paints until clear(). Idempotent. */
+  release(): void;
   update(combat: DamagePanelCombatState): void;
   setPose(hullYaw?: number | null, turretYaw?: number | null, camYaw?: number | null): void;
   setTurretYaw(yaw?: number | null): void;
   setEquipment(ids: readonly string[] | null): void;
-  debugState(): { masksReady: boolean; hullPhi: number; gunPhi: number; specId: string | null };
+  debugState(): {
+    masksReady: boolean;
+    /** Whether the panel holds a battle visual to clone for its masks (setTank's; clear lets it go). */
+    holdsSourceVisual: boolean;
+    hullPhi: number;
+    gunPhi: number;
+    specId: string | null;
+    markers: DamagePanelMarkerDebug[];
+  };
   setState(sample: DamagePanelStateSample | DamagePanelCombatState): void;
 }
 
-const DP_CSS = `
-.cot-dp{position:absolute;z-index:var(--hud-layer-controls,24);left:12px;bottom:12px;width:136px;pointer-events:none;
-  font-family:${FONT_STACK};color:#e6edf3;background:linear-gradient(180deg,rgba(10,14,18,.72),rgba(6,9,12,.8));
-  border:1px solid rgba(146,164,180,.25);box-shadow:0 6px 22px rgba(0,0,0,.5);
-  padding:7px 8px 8px;-webkit-user-select:none;user-select:none;}
-.cot-dp *{box-sizing:border-box;margin:0;padding:0;}
-.cot-dp .hprow{display:flex;align-items:baseline;
-  gap:6px;margin-bottom:3px;}
-.cot-dp .hplabel{font-size:9px;font-weight:700;letter-spacing:.12em;color:#8a97a3;
-  font-family:${FONT_COND};white-space:nowrap;}
-.cot-dp .hpnum{font-size:11px;font-weight:700;color:#d6e2ec;font-variant-numeric:tabular-nums;
-  font-family:${FONT_COND};letter-spacing:-.01em;white-space:nowrap;margin-left:auto;text-align:right;}
-.cot-dp .hptrack{height:5px;background:rgba(4,6,8,.75);border:1px solid rgba(0,0,0,.6);margin-bottom:5px;}
-.cot-dp .hpfill{height:100%;width:100%;transition:width .15s linear;}
-.cot-dp canvas{display:block;margin:0 auto;}
-/* EQUIPMENT SYSTEM: mounted-loadout readout — three quiet glyphs at healthy-
-   pip alpha under the schematic; hides itself when the tank runs empty. */
-.cot-dp .equiprow{display:flex;justify-content:center;gap:8px;margin-top:6px;
-  padding-top:5px;border-top:1px solid rgba(146,164,180,.16);}
-.cot-dp .equiprow:empty{display:none;}
-.cot-dp .equiprow .eq{display:flex;opacity:.5;}
-.cot-dp .equiprow .eq svg{display:block;}
-.cot-dp .fire{position:absolute;top:34px;right:10px;font-size:9px;font-weight:800;
-  letter-spacing:.14em;color:#ff6a3c;text-shadow:0 0 8px rgba(255,80,30,.8);display:none;
-  animation:cotFirePulse .7s ease-in-out infinite alternate;}
-@keyframes cotFirePulse{from{opacity:.55}to{opacity:1}}
-`;
-
-function hpColor(frac: number): string {
-  return frac > 0.5 ? '#7ee87e' : frac > 0.25 ? '#f0b04a' : '#f05a5a';
-}
+/** The hull points bar's cells (the direction's .seg20). */
+const HP_CELLS = 20;
+/** The hull bar's least gap between cells (damagePanelStyle.ts .hptrack). */
+const HP_CELL_GAP = 2;
 
 function canvas2d(canvas: HTMLCanvasElement): CanvasRenderingContext2D {
   const context = canvas.getContext('2d');
@@ -212,9 +240,7 @@ function isFullCombatState(
 
 /** White mask canvas -> solid-tint copy (r9: layers are tinted per state). */
 function tintCanvas(src: HTMLCanvasElement, color: string): HTMLCanvasElement {
-  const c = document.createElement('canvas');
-  c.width = src.width;
-  c.height = src.height;
+  const c = scratchCanvas(src.width, src.height);
   const x = canvas2d(c);
   x.drawImage(src, 0, 0);
   x.globalCompositeOperation = 'source-in';
@@ -352,11 +378,12 @@ const MODULE_ICON: Record<string, ModuleIconPainter> = {
     }
   },
 };
+MODULE_ICON.roofGun = MODULE_ICON.gun;
 MODULE_ICON.gunMount = MODULE_ICON.turretRing;
 
 export const DAMAGE_PANEL_MODULE_ICON_IDS = Object.freeze(Object.keys(MODULE_ICON));
 
-export type DamagePanelModuleKind = 'weapon' | 'movement';
+type DamagePanelModuleKind = 'weapon' | 'movement';
 
 // The compact HUD needs only two mechanical silhouettes. Powertrain/fuel
 // systems use a broad hexagon; every fighting-system component uses a diamond.
@@ -369,6 +396,7 @@ export const DAMAGE_PANEL_MODULE_KIND_BY_ID: Readonly<Record<string, DamagePanel
   autoloader: 'weapon',
   feedSystem: 'weapon',
   missileRack: 'weapon',
+  roofGun: 'weapon',
   ammoRack: 'weapon',
   radio: 'weapon',
   optics: 'weapon',
@@ -426,9 +454,10 @@ CREW_ICON.weaponOperatorRight = CREW_ICON.gunner;
 export const DAMAGE_PANEL_CREW_ICON_IDS = Object.freeze(Object.keys(CREW_ICON));
 
 /**
- * Collect exact module centers from the authoritative combat volumes. Marker
- * separation happens after hull/turret projection so these coordinates never
- * drift away from the simulation truth.
+ * Collect exact module centers from the authoritative combat volumes. The
+ * panel paints each marker exactly on its center projected through the hull or
+ * turret rotation; nothing nudges these coordinates away from the simulation
+ * truth (owner rule 2026-09-25: overlapping markers are allowed).
  */
 export function layoutDamagePanelModuleAnchors(
   modules: readonly DamagePanelModuleVolume[],
@@ -475,129 +504,72 @@ export function layoutDamagePanelCrewAnchors(
   return points;
 }
 
-function separateDamagePanelScreenAnchors(
-  points: DamagePanelScreenAnchor[],
-  firstIndex: number,
-  secondIndex: number,
-  iteration: number,
-  minDistance: number,
-): void {
-  const first = points[firstIndex];
-  const second = points[secondIndex];
-  let dx = second.x - first.x;
-  let dy = second.y - first.y;
-  let distance = Math.hypot(dx, dy);
-  if (distance >= minDistance) return;
-  if (distance < 0.01) {
-    const angle = ((firstIndex * 5 + secondIndex * 7 + iteration * 3) % 24) * Math.PI / 12;
-    dx = Math.cos(angle);
-    dy = Math.sin(angle);
-    distance = 0;
-  } else {
-    dx /= distance;
-    dy /= distance;
-  }
-  const push = (minDistance - distance) * 0.52;
-  first.x -= dx * push;
-  first.y -= dy * push;
-  second.x += dx * push;
-  second.y += dy * push;
-}
-
-/**
- * Resolve final marker collisions in screen space. The solver has a strong
- * source spring and a hard 14 px tether, so it can separate dense bays without
- * making an icon appear to describe a different compartment.
- */
-export function layoutDamagePanelScreenAnchors(
-  inputs: readonly DamagePanelScreenAnchorInput[],
-  width: number,
-  height: number,
-): DamagePanelScreenAnchor[] {
-  const points = inputs.map((point, index) => {
-    // A sub-pixel golden-angle seed prevents exactly coincident volumes from
-    // collapsing into a single repulsion axis. It is presentation-only; the
-    // immutable source remains the real combat coordinate.
-    const angle = index * 2.399963229728653;
-    return {
-      ...point,
-      x: point.sourcePx + Math.cos(angle) * 0.05,
-      y: point.sourcePy + Math.sin(angle) * 0.05,
-    };
-  });
-  const edge = 6.5;
-  const minDistance = 11.5;
-  const maxTether = 14;
-
-  for (let iteration = 0; iteration < 22; iteration++) {
-    for (let i = 0; i < points.length; i++) {
-      for (let j = i + 1; j < points.length; j++) {
-        separateDamagePanelScreenAnchors(points, i, j, iteration, minDistance);
-      }
-    }
-
-    for (const point of points) {
-      // Strong source attraction early; final iterations settle collisions.
-      if (iteration < 17) {
-        point.x += (point.sourcePx - point.x) * 0.12;
-        point.y += (point.sourcePy - point.y) * 0.12;
-      }
-      const ox = point.x - point.sourcePx;
-      const oy = point.y - point.sourcePy;
-      const offset = Math.hypot(ox, oy);
-      if (offset > maxTether) {
-        point.x = point.sourcePx + ox / offset * maxTether;
-        point.y = point.sourcePy + oy / offset * maxTether;
-      }
-      point.x = Math.max(edge, Math.min(width - edge, point.x));
-      point.y = Math.max(edge, Math.min(height - edge, point.y));
-    }
-  }
-  return points;
-}
-
 /**
  * Create the player damage panel (top-down plan layers + modules + HP + fire).
  * The root is not attached to the document — hud.setDamagePanel mounts it.
+ * @param {DamagePanelOptions} options mask source, failure sink and timers (receipts inject them)
  * @returns {{root:HTMLElement,setTank:Function,update:Function,setPose:Function,setTurretYaw:Function,setEquipment:Function,setState:Function}} Panel
  */
-export function createDamagePanel(): DamagePanelController {
+export function createDamagePanel(options: DamagePanelOptions = {}): DamagePanelController {
   ensureFonts();
-  ensureStyle('cot-dp-style', DP_CSS);
+  ensureStyle('cot-dp-style', DAMAGE_PANEL_CSS, 'surfaces');
+  const maskSource: DamagePanelMaskSource = options.maskSource
+    ?? { get: getTopDownMasks, prepare: prepareTopDownMasks };
+  const telemetry = options.telemetry;
+  const schedule = options.schedule ?? ((callback, delayMs) => setTimeout(callback, delayMs));
+  const cancel = options.cancel ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
 
   const root = document.createElement('div');
   root.className = 'cot-dp';
+  // the hull points over the direction's 20-cell bar (brand-ui H4): each cell 5 % of the hull, lit while it stands
   root.innerHTML =
-    `<div class="hprow"><span class="hplabel">HP</span><span class="hpnum">—</span></div>` +
-    `<div class="hptrack"><div class="hpfill"></div></div>` +
-    `<div class="fire">ON FIRE</div>`;
+    `<div class="hprow"><span class="hplabel">HP</span><span class="hpnum num"${datumAttr('hp')}>—</span><small class="hpmax num"></small></div>` +
+    `<div class="hptrack" aria-hidden="true"></div>`;
+  // (no ON FIRE word on the plan: the status chips over the panel are fire's, module's and crew's one place, with their
+  // severity and the repair's fill, vehicleStatus.ts; UI-LOCKDOWN B2, the registry's ruling)
   const hpNum = requiredElement<HTMLElement>(root, '.hpnum');
-  const hpFill = requiredElement<HTMLElement>(root, '.hpfill');
-  const fireEl = requiredElement<HTMLElement>(root, '.fire');
+  const hpMax = requiredElement<HTMLElement>(root, '.hpmax');
+  const hpTrack = requiredElement<HTMLElement>(root, '.hptrack');
+  const hpCells = Array.from({ length: HP_CELLS }, () => hpTrack.appendChild(document.createElement('i')));
+  // Whole-pixel cells: twenty in a fractional width rounded some to 2 px and some to 3 (gauntlet r15). Each takes the
+  // same whole width; the pixels left over widen the gaps one each, spread along the bar (measured on a resize only).
+  const fitHpCells = (): void => {
+    const width = hpTrack.clientWidth;
+    if (!(width > 0)) return;
+    const gaps = (HP_CELLS - 1) * HP_CELL_GAP;
+    const cell = Math.max(1, Math.floor((width - gaps) / HP_CELLS));
+    const spare = Math.max(0, width - gaps - cell * HP_CELLS);
+    for (let i = 0; i < HP_CELLS; i++) {
+      const extra = i === 0 ? 0 : Math.floor((spare * i) / (HP_CELLS - 1)) - Math.floor((spare * (i - 1)) / (HP_CELLS - 1));
+      const style = hpCells[i].style;
+      style.width = `${cell}px`;
+      style.marginLeft = i === 0 ? '0' : `${HP_CELL_GAP + extra}px`;
+    }
+  };
+  if (typeof ResizeObserver === 'function') new ResizeObserver(fitHpCells).observe(hpTrack);
+  let hpLit = -1;
 
   // Fixed camera-up stage. Fit the armored vehicle body rather than the full
   // muzzle sweep: the barrel may reach the canvas edge, while the hull and
   // internal module map stay large enough to read.
   const CW = 142, CH = 138;
-  const dprC = 2; // fixed 2x internal resolution — crisp at devicePixelRatio 1
-  const canvas = document.createElement('canvas');
-  canvas.width = CW * dprC; canvas.height = CH * dprC;
-  canvas.style.width = `${CW}px`; canvas.style.height = `${CH}px`;
-  root.appendChild(canvas);
+  // (UI-LOCKDOWN A) the plan draws in its CW x CH design space; uiCanvas stretches it over the canvas's box (142 x 138,
+  // smaller on the touch layouts) at min(DPR, 2), redraws it on a box or ratio change and holds no store while hidden
+  // (it was a fixed 2x store: 284 x 276 at DPR 1)
+  const stage = createUiCanvas(root, '', { box: [CW, CH], units: [CW, CH], draw: () => paintPlan() });
   root.style.width = `${CW + 18}px`; // padding 8+8 + 1px borders
-  const ctx = canvas2d(canvas);
-  ctx.setTransform(dprC, 0, 0, dprC, 0, 0);
+  const ctx = stage.context;
   const cx = CW / 2, cy = CH / 2;
 
   // EQUIPMENT SYSTEM: loadout readout row (populated via setEquipment)
   const equipRow = document.createElement('div');
   equipRow.className = 'equiprow';
+  markDatum(equipRow, 'equipment');
   root.appendChild(equipRow);
 
   let spec: DamagePanelTankSpec | null = null;
   let combat: DamagePanelCombatState | null = null;
   let lastHpText = '';
-  let lastFireOn: boolean | null = null;
 
   // --- r9 pose: the panel is CAMERA-UP ---------------------------------------
   // hud.update feeds hull yaw, hull-relative turret yaw and camera yaw every
@@ -609,6 +581,22 @@ export function createDamagePanel(): DamagePanelController {
   let camYawW = 0;     // camera world yaw
   const hullPhi = () => camYawW - hullYawW;
   const gunPhi = () => camYawW - hullYawW - turretYawH;
+  // A wreck's plan holds still (owner 2026-10-13: "even if im destroyed, the tank in bottom left corner can have
+  // its turret rotating, fix"). setPose only stages the frame's pose; update() commits it while the vehicle lives,
+  // so a destroyed vehicle keeps the pose of its last live frame through the death cam orbit, an ally's spectate
+  // camera, the kill cam and a respawn countdown. Its first live frame (a revive) commits again; a vehicle first
+  // seen as a wreck commits its given pose once. setState (the screenshot hook) still places a pose directly.
+  let stagedHullYawW = 0;
+  let stagedTurretYawH = 0;
+  let stagedCamYawW = 0;
+  let poseCommitted = false;
+  function commitStagedPose(destroyed: boolean): void {
+    if (destroyed && poseCommitted) return;
+    hullYawW = stagedHullYawW;
+    turretYawH = stagedTurretYawH;
+    camYawW = stagedCamYawW;
+    poseCommitted = true;
+  }
 
   // --- r9 mask layers ---------------------------------------------------------
   let masks: TopDownMaskEntry | null = null;       // tankThumbs.getTopDownMasks entry
@@ -642,16 +630,87 @@ export function createDamagePanel(): DamagePanelController {
     }
     return tints.turretBody[st];
   }
+  // --- mask retry (2026-09-25) ------------------------------------------------
+  let maskAttempt = 0;                 // builds requested for the current tank
+  let maskFailureCode: string | null = null; // the last attempt's failure, for the next attempt's source
+  let maskRetryHandle: unknown = null; // pending backoff timer
+  let maskRequestSerial = 0;           // setTank generation: stale callbacks are ignored
+
+  function cancelMaskRetry(): void {
+    if (maskRetryHandle === null) return;
+    cancel(maskRetryHandle);
+    maskRetryHandle = null;
+  }
+
+  // Terminal: one warning for the console, one bounded beacon for the field
+  // (the entry client caps events per session; the panel sends one per tank).
+  function reportMaskFailure(
+    failedSpec: DamagePanelTankSpec,
+    attempts: number,
+    failure: TopDownMaskFailure | null,
+  ): void {
+    const code = failure ? failure.code : 'unknown';
+    const message = failure ? failure.message : 'no failure detail';
+    console.warn(`[damagePanel] top-down mask unavailable for ${failedSpec.id} after ${attempts} attempt(s)`
+      + ` (${code}: ${message}); leaving the schematic blank`);
+    let sink: DamagePanelTelemetrySink | null = null;
+    if (telemetry !== undefined) sink = telemetry;
+    else { try { sink = getEntryTelemetry(); } catch { sink = null; } }
+    if (!sink) return;
+    try {
+      sink.send({
+        // The id carries its schema once a rename has landed (SSOT 2.19): `<id>.s<N>`.
+        kind: 'hud_mask_failed', stage: 'damagePanel', code, reason: telemetryTankId(failedSpec.id),
+        error: { message, frames: [] },
+      });
+    } catch { /* the beacon never breaks the HUD */ }
+  }
+
+  function scheduleMaskRetry(
+    failedSpec: DamagePanelTankSpec,
+    attempt: number,
+    failure: TopDownMaskFailure | null,
+  ): void {
+    const delay = DAMAGE_PANEL_MASK_RETRY.delaysMs[attempt - 1];
+    if (delay === undefined || attempt >= DAMAGE_PANEL_MASK_RETRY.maxAttempts || (failure && !failure.retryable)) {
+      reportMaskFailure(failedSpec, attempt, failure);
+      return;
+    }
+    cancelMaskRetry();
+    const serial = maskRequestSerial;
+    maskRetryHandle = schedule(() => {
+      maskRetryHandle = null;
+      if (serial !== maskRequestSerial || spec !== failedSpec) return;
+      requestMasks();
+    }, delay);
+  }
+
   function requestMasks(): void {
     if (!spec) return;
-    const initialSpec = spec;
-    const entry = getTopDownMasks(initialSpec, () => {
-      // The first-party mask is ready — re-adopt if this is still the tank.
-      const currentSpec = spec;
-      if (!currentSpec) return;
-      const e2 = getTopDownMasks(currentSpec, null);
-      if (e2) { adoptMasks(e2); lastDrawSig = null; draw(); }
-    }, maskSourceVisual);
+    const requestSpec = spec;
+    const serial = maskRequestSerial;
+    const attempt = ++maskAttempt;
+    // A later attempt drops the borrowed live visual when that source was
+    // disposed mid-build (the battle-start race), and the last attempt always
+    // does: the factory build path owns every resource it renders.
+    // (battle-spikes-253) Any other failure — a mask pass's links outlasting its
+    // wait under load (top_mask_program_timeout) — retries on the live visual's
+    // clone: the factory build was one 700-1,000 ms task of a whole tank
+    // (decorations, a ghillie suit's raycasts) in a loaded room's last seconds.
+    const keepSource = attempt === 1
+      || (maskFailureCode !== 'top_mask_source_disposed' && attempt < DAMAGE_PANEL_MASK_RETRY.maxAttempts);
+    const source = keepSource ? maskSourceVisual : null;
+    const entry = maskSource.get(requestSpec, (ready, failure) => {
+      if (serial !== maskRequestSerial || spec !== requestSpec) return; // an older tank's build
+      if (!ready) {
+        maskFailureCode = failure?.code ?? null;
+        scheduleMaskRetry(requestSpec, attempt, failure ?? null);
+        return;
+      }
+      // The first-party mask is ready — adopt it for the tank still shown.
+      const built = maskSource.get(requestSpec, null);
+      if (built) { adoptMasks(built); lastDrawSig = null; draw(); }
+    }, source);
     if (entry) adoptMasks(entry);
   }
 
@@ -675,7 +734,10 @@ export function createDamagePanel(): DamagePanelController {
     return out;
   }
   function panelPtTurret(mx: number, mz: number, out: Vec2 = [0, 0]): Vec2 {
-    const piv = masks ? masks.pivot : [0, 0];
+    // The stand-in turns its turret about the authored pivot, so turret-space
+    // markers use the same point until the mask entry supplies the measured one.
+    const authored = spec && spec.armor && spec.armor.turretPivot;
+    const piv: readonly [number, number] = masks ? masks.pivot : authored ? [authored[0], authored[2]] : [0, 0];
     const pp = panelPtHull(piv[0], piv[1]);
     const lx = -mx * scaleS;
     const ly = -mz * scaleS;
@@ -908,54 +970,6 @@ export function createDamagePanel(): DamagePanelController {
     }
   }
 
-  // Vector stand-in while the masks build (first frames / harness contexts):
-  // same schematic language — rounded hull plate + rails + turret dome +
-  // barrel — under the SAME camera-up rotation as the real layers.
-  function drawVectorFallback() {
-    const d = (spec && spec.dims) || {};
-    const hullL = d.hullLengthM || 6.5;
-    const hullW = d.widthM || 3.2;
-    const overall = Math.max(d.overallLengthM || hullL, hullL);
-    const bodyRadius = Math.hypot(hullW / 2, hullL / 2);
-    scaleS = (Math.min(CW, CH) / 2 - 6) / Math.max(1.5, bodyRadius);
-    const hw = hullW * scaleS / 2, hl = hullL * scaleS / 2;
-    const rw = Math.max(5, hw * 0.42);
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(hullPhi());
-    ctx.fillStyle = 'rgba(154,165,173,0.85)';
-    ctx.strokeStyle = 'rgba(9,14,19,0.7)';
-    ctx.lineWidth = 1.4;
-    roundRect(ctx, -hw + rw * 0.5, -hl, (hw - rw * 0.5) * 2, hl * 2, 4);
-    ctx.fill();
-    ctx.stroke();
-    ctx.fillStyle = 'rgba(120,130,138,0.95)';
-    for (const side of [-1, 1]) {
-      roundRect(ctx, side < 0 ? -hw : hw - rw, -hl + 1, rw, hl * 2 - 2, 2.5);
-      ctx.fill();
-    }
-    // turret + barrel about the armor pivot, rotated by the gun bearing
-    const tp = (spec && spec.armor && spec.armor.turretPivot) || [0, 0, 0];
-    ctx.translate(-tp[0] * scaleS, -tp[2] * scaleS);
-    ctx.rotate(-turretYawH);
-    const tr = hw * 0.62;
-    const barrel = (overall / 2 - tp[2]) * scaleS;
-    ctx.strokeStyle = 'rgba(9,14,19,0.85)';
-    ctx.lineWidth = 4.4;
-    ctx.beginPath(); ctx.moveTo(0, -tr * 0.4); ctx.lineTo(0, -barrel); ctx.stroke();
-    ctx.strokeStyle = '#d2dce4';
-    ctx.lineWidth = 2.4;
-    ctx.beginPath(); ctx.moveTo(0, -tr * 0.4); ctx.lineTo(0, -barrel + 1); ctx.stroke();
-    ctx.beginPath();
-    ctx.ellipse(0, 0, tr, tr * 1.18, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#c8d2da';
-    ctx.strokeStyle = 'rgba(9,14,19,0.8)';
-    ctx.lineWidth = 1.2;
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-  }
-
   const REGION_MODULES = ['engine', 'transmission', 'ammoRack', 'fuelTank'];
 
   function drawDamagedRegions(): void {
@@ -979,89 +993,84 @@ export function createDamagePanel(): DamagePanelController {
     drawTurretLayer();
   }
 
-  function drawAnatomyAnchor(marker: DamagePanelScreenAnchor): void {
-    const state = marker.kind === 'module' ? moduleState(marker.name) : 'ok';
-    const crewAlive = marker.kind === 'crew'
-      ? (!combat || !combat.crew || combat.crew[marker.name] !== false)
-      : true;
-
-    // Dense bays separate only as far as needed to read. The exact authored
-    // source remains a visible pin joined to its marker.
-    if (Math.hypot(marker.x - marker.sourcePx, marker.y - marker.sourcePy) > 1.5) {
-      const color = marker.kind === 'crew'
-        ? (crewAlive ? HEALTHY_CREW_COLOR : STATE_COLOR.red)
-        : (state === 'ok' ? HEALTHY_MODULE_COLOR : STATE_COLOR[state]);
-      ctx.save();
-      ctx.strokeStyle = color;
-      ctx.fillStyle = color;
-      ctx.globalAlpha = (state === 'ok' && crewAlive) ? 0.42 : 0.78;
-      ctx.lineWidth = 0.8;
-      ctx.beginPath();
-      ctx.moveTo(marker.sourcePx, marker.sourcePy);
-      ctx.lineTo(marker.x, marker.y);
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(marker.sourcePx, marker.sourcePy, 1.35, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-    if (marker.kind === 'crew') drawCrewPip(marker.name, marker.x, marker.y, crewAlive);
-    else drawPip(marker.name, marker.x, marker.y, state);
-  }
+  // Last painted marker points (probe/receipt introspection via debugState);
+  // records are reused across repaints.
+  const lastMarkers: DamagePanelMarkerDebug[] = [];
+  let lastMarkerCount = 0;
 
   function drawAnatomyAnchors(): void {
     if (!anchors) computeAnchors();
     if (!anchors) return;
     const point: Vec2 = [0, 0];
-    const projected = anchors.map((anchor): DamagePanelScreenAnchorInput => {
-      if (anchor.turretLocal) {
-        panelPtTurret(anchor.sourceX, anchor.sourceZ, point);
+    lastMarkerCount = 0;
+    for (const anchor of anchors) {
+      // Owner rule (2026-09-25): the marker sits exactly on its hull-/turret-
+      // space center projected through its layer's rotation; markers may
+      // overlap. drawPip/drawCrewPip only translate to that point, so the icon
+      // is painted upright in panel space and never rotates with the layer.
+      if (anchor.turretLocal) panelPtTurret(anchor.sourceX, anchor.sourceZ, point);
+      else panelPtHull(anchor.sourceX, anchor.sourceZ, point);
+      if (anchor.kind === 'crew') {
+        const alive = !combat || !combat.crew || combat.crew[anchor.name] !== false;
+        drawCrewPip(anchor.name, point[0], point[1], alive);
       } else {
-        panelPtHull(anchor.sourceX, anchor.sourceZ, point);
+        drawPip(anchor.name, point[0], point[1], moduleState(anchor.name));
       }
-      return {
-        kind: anchor.kind,
-        name: anchor.name,
-        sourcePx: point[0],
-        sourcePy: point[1],
-      };
-    });
-    const screen = layoutDamagePanelScreenAnchors(projected, CW, CH);
-    for (const marker of screen) drawAnatomyAnchor(marker);
+      let record = lastMarkers[lastMarkerCount];
+      if (!record) {
+        record = { kind: anchor.kind, name: anchor.name, x: 0, y: 0 };
+        lastMarkers[lastMarkerCount] = record;
+      }
+      record.kind = anchor.kind;
+      record.name = anchor.name;
+      record.x = point[0];
+      record.y = point[1];
+      lastMarkerCount++;
+    }
   }
 
+  /** Repaint the plan (now while it is shown, else when its box returns). */
   function draw(): void {
+    stage.redraw();
+  }
+  function paintPlan(): void {
     ctx.clearRect(0, 0, CW, CH);
-    if (!spec) return;
-
-    if (masks && tints) drawHullLayer();
-    else drawVectorFallback();
+    lastMarkerCount = 0;
+    if (!spec || !masks || !tints) return;
+    drawHullLayer();
 
     // De-tracked running gear + damaged module hit-zones flood their REAL
     // armor-model boxes, stamped in hull space so they ride the hull layer.
     // Healthy location awareness comes from the precise glyph layer below.
     drawDamagedRegions();
 
-    // Persistent module and crew chips at their authored vehicle-space
-    // anchors. Hull/turret sources project first; only then does the bounded
-    // screen-space solver separate colliding markers.
+    // Persistent module and crew chips exactly at their authored vehicle-space
+    // anchors projected through the hull/turret rotation; overlapping markers
+    // are allowed and every icon stays upright (owner rule 2026-09-25).
     drawAnatomyAnchors();
   }
 
   function refreshDom(): void {
     if (!combat) return;
     const frac = Math.max(0, Math.min(1, combat.hp / combat.maxHp));
-    const txt = `${Math.max(0, Math.round(combat.hp))} / ${Math.round(combat.maxHp)}`;
+    const hp = Math.max(0, Math.round(combat.hp)), max = Math.round(combat.maxHp);
+    const txt = `${hp} / ${max}`;
     if (txt !== lastHpText) {
-      hpNum.textContent = txt;
-      hpFill.style.width = `${(frac * 100).toFixed(1)}%`;
-      hpFill.style.background = hpColor(frac);
+      hpNum.textContent = formatNumber(hp);
+      hpMax.textContent = `/ ${formatNumber(max)}`;
+      const lit = frac > 0 ? Math.max(1, Math.ceil(frac * HP_CELLS - 1e-6)) : 0;
+      if (lit !== hpLit) {
+        for (let i = 0; i < HP_CELLS; i++) hpCells[i].className = i < lit ? 'on' : '';
+        hpLit = lit;
+      }
+      const tone = frac <= 0.25 ? 'danger' : frac <= 0.5 ? 'warn' : '';
+      // (life-reset-279) a whole hull carries no tone at all, as a fresh panel does: a revived hull read tone="" (no ink, but
+      // not the fresh panel's state either)
+      if ((hpTrack.dataset.tone ?? '') !== tone) {
+        if (tone) hpTrack.dataset.tone = tone;
+        else delete hpTrack.dataset.tone;
+      }
       lastHpText = txt;
-    }
-    const burning = !!(combat.fire && combat.fire.burning);
-    if (burning !== lastFireOn) {
-      fireEl.style.display = burning ? 'block' : 'none';
-      lastFireOn = burning;
     }
   }
 
@@ -1081,9 +1090,9 @@ export function createDamagePanel(): DamagePanelController {
 
   function applyPoseSample(pose: DamagePanelPoseSample | undefined): void {
     if (!pose) return;
-    if (pose.hull != null && isFinite(pose.hull)) hullYawW = pose.hull;
-    if (pose.turret != null && isFinite(pose.turret)) turretYawH = pose.turret;
-    if (pose.cam != null && isFinite(pose.cam)) camYawW = pose.cam;
+    if (pose.hull != null && isFinite(pose.hull)) hullYawW = stagedHullYawW = pose.hull;
+    if (pose.turret != null && isFinite(pose.turret)) turretYawH = stagedTurretYawH = pose.turret;
+    if (pose.cam != null && isFinite(pose.cam)) camYawW = stagedCamYawW = pose.cam;
   }
 
   function applyModuleSamples(
@@ -1122,7 +1131,6 @@ export function createDamagePanel(): DamagePanelController {
     if ('pose' in sample) applyPoseSample(sample.pose);
     combat = isFullCombatState(sample) ? sample : combatFromSample(sample);
     lastHpText = '';
-    lastFireOn = null;
     lastDrawSig = null;
     refreshDom();
     draw();
@@ -1131,15 +1139,28 @@ export function createDamagePanel(): DamagePanelController {
   return {
     root,
 
-    /** Populate only the shared mask cache; live player/HUD state stays unchanged. */
-    async prepareTankMasks(spec, sourceVisual = null) {
-      return (await prepareTopDownMasks(spec, sourceVisual)) !== null;
+    /** Join covered preparation and paint the active tank before reporting ready. */
+    async prepareTankMasks(preparedSpec, sourceVisual = null) {
+      const serial = maskRequestSerial;
+      const entry = await maskSource.prepare(preparedSpec, sourceVisual);
+      if (!entry) return false;
+      // Network preparation may precede setTank; cache-only in that case.
+      // A tank switch during this await owns its own request and drawing.
+      if (serial === maskRequestSerial && spec?.id === preparedSpec.id) {
+        cancelMaskRetry();
+        adoptMasks(entry);
+        lastDrawSig = null;
+        draw();
+      }
+      return true;
     },
 
     /**
      * Set the tank whose plan/modules the panel shows. Kicks the offscreen
      * top-down mask build for the ACTUAL vehicle (tankThumbs rig); the
-     * vector stand-in covers the first frames.
+     * covered entry awaits these masks. Outside that cover, an unfinished
+     * schematic stays blank. A pending retry for the previous tank is
+     * cancelled and its late callbacks are ignored.
      * @param {TankSpec} s
      * @param {?object} sourceVisual already-built visual to clone for the mask
      */
@@ -1148,14 +1169,42 @@ export function createDamagePanel(): DamagePanelController {
       maskSourceVisual = sourceVisual;
       combat = healthyCombat();
       lastHpText = '';
-      lastFireOn = null;
       masks = null;
       tints = null;
       anchors = null;
       lastDrawSig = null;
+      poseCommitted = false;
+      cancelMaskRetry();
+      maskRequestSerial += 1;
+      maskAttempt = 0;
+      maskFailureCode = null;
       refreshDom();
       requestMasks();
       draw();
+    },
+
+    // (integration review r1) the half of clear() a teardown that keeps the screens needs at once: no retry or late build
+    // for the last battle's tank, and no hold on its visual while the Garage adopts it; the plan stays painted
+    release() {
+      cancelMaskRetry();
+      maskRequestSerial += 1;
+      maskSourceVisual = null;
+    },
+
+    // (2026-11-02 audit, 04-ui-1 item 7) the controller had no teardown: after a battle a pending retry still fired for
+    // the last battle's tank (a mask build the comment above sizes at 700-1,000 ms, in the Garage), and maskSourceVisual
+    // kept that tank's visual until the next battle
+    clear() {
+      cancelMaskRetry();
+      maskRequestSerial += 1;
+      maskAttempt = 0;
+      maskFailureCode = null;
+      maskSourceVisual = null;
+      spec = null;
+      masks = null;
+      tints = null;
+      anchors = null;
+      lastDrawSig = null;
     },
 
     /**
@@ -1167,6 +1216,7 @@ export function createDamagePanel(): DamagePanelController {
      */
     update(c) {
       combat = c;
+      commitStagedPose(c.destroyed === true);
       refreshDom();
       const sig = drawSignature();
       if (sig !== lastDrawSig) {
@@ -1179,26 +1229,28 @@ export function createDamagePanel(): DamagePanelController {
      * Feed the live pose (rad). The panel is CAMERA-UP: the hull layer
      * rotates with the hull heading relative to the camera bearing and the
      * turret+gun layer with hull+turret, so the panel gun points where the
-     * real gun points on screen. Stored only; the per-frame update() draw
-     * picks it up (hud.update calls this right before main's
-     * damagePanel.update in the same frame).
+     * real gun points on screen. Staged only; the per-frame update() commits
+     * it while the vehicle lives and draws (hud.update calls this right before
+     * main's damagePanel.update in the same frame) — a wreck holds the pose of
+     * its last live frame.
      * @param {number} hullYaw world hull yaw
      * @param {number} turretYaw hull-relative turret yaw
      * @param {number} camYaw world camera yaw
      */
     setPose(hullYaw, turretYaw, camYaw) {
-      if (hullYaw != null && isFinite(hullYaw)) hullYawW = hullYaw;
-      if (turretYaw != null && isFinite(turretYaw)) turretYawH = turretYaw;
-      if (camYaw != null && isFinite(camYaw)) camYawW = camYaw;
+      if (hullYaw != null && isFinite(hullYaw)) stagedHullYawW = hullYaw;
+      if (turretYaw != null && isFinite(turretYaw)) stagedTurretYawH = turretYaw;
+      if (camYaw != null && isFinite(camYaw)) stagedCamYawW = camYaw;
     },
 
     /**
      * Back-compat shim (pre-r9 callers): live hull-relative turret bearing
-     * only — hull/camera stay wherever the last setPose put them.
+     * only — hull/camera stay wherever the last setPose put them. Staged
+     * like setPose: a wreck's turret holds.
      * @param {number} yaw
      */
     setTurretYaw(yaw) {
-      if (yaw != null && isFinite(yaw)) turretYawH = yaw;
+      if (yaw != null && isFinite(yaw)) stagedTurretYawH = yaw;
     },
 
     /**
@@ -1214,19 +1266,22 @@ export function createDamagePanel(): DamagePanelController {
         const name = t(`equipment.${id}.name`);
         const desc = t(`equipment.${id}.desc`);
         const tooltip = t('damagePanel.equipmentTooltip', { name, desc });
-        html += `<span class="eq" title="${tooltip}">${equipIconSVG(id, 15)}</span>`;
+        html += `<span class="eq" title="${tooltip}">${equipIconSVG(id, 15, 'currentColor')}</span>`;
       }
       equipRow.innerHTML = html;
     },
 
-    /** Probe/tooling introspection (E2E gates): mask readiness + live pose.
-     *  @returns {{masksReady:boolean,hullPhi:number,gunPhi:number,specId:?string}} */
+    /** Probe/tooling introspection (E2E gates): mask readiness, live pose and
+     *  the marker points of the last repaint.
+     *  @returns {{masksReady:boolean,hullPhi:number,gunPhi:number,specId:?string,markers:Array}} */
     debugState() {
       return {
         masksReady: !!(masks && tints),
+        holdsSourceVisual: maskSourceVisual !== null,
         hullPhi: hullPhi(),
         gunPhi: gunPhi(),
         specId: spec ? spec.id : null,
+        markers: lastMarkers.slice(0, lastMarkerCount).map((marker) => ({ ...marker })),
       };
     },
 

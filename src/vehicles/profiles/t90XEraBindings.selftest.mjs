@@ -1,48 +1,16 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { Matrix4, Triangle, Vector3 } from 'three';
 import { createTank } from '../tankFactory.ts';
 import { getSpec } from '../specs.ts';
 import {addT90VFrontGuard} from './t90VXFrontGuards.ts';
 import {addT90AXFenderClosures} from './t90AXFenderClosures.ts';
-import {withHistoricalClassicShtora} from '../classicShtoraHistory.test-support.mjs';
-import {withHistoricalClosedWheelFaces} from '../sourceXWheelFaceHistory.test-support.mjs';
+import { betweenBuilds } from '../../../tools/build-loop-yield.mjs';
 
-// Immutable world-vertex multiset snapshots taken before the ERA wrappers.
-// Paint decals and invisible shadow proxies are excluded, not real gun rims,
-// native gear, permanent carriers, cassette furniture or stowage surfaces.
-const BASELINES = {
-  t90a_x: [
-    [266200,'35689375dfffe09d65ce595c64629854dfeca68a6cf1a998f0e339dee2bdb168'],
-    [252088,'4f0903dda8ad0700f181b4f078dd26726c5bf6377cf47669cdb726c8f05a9c71'],
-  ],
-  t90a_vladimir_x: [
-    [217648,'e2a54c8fdb92b54a16505346db4fd78caa82c59f18ccb071eb407183443466df'],
-    [203536,'9ee892f180732ebd7c32db69e0d3e720adec5dd780a3f81194df81461f39c955'],
-  ],
-  t90m_x: [
-    [273196,'cb107b8fbb360ef975e7fab538fa83d55ac4f2b7406231cb55520eb91a10dd23'],
-    [259084,'11ae4c4dd257cb4815487b9f0f03bf232df1e6391c4b641e67e51ae95bdb279e'],
-  ],
-  t90sm_x: [
-    [287338,'4bb9ef025e63616044a414cc1c4d24b20f892ee382fde3c892949c98dd3e58cc'],
-    [273226,'8d53537774c0a85c90e6cd66cd3f97078b30982c0e230ae46c98a93c3b9fc7e1'],
-  ],
-};
-
-// Captured before the later source-confirmed A barrel taper/MRS correction.
-// The original complete hashes above remain the binding-only provenance;
-// gun geometry is now independently pinned by t90AXGun.selftest.mjs.
-const A_NON_GUN_BASELINES=[
-  [261264,'84b6235f4dfe4ee74e419690933651ba591443033507c3de2c840f6dd89dde91'],
-  [247536,'482972716f8659f263d4d2cfaa209b63a6f829aeb99aa9b9f76446e45eae9d5f'],
-];
-// Independently captured before the V repair, subtracting only the exact
-// two old guard solids (72 vertices), with multiplicity; no spatial mask.
-const V_NON_GUARD_BASELINES=[
-  [217576,'860dd67ce24612266e9ee08337af7f0832d837c7d35367ac3ef3a0717fe87f20'],
-  [203464,'2d949878a9aa2db1cfb22fc9a00195267cba65095d363be9bf05c558ddf989b6'],
-];
+// The frozen pre-wrapper world-vertex multisets (and their historical Shtora / SM tire-face replays) are retired:
+// whole-tank change detection of the four T-90 X hulls is the fleet geometry ledger's. Kept: the independently
+// tested V guards and A fender closures really are in the built tank (exact vertex multiplicity), the inherited ERA
+// gameplay zones, donor ERA values, removable-facet registration, fixed backing, reset and rig anchors.
+const IDS=['t90a','t90a_vladimir','t90m','t90sm'];
 
 function visible(object) {
   for(let cursor=object;cursor;cursor=cursor.parent)if(!cursor.visible)return false;
@@ -95,21 +63,18 @@ function subtractExactVertices(points,removed){
   return kept;
 }
 
-function vertexFingerprint(root,excludeGun=false,removeVGuards=false,removeAFenders=false) {
+function worldVertices(root) {
   root.updateMatrixWorld(true);
   const points=[],instance=new Matrix4(),world=new Matrix4();
   root.traverse(mesh=>{
     if(!mesh.isMesh||!visible(mesh))return;
-    if(excludeGun)for(let owner=mesh;owner;owner=owner.parent)if(owner.name==='rig_gun')return;
     if(!mesh.isInstancedMesh) {appendVertices(mesh,mesh.matrixWorld,points);return;}
     for(let i=0;i<mesh.count;i++) {
       mesh.getMatrixAt(i,instance);world.multiplyMatrices(mesh.matrixWorld,instance);
       appendVertices(mesh,world,points);
     }
   });
-  const retained=removeVGuards?subtractExactVertices(points,currentVGuardVertices())
-    :removeAFenders?subtractExactVertices(points,currentAFenderVertices()):points;
-  return [retained.length,createHash('sha256').update(retained.sort().join('\n')).digest('hex')];
+  return points;
 }
 
 function meshSnapshots(root) {
@@ -157,14 +122,14 @@ function assertActualFacet(surface,triangles,pivot,label) {
 }
 
 function expectedZones(id) {
-  const sectors=id==='t90sm_x'?['glacis','turret']:['glacis','skirt','turret'];
-  if(id==='t90m_x')sectors.push('side');
+  const sectors=id==='t90sm'?['glacis','turret']:['glacis','skirt','turret'];
+  if(id==='t90m')sectors.push('side');
   return sectors.flatMap(sector=>['L','R'].map(side=>`${sector}_era_${side}`)).sort();
 }
 
 function assertDonorValues(id,plates) {
   for(const plate of plates) {
-    const classic=id==='t90a_x'||id==='t90a_vladimir_x';
+    const classic=id==='t90a'||id==='t90a_vladimir';
     const side=/^(skirt|side)_/.test(plate.name);
     assert.equal(plate.era.keReduction,classic?.2:side?.18:.3,`${id}/${plate.name}: donor KE unchanged`);
     assert.equal(plate.era.ceFlatMm,classic||side?400:600,`${id}/${plate.name}: donor CE unchanged`);
@@ -187,21 +152,14 @@ function assertZone(tank,row,snapshots,label) {
 }
 
 const anchorFailures=[];
-for(const [id,baselines]of Object.entries(BASELINES))for(const [lod,quality]of ['high','low'].entries()) {
+for(const id of IDS)for(const quality of ['high','low']) {
+  await betweenBuilds(); // the last build is free to go (tools/build-loop-yield.mjs)
   const tank=createTank(id,null,{quality,geometryReceipt:true,proceduralOnly:true,staticPreview:true});
   try {
     const label=`${id}/${quality}`,spec=getSpec(id);
-    const baseline=id==='t90a_x'?A_NON_GUN_BASELINES[lod]
-      :id==='t90a_vladimir_x'?V_NON_GUARD_BASELINES[lod]:baselines[lod];
-    const classic=id==='t90a_x'||id==='t90a_vladimir_x';
-    const historical=classic?withHistoricalClassicShtora(id,()=>createTank(id,null,
-      {quality,geometryReceipt:true,proceduralOnly:true,staticPreview:true}))
-      : id==='t90sm_x'?withHistoricalClosedWheelFaces(id,()=>createTank(id,null,
-        {quality,geometryReceipt:true,proceduralOnly:true,staticPreview:true})):null;
-    try{
-      assert.deepEqual(vertexFingerprint(historical?.root??tank.root,id==='t90a_x',id==='t90a_vladimir_x',id==='t90a_x'),baseline,
-        `${label}: immutable world-vertex baseline with exact inverses of independently tested Shtora, fender and SM tire-face repairs; all frozen baseline vertices retained`);
-    }finally{historical?.dispose();}
+    // The independently tested repair solids are physically present in the actual build, with exact multiplicity.
+    if(id==='t90a_vladimir')subtractExactVertices(worldVertices(tank.root),currentVGuardVertices());
+    if(id==='t90a')subtractExactVertices(worldVertices(tank.root),currentAFenderVertices());
     const rows=tank.root.userData.eraVisualBindingReceipt.plates;
     assert.deepEqual(rows.map(row=>row.name).sort(),expectedZones(id),`${label}: exactly inherited gameplay zones`);
     assertDonorValues(id,[...spec.armor.hullPlates,...spec.armor.turretPlates].filter(plate=>plate.kind==='era'));
@@ -213,7 +171,7 @@ for(const [id,baselines]of Object.entries(BASELINES))for(const [lod,quality]of [
     const gun=tank.root.getObjectByName('rig_gun').position.toArray();
     if(spec.armor.gunPivot.some((value,index)=>Math.abs(value-gun[index])>1e-9))
       anchorFailures.push(`${label}: combat and source trunnions differ`);
-    console.log(`${label}: pinned unchanged geometry outside source-tested repairs, exact removable facets, fixed backing and reset PASS`);
+    console.log(`${label}: wired source-tested repairs, inherited zones/donor values, exact removable facets, fixed backing and reset PASS`);
   } finally {tank.dispose();}
 }
 assert.deepEqual(anchorFailures,[],'all four combat/source rig anchors must agree at both LODs');

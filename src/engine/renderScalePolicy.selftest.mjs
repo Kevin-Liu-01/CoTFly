@@ -2,11 +2,15 @@ import assert from 'node:assert/strict';
 import {
   baseDynamicScale,
   cappedPixelRatio,
+  carriedDynamicScale,
   dynamicScaleFloor,
+  dynamicScaleHold,
   internalPixelRatio,
   overloadReliefLever,
   reconstructionMode,
+  RCAS_MIN_SCALE,
   reconstructionSharpness,
+  TEMPORAL_RECONSTRUCTION_SHARPNESS,
 } from './renderScalePolicy.ts';
 import { PRESETS } from './quality.ts';
 
@@ -86,6 +90,16 @@ assert.equal(reconstructionSharpness(0.5), 0.4,
 assert.equal(reconstructionSharpness(-1), 0.4);
 assert.equal(reconstructionSharpness(Number.NaN), 0.4);
 assert.equal(reconstructionSharpness(2), 0.12);
+// 2026-09-13: under temporal AA the converged frame has no sparkle left to amplify and
+// the reference's ground/foliage contrast needs recovering — RCAS lifts to a floor.
+assert.equal(TEMPORAL_RECONSTRUCTION_SHARPNESS, 0.5);
+assert.equal(reconstructionSharpness(1, true), TEMPORAL_RECONSTRUCTION_SHARPNESS,
+  'native output under temporal accumulation sharpens at the temporal floor');
+assert.equal(reconstructionSharpness(0.75, true), TEMPORAL_RECONSTRUCTION_SHARPNESS,
+  'moderate enlargement under TAA keeps the floor (0.28 spatial sits below it)');
+assert.equal(reconstructionSharpness(0.5, true), TEMPORAL_RECONSTRUCTION_SHARPNESS,
+  'the temporal floor sits just above the spatial cap');
+assert.equal(reconstructionSharpness(1, false), 0.12, 'without temporal AA the spatial policy is unchanged');
 assert.equal(reconstructionMode(0.75), 'easu+rcas');
 assert.equal(reconstructionMode(0.467), 'easu');
 assert.equal(reconstructionMode(0.333), 'linear',
@@ -95,7 +109,44 @@ assert.equal(reconstructionMode(0.4), 'easu',
 assert.equal(reconstructionMode(0.6), 'easu+rcas',
   'the exact EASU/RCAS boundary restores contrast');
 assert.equal(reconstructionMode(1), 'native-rcas');
+// 2026-10-13 (the perf stream): the RCAS threshold is a preset's (High 0.49: a 1.0 raster on a DPR-2 panel keeps RCAS);
+// the default keeps phones' 0.42-0.47 on EASU alone, and the linear floor below 0.4 is not the preset's to move
+assert.equal(RCAS_MIN_SCALE, 0.6);
+assert.equal(reconstructionMode(0.5), 'easu', 'the default threshold is unchanged');
+assert.equal(reconstructionMode(0.5, 0.49), 'easu+rcas');
+assert.equal(reconstructionMode(0.467, 0.49), 'easu', 'a phone ratio stays on EASU alone even at High\'s threshold');
+assert.equal(reconstructionMode(0.35, 0.2), 'linear', 'a threshold below 0.4 cannot reach under the linear floor');
+assert.equal(reconstructionMode(0.5, Number.NaN), 'easu', 'an invalid threshold falls back to the default');
+// the hold rung: a retina preset's declared hold, clamped into [floor, 1]; the floor without one or below retina
+const autoHigh = { ...high, dynMin: 0.667, nativeDynMin: 0.67, dynHold: 0.8334 };
+assert.equal(dynamicScaleHold(2, autoHigh), 0.8334);
+assert.equal(dynamicScaleHold(1.5, autoHigh), 0.67, 'below the retina threshold there is no hold');
+assert.equal(dynamicScaleHold(2, high), 0.9, 'no declared hold: the floor');
+assert.equal(dynamicScaleHold(2, { ...autoHigh, dynHold: 0.5 }), 0.667, 'a hold under the floor is the floor');
+assert.equal(dynamicScaleHold(2, { ...autoHigh, dynHold: 1.4 }), 1);
 assert.equal(reconstructionMode(2), 'native-rcas');
 assert.equal(reconstructionMode(Number.NaN), 'linear');
+
+// (local-fps-265) the governor's tier change carries its raster: a cut never raises it, a restore keeps it
+{
+  const autoMedium = { maxPixelRatio: 1.0, dynMin: 1.0, nativeDynMin: 0.67 };
+  const explicitMedium = { maxPixelRatio: 1.0, dynMin: 1.0 };
+  // DPR 1: Auto High at its 0.67 floor cut to Medium lands on the same 0.67 raster (it used to restart at 1.0)
+  const atFloor = internalPixelRatio(1, autoHigh, 0.67);
+  assert.equal(carriedDynamicScale(1, autoMedium, atFloor), 0.67);
+  assert.ok(internalPixelRatio(1, autoMedium, carriedDynamicScale(1, autoMedium, atFloor)) <= atFloor + 1e-12, 'never more pixels');
+  // a preset without a native floor keeps one sample per CSS pixel (its own fence)
+  assert.equal(carriedDynamicScale(1, explicitMedium, atFloor), 1);
+  // DPR 2: Auto High held at 1.25 cut to Medium (cap 1.0) starts at its full 1.0 raster, still fewer pixels
+  assert.equal(carriedDynamicScale(2, autoMedium, internalPixelRatio(2, autoHigh, 0.8334)), 1);
+  // a failed trial's restore: High back at the raster Medium had (DPR 1: 0.67; DPR 2: Medium's 1.0, High's floor)
+  assert.equal(carriedDynamicScale(1, autoHigh, 0.67), 0.67);
+  assert.equal(carriedDynamicScale(2, autoHigh, 1), 0.667, 'DPR 2: Medium\'s 1.0 raster is Auto High at its floor');
+  // never above the next preset's base, never below its floor; no carried raster is the base
+  assert.equal(carriedDynamicScale(1, autoHigh, 3), baseDynamicScale(1, autoHigh));
+  assert.equal(carriedDynamicScale(1, autoHigh, 0.1), dynamicScaleFloor(1, autoHigh));
+  assert.equal(carriedDynamicScale(1, autoHigh, Number.NaN), baseDynamicScale(1, autoHigh));
+  assert.equal(carriedDynamicScale(1, autoHigh, 0), baseDynamicScale(1, autoHigh));
+}
 
 console.log('renderScalePolicy self-test passed');

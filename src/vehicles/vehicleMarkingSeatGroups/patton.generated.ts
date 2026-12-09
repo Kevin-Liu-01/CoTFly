@@ -12,72 +12,241 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
       {
         "kind": "designation",
         "parent": "turret",
-        "size": 0.28,
+        "size": 0.24,
         "pos": [
-          1.1646638,
-          0.5408169,
-          -1.5007821
+          1.0937035,
+          0.5895885,
+          -1.8503806
         ],
         "quaternion": [
-          -0.051741,
-          0.7499993,
-          0.0453836,
-          0.6578482
+          -0.0727296,
+          0.7255541,
+          0.0682534,
+          0.6808987
         ],
         "surfaceMesh": "turret",
         "anchorProfile": "authored-surface-seat",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0008448
+        "maximumSurfaceErrorM": 0.0033077
       },
       {
         "kind": "designation",
         "parent": "turret",
-        "size": 0.28,
+        "size": 0.24,
         "pos": [
-          -1.1950495,
-          0.5408239,
-          -1.5002969
+          -1.0937035,
+          0.5895885,
+          -1.8503806
         ],
         "quaternion": [
-          -0.0499169,
-          -0.7226658,
-          -0.0475054,
-          0.687754
+          -0.0727296,
+          -0.7255541,
+          -0.0682534,
+          0.6808987
         ],
         "surfaceMesh": "turret",
         "anchorProfile": "authored-surface-seat",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0012421
+        "maximumSurfaceErrorM": 0.0033077
       },
       {
         "kind": "insignia",
         "parent": "turret",
         "size": 0.25,
         "pos": [
-          0.846,
-          0.75731,
-          -0.4892
+          1.1314016,
+          0.7600035,
+          -0.4894506
         ],
         "quaternion": [
-          0,
-          0.7071068,
-          0,
-          0.7071068
+          -0.1666413,
+          0.7022228,
+          0.1598198,
+          0.6734772
         ],
         "surfaceMesh": "turret",
         "anchorProfile": "m60a1",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0006
+        "maximumSurfaceErrorM": 0.0000446
       }
     ]
   },
-  "m48": {
+  "magach3": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "insignia",
+        "parent": "hull",
+        "size": 0.2,
+        "pos": [
+          -1.2822817,
+          1.0386507,
+          -1.02497
+        ],
+        "quaternion": [
+          0.1795027,
+          -0.6848518,
+          0.1790569,
+          0.6831511
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "magach3",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0005959
+      },
+      {
+        "kind": "designation",
+        "parent": "hull",
+        "size": 0.2,
+        "pos": [
+          -1.2116517,
+          0.9204375,
+          0.6386862
+        ],
+        "quaternion": [
+          0.1963473,
+          -0.6779964,
+          0.197043,
+          0.6803989
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "magach3",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 8,
+        "visibilityRatio": 0.8888889,
+        "maximumSurfaceErrorM": 0.511427
+      }
+    ]
+  },
+  "magach6b": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "insignia",
+        "parent": "hull",
+        "size": 0.2,
+        "pos": [
+          -1.0699618,
+          1.2033253,
+          0.498645
+        ],
+        "quaternion": [
+          -0.0121007,
+          -0.7070032,
+          -0.0121007,
+          0.7070032
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "magach6b",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0026929
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.24,
+        "pos": [
+          1.0937035,
+          0.5895885,
+          -1.8503806
+        ],
+        "quaternion": [
+          -0.0727296,
+          0.7255541,
+          0.0682534,
+          0.6808987
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "authored-surface-seat",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 6,
+        "visibilityRatio": 0.6666667,
+        "maximumSurfaceErrorM": 0.0701952
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.24,
+        "pos": [
+          -1.0937035,
+          0.5895885,
+          -1.8503806
+        ],
+        "quaternion": [
+          -0.0727296,
+          -0.7255541,
+          -0.0682534,
+          0.6808987
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "authored-surface-seat",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 6,
+        "visibilityRatio": 0.6666667,
+        "maximumSurfaceErrorM": 0.0701952
+      }
+    ]
+  },
+  "magach7c": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "insignia",
+        "parent": "hull",
+        "size": 0.2,
+        "pos": [
+          -1.2734071,
+          1.7476263,
+          -1.780875
+        ],
+        "quaternion": [
+          -0.042878,
+          -0.7058056,
+          -0.042878,
+          0.7058056
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "magach7c",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.24,
+        "pos": [
+          -1.0937035,
+          0.5895885,
+          -1.8503806
+        ],
+        "quaternion": [
+          -0.0727296,
+          -0.7255541,
+          -0.0682534,
+          0.6808987
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "authored-surface-seat",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 8,
+        "visibilityRatio": 0.8888889,
+        "maximumSurfaceErrorM": 0.2936157
+      }
+    ]
+  },
+  "m48a5_patton": {
     "schemaVersion": 1,
     "seats": [
       {
@@ -85,44 +254,44 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "turret",
         "size": 0.25,
         "pos": [
-          -1.0906982,
-          0.6143415,
-          -0.6448954
+          -0.9080672,
+          0.6792447,
+          -0.6461888
         ],
         "quaternion": [
-          -0.2077428,
-          -0.6730815,
-          -0.2093295,
-          0.6782222
+          -0.2425827,
+          -0.7044681,
+          -0.2171633,
+          0.6306493
         ],
         "surfaceMesh": "turret",
-        "anchorProfile": "m48",
+        "anchorProfile": "m48a5_patton",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0003191
+        "maximumSurfaceErrorM": 0.0019582
       },
       {
         "kind": "designation",
         "parent": "turret",
         "size": 0.25,
         "pos": [
-          -1.0602593,
-          0.6141647,
-          -0.1069449
+          -0.9229258,
+          0.6790941,
+          0.0627388
         ],
         "quaternion": [
-          -0.2030405,
-          -0.6999184,
-          -0.1907765,
-          0.6576421
+          -0.2167161,
+          -0.6182792,
+          -0.2499034,
+          0.7129609
         ],
         "surfaceMesh": "turret",
-        "anchorProfile": "m48",
+        "anchorProfile": "m48a5_patton",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0067951
+        "maximumSurfaceErrorM": 0.0054367
       }
     ]
   },
@@ -130,70 +299,48 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
     "schemaVersion": 1,
     "seats": [
       {
-        "kind": "designation",
-        "parent": "turret",
-        "size": 0.26,
-        "pos": [
-          1.391,
-          0.45,
-          -0.03
-        ],
-        "quaternion": [
-          0,
-          0.7071068,
-          0,
-          0.7071068
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "authored-surface-seat",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0006
-      },
-      {
-        "kind": "designation",
-        "parent": "turret",
-        "size": 0.26,
-        "pos": [
-          -1.306,
-          0.45,
-          -1.48
-        ],
-        "quaternion": [
-          0,
-          -0.7071068,
-          0,
-          0.7071068
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "authored-surface-seat",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0006
-      },
-      {
         "kind": "insignia",
         "parent": "turret",
         "size": 0.25,
         "pos": [
-          1.3041029,
-          0.6362,
-          -0.4359444
+          1.0215805,
+          0.3288211,
+          -0.4376834
         ],
         "quaternion": [
-          0,
-          0.8338824,
-          0,
-          0.5519421
+          -0.3576782,
+          0.7190141,
+          0.2654039,
+          0.5335221
         ],
         "surfaceMesh": "turret",
         "anchorProfile": "m60a2",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0006
+        "maximumSurfaceErrorM": 0.0081548
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.26,
+        "pos": [
+          1.0701974,
+          0.3658893,
+          -0.0301711
+        ],
+        "quaternion": [
+          -0.3412516,
+          0.6307177,
+          0.3316557,
+          0.6129821
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m60a2",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0107113
       }
     ]
   },
@@ -205,15 +352,304 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "parent": "turret",
         "size": 0.22,
         "pos": [
-          -0.8197,
-          0.429,
-          -1.186
+          0.6478322,
+          0.6241249,
+          -1.3607431
         ],
         "quaternion": [
-          0,
-          -0.7071068,
-          0,
-          0.7071068
+          -0.0236151,
+          0.7492419,
+          0.0208511,
+          0.6615468
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "authored-surface-seat",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0031202
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.22,
+        "pos": [
+          -0.6478322,
+          0.6241249,
+          -1.3607431
+        ],
+        "quaternion": [
+          -0.0236151,
+          -0.7492419,
+          -0.0208511,
+          0.6615468
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "authored-surface-seat",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0031202
+      },
+      {
+        "kind": "insignia",
+        "parent": "turret",
+        "size": 0.25,
+        "pos": [
+          -0.8999572,
+          0.4273638,
+          -0.562092
+        ],
+        "quaternion": [
+          -0.0117518,
+          -0.8146657,
+          -0.0083631,
+          0.5797515
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m46_patton",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0034986
+      }
+    ]
+  },
+  "m47_patton": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "insignia",
+        "parent": "turret",
+        "size": 0.25,
+        "pos": [
+          1.0790422,
+          0.4439194,
+          0.3478289
+        ],
+        "quaternion": [
+          0.000981,
+          0.658478,
+          -0.0011212,
+          0.7525985
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m47_patton",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0000569
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.22,
+        "pos": [
+          0.8551418,
+          0.4421252,
+          -1.0947778
+        ],
+        "quaternion": [
+          0.0081789,
+          0.7867799,
+          -0.0064155,
+          0.6171461
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m47_patton",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0133343
+      }
+    ]
+  },
+  "m60a3": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "insignia",
+        "parent": "turret",
+        "size": 0.25,
+        "pos": [
+          -0.8837933,
+          1.3177126,
+          -0.4472923
+        ],
+        "quaternion": [
+          -0.4415575,
+          -0.5356861,
+          -0.4578121,
+          0.5554057
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m60a3",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.005011
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.28,
+        "pos": [
+          1.1741279,
+          0.4518477,
+          -1.0875404
+        ],
+        "quaternion": [
+          -0.12842,
+          0.7778359,
+          0.1002135,
+          0.60699
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m60a3",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0028591
+      }
+    ]
+  },
+  "m48a3_patton": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "insignia",
+        "parent": "turret",
+        "size": 0.25,
+        "pos": [
+          -0.9741466,
+          0.5936109,
+          -0.6414247
+        ],
+        "quaternion": [
+          -0.2295173,
+          -0.7007474,
+          -0.2102515,
+          0.6419262
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m48a3_patton",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0021441
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.25,
+        "pos": [
+          -0.9333324,
+          0.6780254,
+          -0.1016098
+        ],
+        "quaternion": [
+          -0.2227592,
+          -0.6654821,
+          -0.2261315,
+          0.6755564
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m48a3_patton",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0032516
+      }
+    ]
+  },
+  "m48a2ga2": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "insignia",
+        "parent": "turret",
+        "size": 0.25,
+        "pos": [
+          -0.9515311,
+          0.6244093,
+          -0.6414112
+        ],
+        "quaternion": [
+          -0.2398306,
+          -0.6964774,
+          -0.220198,
+          0.6394634
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m48a2ga2",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0032718
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.25,
+        "pos": [
+          -0.9698031,
+          0.6243463,
+          -0.2703547
+        ],
+        "quaternion": [
+          -0.2278117,
+          -0.6789646,
+          -0.222012,
+          0.6616793
+        ],
+        "surfaceMesh": "turret",
+        "anchorProfile": "m48a2ga2",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 9,
+        "visibilityRatio": 1,
+        "maximumSurfaceErrorM": 0.0023027
+      }
+    ]
+  },
+  "m48_super": {
+    "schemaVersion": 1,
+    "seats": [
+      {
+        "kind": "insignia",
+        "parent": "hull",
+        "size": 0.2,
+        "pos": [
+          -1.1418415,
+          0.8282359,
+          -1.6486371
+        ],
+        "quaternion": [
+          0.2464427,
+          -0.6571913,
+          0.2501002,
+          0.6669448
+        ],
+        "surfaceMesh": "hull",
+        "anchorProfile": "m48_super",
+        "visibilitySamples": 9,
+        "visibilityClearSamples": 8,
+        "visibilityRatio": 0.8888889,
+        "maximumSurfaceErrorM": 0.2170021
+      },
+      {
+        "kind": "designation",
+        "parent": "turret",
+        "size": 0.24,
+        "pos": [
+          -1.3454964,
+          0.3677226,
+          -0.1768648
+        ],
+        "quaternion": [
+          -0.042183,
+          -0.6978218,
+          -0.0431444,
+          0.7137254
         ],
         "surfaceMesh": "turret",
         "anchorProfile": "authored-surface-seat",
@@ -223,266 +659,26 @@ export const VEHICLE_MARKING_SEATS: Readonly<Record<string, VehicleMarkingSeatRe
         "maximumSurfaceErrorM": 0
       },
       {
-        "kind": "insignia",
-        "parent": "turret",
-        "size": 0.25,
-        "pos": [
-          -1.0349133,
-          0.4250721,
-          -0.1940927
-        ],
-        "quaternion": [
-          -0.1764949,
-          -0.6999349,
-          -0.1692114,
-          0.6710501
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "m46_patton",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0010168
-      }
-    ]
-  },
-  "m47_patton": {
-    "schemaVersion": 1,
-    "seats": [
-      {
         "kind": "designation",
         "parent": "turret",
-        "size": 0.22,
+        "size": 0.24,
         "pos": [
-          0.8687618,
-          0.3653041,
-          -1.2627515
+          1.3470558,
+          0.3676866,
+          -0.1768643
         ],
         "quaternion": [
-          -0.0207443,
-          0.749797,
-          0.0182901,
-          0.6610897
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "authored-surface-seat",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 7,
-        "visibilityRatio": 0.7777778,
-        "maximumSurfaceErrorM": 0.0045467
-      },
-      {
-        "kind": "designation",
-        "parent": "turret",
-        "size": 0.22,
-        "pos": [
-          -0.7757403,
-          0.3654921,
-          -1.2616957
-        ],
-        "quaternion": [
-          -0.0297517,
-          -0.6883004,
-          -0.0313009,
-          0.7241393
+          -0.040072,
+          0.6979145,
+          0.0409889,
+          0.7138834
         ],
         "surfaceMesh": "turret",
         "anchorProfile": "authored-surface-seat",
         "visibilitySamples": 9,
         "visibilityClearSamples": 9,
         "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0046707
-      },
-      {
-        "kind": "insignia",
-        "parent": "turret",
-        "size": 0.25,
-        "pos": [
-          0.9016888,
-          0.4430646,
-          0.3444852
-        ],
-        "quaternion": [
-          -0.2327552,
-          0.5989404,
-          0.2775421,
-          0.7141889
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "m47_patton",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0066802
-      }
-    ]
-  },
-  "m26_pershing": {
-    "schemaVersion": 1,
-    "seats": [
-      {
-        "kind": "insignia",
-        "parent": "turret",
-        "size": 0.26,
-        "pos": [
-          -1.0514271,
-          0.4071951,
-          -0.3759203
-        ],
-        "quaternion": [
-          -0.3046307,
-          -0.6059905,
-          -0.3300429,
-          0.6565419
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "m26_pershing",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0138945
-      },
-      {
-        "kind": "designation",
-        "parent": "turret",
-        "size": 0.26,
-        "pos": [
-          -1.2383703,
-          0.3631951,
-          -0.0366926
-        ],
-        "quaternion": [
-          -0.3404319,
-          -0.6325778,
-          -0.3296749,
-          0.6125895
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "m26_pershing",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0005558
-      }
-    ]
-  },
-  "m45_patton": {
-    "schemaVersion": 1,
-    "seats": [
-      {
-        "kind": "designation",
-        "parent": "turret",
-        "size": 0.22,
-        "pos": [
-          -0.4824536,
-          0.3454739,
-          -1.7278967
-        ],
-        "quaternion": [
-          0.1643273,
-          0.8931512,
-          0.0757563,
-          -0.4117505
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "authored-surface-seat",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 6,
-        "visibilityRatio": 0.6666667,
-        "maximumSurfaceErrorM": 0.0860117
-      },
-      {
-        "kind": "insignia",
-        "parent": "turret",
-        "size": 0.26,
-        "pos": [
-          1.0389245,
-          0.123149,
-          -0.4796303
-        ],
-        "quaternion": [
-          0,
-          0.8722715,
-          0,
-          0.4890219
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "m45_patton",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0017535
-      }
-    ]
-  },
-  "m60a3": {
-    "schemaVersion": 1,
-    "seats": [
-      {
-        "kind": "designation",
-        "parent": "turret",
-        "size": 0.28,
-        "pos": [
-          1.1646638,
-          0.5408169,
-          -1.5007821
-        ],
-        "quaternion": [
-          -0.051741,
-          0.7499993,
-          0.0453836,
-          0.6578482
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "authored-surface-seat",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0008448
-      },
-      {
-        "kind": "designation",
-        "parent": "turret",
-        "size": 0.28,
-        "pos": [
-          -1.1950495,
-          0.5408239,
-          -1.5002969
-        ],
-        "quaternion": [
-          -0.0499169,
-          -0.7226658,
-          -0.0475054,
-          0.687754
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "authored-surface-seat",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0012421
-      },
-      {
-        "kind": "insignia",
-        "parent": "turret",
-        "size": 0.25,
-        "pos": [
-          -1.1836557,
-          0.9938868,
-          -0.4475091
-        ],
-        "quaternion": [
-          -0.020298,
-          -0.7219242,
-          -0.0194398,
-          0.6914011
-        ],
-        "surfaceMesh": "turret",
-        "anchorProfile": "m60a3",
-        "visibilitySamples": 9,
-        "visibilityClearSamples": 9,
-        "visibilityRatio": 1,
-        "maximumSurfaceErrorM": 0.0124147
+        "maximumSurfaceErrorM": 0.0006483
       }
     ]
   }

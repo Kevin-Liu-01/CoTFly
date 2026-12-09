@@ -1,5 +1,5 @@
 // src/ui/garageStage.ts — procedural garage hangar environment for the
-// tank-select screen: concrete floor with painted bay markings and grime,
+// tank-select screen: concrete floor with slab joints, stains and grime,
 // corrugated-steel walls, ceiling with trusses, wall-mounted flood fixtures
 // with real lights, a hazard-striped display podium and workshop props.
 // 100% generated (canvas textures + primitive geometry) — no assets.
@@ -10,6 +10,7 @@
 // This replaces the bare pad + apron discs. The two integration-owned
 // showcase spotlights can stay — the stage's own fixtures complement them.
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { getGarageVariant } from '../game/garageVariants.ts';
 import {
   GARAGE_HERO_HEADING_RAD,
@@ -19,6 +20,19 @@ import {
   createGarageArchitectureController,
   type GarageArchitectureStats,
 } from './garageArchitecture.ts';
+import { getDeviceTier } from '../engine/quality.ts';
+import { getGarageWorkshopLayoutPose, VERDANT_K2_WORK_LIGHT } from '../game/garageWorkshopLayout.ts';
+import {
+  GARAGE_HARDSTAND_PROGRAM_KEY,
+  garageHardstandDetailTexture,
+  garageHardstandDetailUniform,
+  garageHardstandGradedHook,
+  garageHardstandGrainTexture,
+} from './garageHardstandProgram.ts';
+import { boxProjectMetreUvs, type HallMesh } from './garageHallKit.ts';
+import { buildVerdantFloorAlbedoSteps, VERDANT_FLOOR_TEXELS } from './garageVerdantFloor.ts';
+import { buildVerdantHallParts, verdantHallShutter } from './garageVerdantHall.ts';
+import { createGarageVariantReveal } from './garageVariantReveal.ts';
 
 type RandomSource = () => number;
 type SignWear = [boolean, number, number, number, number];
@@ -29,20 +43,9 @@ interface CanvasTextureOptions {
   repeat?: readonly [number, number] | null;
 }
 
-interface TrackScuffLaneOptions {
-  centerX: number;
-  y0: number;
-  y1: number;
-  pixelsPerMeter: number;
-  bodyAlpha: number;
-  edgeAlpha: number;
-  cleatAlpha: number;
-  phaseY: number;
-}
-
 interface GarageStageEngineContext {
   anisotropy?: number;
-  setupShadowMaterial?(material: THREE.Material): void;
+  setupShadowMaterial?(material: THREE.Material, extraHook?: THREE.Material['onBeforeCompile'] | null): void;
 }
 
 export interface GarageStageRuntime {
@@ -51,6 +54,8 @@ export interface GarageStageRuntime {
   prepareSelector(): Promise<void>;
   prepareVariant(variantId: string): Promise<GarageArchitectureStats>;
   stats(): GarageArchitectureStats;
+  /** (garage-env-276) the showroom camera's spring arm: the free share of the look-to-eye segment. */
+  cameraClearance(look: THREE.Vector3, eye: THREE.Vector3, marginM?: number): number;
   dispose(): void;
 }
 
@@ -63,17 +68,21 @@ function get2dContext(
   return context;
 }
 
-// Keep the restored floor and podium guides locked to the single canonical
-// three-quarter hero heading owned by garagePresentationPose.ts.
+// The hero stands on the single canonical three-quarter heading owned by garagePresentationPose.ts; the podium's
+// painted datum turns with it.
+//
+// 2026-10-08 (the contact-shadow lane; the owner: "fix the contact shadows for tracks on ground which are staticly on
+// ground and look bad"): the floor and the podium no longer carry painted track scuff lanes. They were baked at one
+// gauge (centres ±1.55 m, 0.78 m wide) along this heading whatever the hero — the fleet's tracks run 0.37–0.64 m wide,
+// the KV-2's centred at ±1.29 m, the M1A2's at ±1.43 m, the T-90M's at ±1.51 m — so they showed beside narrower or
+// closer-set tracks and across the open podium ahead of and behind the hull, a static print that no tank made. The hero's own contact is live: it is
+// one of the near hulls whose ground occlusion the aerial pass draws (vehicleGroundOcclusion.ts), on the podium as in
+// battle, measured from its real shoes and following its drawn runs.
 export const GARAGE_TRACK_AXIS_YAW_RAD = GARAGE_HERO_HEADING_RAD;
 export const GARAGE_PODIUM_TOP_Y_M = GARAGE_PLATFORM_GEOMETRY.topYM;
 const PODIUM_TREAD_UV_YAW_OFFSET_RAD = -Math.PI / 2;
 const GARAGE_FLOOR_SIZE_M = 46;
 const GARAGE_PODIUM_RADIUS_M = GARAGE_PLATFORM_GEOMETRY.deckRadiusM;
-const GARAGE_TRACK_CENTER_OFFSET_M = 1.55;
-const GARAGE_TRACK_SCUFF_WIDTH_M = 0.78;
-const GARAGE_TRACK_CLEAT_PITCH_M = 0.32;
-const GARAGE_TRACK_CLEAT_THICKNESS_M = 0.065;
 
 // deterministic PRNG (mulberry32) so the hangar is identical every boot
 // (exported: garageDressing.ts shares the stage's texture/prop language)
@@ -102,7 +111,7 @@ export function canvasTexture(
 }
 
 // fine noise dither pass — kills flat-fill banding under light falloff
-export function dither(
+function dither(
   c2d: CanvasRenderingContext2D,
   w: number,
   h: number,
@@ -118,129 +127,28 @@ export function dither(
   c2d.putImageData(img, 0, 0);
 }
 
-/** Draw one straight, dimensioned tread lane in texture space. */
-function drawTrackScuffLane(g: CanvasRenderingContext2D, {
-  centerX, y0, y1, pixelsPerMeter, bodyAlpha, edgeAlpha, cleatAlpha, phaseY,
-}: TrackScuffLaneOptions): void {
-  const top = Math.min(y0, y1);
-  const bottom = Math.max(y0, y1);
-  const width = GARAGE_TRACK_SCUFF_WIDTH_M * pixelsPerMeter;
-  const half = width / 2;
-  const edge = Math.max(1, 0.055 * pixelsPerMeter);
-  const pitch = GARAGE_TRACK_CLEAT_PITCH_M * pixelsPerMeter;
-  const cleatH = Math.max(1, GARAGE_TRACK_CLEAT_THICKNESS_M * pixelsPerMeter);
-
-  // Feathered rubber body: crisp enough to read as a guide, soft enough to
-  // remain a worn floor contact patch instead of painted UI geometry.
-  const body = g.createLinearGradient(centerX - half, 0, centerX + half, 0);
-  body.addColorStop(0, 'rgba(20,24,28,0)');
-  body.addColorStop(0.14, `rgba(20,24,28,${bodyAlpha * 0.72})`);
-  body.addColorStop(0.32, `rgba(20,24,28,${bodyAlpha})`);
-  body.addColorStop(0.68, `rgba(20,24,28,${bodyAlpha})`);
-  body.addColorStop(0.86, `rgba(20,24,28,${bodyAlpha * 0.72})`);
-  body.addColorStop(1, 'rgba(20,24,28,0)');
-  g.fillStyle = body;
-  g.fillRect(centerX - half, top, width, bottom - top);
-
-  // Parallel contact edges keep the floor and podium lanes visually locked.
-  g.fillStyle = `rgba(14,18,22,${edgeAlpha})`;
-  g.fillRect(centerX - half * 0.72, top, edge, bottom - top);
-  g.fillRect(centerX + half * 0.72 - edge, top, edge, bottom - top);
-
-  // Identical world-space pitch on both canvases makes every cleat continue
-  // through the platform seam instead of changing scale or slant.
-  const first = phaseY + Math.ceil((top - phaseY) / pitch) * pitch;
-  g.fillStyle = `rgba(10,14,18,${cleatAlpha})`;
-  for (let y = first; y <= bottom; y += pitch) {
-    g.fillRect(centerX - half * 0.82, y - cleatH / 2, width * 0.82, cleatH);
-  }
-}
-
-// --- concrete floor texture: grime, expansion joints, painted bay, treads ---
-function makeFloorTexture(rng: RandomSource): HTMLCanvasElement {
-  // 512² keeps the same authored grime/marking language while cutting the
-  // synchronous boot canvas work and upload footprint to one quarter.
-  const S = 512;
+// --- roof deck: corrugated sheeting seen from below, with lap seams and grime -------------------------------------
+function makeRoofDeckTexture(rng: RandomSource): HTMLCanvasElement {
+  const S = 256;
   const c = document.createElement('canvas');
   c.width = S; c.height = S;
   const g = get2dContext(c, { willReadFrequently: true });
-  g.fillStyle = '#4e5154'; // r5: a step darker — keeps the key-spot pool below clip
+  // the underside of galvanised liner sheets, warm grey (2026-10-14, GA.05: the ribs are geometry now, garageVerdantHall.ts)
+  g.fillStyle = '#9fa2a1'; // a light grey liner (GA.05: the brown underside read as rust)
   g.fillRect(0, 0, S, S);
-  // large tonal blotches
-  for (let i = 0; i < 90; i++) {
-    const x = rng() * S, y = rng() * S, r = 30 + rng() * 130;
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    const dk = rng() < 0.5;
-    grad.addColorStop(0, dk ? 'rgba(38,40,42,0.16)' : 'rgba(120,124,128,0.10)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = grad;
+  // sheet laps across the ribs and soot from the heaters
+  for (const y of [S * 0.5, S]) {
+    g.fillStyle = 'rgba(12,14,16,0.45)';
+    g.fillRect(0, y - 3, S, 3);
+  }
+  for (let i = 0; i < 18; i++) {
+    const x = rng() * S, y = rng() * S, r = 20 + rng() * 60;
+    const bg = g.createRadialGradient(x, y, 0, x, y, r);
+    bg.addColorStop(0, 'rgba(14,16,18,0.18)');
+    bg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = bg;
     g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
   }
-  // oil stains near center bay
-  for (let i = 0; i < 7; i++) {
-    const x = S / 2 + (rng() - 0.5) * 380, y = S / 2 + (rng() - 0.5) * 380;
-    const r = 12 + rng() * 42;
-    const grad = g.createRadialGradient(x, y, 0, x, y, r);
-    grad.addColorStop(0, 'rgba(18,18,20,0.34)');
-    grad.addColorStop(0.7, 'rgba(18,18,20,0.12)');
-    grad.addColorStop(1, 'rgba(0,0,0,0)');
-    g.fillStyle = grad;
-    g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
-  }
-  // expansion joints (4x4 slabs)
-  g.strokeStyle = 'rgba(24,26,28,0.75)';
-  g.lineWidth = 3;
-  g.beginPath();
-  for (let i = 1; i < 4; i++) {
-    g.moveTo((S / 4) * i, 0); g.lineTo((S / 4) * i, S);
-    g.moveTo(0, (S / 4) * i); g.lineTo(S, (S / 4) * i);
-  }
-  g.stroke();
-  g.strokeStyle = 'rgba(150,154,158,0.25)'; // joint highlight edge
-  g.lineWidth = 1;
-  g.beginPath();
-  for (let i = 1; i < 4; i++) {
-    g.moveTo((S / 4) * i + 2, 0); g.lineTo((S / 4) * i + 2, S);
-    g.moveTo(0, (S / 4) * i + 2); g.lineTo(S, (S / 4) * i + 2);
-  }
-  g.stroke();
-  // painted service-bay box around the podium (worn yellow)
-  g.strokeStyle = 'rgba(196,164,44,0.55)';
-  g.lineWidth = 9;
-  g.setLineDash([46, 26]);
-  g.strokeRect(S * 0.22, S * 0.22, S * 0.56, S * 0.56);
-  g.setLineDash([]);
-  // white guide line leading to the bay door
-  g.strokeStyle = 'rgba(208,212,216,0.4)';
-  g.lineWidth = 7;
-  g.beginPath();
-  g.moveTo(S / 2, S * 0.78); g.lineTo(S / 2, S * 0.98);
-  g.stroke();
-  // Straight approach scuffs share the podium's real-world spacing, width,
-  // and cleat pitch. They overlap beneath the disc so no gap can open at its
-  // edge, even at grazing camera angles.
-  const floorPxPerM = S / GARAGE_FLOOR_SIZE_M;
-  const floorTrackOffsetPx = GARAGE_TRACK_CENTER_OFFSET_M * floorPxPerM;
-  const floorTrackTop = S / 2 - (GARAGE_PODIUM_RADIUS_M + 0.5) * floorPxPerM;
-  for (const side of [-1, 1]) {
-    drawTrackScuffLane(g, {
-      centerX: S / 2 + side * floorTrackOffsetPx,
-      y0: floorTrackTop,
-      y1: S,
-      pixelsPerMeter: floorPxPerM,
-      bodyAlpha: 0.28,
-      edgeAlpha: 0.28,
-      cleatAlpha: 0.36,
-      phaseY: S / 2,
-    });
-  }
-  // speckle
-  for (let i = 0; i < 2600; i++) {
-    const v = rng();
-    g.fillStyle = v < 0.5 ? 'rgba(30,32,34,0.2)' : 'rgba(150,155,160,0.14)';
-    g.fillRect(rng() * S, rng() * S, 1 + rng() * 2, 1 + rng() * 2);
-  }
-  dither(g, S, S, rng, 0.06);
   return c;
 }
 
@@ -250,39 +158,13 @@ function makeWallTexture(rng: RandomSource): HTMLCanvasElement {
   const c = document.createElement('canvas');
   c.width = W; c.height = H;
   const g = get2dContext(c, { willReadFrequently: true });
-  // base panel color
-  g.fillStyle = '#3d4349';
+  // base panel color: a painted warm grey sheet (2026-10-10, wave 357: "near-black navy walls"; 2026-10-11, wave 402:
+  // "the hall drowned in a flat dark-navy cast")
+  // (garage r9: a lighter sheet, the brief's "lift the hall out of the charcoal box", wall luminance up about a third)
+  g.fillStyle = '#86837a';
   g.fillRect(0, 0, W, H);
-  // vertical corrugation ribs (light/shadow pairs, 16px pitch)
-  for (let x = 0; x < W; x += 16) {
-    const lg = g.createLinearGradient(x, 0, x + 16, 0);
-    lg.addColorStop(0, 'rgba(255,255,255,0.10)');
-    lg.addColorStop(0.35, 'rgba(255,255,255,0.02)');
-    lg.addColorStop(0.6, 'rgba(0,0,0,0.16)');
-    lg.addColorStop(1, 'rgba(0,0,0,0.05)');
-    g.fillStyle = lg;
-    g.fillRect(x, 0, 16, H);
-  }
-  // horizontal panel seams + girder shadow lines
-  for (const y of [H * 0.3, H * 0.62]) {
-    g.fillStyle = 'rgba(14,16,18,0.5)';
-    g.fillRect(0, y, W, 4);
-    g.fillStyle = 'rgba(190,200,210,0.10)';
-    g.fillRect(0, y + 4, W, 2);
-  }
-  // concrete wainscot base band
-  g.fillStyle = '#4a4c4e';
-  g.fillRect(0, H * 0.86, W, H * 0.14);
-  g.fillStyle = 'rgba(20,22,24,0.55)';
-  g.fillRect(0, H * 0.86, W, 3);
-  // hazard stripe strip on the wainscot
-  for (let x = 0; x < W; x += 40) {
-    g.fillStyle = (x / 40) % 2 ? '#8a7420' : '#26282a';
-    g.beginPath();
-    g.moveTo(x, H * 0.905); g.lineTo(x + 20, H * 0.905);
-    g.lineTo(x + 40, H * 0.955); g.lineTo(x + 20, H * 0.955);
-    g.closePath(); g.fill();
-  }
+  // The ribs, the girts' lines, the concrete base and its hazard band were painted here until 2026-10-14 (GA.05, the
+  // props standard: no painted detail); they are geometry now (garageVerdantHall.ts). The sheet keeps its weathering.
   // rust streaks from seams
   for (let i = 0; i < 26; i++) {
     const x = rng() * W, y0 = H * (0.28 + rng() * 0.36), len = 20 + rng() * 90;
@@ -320,9 +202,9 @@ function makeWallTexture(rng: RandomSource): HTMLCanvasElement {
 // Stenciled workshop signage uses real safety categories instead of painting
 // every board yellow: blue identifies bays, red marks hazards, green marks
 // service equipment, and amber remains the general caution accent.
-// Inter has no condensed cut: bake at 44px but shrink-to-fit against the
-// plate's inner width (the old 79%-width face fit 'NO SMOKING' at 44px flat).
-export const SIGN_FONT = "700 44px 'ABC Monument Grotesk', 'Arial Narrow', Arial, sans-serif";
+// The display face (Chakra Petch Bold) has no condensed cut: bake at 44px but shrink-to-fit
+// against the plate's inner width (the old 79%-width face fit 'NO SMOKING' at 44px flat).
+export const SIGN_FONT = "700 44px 'Cot UI', 'Arial Narrow', Arial, sans-serif";
 export function makeSignTexture(rng: RandomSource, text: string): HTMLCanvasElement {
   const W = 256, H = 128;
   const c = document.createElement('canvas');
@@ -340,14 +222,14 @@ export function makeSignTexture(rng: RandomSource, text: string): HTMLCanvasElem
     : /^BAY\b/.test(upper)
       ? '#4d8fb8'
       : /SERVICE|RELikt|TEARDOWN/i.test(upper)
-        ? '#66a17a'
+        ? '#6f8f78' // a worn, greyed green (the re-judge, 2026-10-15: the TEARDOWN sign was saturated)
         : '#c9a22c';
   const inkBright = /NO SMOKING|FLAMMABLE|FIRE/.test(upper)
     ? '#e06a5c'
     : /^BAY\b/.test(upper)
       ? '#68a8ce'
       : /SERVICE|RELikt|TEARDOWN/i.test(upper)
-        ? '#7fba8f'
+        ? '#86a28d'
         : '#d8b23a';
   const draw = () => {
     g.fillStyle = '#23282c';
@@ -367,7 +249,7 @@ export function makeSignTexture(rng: RandomSource, text: string): HTMLCanvasElem
     g.restore();
     g.font = SIGN_FONT;
     g.textAlign = 'center';
-    // shrink-to-fit: Inter is wider than the retired condensed cut, and the
+    // shrink-to-fit: the display face is wider than the retired condensed cut, and the
     // longest plate ('NO SMOKING') would otherwise run through the keyline.
     const maxW = W - 44;
     const w0 = g.measureText(text).width;
@@ -383,10 +265,10 @@ export function makeSignTexture(rng: RandomSource, text: string): HTMLCanvasElem
     }
   };
   draw();
-  // font mandate: bake in Inter — redraw once if the face lands
+  // font mandate: bake in the display face — redraw once if it lands
   // after the first bake (caller flips needsUpdate on the wrapping texture).
   if (document.fonts && !document.fonts.check(SIGN_FONT)) {
-    document.fonts.ready.then(draw).catch(() => {});
+    document.fonts.load(SIGN_FONT).then(faces => { if (faces.length) draw(); }).catch(() => {});
   }
   return c;
 }
@@ -426,12 +308,46 @@ export function makeHazardTexture(): HTMLCanvasElement {
  *            stats:()=>import('./garageArchitecture.ts').GarageArchitectureStats,
  *            dispose:Function}}
  */
+/**
+ * The platform kit and the display atlas runtime, loaded at Garage idle (never on the boot path: nothing in this module
+ * imports either statically; the hall's signs and the collar's pucks are built once they arrive).
+ */
+const loadPlatformKit = async () => {
+  const [platform, atlas] = await Promise.all([import('./garagePlatformKit.ts'), import('./garageDisplayAtlas.ts')]);
+  return { platform, atlas };
+};
+type GaragePlatformKitModules = Awaited<ReturnType<typeof loadPlatformKit>>;
+
+/** The stage built at once (a caller with no frame to spare). */
 export function createGarageStage(
   engineCtx: GarageStageEngineContext,
   pos: THREE.Vector3,
   initialVariantId = '',
   requestRender: () => void = () => {},
+  whenSettled?: (work: () => void) => void,
 ): GarageStageRuntime {
+  const steps = createGarageStageSteps(engineCtx, pos, initialVariantId, requestRender, whenSettled);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/**
+ * The stage a section at a time (2026-10-26, the boot census: built at once it was one task of 120 ms on a cold desktop
+ * and 604 ms on the 4x phone, under the boot screen): each yield follows one of its procedural textures or structures
+ * (the hall floor finish, the daylight, the podium's paint, the wall and roof textures, the hall, its shell, trusses,
+ * lamps, floods, pipe brackets, the workshop props, the foreground staging). The same objects in the same order and the
+ * same random draws as the one-call build.
+ */
+export function* createGarageStageSteps(
+  engineCtx: GarageStageEngineContext,
+  pos: THREE.Vector3,
+  initialVariantId = '',
+  requestRender: () => void = () => {},
+  /** Runs work once the Garage has settled (main.ts: after the boot completes); absent, the idle timeouts alone. */
+  whenSettled?: (work: () => void) => void,
+): Generator<void, GarageStageRuntime, void> {
   const rng = mulberry32(90210);
   const group = new THREE.Group();
   group.position.copy(pos);
@@ -441,6 +357,8 @@ export function createGarageStage(
     return m;
   };
   const disposables: Array<{ dispose(): void }> = [];
+  // set by dispose(): idle slices and the variant reveal queued before it do nothing after it
+  let stageDisposed = false;
   const track = <T extends { dispose(): void }>(o: T): T => { disposables.push(o); return o; };
 
   const HW = GARAGE_FLOOR_SIZE_M / 2; // camera at +8.2/+8.8 stays well inside
@@ -452,10 +370,13 @@ export function createGarageStage(
   // light costs every shader in the scene), the big static surfaces carry a
   // whisper of self-illumination — a fake bounce/ambient floor that keeps
   // structure barely visible without flattening the keyed lighting.
-  const floorTex = track(canvasTexture(makeFloorTexture(rng), { aniso }));
+  // The hall floor's look is the finished slab laid over this one (GA.05, addHallFloorFinish below); this plane keeps the
+  // depth and the shadows under it. The old 512 px floor canvas drew 275,525 values from the stage's stream (90 blots,
+  // 7 stains, 2,600 specks, a 512 x 512 dither); they are drawn and dropped so every later prop keeps its place.
+  for (let skip = 0; skip < 275_525; skip += 1) rng();
   const floorMat = shadowMat(new THREE.MeshStandardMaterial({
-    map: floorTex, roughness: 0.62, metalness: 0.08, envMapIntensity: 0.55,
-    emissive: 0x11151a, emissiveIntensity: 0.5,
+    color: 0x57554f, roughness: 0.62, metalness: 0.08, // (2026-10-08: the full sky light it always took; materialEnvIntensity.ts)
+    emissive: 0x14120e, emissiveIntensity: 0.5,
   }));
   track(floorMat);
   const floor = new THREE.Mesh(track(new THREE.PlaneGeometry(HW * 2, HW * 2)), floorMat);
@@ -539,6 +460,12 @@ export function createGarageStage(
   addOutdoorSeed('baked', seedStandard({
     color: 0xffffff, vertexColors: true, roughness: 0.88, metalness: 0.06,
   }));
+  // the garage r9 kit's DISPLAY-LIT key (garageDisplayAtlas.ts: banners, prints, plates, readouts, lenses), the wall
+  // signs' map + emissive map program, so a boot that starts outdoors never compiles it on its first visit
+  addOutdoorSeed('display-lit', seedStandard({
+    color: 0xffffff, map: outdoorSeedColor, emissive: 0xffffff, emissiveMap: outdoorSeedColor, emissiveIntensity: 1,
+    roughness: 0.6, metalness: 0.1,
+  }));
   addOutdoorSeed('glass', seedStandard({
     color: 0x6b8790, roughness: 0.16, metalness: 0.08, transparent: true, opacity: 0.78,
   }));
@@ -558,6 +485,13 @@ export function createGarageStage(
     roughness: 1,
     metalness: 0,
   }), { instanced: true });
+  // p2 trees lane (2026-10-02): the desktop groves grow their trees (vegetation.ts buildGrownGarageTree), whose wood
+  // reads the four-style bark sheet and its normals — one more instanced program, seeded under the same cover
+  if (getDeviceTier() !== 'mobile') {
+    addOutdoorSeed('tree-bark-instance', seedStandard({
+      color: 0xffffff, map: outdoorSeedColor, normalMap: outdoorSeedNormal, vertexColors: true, roughness: 0.92, metalness: 0,
+    }), { instanced: true });
+  }
   addOutdoorSeed('ground-instance-color', seedStandard({
     color: 0xffffff,
     vertexColors: true,
@@ -565,6 +499,141 @@ export function createGarageStage(
     metalness: 0,
     side: THREE.DoubleSide,
   }), { instanced: true, instanceColor: true });
+  // the outdoor packs' graded hardstand (garageHardstandProgram.ts): transparent, writing no depth, its own program
+  {
+    const hardstandSeed = new THREE.MeshStandardMaterial({
+      color: 0xffffff, map: outdoorSeedColor, normalMap: outdoorSeedNormal, normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.94, metalness: 0.02, transparent: true, depthWrite: false, colorWrite: false,
+    });
+    engineCtx?.setupShadowMaterial?.(hardstandSeed, garageHardstandGradedHook(outdoorSeedColor, 0) as THREE.Material['onBeforeCompile']);
+    hardstandSeed.customProgramCacheKey = () => GARAGE_HARDSTAND_PROGRAM_KEY;
+    addOutdoorSeed('hardstand-graded', track(hardstandSeed));
+    // The shared grain the outdoor floors multiply in is generated once, in the browser's idle time after the Garage
+    // settles, not on the first outdoor visit (the switch ABBA, 2026-10-14: Sirocco's first cold visit presented
+    // later than main's). Never on the boot path: an idle callback, or a late timeout where there is none.
+    // The concrete detail relief (six of the nine yards pour slabs) follows it in its own idle slice (GA.03, the critic
+    // panel's detail layer); the other ground types are generated after their first visit's first frame.
+    const idle = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    const later = (work: () => void, timeout: number): void => {
+      if (typeof idle === 'function') idle(work, { timeout });
+      else setTimeout(work, timeout / 2);
+    };
+    const floorAnisotropy = aniso >= 8 ? 16 : aniso;
+    const warmConcrete = (): void => { garageHardstandDetailTexture('concrete', floorAnisotropy); };
+    const warmGrain = (): void => { garageHardstandGrainTexture(floorAnisotropy); later(warmConcrete, 8000); };
+    // (boot-261) the 6 s idle timeout alone fired inside a long boot (the concrete relief's 0.27 s on the boot-259 phone
+    // census): the caller's settled signal comes first
+    if (whenSettled) whenSettled(() => later(warmGrain, 6000));
+    else later(warmGrain, 6000);
+  }
+  // The hall's finished floor (GA.05; the critic panel: "the floor is a smear ... a power-floated slab: saw-cut joints on
+  // a ~6 m grid, a sheen that catches lamp and window highlights, track scuffs to the shutter, oil spots at the bays ...
+  // a detail map so it stays sharp up close"): garageVerdantFloor.ts's 22 px/m slab albedo on the graded floor program
+  // the outdoor seeds compile anyway (no new program), with the concrete detail relief (aggregate, crazing, a broomed
+  // grain) and a lower roughness for the sheen; it lies 3 mm over the depth-writing floor, drawn first of the decals.
+  const shutterSpan = verdantHallShutter(HW);
+  function* addHallFloorFinish(): Generator<void, void, void> {
+    const albedo = track(new THREE.DataTexture(
+      yield* buildVerdantFloorAlbedoSteps({ halfWidthM: HW, shutterX: shutterSpan.x }),
+      VERDANT_FLOOR_TEXELS, VERDANT_FLOOR_TEXELS, THREE.RGBAFormat,
+    ));
+    albedo.colorSpace = THREE.SRGBColorSpace;
+    albedo.magFilter = THREE.LinearFilter;
+    albedo.minFilter = THREE.LinearMipmapLinearFilter;
+    albedo.generateMipmaps = true;
+    albedo.anisotropy = aniso >= 8 ? 16 : aniso;
+    albedo.needsUpdate = true;
+    const finish = new THREE.MeshStandardMaterial({
+      map: albedo, normalMap: outdoorSeedNormal, normalScale: new THREE.Vector2(0.45, 0.45),
+      roughness: 0.54, metalness: 0.04, emissive: 0x14120e, emissiveIntensity: 0.5,
+      transparent: true, depthWrite: false,
+    });
+    engineCtx?.setupShadowMaterial?.(finish, garageHardstandGradedHook(null, 0,
+      { uniform: garageHardstandDetailUniform('concrete'), kind: 'concrete' }) as THREE.Material['onBeforeCompile']);
+    finish.customProgramCacheKey = () => GARAGE_HARDSTAND_PROGRAM_KEY;
+    finish.polygonOffset = true;
+    finish.polygonOffsetFactor = -1;
+    finish.polygonOffsetUnits = -1;
+    track(finish);
+    const geometry = track(new THREE.PlaneGeometry(HW * 2, HW * 2));
+    geometry.rotateX(-Math.PI / 2);
+    geometry.setAttribute('hardstandBlend', new THREE.Float32BufferAttribute(new Float32Array(geometry.getAttribute('position').count).fill(1), 1));
+    const mesh = new THREE.Mesh(geometry, finish);
+    mesh.name = 'garage_verdant_floor_finish';
+    mesh.position.y = GARAGE_PLATFORM_GEOMETRY.groundSurfaceYM + 0.003;
+    mesh.renderOrder = -1;
+    mesh.receiveShadow = true;
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    group.add(mesh);
+  }
+  yield* addHallFloorFinish();
+  yield;
+
+  // Daylight in the hall (GA.05; the critic panel: "the roof lights and clerestories show sky, but no daylight reaches the
+  // floor ... a cool rect light or baked patch under each roof-light strip and the shutter opening"): soft patches of
+  // cool skylight under the three roof lights, broken by the trusses' shadows, and a warmer wedge of daylight through the
+  // shutter, added onto the floor in one draw on the decals' program (no new light, no new program).
+  function addHallDaylight(): void {
+    // a two-tint atlas (cool skylight above, warm sun below), each a soft-edged rectangle, so one map-only material (the
+    // floor decals' program) draws every patch
+    const S = 64;
+    const data = new Uint8Array(S * S * 2 * 4);
+    const tints: Array<readonly [number, number, number]> = [[0.62, 0.72, 0.86], [1.0, 0.93, 0.8]];
+    for (let half = 0; half < 2; half++) {
+      for (let y = 0; y < S; y++) {
+        for (let x = 0; x < S; x++) {
+          const fx = Math.min(1, Math.min(x + 0.5, S - x - 0.5) / (S * 0.32));
+          const fy = Math.min(1, Math.min(y + 0.5, S - y - 0.5) / (S * 0.22));
+          const v = (fx * fx * (3 - 2 * fx)) * (fy * fy * (3 - 2 * fy));
+          const at = ((half * S + y) * S + x) * 4;
+          for (let c = 0; c < 3; c++) data[at + c] = Math.round(255 * v * tints[half][c]);
+          data[at + 3] = 255;
+        }
+      }
+    }
+    const soft = track(new THREE.DataTexture(data, S, S * 2, THREE.RGBAFormat));
+    soft.magFilter = THREE.LinearFilter;
+    soft.minFilter = THREE.LinearFilter;
+    soft.needsUpdate = true;
+    const positions: number[] = [], uvs: number[] = [];
+    const y = GARAGE_PLATFORM_GEOMETRY.groundSurfaceYM + 0.006;
+    const quad = (corners: ReadonlyArray<readonly [number, number]>, half: 0 | 1): void => {
+      const v0 = half * 0.5, v1 = v0 + 0.5;
+      const uv = [[0, v0], [1, v0], [1, v1], [0, v1]];
+      for (const k of [0, 1, 2, 0, 2, 3]) {
+        positions.push(corners[k][0], y, corners[k][1]);
+        uvs.push(uv[k][0], uv[k][1]);
+      }
+    };
+    // the roof lights run along z at x = -11.5, 0, 11.5 (2.4 m); their light lands a little wider, cut by the trusses
+    const trussZ = [-18, -9, 0, 9, 18];
+    for (const x of [-11.5, 0, 11.5]) {
+      const edges = [-HW + 1.2, ...trussZ, HW - 1.2];
+      for (let i = 0; i < edges.length - 1; i++) {
+        const z0 = edges[i] + 0.35, z1 = edges[i + 1] - 0.35;
+        quad([[x - 1.9, z1], [x + 1.9, z1], [x + 1.9, z0], [x - 1.9, z0]], 0);
+      }
+    }
+    // the shutter's wedge: daylight through the opening, widening and fading into the hall (the drain at its foot)
+    const [sx0, sx1] = shutterSpan.x;
+    // (counter-clockwise seen from above: the first wedge faced down and was culled)
+    quad([[sx0 - 0.15, HW - 0.15], [sx1 + 0.15, HW - 0.15], [sx1 + 0.9, HW - 6.2], [sx0 - 0.9, HW - 6.2]], 1);
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    track(geometry);
+    const material = track(new THREE.MeshBasicMaterial({
+      map: soft, color: 0x8c9094, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    }));
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.name = 'garage_verdant_daylight_on_floor';
+    mesh.matrixAutoUpdate = false;
+    mesh.updateMatrix();
+    group.add(mesh);
+  }
+  addHallDaylight();
+  yield;
   addOutdoorSeed('facility-instance-color', seedStandard({
     color: 0xffffff,
     roughness: 0.88,
@@ -589,13 +658,17 @@ export function createGarageStage(
   }));
   addOutdoorSeed('horizon', horizonSeedMaterial);
 
-  // subtle contact-glow pool under the podium (fake bounce light)
+  // subtle contact-glow pool under the podium (fake bounce light). Fleet lane round 2 (2026-10-08; waves 264-269:
+  // "almost no contact shadow under the hull"): the pool peaked at its centre, exactly under the hull, and lit the floor
+  // where the vehicle's contact shadow falls. It is now a ring of bounce round the podium, dark under the tank.
   const poolC = document.createElement('canvas');
   poolC.width = poolC.height = 256;
   const pg = get2dContext(poolC);
   const pgrad = pg.createRadialGradient(128, 128, 10, 128, 128, 128);
-  pgrad.addColorStop(0, 'rgba(255,238,205,0.30)');
-  pgrad.addColorStop(0.55, 'rgba(255,238,205,0.10)');
+  pgrad.addColorStop(0, 'rgba(255,238,205,0)');
+  pgrad.addColorStop(0.3, 'rgba(255,238,205,0.02)');
+  pgrad.addColorStop(0.5, 'rgba(255,238,205,0.12)');
+  pgrad.addColorStop(0.7, 'rgba(255,238,205,0.08)');
   pgrad.addColorStop(1, 'rgba(255,238,205,0)');
   pg.fillStyle = pgrad;
   pg.fillRect(0, 0, 256, 256);
@@ -617,8 +690,9 @@ export function createGarageStage(
   // clipped the whole turntable to a uniform white disc with a hard edge.
   // r4: the bare disc read as "featureless charcoal with one soft blob"
   // (critique) — the top now carries painted turntable markings: a worn
-  // alignment ring with radial ticks, a center datum cross, twin tread wear
-  // bands where the tanks drive on, and grime speckle.
+  // alignment ring with radial ticks, a center datum cross and grime speckle
+  // (2026-10-08: its twin tread wear bands went with the floor's, see
+  // GARAGE_TRACK_AXIS_YAW_RAD: the hero's live ground occlusion is its contact).
   const podTopC = document.createElement('canvas');
   const podiumTextureSize = 512;
   podTopC.width = podTopC.height = podiumTextureSize;
@@ -637,22 +711,6 @@ export function createGarageStage(
       grad.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = grad;
       g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
-    }
-    // Twin podium lanes use the exact same physical dimensions and cleat
-    // phase as the surrounding floor scuffs.
-    const podiumPxPerM = podiumTextureSize / (GARAGE_PODIUM_RADIUS_M * 2);
-    const podiumTrackOffsetPx = GARAGE_TRACK_CENTER_OFFSET_M * podiumPxPerM;
-    for (const side of [-1, 1]) {
-      drawTrackScuffLane(g, {
-        centerX: C + side * podiumTrackOffsetPx,
-        y0: 0,
-        y1: podiumTextureSize,
-        pixelsPerMeter: podiumPxPerM,
-        bodyAlpha: 0.34,
-        edgeAlpha: 0.34,
-        cleatAlpha: 0.42,
-        phaseY: C,
-      });
     }
     // worn painted alignment ring + radial ticks
     g.strokeStyle = 'rgba(188,192,198,0.34)';
@@ -700,9 +758,10 @@ export function createGarageStage(
     dither(g, podiumTextureSize, podiumTextureSize, rng, 0.05);
   }
   paintPodiumTexture();
+  yield;
   const podTopMat = shadowMat(new THREE.MeshStandardMaterial({
     map: track(canvasTexture(podTopC, { aniso })),
-    color: 0xffffff, roughness: 0.64, metalness: 0.1, envMapIntensity: 0.5,
+    color: 0xffffff, roughness: 0.64, metalness: 0.1,
   }));
   track(podSideMat); track(podTopMat);
   const podium = new THREE.Mesh(
@@ -715,9 +774,8 @@ export function createGarageStage(
     [podSideMat, podTopMat, podTopMat],
   );
   podium.position.y = GARAGE_PODIUM_TOP_Y_M / 2;
-  // Cylinder cap UVs lay the baked tread guides along local X, 90 degrees
-  // across tank-forward. Offset the podium so its guides continue the two
-  // world-Z tread scuffs painted onto the surrounding garage floor.
+  // Cylinder cap UVs lay the texture's vertical along local X, 90 degrees across tank-forward: the podium turns by the
+  // hero's heading and that offset, so its painted datum stays square to the hull.
   podium.rotation.y = GARAGE_TRACK_AXIS_YAW_RAD + PODIUM_TREAD_UV_YAW_OFFSET_RAD;
   podium.receiveShadow = true;
   podium.castShadow = true;
@@ -742,58 +800,321 @@ export function createGarageStage(
   podSideMat.emissiveMap = hazTex;
   podSideMat.emissiveIntensity = 0.3;
 
-  // --- walls + ceiling -------------------------------------------------------
+  // --- the garage r9 platform kit (garagePlatformKit.ts) -----------------------------------------------------------
+  // The turntable's contract is untouched; the kit dresses it: one collar finish per Garage over the podium's side (the
+  // hazard chevrons survive only in Verdant, on yellow epoxy), a dark slewing gap and a polished ring at the deck's edge,
+  // 48 warm LED pucks set in the collar top (they replace the emissive rim torus), a trench cover to a control pedestal
+  // off the hero's halo, and a segmented steel deck (1024 px albedo, 512 px normal) painted in idle slices and shared by
+  // every Garage. The kit loads at idle, never on the boot path; the deck carries a flat normal until its own is painted,
+  // so it compiles the outdoor seed's map + normal program from the start and the swap changes no program.
+  podTopMat.normalMap = outdoorSeedNormal;
+  podTopMat.normalScale = new THREE.Vector2(0.6, 0.6);
+  const platformCollars = new Map<string, THREE.Group>();
+  let platformKit: GaragePlatformKitModules | null = null;
+  let platformCollarShown: THREE.Group | null = null;
+  let platformCollarWanted = getGarageVariant(initialVariantId).architecture as string;
+  const platformCollarSolid = track(shadowMat(new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.62, metalness: 0.3,
+  })));
+  platformCollarSolid.name = 'garage:platform-collar';
+  // the stage's one DISPLAY-LIT material (the collar's pucks and the hall's two signs), made when the kit arrives
+  let platformCollarDisplay: THREE.Material | null = null;
+  const stageDisplayMaterial = (kit: GaragePlatformKitModules): THREE.Material => {
+    platformCollarDisplay ||= track(kit.atlas.createGarageDisplayMaterial(shadowMat));
+    return platformCollarDisplay;
+  };
+  let stageDecal: THREE.Material | null = null;
+  const stageDecalMaterial = (kit: GaragePlatformKitModules): THREE.Material => {
+    stageDecal ||= track(kit.atlas.createGarageDecalMaterial());
+    return stageDecal;
+  };
+  const buildPlatformCollar = (kit: GaragePlatformKitModules, architecture: string): THREE.Group => {
+    let collar = platformCollars.get(architecture);
+    if (!collar) {
+      const built = kit.platform.buildGaragePlatformCollar(architecture as Parameters<typeof kit.platform.buildGaragePlatformCollar>[0],
+        { pedestalAngle: 2.0, windAngle: 0.8 });
+      collar = new THREE.Group();
+      collar.name = `garage_platform_collar_${architecture}`;
+      const solid = new THREE.Mesh(track(built.solid), platformCollarSolid);
+      solid.receiveShadow = true;
+      solid.castShadow = true;
+      collar.add(solid);
+      if (built.display) {
+        const lights = new THREE.Mesh(track(built.display), stageDisplayMaterial(kit));
+        lights.name = 'garage_platform_pucks';
+        kit.atlas.armGarageDisplayAtlas(lights, aniso);
+        collar.add(lights);
+      }
+      for (const mesh of collar.children) { mesh.matrixAutoUpdate = false; mesh.updateMatrix(); }
+      collar.visible = false;
+      platformCollars.set(architecture, collar);
+      group.add(collar);
+    }
+    return collar;
+  };
+  const showPlatformCollar = (architecture: string): void => {
+    platformCollarWanted = architecture;
+    if (!platformKit) return;
+    const collar = buildPlatformCollar(platformKit, architecture);
+    if (platformCollarShown !== collar) {
+      if (platformCollarShown) platformCollarShown.visible = false;
+      collar.visible = true;
+      platformCollarShown = collar;
+    }
+    rimRing.visible = false;
+    group.userData.platformCollar = architecture;
+    requestRender();
+  };
+  {
+    const idle = (globalThis as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    // (06-ui-3 #7) every slice of the chain asks whether the stage was disposed since it was queued
+    const later = (work: () => void, timeout: number): void => {
+      const run = (): void => { if (!stageDisposed) work(); };
+      if (typeof idle === 'function') idle(run, { timeout });
+      else setTimeout(run, Math.min(timeout, 200));
+    };
+    const paintDeck = (): void => {
+      if (!platformKit) return;
+      // a mobile device paints the deck at half size (1 MB albedo instead of 4 MB; the display atlas decodes at half size
+      // there too)
+      const painter = platformKit.platform.createGarageDeckPainter(getDeviceTier() === 'mobile' ? 512 : 1024, 0);
+      const step = (): void => {
+        if (!painter.step(10)) { later(step, 300); return; }
+        const albedo = track(new THREE.DataTexture(painter.albedo, painter.size, painter.size, THREE.RGBAFormat));
+        albedo.colorSpace = THREE.SRGBColorSpace;
+        albedo.generateMipmaps = true;
+        albedo.minFilter = THREE.LinearMipmapLinearFilter;
+        albedo.magFilter = THREE.LinearFilter;
+        albedo.anisotropy = aniso >= 8 ? 16 : aniso;
+        albedo.needsUpdate = true;
+        const normal = track(new THREE.DataTexture(painter.normal, painter.size / 2, painter.size / 2, THREE.RGBAFormat));
+        normal.generateMipmaps = true;
+        normal.minFilter = THREE.LinearMipmapLinearFilter;
+        normal.magFilter = THREE.LinearFilter;
+        normal.needsUpdate = true;
+        const previous = podTopMat.map;
+        podTopMat.map = albedo;
+        podTopMat.normalMap = normal;
+        previous?.dispose();
+        group.userData.platformDeck = `segmented-steel-${painter.size}`;
+        requestRender();
+      };
+      later(step, 300);
+    };
+    // (garage round 2, 277: Kevin, "the standard garage (motor pool) needs to be updated a lot too, textures etc") the
+    // hall's steel, trusses and concrete take the battle kit's prints once the Garage has presented, a step a slice
+    const wearHall = (): void => {
+      void import('./garageVerdantHallSurfaces.ts').then(({ paintVerdantHallSurfaces, wearVerdantHallPrint }) => {
+        if (stageDisposed) return;
+        const steps = paintVerdantHallSurfaces(aniso);
+        const step = (): void => {
+          if (stageDisposed) return;
+          const next = steps.next();
+          if (!next.done) { later(step, 300); return; }
+          const { plate, concrete } = next.value;
+          for (const texture of [plate.albedo, plate.normal, concrete.albedo, concrete.normal]) track(texture);
+          wearVerdantHallPrint(hallSteelMat, plate);
+          wearVerdantHallPrint(trussMat, plate);
+          wearVerdantHallPrint(hallConcreteMat, concrete);
+          group.userData.verdantHallSurfaces = 'battle-kit-prints';
+          requestRender();
+        };
+        later(step, 300);
+      }).catch(() => {});
+    };
+    // (garage round 2, 277: Kevin, "the world through its doors") the Verdant map's own world outside the hall's openings
+    // (its scene pack, clipped to the outside of the hall: garageArchitecture.ts buildEnclosureExterior) replaces the
+    // hand-coloured country once the Garage has presented
+    const buildVerdantExterior = (): void => {
+      void architecture.buildEnclosureExterior(getGarageVariant('verdant_motor_pool')).then((exterior) => {
+        if (!exterior) return;
+        if (stageDisposed) { exterior.dispose(); return; }
+        track(exterior);
+        verdantExterior = exterior;
+        exterior.root.visible = hallCountry?.visible ?? true;
+        if (hallCountry) hallCountry.visible = false;
+        group.add(exterior.root);
+        group.userData.verdantExterior = exterior.stats;
+        requestRender();
+        standTruckAtShutter(exterior.root);
+      }).catch(() => {});
+    };
+    // (garage round 2, 277: Kevin, "maybe like a truck backing in") the map fleet's truck reversing into the roller
+    // shutter, built as the battle builds its parked vehicles (civilianVehicleKit.ts): its tail a metre inside the door
+    // line, its cab out in the yard, in the half-turned hall's frame (the shutter at z = -HW)
+    const standTruckAtShutter = (parent: THREE.Object3D): void => {
+      void import('../world/maps/civilianVehicleKit.ts').then(({ buildIntactCivilianVehicle }) => {
+        if (stageDisposed) return;
+        const geometry = track(buildIntactCivilianVehicle('verdant', getDeviceTier() === 'mobile', 'truck', 7));
+        geometry.computeBoundingBox();
+        const tail = geometry.boundingBox!.min.z;
+        const material = track(shadowMat(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.78, metalness: 0.08 })));
+        const truck = new THREE.Mesh(geometry, material);
+        truck.name = 'garage_verdant_shutter_truck';
+        truck.castShadow = true;
+        truck.receiveShadow = true;
+        const [shutterFrom, shutterTo] = verdantHallShutter(HW).x;
+        // its nose (+z) turned out of the hall, so its tail (-tail after the half-turn) stands INSIDE_M past the door line
+        const INSIDE_M = 1.1;
+        truck.rotation.y = Math.PI + 0.07;
+        truck.position.set(-(shutterFrom + shutterTo) / 2, GARAGE_PLATFORM_GEOMETRY.groundSurfaceYM, -HW + INSIDE_M + tail);
+        truck.updateMatrix();
+        truck.matrixAutoUpdate = false;
+        parent.add(truck);
+        requestRender();
+      }).catch(() => {});
+    };
+    if (typeof document !== 'undefined') {
+      later(wearHall, 3000);
+      // (garage-env-276, Kevin 2026-11-24: "Phones keep painted view") the mobile tier keeps the hand-coloured country
+      // through the hall's openings: the map's world there arrived as one ~360 ms task on the phone tier once a session
+      // (the bake, its uploads, its first draw's compile; timing8b, notes ab19). The truck at the shutter stays, in the
+      // stage's own frame (the exterior's root carries no transform)
+      if (getDeviceTier() === 'mobile') {
+        later(() => {
+          if (stageDisposed) return;
+          verdantShutterYard = new THREE.Group();
+          verdantShutterYard.name = 'garage_verdant_shutter_yard';
+          verdantShutterYard.visible = verdantIndoorSetRoot.visible && (indoorStageObjects[0]?.visible ?? true);
+          group.add(verdantShutterYard);
+          standTruckAtShutter(verdantShutterYard);
+        }, 3500);
+      } else later(buildVerdantExterior, 3500);
+      later(() => {
+        void loadPlatformKit().then((kit) => {
+          if (stageDisposed) return;
+          platformKit = kit;
+          buildHallSigns(kit);
+          showPlatformCollar(platformCollarWanted);
+          paintDeck();
+          // the other Garages' collars, one per idle slice, so a switch never builds one
+          const queue = Object.keys(kit.platform.GARAGE_PLATFORM_COLLARS).filter((key) => !platformCollars.has(key));
+          const prebuild = (): void => {
+            const next = queue.shift();
+            if (!next) return;
+            buildPlatformCollar(kit, next);
+            later(prebuild, 300);
+          };
+          // all of it settles within a few seconds of the Garage presenting (the timing harness's warm frames follow)
+          later(prebuild, 300);
+        }).catch(() => {});
+      }, 3000);
+    }
+  }
+
+  // --- the hall: walls, roof and openings (garageVerdantHall.ts) --------------------------------------------------------
+  // GA.05 (2026-10-14): the four painted wall planes and the flat ceiling became a building: a concrete upstand, profiled
+  // sheeting on girts between I-section columns, clerestories and a roller shutter with the country beyond, roof lights
+  // through a profiled roof. The wall and roof keep their maps (now weathering only) and so their programs; steel,
+  // concrete and the country ride the outdoor packs' vertex-colour program and the glass theirs, all seeded under the
+  // boot cover above, so the hall adds no shader program. The fake-bounce emissives are warm neutrals now (wave 402:
+  // "the hall drowned in a flat dark-navy cast").
   const wallTexBase = makeWallTexture(rng);
+  yield;
   const wallMat = shadowMat(new THREE.MeshStandardMaterial({
     map: track(canvasTexture(wallTexBase, { aniso, repeat: [3, 1] })),
-    roughness: 0.78, metalness: 0.25, envMapIntensity: 0.35,
-    emissive: 0x0d1115, emissiveIntensity: 0.45,
+    roughness: 0.7, metalness: 0.22,
+    emissive: 0x14120f, emissiveIntensity: 0.45,
   }));
   track(wallMat);
-  const wallGeo = track(new THREE.PlaneGeometry(HW * 2, WALL_H));
-  const baseWalls: THREE.Mesh[] = [];
-  function addHangarWalls(): void {
-    for (const [rx, ry, x, z] of [
-      [0, 0, 0, -HW],            // north (faces +z, behind the tank in frame)
-      [0, Math.PI, 0, HW],       // south
-      [0, Math.PI / 2, -HW, 0],  // west (left in frame)
-      [0, -Math.PI / 2, HW, 0],  // east
-    ]) {
-      const wall = new THREE.Mesh(wallGeo, wallMat);
-      wall.rotation.set(rx, ry, 0);
-      wall.position.set(x, WALL_H / 2, z);
-      wall.receiveShadow = true;
-      group.add(wall);
-      baseWalls.push(wall);
-    }
-  }
-  addHangarWalls();
+  const roofDeck = makeRoofDeckTexture(rng);
+  yield;
+  // the roof's underside is a light grey liner (GA.05, the critic panel: "the roof underside is tinted brown and reads as
+  // rust ... a white or grey liner panel; take the warmth from the lamp colour"): a neutral bounce, not a brown glow
   const ceilMat = shadowMat(new THREE.MeshStandardMaterial({
-    color: 0x1e2124, roughness: 0.95, metalness: 0.1,
-    emissive: 0x151b22, emissiveIntensity: 0.65,
+    map: track(canvasTexture(roofDeck, { aniso, repeat: [4, 4] })),
+    roughness: 0.82, metalness: 0.2,
+    emissive: 0x151617, emissiveIntensity: 0.65,
   }));
   track(ceilMat);
-  const ceiling = new THREE.Mesh(track(new THREE.PlaneGeometry(HW * 2, HW * 2)), ceilMat);
-  ceiling.rotation.x = Math.PI / 2;
-  ceiling.position.y = WALL_H;
-  group.add(ceiling);
-  // roof trusses (slight self-lift so they silhouette against the ceiling)
+  const hall = buildVerdantHallParts(HW, WALL_H);
+  yield;
+  const hallSteelMat = track(shadowMat(new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.58, metalness: 0.4, emissive: 0x100e0b, emissiveIntensity: 0.5,
+  })));
+  const hallConcreteMat = track(shadowMat(new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.92, metalness: 0.02, emissive: 0x100e0b, emissiveIntensity: 0.5,
+  })));
+  // milky wired glass and twin-wall roof lights (GA.05, the critic panel: "cyan glazing is the most saturated thing in
+  // the frame ... milky twin-wall polycarbonate roof lights"): a pale grey, half opaque, so the sky behind reads soft
+  const hallGlassMat = track(shadowMat(new THREE.MeshStandardMaterial({
+    color: 0xd3d8d6, roughness: 0.35, metalness: 0.02, transparent: true, opacity: 0.52, depthWrite: false,
+    emissive: 0x2c3034, emissiveIntensity: 0.6,
+  })));
+  const hallExteriorMat = track(shadowMat(new THREE.MeshStandardMaterial({
+    vertexColors: true, roughness: 0.96, metalness: 0,
+  })));
+  const addHallPart = (name: string, part: HallMesh, material: THREE.Material,
+    { uv = false, color = true, cast = true, receive = true } = {}): THREE.Mesh => {
+    const mesh = new THREE.Mesh(track(part.toGeometry({ uv, color })), material);
+    mesh.name = name;
+    mesh.castShadow = cast;
+    mesh.receiveShadow = receive;
+    mesh.matrixAutoUpdate = false;
+    group.add(mesh);
+    return mesh;
+  };
+  let hallCountry: THREE.Mesh | null = null;
+  let verdantExterior: { readonly root: THREE.Object3D; dispose(): void } | null = null;
+  /** (the mobile tier, which keeps the painted country) the truck at the shutter's own root, shown with the motor pool */
+  let verdantShutterYard: THREE.Group | null = null;
+  function addHangarShell(): void {
+    // The walls stop the garage sun (2026-10-10): without them it lit the floor straight through the shell. The roof
+    // casts nothing, so the sun's key on the hero is unchanged; its lights let the sky show.
+    addHallPart('garage_verdant_hall_sheeting', hall.sheeting, wallMat, { uv: true, color: false });
+    addHallPart('garage_verdant_hall_roof', hall.roof, ceilMat, { uv: true, color: false, cast: false });
+    // (garage round 2) the steel and the concrete keep their metre UVs for the battle kit's prints (the idle chain below)
+    addHallPart('garage_verdant_hall_steel', hall.steel, hallSteelMat, { uv: true });
+    addHallPart('garage_verdant_hall_concrete', hall.concrete, hallConcreteMat, { uv: true });
+    addHallPart('garage_verdant_hall_glass', hall.glass, hallGlassMat, { color: false, cast: false, receive: false });
+    // the hand-coloured country stands until the map's own world outside the openings arrives (verdantExterior below)
+    hallCountry = addHallPart('garage_verdant_country', hall.exterior, hallExteriorMat, { cast: false });
+    group.userData.verdantHall = hall.stats;
+  }
+  addHangarShell();
+  yield;
   const trussMat = shadowMat(new THREE.MeshStandardMaterial({
-    color: 0x33383d, roughness: 0.6, metalness: 0.5,
-    emissive: 0x171c22, emissiveIntensity: 0.45,
+    color: 0x4f514d, roughness: 0.6, metalness: 0.5,
+    emissive: 0x15130f, emissiveIntensity: 0.45,
   }));
   track(trussMat);
-  const trussGeo = track(new THREE.BoxGeometry(HW * 2, 0.5, 0.22));
-  const roofTrusses: THREE.Mesh[] = [];
+  // The roof structure merges into one geometry (trusses, webs and purlins); the roof lights are real openings in the
+  // profiled roof (garageVerdantHall.ts), framed and glazed.
   function addRoofTrusses(): void {
-    for (let index = -1; index <= 1; index++) {
-      const truss = new THREE.Mesh(trussGeo, trussMat);
-      truss.position.set(0, WALL_H - 0.35, index * 12);
-      group.add(truss);
-      roofTrusses.push(truss);
+    const parts: THREE.BufferGeometry[] = [];
+    const place = (geometry: THREE.BufferGeometry, x: number, y: number, z: number, rotationZ = 0): void => {
+      const placed = geometry.clone();
+      if (rotationZ) placed.rotateZ(rotationZ);
+      placed.translate(x, y, z);
+      parts.push(placed);
+    };
+    const chordGeo = new THREE.BoxGeometry(HW * 2, 0.24, 0.22);
+    const panel = 2.3;
+    const depth = 1.1;
+    const webGeo = new THREE.BoxGeometry(0.11, Math.hypot(panel, depth), 0.11);
+    const purlinGeo = new THREE.BoxGeometry(0.16, 0.2, HW * 2);
+    const roofTop = WALL_H - 0.12;
+    const panels = Math.floor((HW * 2) / panel);
+    for (let index = -2; index <= 2; index++) {
+      const z = index * 9;
+      for (const y of [roofTop - 0.12, roofTop - 0.12 - depth]) place(chordGeo, 0, y, z);
+      // Warren web: diagonals alternating across each 2.3 m panel
+      for (let k = 0; k < panels; k++) {
+        place(webGeo, -HW + (k + 0.5) * panel, roofTop - 0.12 - depth / 2, z, (k % 2 ? 1 : -1) * Math.atan2(panel, depth));
+      }
     }
+    for (let x = -HW + 1.5; x < HW; x += 3) place(purlinGeo, x, roofTop + 0.02, 0);
+    const merged = mergeGeometries(parts, false)!;
+    // (garage round 2) metre UVs, so the battle kit's plate print tiles at its size along a 46 m chord (garageVerdantHallSurfaces.ts)
+    boxProjectMetreUvs(merged);
+    const roof = new THREE.Mesh(track(merged), trussMat);
+    roof.name = 'garage_verdant_roof_structure';
+    group.add(roof);
+    for (const part of parts) part.dispose();
+    chordGeo.dispose(); webGeo.dispose(); purlinGeo.dispose();
   }
   addRoofTrusses();
+  yield;
   const architecture = createGarageArchitectureController(engineCtx || {}, group, requestRender);
   const verdantLights: THREE.Light[] = [];
 
@@ -811,6 +1132,7 @@ export function createGarageStage(
   const shadeGeo = track(new THREE.CylinderGeometry(0.16, 0.85, 0.6, 20));
   const glowGeo = track(new THREE.CylinderGeometry(0.66, 0.66, 0.06, 20));
   const cableGeo = track(new THREE.CylinderGeometry(0.02, 0.02, 1.6, 6));
+  const highbayPools: Array<[number, number]> = [];
   function addHighbayLamps(): void {
     for (const [x, z] of [[-4.5, -3.5], [5, 2.5]]) {
       const shade = new THREE.Mesh(shadeGeo, housingMat);
@@ -821,13 +1143,17 @@ export function createGarageStage(
       cable.position.set(x, 8.7, z);
       group.add(shade, glow, cable);
       // reach the hangar's far corners (~33 m) so the floor never dies to black
-      const pointLight = new THREE.PointLight(0xf3f1ea, 36, 42, 1.9); // camo_spotting r2: neutral highbay cast
+      // camo_spotting r2: the highbay cast; 2026-10-11 (wave 402: "a flat dark-navy cast"): a warm metal-halide white
+      const pointLight = new THREE.PointLight(0xffe8cc, 40, 42, 1.9);
       pointLight.position.set(x, 7.1, z);
       verdantLights.push(pointLight);
       group.add(pointLight);
+      // the pool it throws on the floor (wave 357: "the lamps light no pools on the floor"), on the shared pool program
+      highbayPools.push([x, z]);
     }
   }
   addHighbayLamps();
+  yield;
 
   // hud_ui r5: third highbay DIRECTLY over the turntable (dressing only — no
   // extra live light) carrying a faint volumetric cone down to the podium, so
@@ -851,26 +1177,39 @@ export function createGarageStage(
     // volumetric cone from every orbit angle.
     const coneMat = track(new THREE.ShaderMaterial({
       transparent: true, blending: THREE.AdditiveBlending, depthWrite: false,
-      side: THREE.DoubleSide,
+      // Fleet lane round 2 (2026-10-08; the veil probe: hiding the Garage's transparents turned a washed, evenly lit hero
+      // into a crisp one; waves 264-269 "washed out", "no contact shadow"): the cone's NEAR wall stood between the lens
+      // and the tank on every orbit and added its haze over the whole vehicle (the darks of the tracks, tyres and wheel
+      // holes lifted to mid grey). Only the far wall draws now: the beam glows behind and around the tank, and the tank
+      // occludes it.
+      side: THREE.BackSide,
       uniforms: { uColor: { value: new THREE.Color(1.0, 0.925, 0.784) } },
+      // Fleet lane 2026-10-08 (the fleet audit: every close, high Garage view of a vehicle sat INSIDE this cone, whose
+      // walls then faced the lens all round and laid a pale wash over the whole tank): the beam is a volume seen from
+      // outside; with the camera inside it (or within half a metre of its wall) it fades out.
       vertexShader: /* glsl */ `
-        varying float vV; varying vec3 vN; varying vec3 vE;
+        varying float vV; varying vec3 vN; varying vec3 vE; varying float vOutside;
         void main() {
           vV = uv.y;
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           vN = normalMatrix * normal;
           vE = -mv.xyz;
+          // the camera in the cone's own frame: open tube, radius 5.6 at y -3.45 to 0.68 at y +3.45
+          vec3 cam = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xyz;
+          float wall = mix(5.6, 0.68, clamp((cam.y + 3.45) / 6.9, 0.0, 1.0));
+          float beyond = max(length(cam.xz) - wall, max(cam.y - 3.45, -3.45 - cam.y));
+          vOutside = smoothstep(-0.5, 0.5, beyond);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
-        uniform vec3 uColor; varying float vV; varying vec3 vN; varying vec3 vE;
+        uniform vec3 uColor; varying float vV; varying vec3 vN; varying vec3 vE; varying float vOutside;
         void main() {
           // silhouette feather: surface normal ⟂ view at the tube's edge
           float fres = abs(dot(normalize(vE), normalize(vN)));
           float edge = pow(fres, 1.8);
           // dense at the fixture (uv.y 1), fully dissolved toward the floor
           float grad = pow(clamp(vV, 0.0, 1.0), 1.7);
-          gl_FragColor = vec4(uColor, edge * grad * 0.22);
+          gl_FragColor = vec4(uColor, edge * grad * 0.22 * vOutside);
         }`,
     }));
     const cone = new THREE.Mesh(
@@ -970,6 +1309,7 @@ export function createGarageStage(
     }
   }
   addWallFloods();
+  yield;
 
   // --- wall dressing: pipes, signage, second light pool (west + north) -------
   // The camera frames the north/west corner; without dressing the upper-left
@@ -984,29 +1324,30 @@ export function createGarageStage(
     for (const [pipeY, radiusScale] of [[4.85, 1], [5.35, 0.55]]) {
       const pipe = new THREE.Mesh(pipeRunGeo, pipeMat);
       pipe.rotation.x = Math.PI / 2;
-      pipe.position.set(-HW + 0.42, pipeY, 0);
+      pipe.position.set(-HW + 0.62, pipeY, 0); // clear of the columns' inner flanges (0.48 m), GA.05
       pipe.scale.set(radiusScale, 1, radiusScale);
       pipe.castShadow = true;
       group.add(pipe);
     }
   }
   addWallPipeRuns();
-  // pipe brackets pinning the runs to the wall
-  const pbGeo = track(new THREE.BoxGeometry(0.3, 0.16, 0.5));
+  // pipe brackets clamping the runs to the wall columns (the truss lines, z -18 .. 18)
+  const pbGeo = track(new THREE.BoxGeometry(0.3, 0.16, 0.36));
   function addWallPipeBrackets(): void {
-    for (const bracketZ of [-16, -8, 0, 8, 16]) {
+    for (const bracketZ of [-18, -9, 0, 9, 18]) {
       const b1 = new THREE.Mesh(pbGeo, bracketMat);
-      b1.position.set(-HW + 0.24, 4.85, bracketZ);
+      b1.position.set(-HW + 0.55, 4.85, bracketZ);
       const b2 = new THREE.Mesh(pbGeo, bracketMat);
-      b2.position.set(-HW + 0.24, 5.35, bracketZ);
+      b2.position.set(-HW + 0.55, 5.35, bracketZ);
       group.add(b1, b2);
     }
   }
   addWallPipeBrackets();
+  yield;
   // vertical drop with a valve wheel near the workbench
   const dropGeo = track(new THREE.CylinderGeometry(0.09, 0.09, 4.3, 10));
   const drop = new THREE.Mesh(dropGeo, pipeMat);
-  drop.position.set(-HW + 0.42, 2.65, 5.6);
+  drop.position.set(-HW + 0.62, 2.65, 5.6);
   drop.castShadow = true;
   group.add(drop);
   const valveGeo = track(new THREE.TorusGeometry(0.18, 0.035, 8, 18));
@@ -1014,7 +1355,7 @@ export function createGarageStage(
     color: 0x8a2f26, roughness: 0.5, metalness: 0.4,
   }))));
   valve.rotation.y = Math.PI / 2;
-  valve.position.set(-HW + 0.7, 1.7, 5.6);
+  valve.position.set(-HW + 0.9, 1.7, 5.6);
   group.add(valve);
 
   // stenciled bay signs, mounted FLUSH to the wall: a soft AO halo painted
@@ -1038,52 +1379,60 @@ export function createGarageStage(
   const plateMat = track(shadowMat(new THREE.MeshStandardMaterial({
     color: 0x1b1e21, roughness: 0.55, metalness: 0.55,
   })));
-  const signGeoBig = track(new THREE.PlaneGeometry(3.6, 1.8));
-  const signGeoSmall = track(new THREE.PlaneGeometry(2.2, 1.1));
-  const signTex1 = track(canvasTexture(makeSignTexture(rng, 'BAY 01'), { aniso }));
-  const signTex2 = track(canvasTexture(makeSignTexture(rng, 'NO SMOKING'), { aniso }));
-  // sign plates re-bake themselves on fonts.ready (see makeSignTexture) —
-  // this pushes the refreshed canvases to the GPU.
-  function refreshSignsAfterFontLoad(): void {
-    if (!document.fonts || document.fonts.check(SIGN_FONT)) return;
-    document.fonts.ready
-      .then(() => { signTex1.needsUpdate = true; signTex2.needsUpdate = true; })
-      .catch(() => {});
+  // The hall's two signs carry the atlas's bay numeral and no-smoking pictogram (garage r9 K3: "less text, more
+  // pictograms"; type from the atlas generator, never the browser's canvas) on the DISPLAY-LIT key the wall signs always
+  // used. Each plate fits its picture with a narrow steel margin (a square pictogram on a wide plate read as a dark blank
+  // panel). They are built when the platform kit arrives at Garage idle, so the atlas runtime stays off the boot path;
+  // until then the wall is bare, and the atlas itself only loads on their first frame. The old canvas plates drew their
+  // wear from the stage's random stream: the same draws are spent so everything after them keeps its place.
+  for (let draw = 0; draw < 2600; draw += 1) rng();
+  const hallSigns = new THREE.Group();
+  hallSigns.name = 'garage_hall_signs';
+  group.add(hallSigns);
+  function buildHallSigns(kit: GaragePlatformKitModules): void {
+    if (hallSigns.children.length) return;
+    // one sign: halo on the wall, steel plate, then the picture, centred at `at` on a wall facing `yaw` (0 faces +z); a
+    // numeral is paint with alpha, laid on the dark plate with the decal material
+    const sign = (legend: string, size: number, at: readonly [number, number, number], yaw: number): void => {
+      const rectName = kit.atlas.garageDisplaySignRect(legend);
+      const painted = kit.atlas.garageDisplayRectHasAlpha(rectName);
+      const rect = kit.atlas.garageDisplayRect(rectName);
+      const aspect = (rect.u1 - rect.u0) / (rect.v1 - rect.v0) * 2;
+      const w = aspect >= 1 ? size : size * aspect, h = w / aspect;
+      const picture = track(new THREE.PlaneGeometry(w, h));
+      const uv = picture.getAttribute('uv') as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i += 1) uv.setXY(i, rect.u0 + uv.getX(i) * (rect.u1 - rect.u0), rect.v0 + uv.getY(i) * (rect.v1 - rect.v0));
+      const mount = new THREE.Group();
+      mount.position.set(at[0], at[1], at[2]);
+      mount.rotation.y = yaw;
+      const halo = new THREE.Mesh(track(new THREE.PlaneGeometry(w + 0.92, h + 0.7)), haloMat);
+      halo.position.set(0, -0.05, 0.05);
+      const plate = new THREE.Mesh(track(new THREE.BoxGeometry(w + 0.12, h + 0.12, 0.05)), plateMat);
+      plate.position.z = 0.145;
+      const board = new THREE.Mesh(picture, painted ? stageDecalMaterial(kit) : stageDisplayMaterial(kit));
+      board.name = `garage_hall_sign_${legend.toLowerCase().replace(/[^a-z0-9]+/g, '_')}`;
+      board.position.z = 0.175;
+      if (painted) board.renderOrder = 2;
+      kit.atlas.armGarageDisplayAtlas(board, aniso);
+      mount.add(halo, plate, board);
+      for (const object of [mount, halo, plate, board]) { object.matrixAutoUpdate = false; object.updateMatrix(); }
+      hallSigns.add(mount);
+    };
+    // the north wall's bay numeral (faces +z) and the west wall's no-smoking sign (faces +x)
+    sign('BAY 01', 1.6, [-13.5, 5.6, -HW], 0);
+    sign('NO SMOKING', 1.05, [-HW, 3.4, -6], Math.PI / 2);
+    hallSigns.updateMatrixWorld(true);
+    requestRender();
   }
-  refreshSignsAfterFontLoad();
-  const signMat1 = track(shadowMat(new THREE.MeshStandardMaterial({
-    map: signTex1, emissive: 0xffffff, emissiveMap: signTex1, emissiveIntensity: 0.16,
-    roughness: 0.6, metalness: 0.2,
-  })));
-  const signMat2 = track(shadowMat(new THREE.MeshStandardMaterial({
-    map: signTex2, emissive: 0xffffff, emissiveMap: signTex2, emissiveIntensity: 0.14,
-    roughness: 0.6, metalness: 0.2,
-  })));
-  // north-wall sign (faces +z): halo on the wall, plate, then the board
-  const halo1 = new THREE.Mesh(track(new THREE.PlaneGeometry(4.6, 2.6)), haloMat);
-  halo1.position.set(-13.5, 5.55, -HW + 0.015);
-  const plate1 = new THREE.Mesh(track(new THREE.BoxGeometry(3.72, 1.92, 0.05)), plateMat);
-  plate1.position.set(-13.5, 5.6, -HW + 0.045);
-  const sign1 = new THREE.Mesh(signGeoBig, signMat1);
-  sign1.position.set(-13.5, 5.6, -HW + 0.075);
-  group.add(halo1, plate1, sign1);
-  // west-wall sign (faces +x)
-  const halo2 = new THREE.Mesh(track(new THREE.PlaneGeometry(2.9, 1.7)), haloMat);
-  halo2.rotation.y = Math.PI / 2;
-  halo2.position.set(-HW + 0.015, 3.37, -6);
-  const plate2 = new THREE.Mesh(track(new THREE.BoxGeometry(0.05, 1.2, 2.3)), plateMat);
-  plate2.position.set(-HW + 0.045, 3.4, -6);
-  const sign2 = new THREE.Mesh(signGeoSmall, signMat2);
-  sign2.rotation.y = Math.PI / 2;
-  sign2.position.set(-HW + 0.075, 3.4, -6);
-  group.add(halo2, plate2, sign2);
 
-  // low hangar fill (hud_ui r2): the west-wall props (tool chest, bench,
-  // tires, pipes) crushed to near-black under the podium-keyed lighting. One
-  // wide dim point light lifts that corner ~a stop without flattening the
-  // key — finite range keeps it out of the battlefield shaders' hot path.
-  const fill = new THREE.PointLight(0xc2cedd, 13, 32, 1.7);
-  fill.position.set(-15, 5.6, -1);
+  // The K2 bay's work lamp (2026-10-11). This was the low west-wall fill (hud_ui r2), then the K2 belly weld's light
+  // while crews welded there; with no people in the Garages there is no arc, so it hangs over the parked hot-work
+  // corner as a steady warm lamp in Verdant and is dark outdoors. Same light count, so no shader program changes. The
+  // indoor set is half-turned, hence the negated Garage-frame point.
+  const fill = new THREE.PointLight(0xffd9a6, 10, 9, 2);
+  fill.name = 'garage_verdant_k2_work_light';
+  fill.position.set(-VERDANT_K2_WORK_LIGHT.x, VERDANT_K2_WORK_LIGHT.y, -VERDANT_K2_WORK_LIGHT.z);
+  fill.castShadow = false;
   verdantLights.push(fill);
   group.add(fill);
 
@@ -1091,7 +1440,7 @@ export function createGarageStage(
   // shadow"): low bounce fill aimed at the hull lower third / running gear —
   // parked near the podium front-right, tuned so tracks/wheels read under
   // the moody key without flattening it.
-  const gearFill = new THREE.PointLight(0xcfd8e6, 14, 9, 2);
+  const gearFill = new THREE.PointLight(0xeee2d0, 14, 9, 2);
   gearFill.position.set(2.6, 0.55, 2.2);
   gearFill.castShadow = false;
   verdantLights.push(gearFill);
@@ -1107,14 +1456,33 @@ export function createGarageStage(
   // second light pool: warm additive splash on the floor under the west-wall
   // flood housing (its lens is emissive) — fakes the third fixture being live
   // without adding a real light to every shader
+  // (a splash centred on the fixture's footprint, unlike the podium's ring: nothing stands under this one)
+  const splashC = document.createElement('canvas');
+  splashC.width = splashC.height = 256;
+  {
+    const sg = get2dContext(splashC);
+    const sgrad = sg.createRadialGradient(128, 128, 10, 128, 128, 128);
+    sgrad.addColorStop(0, 'rgba(255,238,205,0.30)');
+    sgrad.addColorStop(0.55, 'rgba(255,238,205,0.10)');
+    sgrad.addColorStop(1, 'rgba(255,238,205,0)');
+    sg.fillStyle = sgrad;
+    sg.fillRect(0, 0, 256, 256);
+  }
   const pool2 = new THREE.Mesh(track(new THREE.PlaneGeometry(14, 14)), poolMat);
   pool2.rotation.x = -Math.PI / 2;
   pool2.position.set(-15.5, 0.04, 4);
   pool2.material = track(new THREE.MeshBasicMaterial({
-    map: poolTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    map: track(canvasTexture(splashC)), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     opacity: 0.55,
   }));
   group.add(pool2);
+  for (const [x, z] of highbayPools) {
+    const lampPool = new THREE.Mesh(track(new THREE.PlaneGeometry(9, 9)), pool2.material);
+    lampPool.rotation.x = -Math.PI / 2;
+    lampPool.position.set(x, 0.038, z);
+    lampPool.name = 'garage_verdant_highbay_pool';
+    group.add(lampPool);
+  }
 
   // --- props: crates, barrels, tires, tool cabinet, workbench ----------------
   const addWorkshopProps = (): void => {
@@ -1266,6 +1634,7 @@ export function createGarageStage(
   }
   };
   addWorkshopProps();
+  yield;
 
   // --- foreground staging (r4): the camera-side floor below the dais edge
   // rendered as featureless charcoal (critique: "dead empty floor"). WoT
@@ -1276,18 +1645,16 @@ export function createGarageStage(
   //   4. wheel chocks + a traffic cone at the frame's lower corners.
   // Decals are depthWrite-false quads a few mm over the floor plane.
   const addForegroundStaging = (): void => {
-    // 1. painted ring decal (dashed, worn)
+    // 1. painted keep-clear ring, one continuous worn line (2026-10-10, wave 357: dashes read as a car park)
     const ringC = document.createElement('canvas');
     ringC.width = ringC.height = 512;
     const rg = get2dContext(ringC);
     rg.translate(256, 256);
-    rg.strokeStyle = 'rgba(202,170,52,0.6)';
-    rg.lineWidth = 9;
-    rg.setLineDash([34, 22]);
+    rg.strokeStyle = 'rgba(196,166,54,0.5)';
+    rg.lineWidth = 7;
     rg.beginPath();
     rg.arc(0, 0, 232, 0, Math.PI * 2);
     rg.stroke();
-    rg.setLineDash([]);
     // wear: chip the paint with floor-colored nicks
     for (let i = 0; i < 220; i++) {
       const a = rng() * Math.PI * 2, rr = 232 + (rng() - 0.5) * 10;
@@ -1306,9 +1673,10 @@ export function createGarageStage(
     const cableMat = track(shadowMat(new THREE.MeshStandardMaterial({
       color: 0x141618, roughness: 0.88, metalness: 0.05,
     })));
+    // one run, from the junction box to the dais's socket (GA.05, the critic panel: a second run ended loose on the
+    // floor and read as "a stray black rod")
     const cableRuns = [
       [[11.2, 0.05, 6.6], [8.6, 0.04, 5.7], [6.9, 0.04, 4.4], [5.2, 0.06, 2.9]],
-      [[2.4, 0.05, 11.0], [1.5, 0.04, 8.9], [0.9, 0.06, 6.4]],
     ];
     for (const pts of cableRuns) {
       const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)));
@@ -1316,12 +1684,17 @@ export function createGarageStage(
       tube.castShadow = true;
       group.add(tube);
     }
-    // junction box the long run plugs into
+    // junction box the long run plugs into, and the plug and socket box on the dais skirt where it ends
     const jbox = new THREE.Mesh(track(new THREE.BoxGeometry(0.5, 0.42, 0.34)), bracketMat);
     jbox.position.set(11.45, 0.21, 6.7);
     jbox.rotation.y = -0.5;
     jbox.castShadow = true;
     group.add(jbox);
+    const socket = new THREE.Mesh(track(new THREE.BoxGeometry(0.26, 0.2, 0.18)), bracketMat);
+    socket.position.set(5.05, 0.1, 2.8);
+    socket.rotation.y = Math.atan2(5.05, 2.8);
+    socket.castShadow = true;
+    group.add(socket);
 
     // 3. foreground oil stains
     const stainC = document.createElement('canvas');
@@ -1372,6 +1745,7 @@ export function createGarageStage(
     }
   };
   addForegroundStaging();
+  yield;
 
   // Everything authored above except the turntable and variant architecture
   // belongs to the original Verdant indoor set. Hiding this explicit owner
@@ -1403,7 +1777,6 @@ export function createGarageStage(
   const verdantLightIntensities = new Map(
     verdantLights.map((light) => [light, light.intensity] as const),
   );
-  let variantPresentationGeneration = 0;
   const ENVIRONMENT_REVEAL_ATTEMPTS = 3;
   const waitForEnvironmentRetry = (attempt: number): Promise<void> => (
     new Promise((resolve) => setTimeout(resolve, 120 * (attempt + 1)))
@@ -1415,12 +1788,27 @@ export function createGarageStage(
   ): void => {
     const isVerdant = variantId === 'verdant_motor_pool';
     for (const object of indoorStageObjects) object.visible = isVerdant;
+    if (verdantExterior) {
+      verdantExterior.root.visible = isVerdant;
+      if (hallCountry) hallCountry.visible = false;
+    }
+    if (verdantShutterYard) verdantShutterYard.visible = isVerdant;
+    showPlatformCollar(getGarageVariant(variantId).architecture);
     // Keep the light objects present in both modes so Three's light-count
     // defines stay invariant. Removing the Verdant fixtures forced every hero
     // tank and decoration material to synchronously relink on first reveal.
     for (const light of verdantLights) {
       light.visible = true;
       light.intensity = isVerdant ? (verdantLightIntensities.get(light) || 0) : 0;
+    }
+    // The K2 work lamp follows the shared exhibit's layout pose (Verdant's pose is the origin); the loop above already
+    // leaves it dark outdoors.
+    {
+      const [layoutX, layoutZ, layoutYaw] = getGarageWorkshopLayoutPose(getGarageVariant(variantId));
+      const c = Math.cos(layoutYaw), sn = Math.sin(layoutYaw);
+      const lampX = layoutX + VERDANT_K2_WORK_LIGHT.x * c + VERDANT_K2_WORK_LIGHT.z * sn;
+      const lampZ = layoutZ - VERDANT_K2_WORK_LIGHT.x * sn + VERDANT_K2_WORK_LIGHT.z * c;
+      fill.position.set(-lampX, VERDANT_K2_WORK_LIGHT.y, -lampZ);
     }
     architecture.group.visible = !isVerdant;
     group.userData.garageSceneMode = isVerdant ? 'verdant-workshop' : 'authentic-scene-pack';
@@ -1429,63 +1817,69 @@ export function createGarageStage(
     requestRender();
   };
 
-  const setVariant = (variantId: string): string => {
-    const variant = getGarageVariant(variantId);
-    const presentationGeneration = ++variantPresentationGeneration;
+  // The variant's own look: the floor, wall, podium and lamp tints. Applied only with its scene (2026-11-02 audit,
+  // 06-ui-3 #7: they used to change at the request, over the old pack, for the whole decode, and stayed after a failed
+  // reveal).
+  const applyVariantTints = (variant: ReturnType<typeof getGarageVariant>): void => {
     const neutral = new THREE.Color(0xffffff);
-    group.userData.garageVariantId = variant.id;
-    group.userData.garageMapId = variant.mapId;
     // Canvas albedo already carries the grime and corrugation. Blend the
     // location hue toward neutral before multiplication so climate identity
     // reads without crushing wall detail into black.
     floorMat.color.setHex(variant.floorTint).lerp(neutral, 0.42);
     wallMat.color.setHex(variant.wallTint).lerp(neutral, 0.34);
     const platformEdge = new THREE.Color(variant.accent).lerp(neutral, 0.12);
+    // outdoors the turntable's hazard band is worn paint, not a lit saturated stripe (the re-judge, 2026-10-15: "the cyan
+    // and black hazard ring is saturated; desaturate it to worn paint"): half the accent's saturation, a little darker,
+    // a third of the glow; Verdant's hall keeps its own
+    let edgeGlow = 1;
+    if (variant.id !== 'verdant_motor_pool') {
+      const hsl = { h: 0, s: 0, l: 0 };
+      platformEdge.getHSL(hsl);
+      platformEdge.setHSL(hsl.h, hsl.s * 0.5, hsl.l * 0.86);
+      edgeGlow = 0.35;
+    }
     podTopMat.color.setHex(variant.platformTint);
     podSideMat.color.copy(platformEdge);
-    podSideMat.emissive.copy(platformEdge);
-    rimRingMat.emissive.copy(platformEdge);
+    podSideMat.emissive.copy(platformEdge).multiplyScalar(edgeGlow);
+    rimRingMat.emissive.copy(platformEdge).multiplyScalar(edgeGlow);
     lampMat.color.setHex(variant.lightTint);
     lensMat.emissive.setHex(variant.lightTint);
+  };
+  // Keep the complete previous scene visible while the one requested pack
+  // decodes and uploads offscreen. The visual handoff is atomic: no white
+  // clear frame, missing horizon, or half-compiled material can appear, and
+  // the tints, scene mode and variant name change together (garageVariantReveal.ts).
+  const variantReveal = createGarageVariantReveal<GarageArchitectureStats>({
+    whenReady: () => architecture.whenReady(),
+    reveal: (variantId, stats, attempt) => {
+      const variant = getGarageVariant(variantId);
+      group.userData.garageVariantId = variant.id;
+      group.userData.garageMapId = variant.mapId;
+      applyVariantTints(variant);
+      applyVariantSceneMode(variant.id, stats);
+      if (attempt > 0) {
+        group.userData.garageArchitectureError = '';
+        group.userData.garageArchitectureAttempts = attempt;
+      }
+    },
+    // Preserve the last complete Garage instead of exposing the clear
+    // color. Diagnostics retain the failure so a later selection can
+    // retry rather than silently declaring the empty frame ready.
+    fail: (_variantId, error, attempts) => {
+      group.userData.garageArchitectureError = error;
+      group.userData.garageArchitectureAttempts = attempts;
+      requestRender();
+    },
+    wait: waitForEnvironmentRetry,
+    attempts: ENVIRONMENT_REVEAL_ATTEMPTS,
+  });
+
+  const setVariant = (variantId: string): string => {
+    const variant = getGarageVariant(variantId);
+    group.userData.garageVariantRequested = variant.id;
     const architectureStats = architecture.setVariant(variant);
     const isVerdant = variant.id === 'verdant_motor_pool';
-    if (isVerdant || architectureStats.ready) {
-      applyVariantSceneMode(variant.id, architectureStats);
-    } else {
-      // Keep the complete previous scene visible while the one requested pack
-      // decodes and uploads offscreen. The visual handoff is atomic: no white
-      // clear frame, missing horizon, or half-compiled material can appear.
-      queueMicrotask(() => {
-        if (presentationGeneration !== variantPresentationGeneration) return;
-        void (async () => {
-          let lastError = '';
-          for (let attempt = 0; attempt < ENVIRONMENT_REVEAL_ATTEMPTS; attempt += 1) {
-            try {
-              const readyStats = await architecture.whenReady();
-              if (presentationGeneration !== variantPresentationGeneration) return;
-              if (readyStats.ready) {
-                applyVariantSceneMode(variant.id, readyStats);
-                group.userData.garageArchitectureError = '';
-                group.userData.garageArchitectureAttempts = attempt + 1;
-                return;
-              }
-            } catch (error) {
-              lastError = error instanceof Error ? error.message : String(error);
-            }
-            if (presentationGeneration !== variantPresentationGeneration) return;
-            if (attempt + 1 < ENVIRONMENT_REVEAL_ATTEMPTS) {
-              await waitForEnvironmentRetry(attempt);
-            }
-          }
-          // Preserve the last complete Garage instead of exposing the clear
-          // color. Diagnostics retain the failure so a later selection can
-          // retry rather than silently declaring the empty frame ready.
-          group.userData.garageArchitectureError = lastError || 'environment did not become ready';
-          group.userData.garageArchitectureAttempts = ENVIRONMENT_REVEAL_ATTEMPTS;
-          requestRender();
-        })();
-      });
-    }
+    variantReveal.request(variant.id, isVerdant || architectureStats.ready ? architectureStats : null);
     return variant.id;
   };
   setVariant(initialVariantId);
@@ -1500,7 +1894,12 @@ export function createGarageStage(
       return architecture.prepareVariant(getGarageVariant(variantId));
     },
     stats: () => architecture.stats(),
+    /** (garage-env-276) the showroom camera's spring arm: the free share of the look-to-eye segment. */
+    cameraClearance: (look: THREE.Vector3, eye: THREE.Vector3, marginM?: number) => architecture.cameraClearance(look, eye, marginM),
     dispose() {
+      // (06-ui-3 #7) a reveal or an idle platform slice in flight stops here
+      stageDisposed = true;
+      variantReveal.dispose();
       architecture.dispose();
       for (const o of disposables) if (o && o.dispose) o.dispose();
     },

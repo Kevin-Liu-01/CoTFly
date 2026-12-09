@@ -18,8 +18,8 @@
 //   node tools/loading-budget-probe.mjs --stall-limit 500
 //   node tools/loading-budget-probe.mjs --mode battle --garage-dwell 14000
 //   node tools/loading-budget-probe.mjs --mode battle --maps random --battle-intent-dwell 1200
-//   node tools/loading-budget-probe.mjs --mode tank-switch --tank-ids merkava1b,merkava3d
-//   node tools/loading-budget-probe.mjs --mode tank-switch --tank-ids m1a2,t90m --tank-intent-dwell 150
+//   node tools/loading-budget-probe.mjs --mode tank-switch --tank-ids merkava1b,merkava3_baz
+//   node tools/loading-budget-probe.mjs --mode tank-switch --tank-ids m1a1_abrams_hc,t90am --tank-intent-dwell 150
 //   node tools/loading-budget-probe.mjs --serve dev --mode studio
 
 // Exit 0 means every measured path completed in strictly less than the load
@@ -27,6 +27,9 @@
 // load time and loading-screen responsiveness are intentionally separate
 // contracts: a fast load with a frozen progress screen is still a failure.
 
+import { eachBrowserChunk } from './browser-id-chunks.mjs';
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { assertAutomationPath, requestAutomationPath, waitForBootLoaded } from './game-readiness.mjs';
 import { build, createServer, preview } from 'vite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import os, { tmpdir } from 'node:os';
@@ -57,7 +60,7 @@ const serveMode = option('serve', 'production');
 const deviceTier = option('tier', 'desktop');
 const garageDwellMs = Math.max(0, Number(option('garage-dwell', '0')) || 0);
 const battleIntentDwellMs = Math.max(0, Number(option('battle-intent-dwell', '0')) || 0);
-const battleSpecOption = option('battle-spec', 'm1a2');
+const battleSpecOption = option('battle-spec', 'm1a1_abrams_hc');
 const requestedTankIds = option('tank-ids', 'all');
 const tankIntentDwellMs = Math.max(0, Number(option('tank-intent-dwell', '0')) || 0);
 const modes = new Set([
@@ -191,11 +194,13 @@ console.log(`[loading-budget] strict budget <${limitMs} ms; maps=${maps.join(','
 console.log(`[loading-budget] battle click-to-control budget <${rolloutLimitMs} ms`);
 console.log(`[loading-budget] transition frame-gap budget <${stallLimitMs} ms`);
 
-const browser = await puppeteer.launch({
+const LAUNCH_OPTIONS = {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
-});
-const ownBrowserPid = browser.process()?.pid || 0;
+};
+// The tank-switch chunks replace this browser with one of their own (measureTankSwitches).
+let browser = await launchGuardedBrowser(puppeteer, LAUNCH_OPTIONS);
+let ownBrowserPid = browser.process()?.pid || 0;
 sampleGpuContention(ownBrowserPid);
 const contentionSampler = setInterval(() => {
   load1Max = Math.max(load1Max, os.loadavg()[0]);
@@ -308,15 +313,11 @@ async function openPage(search = '', { transitions = false } = {}) {
     };
   }, Math.min(50, stallLimitMs));
   if (transitions) {
-    // The app intentionally skips presentation fades under webdriver. These
-    // scenarios measure the real player-facing transition, while nosplash=1
-    // still bypasses only the initial keypress gate.
-    await page.evaluateOnNewDocument(() => {
-      Object.defineProperty(Navigator.prototype, 'webdriver', {
-        configurable: true,
-        get: () => false,
-      });
-    });
+    // The app intentionally skips presentation fades on the harness path. These
+    // scenarios measure the real player-facing transition (the player's path,
+    // src/app/automationPath.ts), while nosplash=1 still bypasses only the
+    // initial keypress gate.
+    await requestAutomationPath(page, 'player');
   }
   await page.setViewport(deviceTier === 'mobile'
     // Loading throughput is compared at one physical pixel per CSS pixel.
@@ -350,8 +351,10 @@ async function openPage(search = '', { transitions = false } = {}) {
   await page.goto(`${baseUrl}${search}`, {
     waitUntil: 'domcontentloaded', timeout: pageTimeoutMs,
   });
-  await page.waitForFunction('window.__GAME_READY === true', { timeout: pageTimeoutMs });
+  await waitForBootLoaded(page, { timeout: pageTimeoutMs });
   const readyWallMs = Date.now() - startedAt;
+  // (2026-11-02 audit S3) the fades are measured on the player's path, or the scenario fails by name
+  if (transitions) await assertAutomationPath(page, 'player', { label: `loading-budget-probe ${search || '/'}` });
   return { context, page, errors, readyWallMs };
 }
 
@@ -585,11 +588,11 @@ const SCENE_LOAD_FIXTURE = {
   map: 'desert',
   seed: 5000,
   actors: [
-    { id: 't90m', name: 'shooter', pos: [-26, -14], facingDeg: 60,
+    { id: 't90am', name: 'shooter', pos: [-26, -14], facingDeg: 60,
       turretDeg: 0, gunDeg: 1.5, camo: 'desert', state: 'intact', smoking: true },
-    { id: 'tiger1', name: 'victim', pos: [26, 16], facingDeg: 285,
+    { id: 'kv2', name: 'victim', pos: [26, 16], facingDeg: 285,
       turretDeg: -20, gunDeg: 0, state: 'intact' },
-    { id: 'm4a3e8', name: 'wreck', pos: [10, -26], facingDeg: 152,
+    { id: 'centurion5_2', name: 'wreck', pos: [10, -26], facingDeg: 152,
       turretDeg: 35, gunDeg: -4, state: 'wrecked-burnt', stateAgeS: 240 },
   ],
   effects: [
@@ -688,7 +691,7 @@ async function measureTransitionsAndRematch() {
   try {
     await resetStalls(battlePage.page, 'battle-entry:urban');
     const entryStartedAt = Date.now();
-    await battlePage.page.evaluate(() => window.__DEBUG.beginBattleEntry('m1a2', 'urban'));
+    await battlePage.page.evaluate(() => window.__DEBUG.beginBattleEntry('m1a1_abrams_hc', 'urban'));
     await battlePage.page.waitForFunction(
       'window.__BATTLE_COUNTDOWN_WARM?.done === true', { timeout: pageTimeoutMs },
     );
@@ -744,10 +747,10 @@ async function measureTransitionsAndRematch() {
       errors: battlePage.errors.splice(0),
     });
 
-    await resetStalls(battlePage.page, 'battle-rematch:urban:leo2a7v');
+    await resetStalls(battlePage.page, 'battle-rematch:urban:leo2_improved');
     const rematch = await battlePage.page.evaluate(async () => {
       const startedAt = performance.now();
-      await window.__DEBUG.beginBattleEntry('leo2a7v', 'urban');
+      await window.__DEBUG.beginBattleEntry('leo2_improved', 'urban');
       return {
         ms: performance.now() - startedAt,
         phase: window.__DEBUG.game.phase,
@@ -821,16 +824,37 @@ async function measureTransitionsAndRematch() {
 }
 
 async function measureTankSwitches() {
-  const opened = await openPage(`?nosplash=1&tier=${deviceTier}&gfxreset=1`);
+  const listing = await openPage(`?nosplash=1&tier=${deviceTier}&gfxreset=1`);
+  let ids;
   try {
-    const availableIds = await opened.page.evaluate(() => [
+    const availableIds = await listing.page.evaluate(() => [
       ...document.querySelectorAll('.cot-card[data-spec-id]'),
     ].map((card) => card.dataset.specId));
-    const ids = requestedTankIds === 'all'
+    ids = requestedTankIds === 'all'
       ? availableIds
       : requestedTankIds.split(',').map((id) => id.trim()).filter(Boolean);
     const missing = ids.filter((id) => !availableIds.includes(id));
     if (missing.length) throw new Error(`Unknown tank id(s): ${missing.join(', ')}`);
+  } finally {
+    await closePage(listing);
+  }
+  // Tank switch runs last: the shared browser closes, and each chunk of the cards gets a fresh browser and Garage
+  // session of its own (tools/browser-id-chunks.mjs), where each switch is measured as before.
+  await browser.close();
+  await eachBrowserChunk('tools/loading-budget-probe.mjs', ids, async (chunk, { launch }) => {
+    browser = await launch(puppeteer, LAUNCH_OPTIONS);
+    ownBrowserPid = browser.process()?.pid || 0;
+    try {
+      await measureTankSwitchChunk(chunk);
+    } finally {
+      await browser.close();
+    }
+  });
+}
+
+async function measureTankSwitchChunk(ids) {
+  const opened = await openPage(`?nosplash=1&tier=${deviceTier}&gfxreset=1`);
+  try {
     for (const id of ids) {
       await resetStalls(opened.page, `tank-switch:${id}`);
       if (tankIntentDwellMs > 0) {
@@ -891,7 +915,7 @@ try {
   clearInterval(contentionSampler);
   load1Max = Math.max(load1Max, os.loadavg()[0]);
   sampleGpuContention(ownBrowserPid);
-  await browser.close();
+  if (browser.connected) await browser.close();
   if (typeof server.close === 'function') await server.close();
   else await new Promise((resolve) => server.httpServer.close(resolve));
   if (distDir) await rm(distDir, { recursive: true, force: true });

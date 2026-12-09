@@ -2,18 +2,20 @@
 // This closes the blind spot in networkidle-based probes: hidden asset warming
 // used to produce repeated 100-400 ms frames after the playable UI appeared.
 // Usage: node tools/garage-entry-performance-probe.mjs --url=http://127.0.0.1:4178
+import { launchGuardedBrowser } from './browser-launch.mjs';
 import puppeteer from 'puppeteer';
+import { BOOT_LOADED_EXPRESSION } from './game-readiness.mjs';
 
 const argv = process.argv.slice(2);
 const option = (name, fallback = '') => {
   const direct = argv.find((arg) => arg.startsWith(`--${name}=`));
   return direct ? direct.slice(name.length + 3) : fallback;
 };
-const baseUrl = option('url', 'http://127.0.0.1:4178').replace(/\/$/, '');
+const baseUrl = option('url', process.env.COT_PREVIEW_URL || 'http://127.0.0.1:4178').replace(/\/$/, '');
 const cpuRate = Math.max(1, Number(option('cpu-rate', '4')) || 4);
 const sampleMs = Math.max(1_000, Number(option('sample-ms', '5000')) || 5_000);
 const gate = !argv.includes('--no-gate');
-const browser = await puppeteer.launch({
+const browser = await launchGuardedBrowser(puppeteer, {
   headless: 'new',
   args: ['--use-gl=angle', '--enable-webgl', '--no-sandbox', '--disable-dev-shm-usage'],
 });
@@ -68,7 +70,7 @@ try {
   await page.goto(`${baseUrl}/?nosplash=1&nohero=1`, {
     waitUntil: 'domcontentloaded', timeout: 60_000,
   });
-  await page.waitForFunction(() => window.__GAME_READY === true && window.__GARAGE_WORKSHOP,
+  await page.waitForFunction(`${BOOT_LOADED_EXPRESSION} && !!window.__GARAGE_WORKSHOP`,
     { timeout: 60_000 });
   const ready = await page.evaluate(() => ({
     at: performance.now(),

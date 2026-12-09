@@ -3,9 +3,10 @@
 // registered tank fail the release gate until that output is generated.
 
 import { flagIconCode } from '../ui/flagCodes.ts';
-import { tankTier, tierNumeral } from './tier.ts';
+import { displayTier, tierNumeral } from '../techTree/tiers.ts';
 import { tankLabelRecord } from './tankLabels.ts';
 import { vehicleMarkingRecord } from './vehicleMarkings.ts';
+import type { ExternalWeaponStock } from '../sim/armor.ts';
 
 type NumericPoint = Array<number | null>;
 type NumericPointSource = readonly (number | null)[] | null | undefined;
@@ -47,7 +48,7 @@ interface AssetMuzzleSpec {
   z?: number;
 }
 
-export interface TankAssetSpec {
+interface TankAssetSpec {
   id: string;
   name?: string | null;
   nation: string;
@@ -60,10 +61,12 @@ export interface TankAssetSpec {
   };
   gun?: {
     caliberMm?: number | null;
+    fixedLaunchCanisters?: boolean;
     muzzles?: readonly AssetMuzzleSpec[];
     shells?: readonly AssetShellSpec[];
   };
   armor?: {
+    externalWeapons?: readonly ExternalWeaponStock[];
     turretPivot?: NumericPointSource;
     hullPlates?: readonly AssetPlateSpec[];
     turretPlates?: readonly AssetPlateSpec[];
@@ -90,7 +93,7 @@ interface GeometryObjectLike {
   count?: number;
 }
 
-export interface GeometryRootLike {
+interface GeometryRootLike {
   updateMatrixWorld(force: boolean): void;
   traverse(visitor: (object: GeometryObjectLike) => void): void;
 }
@@ -105,18 +108,25 @@ export const TANK_ASSET_VIEWS = Object.freeze({
   side: Object.freeze({ suffix: 'side', ext: 'webp', width: 512, height: 256, role: 'side view' }),
   topSilhouette: Object.freeze({ suffix: 'top_silhouette', ext: 'png', width: 128, height: 128, role: 'top silhouette' }),
   sideSilhouette: Object.freeze({ suffix: 'side_silhouette', ext: 'png', width: 256, height: 128, role: 'side silhouette' }),
-  armorSide: Object.freeze({ suffix: 'armor_side', ext: 'png', width: 512, height: 256, role: 'penetration/armor diagram' }),
-  modulesSide: Object.freeze({ suffix: 'modules_side', ext: 'png', width: 512, height: 256, role: 'module diagram' }),
-  crewSide: Object.freeze({ suffix: 'crew_side', ext: 'png', width: 512, height: 256, role: 'crew diagram' }),
+  // 253: the technical diagrams render at 2x with no text (their labels are DOM text from technicalLabelsFile)
+  armorSide: Object.freeze({ suffix: 'armor_side', ext: 'webp', width: 1024, height: 512, role: 'penetration/armor diagram' }),
+  modulesSide: Object.freeze({ suffix: 'modules_side', ext: 'webp', width: 1024, height: 512, role: 'module diagram' }),
+  crewSide: Object.freeze({ suffix: 'crew_side', ext: 'webp', width: 1024, height: 512, role: 'crew diagram' }),
   markings: Object.freeze({ suffix: 'markings', ext: 'png', width: 256, height: 128, role: 'national insignia and tactical designation' }),
 });
 
-export type TankAssetView = keyof typeof TANK_ASSET_VIEWS;
+type TankAssetView = keyof typeof TANK_ASSET_VIEWS;
 
 export function tankAssetFile(id: string, view: TankAssetView): string {
   const def = TANK_ASSET_VIEWS[view];
   if (!def) throw new Error(`Unknown tank asset view: ${view}`);
   return `${id}_${def.suffix}.${def.ext}`;
+}
+
+/** The technical diagrams' label sidecar (schema 1, src/ui/technicalDiagramLabels.ts): written with any of the three
+ * diagram views and recorded beside them as the tank's `technicalLabels` asset. */
+export function technicalLabelsFile(id: string): string {
+  return `${id}_technical.json`;
 }
 
 export function requiredTankAssetFiles(id: string): Record<TankAssetView, string> {
@@ -127,8 +137,10 @@ export function requiredTankAssetFiles(id: string): Record<TankAssetView, string
 
 /** Number of independently visible muzzle bore/rim pairs required by a
  * vehicle's declared gun plant. Most tanks have one; twin autocannon profiles
- * publish one local muzzle axis per barrel. */
+ * publish one local muzzle axis per barrel. Sealed missile canisters retain
+ * firing axes but have no cannon bore. */
 export function expectedMuzzleBoreCount(spec: TankAssetSpec): number {
+  if (spec?.gun?.fixedLaunchCanisters === true) return 0;
   const muzzles = spec?.gun?.muzzles;
   return Array.isArray(muzzles) && muzzles.length ? muzzles.length : 1;
 }
@@ -185,7 +197,8 @@ export function tankAssetMetadata(spec: TankAssetSpec) {
     nation: spec.nation,
     countryCode: flagIconCode(spec.nation),
     era: spec.era,
-    tier: tankTier(spec.id),
+    // the shown tier (253: the technical diagrams' rasters carry no text; their header reads this record)
+    tier: displayTier(spec.id),
     tierNumeral: tierNumeral(spec.id),
     dimensionsM: {
       hullLength: rounded(Number(spec.dims && spec.dims.hullLengthM)),
@@ -205,6 +218,11 @@ export function tankAssetMetadata(spec: TankAssetSpec) {
     },
     armor: {
       schemaVersion: 3,
+      ...(armor.externalWeapons?.length ? { externalWeapons: armor.externalWeapons.map(part => ({
+        module: part.module, turretLocal: part.turretLocal, gunFollow: part.gunFollow,
+        min: point3(part.min), max: point3(part.max), physicalMm: part.plates[0]?.physicalMm,
+        surfaceFingerprint: metadataFingerprint(part.plates),
+      })) } : {}),
       turretPivot: point3(armor.turretPivot) || [0, 0, 0],
       plates: [
         ...(armor.hullPlates || []).map((plate, index) => plateMetadata(plate, false, index)),
@@ -237,11 +255,53 @@ export function metadataFingerprint(metadata: object | null): string {
 /** Geometry fingerprint used by both generator and release gate. Mesh order is
  * normalized so harmless scene traversal order changes do not stale assets. */
 export function geometryFingerprint(root: GeometryRootLike): string {
+  return meshFingerprint(root, false);
+}
+
+/**
+ * The rendered-asset staleness key (244, the icon manifest's `geometryHash` and the hero cards' `in`/`audit`): the
+ * geometry fingerprint of only what a colour camera can draw. A mesh counts when it and every ancestor are shown, it
+ * sits on the camera's layer 0 and one of its materials is visible and writes colour; shadow-only proxies, hidden
+ * meshes and interior fills cannot move a pixel of an icon or a hero card, so their changes no longer stale them. Crew
+ * volumes and crew seats are combat-anatomy data, never meshes: crew-fit work cannot move this key either.
+ *
+ * The browser is the only writer of this key (tools/icons-page.html, tools/hero-cards-page.html and the fleet asset check).
+ * A Node build of the same tank is not bit-identical everywhere: Node 24's V8 (13.6) and the capture Chrome's (151)
+ * round Math.sin/cos/tan/atan2/exp/log/cbrt/... differently in the last bit (measured 2026-10-24: 3-18 % of inputs;
+ * pow, sqrt and hypot agree), and near-degenerate geometry amplifies a last bit. In the measurement, the M1A2 family's
+ * turretEquipment ring triangulated differently (same vertex count, ~100 vertices re-ordered or re-paired), and one
+ * entry of t80u_kursk's smoke-bank world matrix differed. At 248, 216 of 221 tanks are bit-identical in both and those
+ * 5 are not. A Node-side fingerprint is advisory: it may move a key only where its full fingerprint equals a key the
+ * page wrote (every mesh identical). Otherwise re-render, or run genIcons --metadata-only, in the page.
+ */
+export function exteriorFingerprint(root: GeometryRootLike): string {
+  return meshFingerprint(root, true);
+}
+
+type FingerprintMesh = {
+  visible?: boolean;
+  parent?: FingerprintMesh | null;
+  layers?: { mask: number };
+  material?: { visible?: boolean; colorWrite?: boolean } | Array<{ visible?: boolean; colorWrite?: boolean }>;
+  userData?: { interiorFill?: boolean };
+};
+
+function cameraDraws(object: FingerprintMesh): boolean {
+  for (let node: FingerprintMesh | null | undefined = object; node; node = node.parent) if (node.visible === false) return false;
+  if (object.layers && (object.layers.mask & 1) === 0) return false;
+  const materials = Array.isArray(object.material) ? object.material : [object.material];
+  return materials.some((material) => !!material && material.visible !== false && material.colorWrite !== false);
+}
+
+function meshFingerprint(root: GeometryRootLike, exteriorOnly: boolean): string {
   root.updateMatrixWorld(true);
   const digests: number[] = [];
   const instance = new Float32Array(16);
   root.traverse((object) => {
     if (!(object.isMesh || object.isInstancedMesh) || !object.geometry || !object.geometry.getAttribute) return;
+    // generated interior fills (interiorFills.ts) are not authored geometry: the original-model receipts ignore them
+    if ((object as { userData?: { interiorFill?: boolean } }).userData?.interiorFill) return;
+    if (exteriorOnly && !cameraDraws(object as unknown as FingerprintMesh)) return;
     const position = object.geometry.getAttribute && object.geometry.getAttribute('position');
     if (!position || !position.array) return;
     let hash = fnvBytes(0x811c9dc5, new Uint8Array(position.array.buffer, position.array.byteOffset, position.array.byteLength));

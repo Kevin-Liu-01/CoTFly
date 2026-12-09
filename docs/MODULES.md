@@ -100,12 +100,25 @@ as a damaged gun and a red gun mount prevents its casemate weapon from firing.
   capsules, or elliptic cylinders. Long volumes are segmented across adjacent
   shell cells and seated inside their convex component, eliminating false AABB
   corner hits and internal volumes exposed through empty air.
+- **The turret ring on the turret's axis** (240, 2026-10-22): the hull's
+  calibration maps the authored ring box with the hull's plates, and on 211 of
+  217 turreted tanks that carried it off the drawn ring (median 0.16 m, up to
+  1.65 m on the AFT-10). `alignTurretRing` keeps the box's calibrated size and
+  centres it on the drawn ring: the calibration's `turretRing` receipt (the
+  rig_turret seat and the deck round the race, where `turretSeatRace.ts` draws
+  the race and a wreck seats its plate) where the generator publishes one, else
+  the turret pivot, where the builder seats `rig_turret`
+  (measured into the calibration's `rig`, 276), at the calibrated
+  turret bottom. The precise shapes, seated inside the shell cells after it,
+  keep their volume-weighted centre within 5.5 cm of the axis (median 1 mm);
+  on a receipt's deck they sit under the hull's closed armour, their top at its
+  roof. `combatAnatomyAudit` pins the box on the drawn ring's axis for every tank.
 - **Hand-authored layouts**: foundational and modern vehicles still own the
   semantic location and articulation frame (`turretLocal`) of each system;
   the finalizer changes collision representation, not module identity.
 - **Parametric expansion template**: additional first-party vehicles
-  (`communityArmor` is the retained helper name in specs.ts and its userdrops
-  mirror) derive every box from `spec.dims` —
+  (`communityArmor` is the retained helper name in specs.ts)
+  derive every box from `spec.dims` —
   rear-half engine, mid fuel, center-forward ammo, ring band at the roof.
 - **Donor copies re-fitted to dims** (module_hitbox r1): derived variants
   (`additionalFleetSpecs.ts` and `classicFleetSpecs.ts`) copy a donor spec and
@@ -114,17 +127,31 @@ as a damaged gun and a red gun mount prevents its casemate weapon from firing.
   per-axis affine scale of plates/authoring bounds/pivots/barrel. Before the fit the
   m60a1 carried Leopard-1-sized armor 1.2 m shorter and 0.23 m narrower than
   its rendered hull: shots at the rendered turret resolved as air. The
-  geometry gate pins visuals to `spec.dims`, so dims are the shared truth for
+  tank-generation geometry gate pins visuals to `spec.dims`, so dims are the shared truth for
   both visual and armor envelope.
 - Published `heightM` may include external sights, weapons and antennas. Those
   are never allowed to stretch the base shell; structural cupolas and hatches
   receive their own exact convex cells, while equipment remains external.
+- **A gun fixed in the hull is the gun** (259): the Strv 103 family's `hullGun`
+  stays out of the hull shell and its calibration, and the barrel is traced as
+  `armor.gunBarrel`. Inside the shell it plated the barrel as glacis to the
+  muzzle, bridged the nose to the tube with a convex face in air and stretched
+  the calibrated zones ~1.9 m forward, so the 103A's nose took side-armour labels
+  and its centre-mass shot met the wedge only through a gap mid-hull.
+  `fleetBalance` shoots each siege hull at its shell's mid-height: the wedge is the
+  first plate met, and a shot across the barrel meets no plate.
+- **A donor's drawn core measures with the donor's ring** (259): the ring
+  receipt's radius hint comes from the combat ring module, so a variant drawing
+  its donor's exact hull and turret (the PT-91M: `hullG.userData.pt91mDonor`)
+  measures with the donor's, and its seated turret is the donor's byte for byte.
 
 ## Probes / gates
 
-- `node src/vehicles/combatAnatomy.selftest.mjs` — fleet-wide generated-data
-  gate: all 123 playable tanks, exact roof structures, supported smooth shapes,
-  internal-shape containment, and deterministic front/side/top seam rays.
+- `node src/vehicles/fleetPassDefault.selftest.mjs` — fleet-wide generated-data
+  gate (the combat-anatomy audit, `combatAnatomyAudit.test-support.mjs`, beside the
+  marking, asset and mudguard audits on the same default build): every playable
+  tank, exact roof structures, supported smooth shapes, internal-shape
+  containment, and deterministic front/side/top seam rays.
 - `node tools/module-hit-probe.mjs` — legacy targeted pure-sim probe (all roster
   ~2 s). Structural containment, scripted mega-pen shots through every
   internal module volume from its own side / long axis / top (the right module
@@ -145,14 +172,23 @@ as a damaged gun and a red gun mount prevents its casemate weapon from firing.
 
 ## Presentation contracts
 
-- Scoped armor flashlight (`game/armorAimOverlay.ts`): default-on, optional in
+- Scoped armor flashlight (`game/armorAimOverlay.ts`): default-off, enabled in
   Gameplay → Interface, and visible only in the gunner scope on an already
-  spotted live target. It renders the same closed collision faces used by
-  combat and colors them continuously red → amber → green by the selected
+  spotted live target. Since 262 it is paint, as camo is: the vehicle's own
+  armour, fitting and dark-part paint takes, per fragment, the colour of the
+  armour zone it lies in (`vehicles/materials.ts` ARMOR_PAINT on the burn
+  hook: the authored plate it lies nearest, inside whose outline and facing its
+  way, in the hull or turret frame), red → amber → green by the selected
   shell's real layered penetration estimate (distance, angle, normalization,
-  ricochet, ERA, tracks and spaced armor included). Sampling is spread across
-  48-face frame batches to avoid periodic render stalls; battle exit disposes
-  every generated buffer.
+  ricochet, ERA, tracks and spaced armor included), blended from up to three
+  samples on the collision faces the authority gives each plate. Sampling is
+  spread across 48-query frame batches to avoid periodic render stalls; battle
+  exit releases every zone table. Since 267 a round whose face's plate cannot
+  meet it (a front-top bevel scored to the roof, met level) reads the plate
+  across its path as a hit on that plate, its angle and ricochet test
+  (`sim/armor.ts` plateAlongShot); the paint follows, a whole
+  panel through a row the overlay resolves per view, a split one among its
+  zones per fragment.
 - Damage panel (`ui/damagePanel.ts`): reads CombatState directly per frame;
   exact module and crew volume centers project through their authored hull or
   turret frame before a tightly source-bounded screen-space collision pass.

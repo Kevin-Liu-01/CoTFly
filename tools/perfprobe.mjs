@@ -1,11 +1,12 @@
-import { acquireCaptureLock as acquireLock, refreshCaptureLock, releaseCaptureLock as releaseLock } from './capture-lock.mjs';
+import { launchGuardedBrowser } from './browser-launch.mjs';
+import { openCaptureHold } from './capture-hold.mjs';
 // Performance probe harness (perf engineer tooling).
 // Usage: node tools/perfprobe.mjs [--seconds 60] [--width 1920] [--height 1080]
 //        [--dsf 1|2] [--out file] [--preset low|medium|high|ultra] [--dump file]
 //        [--note tag] [--no-trend] [--roster random|id1,id2,...]
 //        [--map verdant|desert|winter|urban] [--scene battle|garage] [--breakdown]
 //        [--tier desktop|mobile] [--mobile-preset mobile-low|mobile|mobile-high]
-//        [--fps-target 60|120] [--msaa 0|2|4] [--entry player|sync]
+//        [--fps-target 60|120] [--msaa 0|2|4] [--entry player|sync] [--night]
 //        [--production] [--dist=/path/to/existing/build] [--early-window] [--native-cadence]
 //        [--camera-input] [--profile-window --out=/absolute/report.json]
 //        [--draw-attribution --out=/absolute/report.json]
@@ -50,6 +51,7 @@ import { installPerfDrawAttribution } from './perfprobe-draw-attribution.mjs';
 import { installPerfSchedulerTrace } from './perfprobe-scheduler-trace.mjs';
 import { REFERENCE_MIXED_ROSTER, createPerfRosterRequest, inspectPerfRosterEligibility,
   recordPerfRosterCheckpoint, recordPerfRosterEdges, preservePerfRosterFailure, requirePerfRoster } from './perfprobe-roster.mjs';
+import { readinessExpression, waitForBootLoaded } from './game-readiness.mjs';
 
 // Standalone functions are also exercised in the browser-free focused test.
 function perfModes(args, scene, entry) {
@@ -262,12 +264,9 @@ async function closePerfServer(server) {
 // owners are reaped via kill(pid, 0) liveness, crashed holders via lock
 // mtime staleness, exactly as before.
 
-await acquireLock(15 * 60 * 1000);
-process.on('exit', releaseLock);
-// keep the lock's mtime fresh so a long 60 s certification is never reclaimed
-// as stale by a sibling harness mid-run
-const lockRefresher = setInterval(() => { refreshCaptureLock(); }, 60 * 1000);
-lockRefresher.unref();
+// (2026-11-02 audit U38, round 3) the one hold wrapper keeps the lock fresh through a long certification, owns its
+// cap and signals, and releases it at exit
+const hold = await openCaptureHold({ label: 'perfprobe', timeoutMs: 15 * 60 * 1000 });
 
 const args = process.argv.slice(2);
 function opt(name, fallback) {
@@ -299,6 +298,7 @@ const noTrend = args.includes('--no-trend'); // skip the perf-trend.jsonl append
 // per-frame {t, ms} series for temporal tail bucketing; --note tags the
 // trend row so experiment rows never read as regressions.
 const forcePreset = opt('preset', '');
+const forceNight = args.includes('--night'); // r280: battle times = night only (game/battlePreferences.ts), lamps lit
 const deviceTier = opt('tier', 'desktop');
 if (!['desktop', 'mobile'].includes(deviceTier)) {
   console.error(`[perf] unknown --tier ${deviceTier} (want desktop|mobile)`);
@@ -581,7 +581,7 @@ console.error(`[perf] ${production ? 'production preview' : 'vite dev'} up at ${
 
 const launchArgs = perfBrowserArgs(nativeCadence);
 const launchOptions={headless:'new',args:launchArgs};
-browser = await puppeteer.launch(nativeCadence ? nativeBrowserLaunchOptions(launchOptions) : launchOptions);
+browser = await launchGuardedBrowser(puppeteer, nativeCadence ? nativeBrowserLaunchOptions(launchOptions) : launchOptions);
 const nativeLaunch=nativeCadence ? verifyNativeBrowserLaunch(browser) : null;
 const browserVersion = await browser.version();
 const ownBrowserPid = browser.process() ? browser.process().pid : -1;
@@ -599,12 +599,13 @@ const consoleErrors = [];
 page.on('console', (m) => { if (m.type() === 'error' && !m.text().includes('favicon')) consoleErrors.push(m.text()); });
 page.on('pageerror', (e) => consoleErrors.push(String(e)));
 
-await page.evaluateOnNewDocument((tier, desktopPreset, phonePreset) => {
+await page.evaluateOnNewDocument((tier, desktopPreset, phonePreset, night) => {
   try {
     if (desktopPreset) window.localStorage.setItem('cot.gfxPreset', desktopPreset);
     if (tier === 'mobile') window.localStorage.setItem('cot.gfxMobilePreset', phonePreset);
+    if (night) window.localStorage.setItem('cot.battle.times.v2', JSON.stringify(['night']));
   } catch (_) { /* storage can be blocked in hardened browser contexts */ }
-}, deviceTier, forcePreset, mobilePreset);
+}, deviceTier, forcePreset, mobilePreset, forceNight);
 
   const navigationAttempts = [];
   // PERF r3 (harness parity): one retry on navigation/ready timeout with the
@@ -616,7 +617,7 @@ await page.evaluateOnNewDocument((tier, desktopPreset, phonePreset) => {
   for (let attempt = 0; ; attempt++) {
     try {
       await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 90000 });
-      await page.waitForFunction('window.__GAME_READY === true', { timeout: 90000 });
+      await waitForBootLoaded(page, { timeout: 90000 });
       navigationAttempts.push({ attempt: attempt + 1, ready: true });
       break;
     } catch (err) {
@@ -673,12 +674,12 @@ await page.evaluateOnNewDocument((tier, desktopPreset, phonePreset) => {
       await page.evaluate(async (map) => {
         const D = window.__DEBUG;
         D.flags.forceFire = true; // fire whenever reloaded after release
-        await D.beginBattleEntry('m1a2', map);
+        await D.beginBattleEntry('m1a1_abrams_hc', map);
       }, mapId);
     } else {
       await page.evaluate(async (map) => {
         const D = window.__DEBUG;
-        await D.startBattle('m1a2', map);
+        await D.startBattle('m1a1_abrams_hc', map);
         D.flags.forceFire = true;
       }, mapId);
     }
@@ -693,7 +694,7 @@ await page.evaluateOnNewDocument((tier, desktopPreset, phonePreset) => {
       // visible countdown still owns control release. Hold W before that edge.
       if (earlyWindow) await page.keyboard.down('KeyW');
       await page.waitForFunction(
-        'window.__DEBUG.game.phase === "battle" && window.__DEBUG.game.preBattleS <= 0',
+        readinessExpression('controlsReleased'),
         { timeout: 120000 },
       );
     }
@@ -1489,7 +1490,6 @@ await page.evaluateOnNewDocument((tier, desktopPreset, phonePreset) => {
   }
   clearInterval(loadSampler);
   clearInterval(foreignSampler);
-  clearInterval(lockRefresher);
   // A preview owns an HTTP server, not the dev server's close API. Always
   // attempt both releases, including partial acquisition/cleanup failures.
   for (const close of [() => browser?.close(), () => server && closePerfServer(server)]) {
@@ -1499,7 +1499,7 @@ await page.evaluateOnNewDocument((tier, desktopPreset, phonePreset) => {
   // Browser closure wakes any in-flight CDP dispatch; join the owned input job
   // before releasing the shared capture lease, including sampler failures.
   if (cameraJob) await cameraJob;
-  releaseLock();
+  await hold.release();
 }
 
 if (report) {

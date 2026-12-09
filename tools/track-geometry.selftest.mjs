@@ -70,9 +70,10 @@ for (const [id, definition] of Object.entries(TRACK_PATTERN_DEFINITIONS)) {
   const triangles = shoe.index ? shoe.index.count / 3 : shoe.getAttribute('position').count / 3;
   const simplifiedTriangles = simplified.index
     ? simplified.index.count / 3 : simplified.getAttribute('position').count / 3;
-  assert.ok(bounds.max.y - bounds.min.y >= 0.20,
+  // fleet-standard shoe stack (2026-09-17): pad 0.034–0.040 + web 0.022 + horn 0.070–0.085
+  assert.ok(bounds.max.y - bounds.min.y >= 0.12,
     `${id}: integrated shoe needs real pad, web and guide-horn depth`);
-  assert.ok((bounds.max.z - bounds.min.z) / 0.165 >= definition.padCoverage,
+  assert.ok((bounds.max.z - bounds.min.z) / 0.165 >= definition.padCoverage - 1e-6,
     `${id}: broad tread face must fill its authored pitch coverage`);
   assert.ok(bounds.max.x >= 0.58 * 0.48 && bounds.min.x <= -0.58 * 0.48,
     `${id}: transverse pins or shoulders must reach the authored shoe shoulders`);
@@ -105,7 +106,7 @@ for (const [id, definition] of Object.entries(TRACK_PATTERN_DEFINITIONS)) {
       trackTexR: { offset: { y: 0 } },
     },
     hullG: new THREE.Group(),
-    spec: { id: 'm1a2', nation: 'USA' },
+    spec: { id: 'm1a1_abrams_hc', nation: 'USA' },
     q: false,
     geometryReceipt: true,
     disposables: [],
@@ -174,13 +175,13 @@ for (const [id, definition] of Object.entries(TRACK_PATTERN_DEFINITIONS)) {
   assert.ok(pads?.isInstancedMesh, 'procedural gear exposes linked track pads');
   assert.ok(simplifiedPads?.isInstancedMesh,
     'procedural gear exposes the distance-simplified shoe level');
-  assert.equal(simplifiedPads.instanceMatrix, pads.instanceMatrix,
+  assert.ok(simplifiedPads.instanceMatrix === pads.instanceMatrix,
     'shoe LOD levels share one articulated instance transform buffer');
-  assert.equal(simplifiedPads.instanceColor, pads.instanceColor,
+  assert.ok(simplifiedPads.instanceColor === pads.instanceColor,
     'shoe LOD levels share one deterministic per-link color buffer');
   assert.equal(pads.parent?.levels?.[1]?.distance, 55,
     'distance-simplified shoes engage at the reviewed 55 m threshold');
-  assert.equal(P.hullG.getObjectByName('gearTrackInnerLinks'), undefined,
+  assert.ok(P.hullG.getObjectByName('gearTrackInnerLinks') === undefined,
     'connector, pin and guide detail is integrated into the one smart shoe layer');
   const matrix = new THREE.Matrix4();
   const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
@@ -199,6 +200,25 @@ for (const [id, definition] of Object.entries(TRACK_PATTERN_DEFINITIONS)) {
     `individual shoes rotate onto the locally bent run (${maxLoadedPitch.toFixed(3)} rad)`);
   assert.equal(collapsedShoes, 0,
     'covered return runs keep every shoe in the closed physical chain');
+
+  // A hull already parallel to a planar slope needs no extra wheel lift.
+  // Compare the actual wheel instance matrices, including combined tilt/yaw.
+  P.gear.resetPose();
+  const tires = P.hullG.getObjectByName('gearRoadWheelTires');
+  const restWheelMatrices = tires.instanceMatrix.array.slice();
+  for (const yaw of [0, .73, 1.8]) for (const pitch of [-.4, 0, .4]) for (const roll of [-.45, 0, .45]) {
+    P.gear.resetPose();
+    const normal = new THREE.Vector3(0, 1, 0).applyEuler(new THREE.Euler(-pitch, yaw, roll, 'YXZ'));
+    const floor = P.gear.contactGeom.bottomYM;
+    const plane = (x, z) => (floor - normal.x * x - normal.z * z) / normal.y;
+    const pose = { pos: new THREE.Vector3(), yaw, visualPitch: pitch, visualRoll: roll };
+    for (let i = 0; i < 90; i++) P.gear.conform(pose, plane, pitch, roll, 1 / 60);
+    P.gear.update(0, 0);
+    for (let i = 0; i < tires.count; i++) {
+      const lift = tires.instanceMatrix.array[i * 16 + 13] - restWheelMatrices[i * 16 + 13];
+      assert.ok(Math.abs(lift) < .001, `aligned slope cannot lift tracks: yaw ${yaw}, pitch ${pitch}, roll ${roll}: ${lift} m`);
+    }
+  }
   for (const disposable of P.disposables) disposable.dispose?.();
   for (const material of materials) material.dispose();
 }
@@ -270,7 +290,8 @@ for (const [id, definition] of Object.entries(TRACK_PATTERN_DEFINITIONS)) {
 // legacy authored screen stats, honors the hand-override hook, and scales
 // with fitArmorToDims.
 {
-  const { attachTrackShapes, fitArmorToDims } = await import('../src/vehicles/specs.ts');
+  const { fitArmorToDims } = await import('../src/vehicles/specs.ts');
+  const { attachTrackShapes } = await import('../src/vehicles/trackShapes.ts');
   const mkTrackPlate = (name, link) => ({
     name, verts: [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0]],
     physicalMm: 33, keMm: 34, ceMm: 35, kind: 'external', era: null,
@@ -306,4 +327,56 @@ for (const [id, definition] of Object.entries(TRACK_PATTERN_DEFINITIONS)) {
     && armorB.trackShapes[0].x1 === 1.2, 'hand-override hook wins over the derived hulls');
 }
 
-console.log('track-geometry: loop winding, loaded-base profile, integrated detailed shoes, and track-hitbox derivation verified');
+{
+  // ROAD-WHEEL WRAP (owner 2026-09-14: "reseat tracks — cornered track, wheels glitch into tracks").
+  // With the outer road wheels known, the loaded run ends under their axles and the band hugs each
+  // wheel on the way to the end-wheel tangent instead of kinking at an authored contact pin.
+  const wheelZs = [-2.19, -1.46, -0.73, 0, 0.73, 1.46, 2.19];
+  const wheelY = 0.40, wheelR = 0.33, botY = 0.055;
+  const idler = { z: 3.36, y: 0.866, r: 0.292 }, sprocket = { z: -3.33, y: 0.848, r: 0.322 };
+  const endWheels = KIT.endRoadWheels(wheelZs, wheelY, wheelR);
+  assert.deepEqual(endWheels, { front: { z: 2.19, y: 0.40, r: 0.33 }, rear: { z: -2.19, y: 0.40, r: 0.33 } },
+    'endRoadWheels picks the outer stations at the shared axle height');
+  assert.deepEqual(KIT.endRoadWheels([0.5, -0.5], 0.4, 0.3, [0.42, 0.38]).rear, { z: -0.5, y: 0.38, r: 0.3 },
+    'per-station heights (interleaved rigs) feed the outer wheel');
+  const options = {
+    idler, sprocket, botY, topY: 1.2, sag: 0.022,
+    supports: [{ z: -1.8, y: 1.2 }, { z: 0, y: 1.19 }, { z: 1.8, y: 1.2 }],
+    contact: { zF: 2.32, zR: -2.31 },
+  };
+  const legacy = KIT.trackLoopPoints(options);
+  const wrapped = KIT.trackLoopPoints({ ...options, endWheels });
+  const flat = wrapped.filter(([, y]) => Math.abs(y - botY) < 1e-9).map(([z]) => z);
+  assert.ok(Math.abs(Math.max(...flat) - 2.19) < 1e-9 && Math.abs(Math.min(...flat) + 2.19) < 1e-9,
+    'the flat run ends under the outer road-wheel axles, not at the authored contact pins');
+  const seat = wheelY - botY;
+  for (const [axleZ, side] of [[2.19, 'front'], [-2.19, 'rear']]) {
+    let closest = Infinity;
+    for (const [z, y] of wrapped) {
+      if (y - botY < 1e-9 || y > wheelY) continue;
+      if (side === 'front' ? z < 2.19 : z > -2.19) continue;
+      const distance = Math.hypot(z - axleZ, y - wheelY);
+      assert.ok(distance >= seat - 1e-9, `${side}: no ramp point cuts inside the road wheel's band circle (${distance.toFixed(4)} < ${seat})`);
+      closest = Math.min(closest, distance);
+    }
+    // vertices sit on the circumscribed radius (R / cos 3° at most, +0.14 %), so the closest ramp
+    // vertex is within a millimetre of the seat circle and nothing is inside it
+    assert.ok(Math.abs(closest - seat) < 1e-3, `${side}: the ramp leaves the wheel on its own circle (hugs, no corner): ${(closest - seat).toFixed(5)}`);
+  }
+  // graded chords: the first point off the ground sits 1° up the wheel circle
+  const rearFlatIndex = wrapped.findIndex(([z, y]) => Math.abs(y - botY) < 1e-9 && Math.abs(z + 2.19) < 1e-9);
+  const firstUp = wrapped[rearFlatIndex + 1];
+  const firstUpDeg = Math.atan2(firstUp[0] + 2.19, firstUp[1] - wheelY) * 180 / Math.PI;
+  assert.ok(Math.abs(Math.abs(firstUpDeg) - 181) < 1e-6 || Math.abs(Math.abs(firstUpDeg) - 179) < 1e-6,
+    `the first chord off the ground subtends 1° so a rigid shoe barely tilts (${firstUpDeg.toFixed(3)}°)`);
+  // the legacy call is untouched: its flat run still reaches the authored pins
+  const legacyFlat = legacy.filter(([, y]) => Math.abs(y - botY) < 1e-9).map(([z]) => z);
+  assert.ok(legacyFlat.some((z) => Math.abs(z - 2.32) < 1e-9) && legacyFlat.some((z) => Math.abs(z + 2.31) < 1e-9),
+    'without end wheels the contact-pin trapezoid is byte-compatible');
+  // ground-level end wheel: the wrap declines and the run stays flat to the crossing
+  const lowEnd = KIT.trackLoopPoints({ ...options, sprocket: { z: -3.2, y: 0.20, r: 0.20 }, endWheels });
+  const lowFlat = lowEnd.filter(([, y]) => Math.abs(y - botY) < 1e-9).map(([z]) => z);
+  assert.ok(Math.min(...lowFlat) < -2.19 - 0.3, 'a drive at ground level keeps the flat run out to its own crossing');
+}
+
+console.log('track-geometry: loop winding, loaded-base profile, road-wheel wrap, integrated detailed shoes, and track-hitbox derivation verified');

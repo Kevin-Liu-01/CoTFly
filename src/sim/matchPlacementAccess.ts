@@ -1,8 +1,9 @@
 import { createBotNavigationGrid, createDryNavigationView, createNavigationReachability,
-  navigationReachabilityContains } from './botRoutePlanner.ts';
+  navigationReachabilityContains, navigationReachabilityNear } from './botRoutePlanner.ts';
 import { collisionFootprintContainsPoint, type CollisionRecord, type ObstacleQuery } from '../world/collision.ts';
 import type { PlacementAnchors, PlacementPoint, PlacementTerrain } from './matchPlacement.ts';
 
+import * as detMath from './detMath.ts';
 interface AccessWorld {
   heightField: PlacementTerrain;
   obstacles: readonly CollisionRecord[];
@@ -12,6 +13,9 @@ interface AccessWorld {
 const ACCESS_DRIVETRAIN = { enginePowerHp: 900, weightTons: 60,
   terrainResistance: { hard: 1, medium: 1.2, soft: 1.8 } };
 
+/** A world's objective access (its navigation grid, the dry view and both deployments' reachability): the same for every mode. */
+export type ObjectiveAccess = ReturnType<typeof createObjectiveAccess>;
+
 export function createObjectiveAccess(world: AccessWorld, anchors: PlacementAnchors) {
   const field = world.heightField;
   const navigation = createBotNavigationGrid({ heightField: field, queryObstacles: world.queryObstacles,
@@ -19,7 +23,7 @@ export function createObjectiveAccess(world: AccessWorld, anchors: PlacementAnch
   getObstacles: () => world.obstacles as CollisionRecord[] });
   const scratch: CollisionRecord[] = [];
   function connectorClear(from: PlacementPoint, to: PlacementPoint): boolean {
-    const distance = Math.hypot(to.x - from.x, to.z - from.z);
+    const distance = detMath.hypot(to.x - from.x, to.z - from.z);
     const samples = Math.max(1, Math.ceil(distance / 2));
     for (let sample = 0; sample <= samples; sample++) {
       const t = sample / samples, x = from.x + (to.x - from.x) * t, z = from.z + (to.z - from.z) * t;
@@ -34,6 +38,7 @@ export function createObjectiveAccess(world: AccessWorld, anchors: PlacementAnch
   const dryNavigation = createDryNavigationView(navigation, {
     getHeightAt: (x, z) => field.getHeightAt(x, z),
     getWaterMaskAt: (x, z) => field.getWaterMaskAt?.(x, z) ?? 0,
+    ...(field.bridgeDecks ? { bridgeDecks: field.bridgeDecks } : {}),
   }, (x, z) => connectorClear({ x, z }, { x, z }));
   const alpha = createNavigationReachability(dryNavigation, ACCESS_DRIVETRAIN,
     anchors.deployments?.alpha ?? [anchors.alpha], connectorClear);
@@ -41,5 +46,8 @@ export function createObjectiveAccess(world: AccessWorld, anchors: PlacementAnch
     anchors.deployments?.bravo ?? [anchors.bravo], connectorClear);
   return { navigation, dryNavigation, alpha, bravo,
     reachable: (point: PlacementPoint) => navigationReachabilityContains(dryNavigation, alpha, point, connectorClear)
-      && navigationReachabilityContains(dryNavigation, bravo, point, connectorClear) };
+      && navigationReachabilityContains(dryNavigation, bravo, point, connectorClear),
+    /** A spawn's dry drive route out to both deployments' flood (spawns-234: kick-off rows and arrival rings in yards). */
+    departs: (point: PlacementPoint) => navigationReachabilityNear(dryNavigation, alpha, point, connectorClear)
+      && navigationReachabilityNear(dryNavigation, bravo, point, connectorClear) };
 }

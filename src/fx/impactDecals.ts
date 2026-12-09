@@ -20,7 +20,13 @@
  *           heat tint at the entry end — NO hole
  *  - scorch HE splash (and ERA pops at reduced size): wide shallow ragged
  *           soot blot, low alpha at the edge, no hole
- *  - scuff  blunt non-penetration: small chipped-paint dish, no hole
+ *  - scuff  blunt non-penetration: a scorched dish, a broken ring of bare
+ *           steel and the paint blasted off round it, no hole
+ *
+ * What was struck (HitEvent.material) decides whether a mark is left and its
+ * colour (impact-materials-269, UNMARKED_MATERIALS and TORN_TINT), and every
+ * family is sized to read from the third-person camera and through a scope
+ * (IMPACT_MARK_SIZE_M).
  *
  * Placement: uses the exact articulation-local contact emitted by armor.ts
  * (HitEvent.impactFrame / impactLocal*) so a hull, traversed turret, or
@@ -41,6 +47,7 @@
 import * as THREE from 'three';
 import { mulberry32, makeFbm } from './particles.ts';
 import { SURFACE_MARKING_STYLE } from '../vehicles/vehicleMarkings.ts';
+import { isSuitDressing } from '../vehicles/suitDressing.ts';
 
 /** Per-vehicle decal budget (oldest evicted beyond this). */
 export const IMPACT_DECAL_CAP = 24;
@@ -123,11 +130,17 @@ interface ImpactEvent {
   localDir?: Vec3Tuple;
   pos?: Vec3Tuple;
   normal?: Vec3Tuple;
+  /** (impact-materials-269) what the round struck (sim/plateMaterial.ts PlateMaterial) */
+  material?: string;
 }
+
+/** A mark's colour multiplier: a torn face that shows no bare steel. */
+type MarkTint = readonly [number, number, number];
 
 interface ClassifiedMark {
   fam: ImpactFamily;
   sizeK: number;
+  tint: MarkTint | null;
 }
 
 export interface ImpactDecalDescriptor {
@@ -135,13 +148,38 @@ export interface ImpactDecalDescriptor {
   sizeK: number;
   hasHole: boolean;
   variants: number;
+  tint: MarkTint | null;
 }
+
+/**
+ * (impact-materials-269, the owner 2026-11-04: "check for hit marks ON TANKS as they should appear, very visible") what
+ * was struck decides whether a mark is left and its colour. A mark is a fixed quad on the hull, turret or gun, so the
+ * turning running gear (track links, road wheels) and a cage's open lattice take none: it would slide over the wheels
+ * or hang in the gaps, and their sparks and the ground they throw carry the strike. Rubber and canvas tear dark, with no
+ * bare steel. Every steel face keeps the steel marks.
+ */
+const UNMARKED_MATERIALS: ReadonlySet<string> = new Set(['trackLinks', 'roadWheel', 'cage']);
+const TORN_TINT: Readonly<Record<string, MarkTint>> = Object.freeze({
+  rubberSkirt: Object.freeze([0.2, 0.19, 0.18] as const),
+  stowage: Object.freeze([0.52, 0.47, 0.34] as const),
+});
+/** A round under this leaves no mark: a bullet's chip is not seen at range, and it would push a cannon's mark out of the
+ *  vehicle's ring. */
+export const IMPACT_MARK_MIN_CALIBER_MM = 20;
+/**
+ * Each family's quad side at 100 mm, metres (a gouge: its length, and its height as a share of that), sized with the
+ * cells' solid share so a 120 mm mark reads from the third-person camera and through a scope (impactDecals.selftest
+ * measures it). The old sides (pen 0.34, crit 0.40, gouge 0.74, scuff 0.26) left a scuff at 1 px² from 9 m.
+ */
+export const IMPACT_MARK_SIZE_M = Object.freeze({ pen: 0.52, crit: 0.6, gouge: 1.1, gougeH: 0.42, scuff: 0.5, scorch: 0.95 });
 
 /** Stable visual contract between authoritative armor outcomes and scars. */
 export function impactDecalDescriptor(
   kind: string | null | undefined,
   critical = false,
+  material: string | null = null,
 ): ImpactDecalDescriptor | null {
+  if (material && UNMARKED_MATERIALS.has(material)) return null;
   let fam: ImpactFamily;
   let sizeK = 1;
   let hasHole = false;
@@ -161,10 +199,15 @@ export function impactDecalDescriptor(
     sizeK = 0.55;
   } else if (kind === 'he_splash') {
     fam = 'scorch';
+  } else if (kind === 'screen_pierce') {
+    // a round through a skirt, a rack or a sheet on its way in: the screen keeps the hole (it drew nothing before)
+    fam = 'pen';
+    sizeK = 0.75;
+    hasHole = true;
   } else {
     return null;
   }
-  return { family: fam, sizeK, hasHole, variants: FAMILY_CELLS[fam].length };
+  return { family: fam, sizeK, hasHole, variants: FAMILY_CELLS[fam].length, tint: (material && TORN_TINT[material]) || null };
 }
 
 interface MarkSize {
@@ -192,6 +235,8 @@ interface NodeMesh {
   pos: THREE.Float32BufferAttribute;
   uv: THREE.Float32BufferAttribute;
   col: THREE.Float32BufferAttribute;
+  /** Node-local box of every quad written since the mesh left the pool. */
+  bounds: THREE.Box3;
   used: number;
   free: number[];
 }
@@ -309,32 +354,64 @@ function sootHalo(
   }
 }
 
-/** Penetration cell: halo + spall streaks + molten rim + hole + scratches. */
+/** A ring of spall pocks: small dark pits (paint and scale blown off, the plate cratered) with a bare-metal fleck in
+ *  each, scattered between r0 and r1 — the fragments' ring round a penetration, the fragment field of an HE burst. */
+function pocks(ctx: CanvasRenderingContext2D, rng: Rng, cx: number, cy: number, r0: number, r1: number, n: number,
+  size: number, alpha: number): void {
+  for (let i = 0; i < n; i++) {
+    const a = rng() * Math.PI * 2;
+    const d = r0 + (r1 - r0) * Math.sqrt(rng());
+    const x = cx + Math.cos(a) * d, y = cy + Math.sin(a) * d;
+    const r = size * (0.5 + rng() * 0.9);
+    const g = ctx.createRadialGradient(x, y, 0, x, y, r * 1.6);
+    g.addColorStop(0, `rgba(9,8,7,${(alpha * (0.75 + rng() * 0.25)).toFixed(3)})`);
+    g.addColorStop(0.55, `rgba(22,19,16,${(alpha * 0.55).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(x - r * 2, y - r * 2, r * 4, r * 4);
+    // a bare-metal fleck catching the light on the pit's far lip
+    if (rng() < 0.6) {
+      ctx.fillStyle = `rgba(150,152,154,${(alpha * (0.35 + rng() * 0.3)).toFixed(3)})`;
+      ctx.fillRect(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, Math.max(1, r * 0.5), Math.max(1, r * 0.4));
+    }
+  }
+}
+
+/** A ragged polygon (a torn hole, a flake of paint): n points round (cx, cy) at radius r with jitter j. */
+function raggedPath(ctx: CanvasRenderingContext2D, rng: Rng, cx: number, cy: number, r: number, n: number, j: number): void {
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + (rng() - 0.5) * (Math.PI / n);
+    const rr = r * (1 - j * 0.5 + j * rng());
+    if (i === 0) ctx.moveTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+    else ctx.lineTo(cx + Math.cos(a) * rr, cy + Math.sin(a) * rr);
+  }
+  ctx.closePath();
+}
+
+/**
+ * Penetration cell (fx 9c, the owner: "hit marks all look better"; the decal is unlit, so nothing in it may glow — the
+ * old cell's bright yellow 'molten rim' and beads read as a lamp on a hull in shade): a torn, near-black hole; a thin
+ * burnished lip of bare steel broken round its edge; the paint burned off in a ragged ring and the plate heat-tempered
+ * (straw, bronze, blue) round that; a ring of spall pocks; soot rays and a soft soot halo. A critical hit (a module or
+ * the crew) burns wider and blacker.
+ */
 function drawPen(ctx: CanvasRenderingContext2D, rng: Rng, crit: boolean): void {
   const c = CELL / 2;
   const R = c;
-  sootHalo(ctx, rng, c, c, R * (crit ? 0.95 : 0.80), crit ? 0.75 : 0.60);
-  // faint ash ring inside the halo: keeps the scorch readable on very dark
-  // camo (soot-on-black otherwise vanishes in shade)
-  const ag = ctx.createRadialGradient(c, c, 0, c, c, R * 0.62);
-  ag.addColorStop(0.32, 'rgba(0,0,0,0)');
-  ag.addColorStop(0.52, 'rgba(142,134,120,0.15)');
-  ag.addColorStop(0.78, 'rgba(120,112,100,0.05)');
-  ag.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = ag;
-  ctx.fillRect(0, 0, CELL, CELL);
-  // radial spall streaks: 4-7 dark sooty rays flung from the hole
+  sootHalo(ctx, rng, c, c, R * (crit ? 0.95 : 0.82), crit ? 0.98 : 0.9);
+  // radial soot rays flung from the hole
   const nStreak = 4 + Math.floor(rng() * 4);
   for (let i = 0; i < nStreak; i++) {
     const a = rng() * Math.PI * 2;
-    const len = R * (0.30 + rng() * 0.36);
-    const w = R * (0.030 + rng() * 0.045);
+    const len = R * (0.3 + rng() * 0.36);
+    const w = R * (0.03 + rng() * 0.045);
     const r0 = R * 0.17;
     ctx.save();
     ctx.translate(c, c);
     ctx.rotate(a);
     const g = ctx.createLinearGradient(r0, 0, r0 + len, 0);
-    g.addColorStop(0, `rgba(12,10,8,${0.55 + rng() * 0.25})`);
+    g.addColorStop(0, `rgba(12,10,8,${0.8 + rng() * 0.15})`);
     g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
     ctx.beginPath();
@@ -342,63 +419,53 @@ function drawPen(ctx: CanvasRenderingContext2D, rng: Rng, crit: boolean): void {
     ctx.fill();
     ctx.restore();
   }
-  // heat-tempering annulus outside the rim: oxide browns/violets where the
-  // plate cooked — this is what keeps an old hit looking HOT-WORKED rather
-  // than lit, and gives the mark body on any camo tone
-  const rimR = R * (crit ? 0.225 : 0.20);
-  const tg = ctx.createRadialGradient(c, c, 0, c, c, rimR * 2.6);
-  tg.addColorStop(0.3, 'rgba(0,0,0,0)');
-  tg.addColorStop(0.52, 'rgba(96,62,50,0.34)');
-  tg.addColorStop(0.74, 'rgba(74,56,64,0.22)');
+  const holeR = R * (crit ? 0.19 : 0.17);
+  // the paint burned off round the hole: a ragged ring of bare, heat-darkened primer and steel
+  ctx.save();
+  raggedPath(ctx, rng, c, c, holeR * (crit ? 3.0 : 2.6), 18, 0.35);
+  ctx.fillStyle = `rgba(80,76,70,${crit ? 0.6 : 0.55})`;
+  ctx.fill();
+  ctx.restore();
+  // the plate heat-tempered round the hole: straw to bronze to blue oxide, faint
+  const tg = ctx.createRadialGradient(c, c, holeR * 0.9, c, c, holeR * 2.5);
+  tg.addColorStop(0, 'rgba(150,118,72,0.42)');
+  tg.addColorStop(0.4, 'rgba(118,78,58,0.34)');
+  tg.addColorStop(0.75, 'rgba(70,72,96,0.24)');
   tg.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = tg;
   ctx.fillRect(0, 0, CELL, CELL);
-  // molten rim: hot ring hugging the hole, cooling outward. Crit runs a
-  // touch deeper into red (over-match heat).
-  const g2 = ctx.createRadialGradient(c, c, 0, c, c, rimR * 1.9);
-  g2.addColorStop(0.0, 'rgba(0,0,0,0)');
-  g2.addColorStop(0.50, `rgba(255,224,170,${crit ? 0.9 : 0.85})`);
-  g2.addColorStop(0.66, crit ? 'rgba(250,120,48,0.66)' : 'rgba(250,146,62,0.6)');
-  g2.addColorStop(0.85, 'rgba(160,62,26,0.26)');
-  g2.addColorStop(1.0, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g2;
-  ctx.fillRect(0, 0, CELL, CELL);
-  // molten beads spattered on the rim
-  const nBead = 3 + Math.floor(rng() * 3);
-  for (let i = 0; i < nBead; i++) {
-    const a = rng() * Math.PI * 2;
-    const d = rimR * (0.9 + rng() * 0.5);
-    const r = 1.4 + rng() * 2.2;
-    const bg = ctx.createRadialGradient(c + Math.cos(a) * d, c + Math.sin(a) * d, 0,
-      c + Math.cos(a) * d, c + Math.sin(a) * d, r * 2);
-    bg.addColorStop(0, 'rgba(255,214,150,0.85)');
-    bg.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, CELL, CELL);
+  // the ring of spall pocks
+  pocks(ctx, rng, c, c, holeR * 1.6, R * (crit ? 0.62 : 0.55), crit ? 18 : 13, R * 0.028, 0.85);
+  // the burnished lip: broken arcs of bare steel hugging the hole (grey, never lamp-bright)
+  const nArc = 5 + Math.floor(rng() * 3);
+  for (let i = 0; i < nArc; i++) {
+    const a0 = rng() * Math.PI * 2;
+    ctx.strokeStyle = `rgba(158,160,162,${(0.7 + rng() * 0.2).toFixed(3)})`;
+    ctx.lineWidth = 3 + rng() * 3;
+    ctx.beginPath();
+    ctx.arc(c, c, holeR * (1.12 + rng() * 0.18), a0, a0 + 0.35 + rng() * 0.8);
+    ctx.stroke();
   }
-  // the hole itself: near-black core with a hard shoulder — sized so the
-  // dark void reads as strongly as the rim (a hit mark, not a glowing ring)
-  const holeR = R * (crit ? 0.155 : 0.14);
-  const g3 = ctx.createRadialGradient(c, c, 0, c, c, holeR * 1.2);
-  g3.addColorStop(0, 'rgba(3,2,2,0.985)');
-  g3.addColorStop(0.78, 'rgba(6,5,4,0.97)');
-  g3.addColorStop(1, 'rgba(10,8,6,0)');
-  ctx.fillStyle = g3;
-  ctx.fillRect(0, 0, CELL, CELL);
-  // bright bare-metal scratches whipped outward by spall
+  // the hole: torn, near-black, a hard edge
+  ctx.save();
+  raggedPath(ctx, rng, c, c, holeR, 14, 0.42);
+  ctx.fillStyle = 'rgba(4,3,3,0.985)';
+  ctx.fill();
+  ctx.restore();
+  // a few bare-metal scratches whipped outward by the spall
   const nBright = 2 + Math.floor(rng() * 2);
   for (let i = 0; i < nBright; i++) {
     const a = rng() * Math.PI * 2;
-    const len = R * (0.18 + rng() * 0.22);
-    const r0 = rimR * (1.0 + rng() * 0.4);
+    const len = R * (0.16 + rng() * 0.2);
+    const r0 = holeR * (1.3 + rng() * 0.5);
     ctx.save();
     ctx.translate(c, c);
     ctx.rotate(a);
     const g4 = ctx.createLinearGradient(r0, 0, r0 + len, 0);
-    g4.addColorStop(0, `rgba(214,220,228,${0.5 + rng() * 0.3})`);
-    g4.addColorStop(1, 'rgba(214,220,228,0)');
+    g4.addColorStop(0, `rgba(168,170,172,${(0.4 + rng() * 0.25).toFixed(3)})`);
+    g4.addColorStop(1, 'rgba(168,170,172,0)');
     ctx.fillStyle = g4;
-    ctx.fillRect(r0, -(0.6 + rng() * 0.9), len, 1.2 + rng() * 1.8);
+    ctx.fillRect(r0, -(1 + rng() * 1), len, 2 + rng() * 2);
     ctx.restore();
   }
 }
@@ -411,14 +478,14 @@ function drawGouge(ctx: CanvasRenderingContext2D, rng: Rng): void {
   const cy = CELL / 2 + (rng() - 0.5) * 10;
   const x0 = CELL * 0.08;
   // brushed-metal body: many thin horizontal sub-streaks
-  const nS = 16 + Math.floor(rng() * 6);
+  const nS = 18 + Math.floor(rng() * 6);
   for (let i = 0; i < nS; i++) {
-    const yy = cy + (rng() - 0.5) * CELL * 0.17;
-    const sx = x0 + rng() * CELL * 0.20;
-    const len = CELL * (0.30 + rng() * 0.52);
-    const w = 1 + rng() * 2.6;
-    const b = 150 + rng() * 92;
-    const a0 = 0.28 + rng() * 0.45;
+    const yy = cy + (rng() - 0.5) * CELL * 0.2;
+    const sx = x0 + rng() * CELL * 0.16;
+    const len = CELL * (0.4 + rng() * 0.46);
+    const w = 3 + rng() * 4;
+    const b = 132 + rng() * 40;
+    const a0 = 0.6 + rng() * 0.3;
     const g = ctx.createLinearGradient(sx, 0, sx + len, 0);
     g.addColorStop(0, `rgba(${(b * 0.92) | 0},${(b * 0.95) | 0},${b | 0},0)`);
     g.addColorStop(0.22, `rgba(${(b * 0.92) | 0},${(b * 0.95) | 0},${b | 0},${a0})`);
@@ -432,28 +499,50 @@ function drawGouge(ctx: CanvasRenderingContext2D, rng: Rng): void {
     const sx = CELL * (0.14 + rng() * 0.08);
     const len = CELL * (0.26 + rng() * 0.2);
     const g = ctx.createLinearGradient(sx, 0, sx + len, 0);
-    g.addColorStop(0, 'rgba(232,238,246,0)');
-    g.addColorStop(0.3, `rgba(232,238,246,${0.55 + rng() * 0.3})`);
-    g.addColorStop(1, 'rgba(232,238,246,0)');
+    g.addColorStop(0, 'rgba(188,192,198,0)');
+    g.addColorStop(0.3, `rgba(176,180,186,${0.8 + rng() * 0.15})`);
+    g.addColorStop(1, 'rgba(176,180,186,0)');
     ctx.fillStyle = g;
-    ctx.fillRect(sx, yy - 1.1, len, 2.2);
+    ctx.fillRect(sx, yy - 2.5, len, 5);
   }
   // dark displaced-paint burrs above/below the scrape
   for (const s of [-1, 1]) {
-    const yy = cy + s * CELL * (0.085 + rng() * 0.03);
-    const sx = x0 + rng() * CELL * 0.1;
-    const len = CELL * (0.4 + rng() * 0.3);
+    const yy = cy + s * CELL * (0.115 + rng() * 0.025);
+    const sx = x0 + rng() * CELL * 0.08;
+    const len = CELL * (0.5 + rng() * 0.25);
     const g = ctx.createLinearGradient(sx, 0, sx + len, 0);
     g.addColorStop(0, 'rgba(24,21,18,0)');
-    g.addColorStop(0.3, `rgba(24,21,18,${0.3 + rng() * 0.2})`);
+    g.addColorStop(0.3, `rgba(24,21,18,${0.75 + rng() * 0.2})`);
     g.addColorStop(1, 'rgba(24,21,18,0)');
     ctx.fillStyle = g;
-    ctx.fillRect(sx, yy - 2, len, 4);
+    ctx.fillRect(sx, yy - 5, len, 10);
   }
-  // faint heat tint at the entry end (friction flash where the shell bit)
-  const hg = ctx.createRadialGradient(CELL * 0.20, cy, 0, CELL * 0.20, cy, CELL * 0.17);
-  hg.addColorStop(0, 'rgba(255,172,92,0.34)');
-  hg.addColorStop(1, 'rgba(255,140,70,0)');
+  // (fx 9c) the groove's floor: a dark line down the scrape's middle where the round ploughed the plate (the bare
+  // edges catch the light, the floor does not), deepest at the entry
+  {
+    const g = ctx.createLinearGradient(CELL * 0.14, 0, CELL * 0.74, 0);
+    g.addColorStop(0, 'rgba(30,30,32,0)');
+    g.addColorStop(0.12, 'rgba(30,30,32,0.9)');
+    g.addColorStop(0.7, 'rgba(34,34,36,0.6)');
+    g.addColorStop(1, 'rgba(34,34,36,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(CELL * 0.44, cy, CELL * 0.3, 5 + rng() * 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  // paint flakes torn up along the groove's edges
+  for (let i = 0; i < 6; i++) {
+    const x = CELL * (0.18 + rng() * 0.5), y = cy + (rng() < 0.5 ? -1 : 1) * CELL * (0.06 + rng() * 0.05);
+    ctx.save();
+    raggedPath(ctx, rng, x, y, 2 + rng() * 3.5, 6, 0.6);
+    ctx.fillStyle = `rgba(118,116,110,${(0.3 + rng() * 0.25).toFixed(3)})`;
+    ctx.fill();
+    ctx.restore();
+  }
+  // a faint temper tint where the shell bit (bronze, not a glow: the decal is unlit)
+  const hg = ctx.createRadialGradient(CELL * 0.20, cy, 0, CELL * 0.20, cy, CELL * 0.15);
+  hg.addColorStop(0, 'rgba(150,104,66,0.26)');
+  hg.addColorStop(1, 'rgba(120,84,56,0)');
   ctx.fillStyle = hg;
   ctx.fillRect(0, 0, CELL, CELL);
   // envelope: elongated ellipse biased toward the entry — kills the tail and
@@ -462,9 +551,9 @@ function drawGouge(ctx: CanvasRenderingContext2D, rng: Rng): void {
   ctx.save();
   ctx.translate(CELL * 0.40, cy);
   ctx.scale(2.7, 1);
-  const eg = ctx.createRadialGradient(0, 0, 0, 0, 0, CELL * 0.235);
+  const eg = ctx.createRadialGradient(0, 0, 0, 0, 0, CELL * 0.25);
   eg.addColorStop(0, 'rgba(255,255,255,1)');
-  eg.addColorStop(0.62, 'rgba(255,255,255,0.92)');
+  eg.addColorStop(0.72, 'rgba(255,255,255,0.95)');
   eg.addColorStop(1, 'rgba(255,255,255,0)');
   ctx.fillStyle = eg;
   ctx.fillRect(-CELL, -CELL, CELL * 2.5, CELL * 2);
@@ -507,45 +596,84 @@ function drawScorch(ctx: CanvasRenderingContext2D, rng: Rng): void {
     ctx.fill();
     ctx.restore();
   }
+  // (fx 9c, the owner: "hit marks all look better") the fragment field: pocks peppered over the blot, thickest near its
+  // centre, and a few flakes of paint blown off to bare primer
+  pocks(ctx, rng, c, c, R * 0.06, R * 0.72, 26 + Math.floor(rng() * 10), R * 0.022, 0.8);
+  for (let i = 0; i < 5; i++) {
+    const a = rng() * Math.PI * 2, d = R * (0.2 + rng() * 0.45);
+    ctx.save();
+    raggedPath(ctx, rng, c + Math.cos(a) * d, c + Math.sin(a) * d, R * (0.03 + rng() * 0.04), 7, 0.55);
+    ctx.fillStyle = `rgba(96,92,86,${(0.28 + rng() * 0.2).toFixed(3)})`;
+    ctx.fill();
+    ctx.restore();
+  }
 }
 
-/** Blunt non-pen scuff: chipped-paint dish with a bare-metal ring. */
+/**
+ * Blunt non-pen scuff (fx 9c; impact-materials-269: the owner, "hit marks ON TANKS ... very visible"; the old dish was a
+ * 9 cm smudge at a third of an alpha, 1 px² from the third-person camera): the paint blasted off in a ragged halo of
+ * primer, soot flung outward, a dark scorched dish where the shell slammed, a broken ring of bare steel round it (grey,
+ * never lamp-bright: the decal is unlit) and a few spall pocks.
+ */
 function drawScuff(ctx: CanvasRenderingContext2D, rng: Rng): void {
   const c = CELL / 2;
   const R = c;
-  // shallow dark smudge where the shell slammed
-  const g0 = ctx.createRadialGradient(c, c, 0, c, c, R * 0.34);
-  g0.addColorStop(0, 'rgba(26,22,19,0.4)');
-  g0.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = g0;
-  ctx.fillRect(0, 0, CELL, CELL);
-  // chipped ring: broken arcs of exposed metal
-  const ringR = R * (0.30 + rng() * 0.05);
-  const nArc = 5 + Math.floor(rng() * 4);
-  for (let i = 0; i < nArc; i++) {
-    const a0 = rng() * Math.PI * 2;
-    const span = 0.4 + rng() * 0.9;
-    ctx.strokeStyle = `rgba(168,173,180,${0.35 + rng() * 0.3})`;
-    ctx.lineWidth = 2 + rng() * 4;
-    ctx.beginPath();
-    ctx.arc(c, c, ringR * (0.9 + rng() * 0.25), a0, a0 + span);
-    ctx.stroke();
-  }
-  // paint-chip scratches flung off the ring
-  for (let i = 0; i < 4; i++) {
+  // the paint blasted off round the strike: bare primer, ragged
+  ctx.save();
+  raggedPath(ctx, rng, c, c, R * (0.58 + rng() * 0.08), 16, 0.4);
+  ctx.fillStyle = `rgba(98,94,86,${(0.55 + rng() * 0.15).toFixed(3)})`;
+  ctx.fill();
+  ctx.restore();
+  // soot flung outward from the dish
+  const nRay = 6 + Math.floor(rng() * 4);
+  for (let i = 0; i < nRay; i++) {
     const a = rng() * Math.PI * 2;
-    const r0 = ringR * (0.9 + rng() * 0.3);
-    const len = R * (0.1 + rng() * 0.16);
+    const len = R * (0.32 + rng() * 0.3);
+    const w = R * (0.04 + rng() * 0.04);
+    const r0 = R * 0.2;
     ctx.save();
     ctx.translate(c, c);
     ctx.rotate(a);
     const g = ctx.createLinearGradient(r0, 0, r0 + len, 0);
-    g.addColorStop(0, `rgba(180,184,190,${0.4 + rng() * 0.3})`);
-    g.addColorStop(1, 'rgba(180,184,190,0)');
+    g.addColorStop(0, `rgba(14,12,10,${(0.75 + rng() * 0.2).toFixed(3)})`);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = g;
-    ctx.fillRect(r0, -0.9, len, 1.8);
+    ctx.beginPath();
+    ctx.ellipse(r0 + len * 0.45, 0, len * 0.6, w, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.restore();
   }
+  // the scorched dish
+  const g0 = ctx.createRadialGradient(c, c, 0, c, c, R * 0.36);
+  g0.addColorStop(0, 'rgba(14,12,10,0.97)');
+  g0.addColorStop(0.7, 'rgba(22,19,16,0.9)');
+  g0.addColorStop(1, 'rgba(22,19,16,0)');
+  ctx.fillStyle = g0;
+  ctx.fillRect(0, 0, CELL, CELL);
+  // the dish's lit far side (a shallow dent in the plate)
+  {
+    const dr = R * 0.26, off = R * 0.06, a = rng() * Math.PI * 2;
+    const g2 = ctx.createRadialGradient(c - Math.cos(a) * off, c - Math.sin(a) * off, dr * 0.5, c, c, dr * 1.05);
+    g2.addColorStop(0.6, 'rgba(0,0,0,0)');
+    g2.addColorStop(0.85, 'rgba(120,118,112,0.45)');
+    g2.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g2;
+    ctx.fillRect(0, 0, CELL, CELL);
+  }
+  // the broken ring of bare steel round the dish
+  const ringR = R * (0.38 + rng() * 0.04);
+  const nArc = 6 + Math.floor(rng() * 4);
+  for (let i = 0; i < nArc; i++) {
+    const a0 = rng() * Math.PI * 2;
+    const span = 0.5 + rng() * 0.9;
+    ctx.strokeStyle = `rgba(${150 + ((rng() * 20) | 0)},${152 + ((rng() * 20) | 0)},${156 + ((rng() * 20) | 0)},${(0.75 + rng() * 0.2).toFixed(3)})`;
+    ctx.lineWidth = R * (0.05 + rng() * 0.04);
+    ctx.beginPath();
+    ctx.arc(c, c, ringR * (0.94 + rng() * 0.14), a0, a0 + span);
+    ctx.stroke();
+  }
+  // spall pocks thrown off the ring
+  pocks(ctx, rng, c, c, ringR * 1.1, R * 0.7, 9 + Math.floor(rng() * 5), R * 0.03, 0.9);
 }
 
 /** Bake the full atlas. @returns {THREE.CanvasTexture} */
@@ -565,10 +693,11 @@ function* bakeAtlasSteps(rng: Rng, anisotropy: number): Generator<void, THREE.Ca
   // Yield only after a complete cell, with the canvas state restored. Until
   // the final resume this iterator owns CPU pixels only, so closing it cannot
   // leave a partial texture, material, scene attachment or clock registration.
-  for (const i of FAMILY_CELLS.pen) { bake(i, () => drawPen(ctx, rng, false), 0.30, 3.4); yield; }
-  for (const i of FAMILY_CELLS.crit) { bake(i, () => drawPen(ctx, rng, true), 0.30, 3.4); yield; }
-  for (const i of FAMILY_CELLS.scuff) { bake(i, () => drawScuff(ctx, rng), 0.34, 4.0); yield; }
-  for (const i of FAMILY_CELLS.gouge) { bake(i, () => drawGouge(ctx, rng), 0.26, 5.2); yield; }
+  // (impact-materials-269) the erosion breaks a mark's edge, not its body: at 0.26-0.34 it ate the thin marks away
+  for (const i of FAMILY_CELLS.pen) { bake(i, () => drawPen(ctx, rng, false), 0.18, 3.4); yield; }
+  for (const i of FAMILY_CELLS.crit) { bake(i, () => drawPen(ctx, rng, true), 0.18, 3.4); yield; }
+  for (const i of FAMILY_CELLS.scuff) { bake(i, () => drawScuff(ctx, rng), 0.16, 4.0); yield; }
+  for (const i of FAMILY_CELLS.gouge) { bake(i, () => drawGouge(ctx, rng), 0.14, 5.2); yield; }
   for (const i of FAMILY_CELLS.scorch) { bake(i, () => drawScorch(ctx, rng), 0.62, 2.6); yield; }
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -596,6 +725,7 @@ const _c0 = new THREE.Vector3();
 const _pt = new THREE.Vector3();
 // skin-clamp scratch (see clampToSkin)
 const _raycaster = new THREE.Raycaster();
+const _quadCorner = new THREE.Vector3();
 const _wp = new THREE.Vector3();
 const _wn = new THREE.Vector3();
 const _wq = new THREE.Quaternion();
@@ -607,12 +737,13 @@ const _nm3 = new THREE.Matrix3();
  * Clamp a node-local stamp point onto the vehicle's VISIBLE skin.
  *
  * The armor model's plate point (HitEvent.localPos) often sits INSIDE the
- * rendered hull — side skirts, spaced armor and GLB shells all stand proud
+ * rendered hull — side skirts, spaced armor and outer shells all stand proud
  * of the sim plates — which buried the mark behind the skin. Cast from
  * outside the hull back along the surface normal against the struck node's
  * meshes and adopt the first visible skin point (and its face normal, when
  * it roughly agrees) so the decal always sits ON what the player sees.
- * Mutates pos/normal in place; keeps them untouched when nothing is hit.
+ * Mutates pos/normal in place; keeps them untouched when nothing is hit, and
+ * the caller then writes no mark (stampLocal: a mark never hangs in the air).
  * @returns {boolean} true when a skin point was adopted
  */
 function clampToSkin(
@@ -636,19 +767,24 @@ function clampToSkin(
   _raycaster.far = 1.45; // still reaches spaced armor/skirts around the plate
   const hits = _raycaster.intersectObject(node, true);
   for (const h of hits) {
-    if (!isVisibleOpaqueSkin(node, h.object)) continue;
+    if (!isImpactDecalSkin(node, h.object)) continue;
     adoptSkinHit(node, h as THREE.Intersection<THREE.Mesh>, pos, normal);
     return true;
   }
   return false;
 }
 
-/** Exclude hidden helpers, transparent overlays, and the decal batch itself. */
-function isVisibleOpaqueSkin(
+/**
+ * Exclude hidden helpers, transparent overlays, the decal batch itself, and a camouflage suit (the netting lane,
+ * 2026-10-11: the shell struck the armour under the net; its scar belongs on that armour, never floating on a garnish
+ * card or a net fold; vehicles/suitDressing.ts isSuitDressing).
+ */
+export function isImpactDecalSkin(
   node: THREE.Object3D,
   object: THREE.Object3D,
 ): object is THREE.Mesh {
   if (!object.visible || object.name === 'fx_impactDecals') return false;
+  if (isSuitDressing(object)) return false;
   if (!(object instanceof THREE.Mesh) || object instanceof THREE.InstancedMesh) return false;
   for (let parent = object.parent; parent && parent !== node; parent = parent.parent) {
     if (!parent.visible) return false;
@@ -762,8 +898,10 @@ export function* createImpactDecalsSteps(
     mesh.userData.surfaceMarkingLayer = 'impact';
     mesh.renderOrder = 3;
     mesh.castShadow = mesh.receiveShadow = false;
-    mesh.frustumCulled = false; // rides its parent node; quads are hull-sized
-    return { mesh, geo, pos, uv, col, used: 0, free: [] };
+    // Culled with its own written quads (writeQuad keeps the sphere): an
+    // off-screen scarred hull used to submit this draw every frame (P21).
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 0);
+    return { mesh, geo, pos, uv, col, bounds: new THREE.Box3(), used: 0, free: [] };
   }
   const meshPool: NodeMesh[] = [];
   function obtainNodeMesh(): NodeMesh {
@@ -773,6 +911,9 @@ export function* createImpactDecalsSteps(
     nm.free.length = 0;
     nm.pos.array.fill(0);
     nm.pos.needsUpdate = true;
+    nm.bounds.makeEmpty();
+    const sphere = nm.geo.boundingSphere;
+    if (sphere) { sphere.center.set(0, 0, 0); sphere.radius = 0; }
     return nm;
   }
   function releaseNodeMesh(nm: NodeMesh): void {
@@ -844,11 +985,12 @@ export function* createImpactDecalsSteps(
       // overpressure (no zone/localPos from the nearest-plate trace) skips
       if (!ev.zone || !ev.localPos) return null;
     }
+    if (typeof ev.caliberMm === 'number' && ev.caliberMm > 0 && ev.caliberMm < IMPACT_MARK_MIN_CALIBER_MM) return null;
     const critical = !!((ev.modulesHit && ev.modulesHit.length > 0) ||
       (ev.crewHit && ev.crewHit.length > 0) || ev.ammoRacked || ev.fireStarted);
-    const descriptor = impactDecalDescriptor(kind, critical);
+    const descriptor = impactDecalDescriptor(kind, critical, ev.material ?? null);
     return descriptor
-      ? { fam: descriptor.family, sizeK: descriptor.sizeK }
+      ? { fam: descriptor.family, sizeK: descriptor.sizeK, tint: descriptor.tint }
       : null;
   }
 
@@ -856,27 +998,33 @@ export function* createImpactDecalsSteps(
   function sizeFor(fam: ImpactFamily, caliberMm: number | undefined, sizeK: number): MarkSize {
     const calK = THREE.MathUtils.clamp((caliberMm || 90) / 100, 0.5, 1.7);
     switch (fam) {
-      case 'crit': return { w: 0.40 * calK * (0.85 + rng() * 0.35) * sizeK, h: 0 };
-      case 'pen': return { w: 0.34 * calK * (0.85 + rng() * 0.35) * sizeK, h: 0 };
+      case 'crit': return { w: IMPACT_MARK_SIZE_M.crit * calK * (0.85 + rng() * 0.35) * sizeK, h: 0 };
+      case 'pen': return { w: IMPACT_MARK_SIZE_M.pen * calK * (0.85 + rng() * 0.35) * sizeK, h: 0 };
       case 'gouge': {
-        const L = 0.74 * calK * (0.85 + rng() * 0.45) * sizeK;
-        return { w: L, h: L * (0.30 + rng() * 0.10) };
+        const L = IMPACT_MARK_SIZE_M.gouge * calK * (0.85 + rng() * 0.45) * sizeK;
+        return { w: L, h: L * (IMPACT_MARK_SIZE_M.gougeH + rng() * 0.10) };
       }
-      case 'scorch': return { w: 0.95 * calK * (0.75 + rng() * 0.5) * sizeK, h: 0 };
-      case 'scuff': return { w: 0.26 * calK * (0.8 + rng() * 0.4) * sizeK, h: 0 };
+      case 'scorch': return { w: IMPACT_MARK_SIZE_M.scorch * calK * (0.75 + rng() * 0.5) * sizeK, h: 0 };
+      case 'scuff': return { w: IMPACT_MARK_SIZE_M.scuff * calK * (0.8 + rng() * 0.4) * sizeK, h: 0 };
       default: return { w: 0.3 * calK, h: 0 };
     }
   }
 
   /** Per-family tint (grime jitter) + alpha. */
-  function shadeFor(fam: ImpactFamily): MarkShade {
+  function shadeFor(fam: ImpactFamily, tint: MarkTint | null = null): MarkShade {
+    const shade = familyShade(fam);
+    if (tint) { shade.r *= tint[0]; shade.g *= tint[1]; shade.b *= tint[2]; }
+    return shade;
+  }
+
+  function familyShade(fam: ImpactFamily): MarkShade {
     const j = 0.9 + rng() * 0.1;
     switch (fam) {
       case 'crit': return { r: 0.82 * j, g: 0.82 * j, b: 0.82 * j, a: 1 };
       case 'pen': return { r: j, g: j, b: j, a: 1 };
-      case 'gouge': return { r: j, g: j, b: j, a: 0.95 };
+      case 'gouge': return { r: j, g: j, b: j, a: 1 };
       case 'scorch': return { r: 0.95 * j, g: 0.95 * j, b: 0.95 * j, a: 0.82 + rng() * 0.13 };
-      case 'scuff': return { r: j, g: j, b: j, a: 0.82 };
+      case 'scuff': return { r: j, g: j, b: j, a: 1 };
       default: return { r: 1, g: 1, b: 1, a: 1 };
     }
   }
@@ -918,6 +1066,10 @@ export function* createImpactDecalsSteps(
     nm.pos.needsUpdate = true;
     nm.uv.needsUpdate = true;
     nm.col.needsUpdate = true;
+    for (let corner = slot * 12; corner < slot * 12 + 12; corner += 3) {
+      nm.bounds.expandByPoint(_quadCorner.set(pa[corner], pa[corner + 1], pa[corner + 2]));
+    }
+    nm.bounds.getBoundingSphere(nm.geo.boundingSphere ??= new THREE.Sphere());
   }
 
   function zeroQuad(nm: NodeMesh, slot: number): void {
@@ -994,6 +1146,58 @@ export function* createImpactDecalsSteps(
       pos.z -= gunPivot[2];
     }
     return true;
+  }
+
+  /**
+   * owner r1 (owner 2026-09-17: "hit marks registered to hull when on turret →
+   * attach to turret/gun"). The armor frame names the PLATE that stopped the
+   * shell; the rendered skin under the contact can belong to another rig —
+   * hull armor boxes that reach up into the turret's volume, mantlets modelled
+   * on the gun, splash contacts routed hull-local by the envelope guess. Before
+   * the skin clamp, look up which rig actually owns the surface under the
+   * contact (same launch as clampToSkin, cast against the whole vehicle) and
+   * re-parent the stamp there, so the mark traverses and elevates with the
+   * metal it sits on instead of staying painted on the hull under a turned
+   * turret. Vehicles without articulation rigs are untouched.
+   */
+  function adoptVisualOwner(
+    rec: DecalRecord,
+    visual: ImpactVisual,
+    pos: THREE.Vector3,
+    normal: THREE.Vector3,
+  ): void {
+    const turret = findArticulationNode(rec, visual, 'turret');
+    const gun = findArticulationNode(rec, visual, 'gun');
+    if (!turret && !gun) return;
+    const node = stampRoute.node;
+    const root = visual.root;
+    root.updateWorldMatrix(true, true);
+    _wp.copy(pos);
+    node.localToWorld(_wp);
+    node.getWorldQuaternion(_wq);
+    _wn.copy(normal).applyQuaternion(_wq).normalize();
+    _raycaster.ray.origin.copy(_wp).addScaledVector(_wn, 0.9);
+    _raycaster.ray.direction.copy(_wn).negate();
+    _raycaster.near = 0;
+    _raycaster.far = 1.45;
+    const hits = _raycaster.intersectObject(root, true);
+    for (const h of hits) {
+      if (!isImpactDecalSkin(root, h.object)) continue;
+      let owner: THREE.Object3D = root;
+      let ownerKey: DecalNodeKey = 'hull';
+      for (let p: THREE.Object3D | null = h.object; p && p !== root; p = p.parent) {
+        if (gun && p === gun) { owner = gun; ownerKey = 'gun'; break; }
+        if (turret && p === turret) { owner = turret; ownerKey = 'turret'; break; }
+      }
+      if (owner === node) return; // the armor frame and the rendered skin agree
+      owner.updateWorldMatrix(true, false);
+      owner.worldToLocal(pos.copy(_wp));
+      owner.getWorldQuaternion(_wqi).invert();
+      normal.copy(_wn).applyQuaternion(_wqi).normalize();
+      stampRoute.nodeKey = ownerKey;
+      stampRoute.node = owner;
+      return;
+    }
   }
 
   function isInsideTurretEnvelope(
@@ -1088,6 +1292,7 @@ export function* createImpactDecalsSteps(
     sizeK: number,
     caliberMm: number | undefined,
     pos: THREE.Vector3,
+    tint: MarkTint | null,
   ): void {
     const { w, h } = sizeFor(fam, caliberMm, sizeK);
     const lift = IMPACT_DECAL_LIFT_M + rng() * 0.002;
@@ -1095,7 +1300,7 @@ export function* createImpactDecalsSteps(
     const cells = FAMILY_CELLS[fam];
     const cell = cells[(rng() * cells.length) | 0];
     const { nm, slot } = allocEntry(rec, stampRoute.nodeKey, stampRoute.node);
-    writeQuad(nm, slot, _c0, _t, _b, w / 2, (h || w) / 2, cell, shadeFor(fam));
+    writeQuad(nm, slot, _c0, _t, _b, w / 2, (h || w) / 2, cell, shadeFor(fam, tint));
   }
 
   /**
@@ -1116,14 +1321,18 @@ export function* createImpactDecalsSteps(
     env: TurretEnvelope | null,
     impactFrame: DecalNodeKey | null = null,
     gunPivot: Vec3Tuple | null = null,
+    tint: MarkTint | null = null,
   ): boolean {
     const rec = recFor(key, visual);
     rec.lastStampT = (typeof performance !== 'undefined' ? performance.now() : Date.now());
     if (!resolveStampRoute(rec, visual, impactFrame, gunPivot, pos, normal,
       dir, turretYaw, turretPivot, env)) return false;
-    clampToSkin(stampRoute.node, pos, normal);
+    adoptVisualOwner(rec, visual, pos, normal);
+    // (hitbox-fit-274; the owner, 2026-11-18: "i can see hitmarks that are floating in air") a mark lies on drawn skin
+    // or nowhere: a contact with no visible surface under it (a plate the drawn build lacks) leaves no mark in the air.
+    if (!clampToSkin(stampRoute.node, pos, normal)) return false;
     orientStampTangent(fam, normal, dir);
-    writeStamp(rec, fam, sizeK, caliberMm, pos);
+    writeStamp(rec, fam, sizeK, caliberMm, pos, tint);
     return true;
   }
 
@@ -1214,7 +1423,7 @@ export function* createImpactDecalsSteps(
       return stampLocal(String(ev.targetId), visual, cls.fam, cls.sizeK,
         ev.caliberMm, _p, _n, dir, st.turretYaw || 0,
         armor?.turretPivot ?? null,
-        turretEnvelope(ent.spec), exactFrame, armor?.gunPivot ?? null);
+        turretEnvelope(ent.spec), exactFrame, armor?.gunPivot ?? null, cls.tint);
     },
 
     /**
@@ -1231,7 +1440,7 @@ export function* createImpactDecalsSteps(
       if (!visual || !visual.root) return false;
       if (visual.isDestroyed && visual.isDestroyed()) return false;
       const cls = classify({ kind, zone: 'x', localPos: [0, 0, 0] })
-        || { fam: 'pen', sizeK: 1 };
+        || { fam: 'pen' as const, sizeK: 1, tint: null };
       let key = legacyKeys.get(visual);
       if (!key) { key = `v${legacySeq++}`; legacyKeys.set(visual, key); }
       visual.root.updateMatrixWorld(true);

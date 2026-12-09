@@ -21,9 +21,12 @@ import {
 // layer and turret+gun layer separately), replacing the baked one-piece
 // top_silhouette.png the damage panel used to stretch.
 import * as THREE from 'three';
-import { createTank, ensureTankBuilder } from '../vehicles/fleetFactory.ts';
+import { createTank, createTankSteps, ensureTankBuilder, offThreadDecorPlanner } from '../vehicles/fleetFactory.ts';
+import { nextFrame } from '../engine/frameScheduler.ts';
 import { beginRgba8Readback, type Rgba8ReadbackStage } from '../engine/rgba8Readback.ts';
 import { waitForTopMaskPrograms, type TopMaskProgram, type TopMaskProgramPreparation } from './topMaskProgramWarm.ts';
+import { applyTopMaskCoverage } from './topMaskCoverage.ts';
+import { scratchCanvas } from './uiCanvas.ts';
 
 const PORTRAIT_SOURCES = ['thumb-angle', 'angle', 'side', 'side_silhouette'] as const;
 let errorGuardInstalled = false;
@@ -60,6 +63,8 @@ export interface TankMaskSpec {
     gunBarrel?: {
       lengthM?: number;
     };
+    /** A casemate (Strv 103): rig_turret stays empty by design, the gun is fused into the hull (profiles/strv103Family.ts). */
+    turretless?: boolean;
   };
 }
 
@@ -95,6 +100,20 @@ export interface TopDownMaskEntry {
   pxPerM: number;
 }
 
+/** Why the last top-down mask build for a spec failed; getTopDownMasks hands it to its subscriber. */
+export interface TopDownMaskFailure {
+  /** The pipeline's thrown code (`top_mask_source_disposed`, `rgba8_readback_timeout`, …) or the error name. */
+  readonly code: string;
+  readonly message: string;
+  /** Hard (negatively cached) builds attempted for this spec this session. */
+  readonly attempts: number;
+  /** False once the per-session attempt cap is reached: no later request rebuilds. */
+  readonly retryable: boolean;
+}
+
+/** `ready` false carries the failure; zero-argument subscribers keep working. */
+type TopDownMaskSubscriber = (ready: boolean, failure?: TopDownMaskFailure | null) => void;
+
 type MaskCacheValue = TopDownMaskEntry | 'failed';
 
 type TopMaskLoadStage = 'clone' | 'build' | 'hullCompile' | 'hullRender' | 'hullReadback' | 'hullCanvas'
@@ -107,7 +126,7 @@ interface TopMaskLoadInterval {
   endTime?: number;
 }
 
-export interface TopMaskLoadTrace {
+interface TopMaskLoadTrace {
   status: 'pending' | 'complete' | 'failed';
   startedAt: number;
   endedAt?: number;
@@ -163,7 +182,7 @@ function errorMessage(error: RuntimeValue): string {
 }
 
 /** Stable portrait URL for a tank. @param {string} specId */
-export function getTankThumb(specId: string): string {
+function getTankThumb(specId: string): string {
   return `/icons/thumbs/${specId}_angle.webp`;
 }
 
@@ -174,9 +193,7 @@ function portraitUrl(specId: string, index: number): string {
 
 function measurePortraitBounds(img: HTMLImageElement): PortraitBounds | null {
   if (!(img.naturalWidth > 0) || !(img.naturalHeight > 0)) return null;
-  const canvas = document.createElement('canvas');
-  canvas.width = img.naturalWidth;
-  canvas.height = img.naturalHeight;
+  const canvas = scratchCanvas(img.naturalWidth, img.naturalHeight);
   const context = canvas2d(canvas);
   context.drawImage(img, 0, 0);
   const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
@@ -427,10 +444,11 @@ export function ensureTankThumbs(_specs: RuntimeValue, _opts: RuntimeValue = {})
 //
 // Render specifics:
 //  - Uses the game's own renderer via a WebGLRenderTarget (no second GL
-//    context). Materials render UNLIT/black — only alpha coverage is read —
-//    which also keeps the shadow-proxy meshes out (their colorWrite:false is
-//    respected; a scene.overrideMaterial would have painted their fat
-//    stand-in boxes into the mask).
+//    context). Only alpha coverage is read, so each mesh draws with a
+//    coverage-only stand-in of its material (topMaskCoverage.ts: side, alpha
+//    inputs, colour-write and depth state kept per mesh). Shadow-proxy meshes
+//    stay out (their colorWrite:false is kept; a scene.overrideMaterial would
+//    have painted their fat stand-in boxes into the mask).
 //  - Camera: y-down ortho with up=+Z, so the mask is nose-up with the
 //    vehicle's RIGHT side on the image's right (screen-x = -world-x — the
 //    same handedness the live top-down view has).
@@ -445,8 +463,8 @@ export function ensureTankThumbs(_specs: RuntimeValue, _opts: RuntimeValue = {})
 let maskEngineCtx: TopMaskEngineContext | null = null; // main.ts hands over its engineCtx once at boot
 
 /** Wire the shared engine context (renderer + shadow hook) for mask renders.
- *  Without it, getTopDownMasks reports 'failed' and the damage panel keeps
- *  its vector fallback (harness/booth contexts). @param {object} engineCtx */
+ *  Without it, masks remain unavailable. Covered battle entry requires this
+ *  rig before preparing its player panel. @param {object} engineCtx */
 export function initTopMaskRig(engineCtx: RuntimeValue): void {
   maskEngineCtx = asTopMaskEngineContext(engineCtx);
 }
@@ -460,6 +478,20 @@ const maskCache = new Map<string, MaskCacheValue>();
 const pendingMasks = new Map<string, Promise<TopDownMaskEntry | null>>();
 let maskWorkTail = Promise.resolve();
 const MASK_CACHE_MAX = 10;
+// 2026-09-25 (owner report: an M1A3 panel kept the vector stand-in for a whole
+// battle): a failed build is remembered for `negativeCacheMs`, after which one
+// more build may run, up to `maxAttempts` hard failures per spec per session.
+// A borrowed live source disposed mid-build (the battle-start race) is not a
+// hard failure: it is recorded for the subscriber but never counted or cached.
+export const TOP_DOWN_MASK_RETRY = Object.freeze({ negativeCacheMs: 8000, maxAttempts: 3 });
+interface MaskFailureRecord {
+  code: string;
+  message: string;
+  at: number;
+  attempts: number;
+}
+const maskFailures = new Map<string, MaskFailureRecord>();
+const MASK_FAILURE_RECORDS_MAX = 32;
 let maskRT: THREE.WebGLRenderTarget | null = null;
 const maskPixels: Partial<Record<'hull' | 'turret', Uint8Array>> = {};
 
@@ -502,10 +534,61 @@ interface MaskBatchControlSnapshot {
   sourceVersion: number;
 }
 
+function isShadowOnlyMaskObject(object: THREE.Object3D): boolean {
+  return object.userData.shadowOnly === true;
+}
+
+/**
+ * Object3D.copy deep-copies userData through JSON (JSON.parse(JSON.stringify(source.userData))), and a built vehicle's
+ * root keeps live objects there (nearVehicleShadowDetail.ts: its near shadow details and proxies), so cloning it
+ * serialized every one of them through three's toJSON — geometry, materials and each canvas texture encoded to PNG:
+ * 0.8 s of start-battle's uiAndCamera (the time-to-battle lane, 2026-10-08). The masks read names, transforms and
+ * geometry, never userData: the clone is taken with every userData set aside (restored at once) and carries none.
+ */
+function cloneWithoutUserData(source: THREE.Object3D, recursive: boolean): THREE.Object3D {
+  const saved: [THREE.Object3D, THREE.Object3D['userData']][] = [];
+  const setAside = (object: THREE.Object3D): void => { saved.push([object, object.userData]); object.userData = {}; };
+  if (recursive) source.traverse(setAside);
+  else setAside(source);
+  try {
+    return source.clone(recursive);
+  } finally {
+    for (const [object, userData] of saved) object.userData = userData;
+  }
+}
+
+/** Shadow-only helpers can retain live owners and require constructor arguments.
+ * Clone only the presentation hierarchy; never invoke those helpers' clone hooks.
+ */
+function cloneMaskPresentation(root: THREE.Object3D): THREE.Object3D {
+  const filteredBranches = new Set<THREE.Object3D>();
+  root.traverse((object) => {
+    if (!isShadowOnlyMaskObject(object)) return;
+    for (let parent = object.parent; parent; parent = parent.parent) {
+      filteredBranches.add(parent);
+      if (parent === root) break;
+    }
+  });
+  const cloneBranch = (source: THREE.Object3D): THREE.Object3D => {
+    if (!filteredBranches.has(source)) return cloneWithoutUserData(source, true);
+    const clone = cloneWithoutUserData(source, false);
+    try {
+      for (const child of source.children) {
+        if (!isShadowOnlyMaskObject(child)) clone.add(cloneBranch(child));
+      }
+      return clone;
+    } catch (error) {
+      disposeMaskClone(clone);
+      throw error;
+    }
+  };
+  return cloneBranch(root);
+}
+
 function snapshotMaskBatchControls(root: THREE.Object3D): MaskBatchControlSnapshot[][] {
   const snapshots: MaskBatchControlSnapshot[][] = [];
   root.traverse((object) => {
-    if (!(object instanceof THREE.BatchedMesh)) return;
+    if (!(object instanceof THREE.BatchedMesh) || isShadowOnlyMaskObject(object)) return;
     const controls = object as THREE.BatchedMesh & MaskBatchControls;
     snapshots.push(MASK_BATCH_CONTROL_KEYS.map((key) => {
       const texture = controls[key];
@@ -546,7 +629,7 @@ function cloneMaskSource(root: THREE.Object3D): THREE.Object3D {
   const snapshots = snapshotMaskBatchControls(root);
   let clone: THREE.Object3D | null = null;
   try {
-    clone = root.clone(true);
+    clone = cloneMaskPresentation(root);
     let batchIndex = 0;
     clone.traverse((object) => {
       if (!(object instanceof THREE.BatchedMesh)) return;
@@ -611,6 +694,34 @@ function watchMaskSourceLifetime(root: THREE.Object3D): MaskSourceLifetime {
     },
     release,
   };
+}
+
+/**
+ * (battle-spikes-253) Start linking the mask passes' coverage programs for this tank now, against the mask's own target and
+ * a light-less scene, as a mask pass compiles them (compileMaskPass) — nothing is drawn or waited for. A covered entry
+ * calls it when its warm starts, so the player panel's stage finds the programs linked: on a loaded multiplayer guest the
+ * links outlasted the mask wait's 2 s stall when they began at that stage (top_mask_program_timeout, "still linking at
+ * reveal"; nav-perf's rooms census). Its stand-ins are the ones the clone's passes take (shared by three's program key).
+ */
+export function warmTopMaskPrograms(root: THREE.Object3D | null | undefined): boolean {
+  const renderer = maskEngineCtx?.renderer;
+  if (!renderer || !root) return false;
+  const { target } = ensureMaskRenderResources('hull');
+  const previousTarget = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+  const visible = root.visible;
+  const restoreMaterials = applyTopMaskCoverage(root);
+  try {
+    root.visible = true;
+    renderer.setRenderTarget(target);
+    renderer.compile(root, new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100), new THREE.Scene());
+    return true;
+  } catch {
+    return false; // the panel's own stage compiles them
+  } finally {
+    renderer.setRenderTarget(previousTarget, face, mip);
+    root.visible = visible;
+    restoreMaterials();
+  }
 }
 
 function ensureMaskRenderResources(layer: 'hull' | 'turret'): MaskRenderResources {
@@ -734,9 +845,7 @@ async function finishMaskReadback(
 
 function maskCanvasFromPixels(pixels: Uint8Array): MaskCanvasResult | null {
   const size = MASK_RT_SIZE;
-  const big = document.createElement('canvas');
-  big.width = size;
-  big.height = size;
+  const big = scratchCanvas(size, size);
   const context = canvas2d(big);
   const image = context.createImageData(size, size);
   const data = image.data;
@@ -763,10 +872,13 @@ function maskCanvasFromPixels(pixels: Uint8Array): MaskCanvasResult | null {
   return { canvas: big, bounds };
 }
 
+/** A transparent layer canvas the size of every cached mask layer (a turretless build's turret layer). */
+function emptyMaskCanvas(): HTMLCanvasElement {
+  return scratchCanvas(MASK_SIZE, MASK_SIZE);
+}
+
 function downscaleMask(source: HTMLCanvasElement): HTMLCanvasElement {
-  const output = document.createElement('canvas');
-  output.width = MASK_SIZE;
-  output.height = MASK_SIZE;
+  const output = scratchCanvas(MASK_SIZE, MASK_SIZE);
   canvas2d(output).drawImage(source, 0, 0, MASK_SIZE, MASK_SIZE);
   return output;
 }
@@ -860,6 +972,9 @@ async function renderMaskEntry(
   const root = visual.root;
   const scene = new THREE.Scene();
   scene.add(root);
+  // A staged/culled source can be hidden; this private orthographic clone
+  // must render independently of its live visibility.
+  root.visible = true;
   root.position.set(0, 0, 0);
   root.rotation.set(0, 0, 0);
   root.updateMatrixWorld(true);
@@ -867,6 +982,9 @@ async function renderMaskEntry(
   const turretG = root.getObjectByName('rig_turret');
   if (!hullG || !turretG) { scene.remove(root); return null; }
   const passes: PendingMaskPass[] = [];
+  // Alpha coverage is all a pass reads: draw it with coverage-only stand-ins, not the tank's real materials, so the
+  // masks link a few shared basic programs instead of ~38 physical ones (topMaskCoverage.ts).
+  const restoreMaterials = applyTopMaskCoverage(root);
   try {
   // neutral articulation for the canonical masks
   turretG.rotation.y = 0;
@@ -901,7 +1019,13 @@ async function renderMaskEntry(
   const hull = completedMaskPass(await hullPass.completion);
   const turret = completedMaskPass(await turretPass.completion);
   sourceLifetime?.assertAlive();
-  if (!hull || !turret) return null;
+  // (2026-10-13, the MP stream) a turretless build whose rig_turret holds nothing (the Strv 103 and 103A casemates: the
+  // gun is fused into the hull, profiles/strv103Family.ts) renders an empty turret pass. The entry used to come back null and
+  // the HUD damage panel ran without a mask for those two, retrying and failing every match; such a build now gets an
+  // empty turret layer. A turretless build with turret content (UDES 03, JPz E-100) keeps its rendered layer, and an
+  // empty pass on a turreted build still fails as before.
+  const turretless = !!(spec.armor && spec.armor.turretless);
+  if (!hull || (!turret && !turretless)) return null;
 
   // plan-space layout facts for the panel (meters)
   const hullCx = (hull.minX + hull.maxX) / 2;
@@ -915,12 +1039,17 @@ async function renderMaskEntry(
       radiusM: Math.hypot((hull.maxX - hull.minX) / 2, (hull.maxZ - hull.minZ) / 2),
       widthM: hull.maxX - hull.minX, lengthM: hull.maxZ - hull.minZ,
     },
-    turret: {
+    turret: turret ? {
       canvas: turret.canvas, camX: tp[0], camZ: tp[2], halfM: turretHalf,
       // swept radius about the pivot (canvas center)
       radiusM: Math.max(
         Math.hypot(turret.minX - tp[0], turret.minZ - tp[2]),
         Math.hypot(turret.maxX - tp[0], turret.maxZ - tp[2])),
+    } : {
+      // turretless: nothing turns; the radius runs from the pivot to the hull's (fused gun's) front, so a damaged gun's
+      // state line on the panel still runs the length of the real barrel
+      canvas: emptyMaskCanvas(), camX: tp[0], camZ: tp[2], halfM: turretHalf,
+      radiusM: Math.max(0, hull.maxZ - tp[2]),
     },
     pivot: [tp[0], tp[2]],
     pxPerM: MASK_SIZE / (hullHalf * 2), // hull layer scale (turret differs)
@@ -929,6 +1058,7 @@ async function renderMaskEntry(
     // Compile/render/source failures must join every submitted writer before
     // clone disposal, cache publication, or the next tank can reuse pixels.
     await Promise.all(passes.map((pass) => pass.completion));
+    restoreMaterials();
     hullG.visible = true;
     turretG.visible = true;
     scene.remove(root);
@@ -940,10 +1070,66 @@ function completedMaskPass(result: PromiseSettledResult<MaskPassResult | null>):
   return result.value;
 }
 
+function maskFailureCode(error: RuntimeValue): string {
+  const message = errorMessage(error);
+  // The pipeline throws bare snake_case codes; free-form messages report their error name.
+  if (/^[A-Za-z0-9_.:-]{1,48}$/.test(message)) return message;
+  return error instanceof Error && error.name && error.name !== 'Error' ? error.name : 'mask_build_error';
+}
+
+function recordMaskFailure(id: string, error: RuntimeValue, hard: boolean): void {
+  const previous = maskFailures.get(id);
+  maskFailures.delete(id);
+  maskFailures.set(id, {
+    code: maskFailureCode(error),
+    message: errorMessage(error).slice(0, 200),
+    at: performance.now(),
+    attempts: (previous?.attempts ?? 0) + (hard ? 1 : 0),
+  });
+  while (maskFailures.size > MASK_FAILURE_RECORDS_MAX) {
+    const oldest = maskFailures.keys().next().value;
+    if (oldest === undefined) break;
+    maskFailures.delete(oldest);
+  }
+}
+
+function maskFailureView(id: string): TopDownMaskFailure {
+  const record = maskFailures.get(id);
+  const attempts = record?.attempts ?? 0;
+  return {
+    code: record?.code ?? 'top_mask_unavailable',
+    message: record?.message ?? 'top-down mask unavailable',
+    attempts,
+    retryable: attempts < TOP_DOWN_MASK_RETRY.maxAttempts,
+  };
+}
+
+/** A negatively cached spec may rebuild once its failure has aged out, until the attempt cap. */
+function maskFailureBlocks(id: string): boolean {
+  const record = maskFailures.get(id);
+  if (!record) return false;
+  return record.attempts >= TOP_DOWN_MASK_RETRY.maxAttempts
+    || performance.now() - record.at < TOP_DOWN_MASK_RETRY.negativeCacheMs;
+}
+
+function notifyMaskSubscriber(
+  onReady: TopDownMaskSubscriber,
+  ready: boolean,
+  failure: TopDownMaskFailure | null,
+): void {
+  try { onReady(ready, failure); }
+  catch (error) { console.warn('[tankThumbs] mask subscriber failed:', errorMessage(error)); }
+}
+
 /**
  * Per-tank top-down layer masks for the damage panel. Returns the cached
- * entry, or null while building/unavailable. The caller keeps its vector
- * fallback on failure. Every pending subscriber receives its own callback.
+ * entry, or null while building/unavailable. Covered entry awaits preparation;
+ * live callers leave an unfinished schematic blank. Every pending subscriber receives its own callback:
+ * `onReady(true)` when the entry is cached, `onReady(false, failure)` when the
+ * build failed or a hot negative cache refused it (2026-09-25: the old
+ * success-only callback left the damage panel on its stand-in until reload).
+ * Without a rig (harness/booth contexts) the masks are unavailable, not
+ * failed, and nobody is notified.
  * @param {TankSpec} spec full tank spec (dims + armor needed)
  * @param {?Function} onReady
  * @param {?object} sourceVisual optional already-built first-party visual
@@ -951,18 +1137,22 @@ function completedMaskPass(result: PromiseSettledResult<MaskPassResult | null>):
  */
 export function getTopDownMasks(
   spec: TankMaskSpec,
-  onReady: (() => void) | null,
+  onReady: TopDownMaskSubscriber | null,
   sourceVisual: TankMaskVisual | null = null,
 ): TopDownMaskEntry | null {
   if (!spec || typeof document === 'undefined') return null;
   const got = maskCache.get(spec.id);
   if (got && got !== 'failed') return got;
-  if (got === 'failed' || !maskEngineCtx) return null;
+  if (!maskEngineCtx) return null;
+  if (got === 'failed' && maskFailureBlocks(spec.id)) {
+    // Hot negative cache: no GPU work, but the subscriber still learns the
+    // terminal state so its own retry policy continues. Asynchronous like a
+    // real build, so no caller observes a re-entrant callback.
+    if (onReady) void Promise.resolve().then(() => notifyMaskSubscriber(onReady, false, maskFailureView(spec.id)));
+    return null;
+  }
   void prepareTopDownMasks(spec, sourceVisual).then((entry) => {
-    if (entry && onReady) {
-      try { onReady(); }
-      catch (error) { console.warn('[tankThumbs] mask subscriber failed:', errorMessage(error)); }
-    }
+    if (onReady) notifyMaskSubscriber(onReady, !!entry, entry ? null : maskFailureView(spec.id));
   });
   return null;
 }
@@ -977,6 +1167,37 @@ function cacheMaskResult(id: string, entry: TopDownMaskEntry | null): void {
   }
 }
 
+const MASK_TANK_OPTIONS = { camoSeed: 4000, quality: 'high' } as const;
+
+/**
+ * (2026-10-26, UI-LOCKDOWN E) The mask's own tank, a frame-sized slice at a time, its decoration planned in the decor
+ * worker (stage 2b): the damage panel's last attempt and the callers with no live visual built it in one task (m1a3,
+ * 1.0 s in a room entry's last seconds, 0.24 s of it the decoration). A sliced build that fails builds at once.
+ */
+async function buildMaskTank(id: string): Promise<TankMaskVisual> {
+  let sliceStartedAt = performance.now();
+  let steps: ReturnType<typeof createTankSteps> | null = createTankSteps(id, maskEngineCtx,
+    { ...MASK_TANK_OPTIONS, decorPlanner: offThreadDecorPlanner() ?? undefined });
+  try {
+    for (;;) {
+      const result = steps.next();
+      if (result.done) {
+        steps = null;
+        return result.value as TankMaskVisual;
+      }
+      if (result.value) { await result.value; sliceStartedAt = performance.now(); }
+      else if (performance.now() - sliceStartedAt >= 8) { await nextFrame(); sliceStartedAt = performance.now(); }
+    }
+  } catch (error) {
+    steps = null;
+    console.warn(`[tankThumbs] the sliced mask build failed for ${id}; building at once:`, errorMessage(error));
+    return createTank(id, maskEngineCtx, MASK_TANK_OPTIONS) as TankMaskVisual;
+  } finally {
+    // an abandoned build closes its iterator, which disposes what it had made
+    steps?.return(undefined as never);
+  }
+}
+
 async function buildTopDownMasks(
   spec: TankMaskSpec,
   clonedRoot: THREE.Object3D | null,
@@ -985,6 +1206,7 @@ async function buildTopDownMasks(
 ): Promise<TopDownMaskEntry | null> {
   let visual: TankMaskVisual | null = null;
   let entry: TopDownMaskEntry | null = null;
+  let failure: RuntimeValue = null;
   try {
     // Preserve lazy setTank semantics, but expose a promise for covered entry.
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
@@ -997,21 +1219,31 @@ async function buildTopDownMasks(
       sourceLifetime?.assertAlive();
       visual = clonedRoot
         ? { root: clonedRoot, dispose() {} }
-        : createTank(id, maskEngineCtx, { camoSeed: 4000, quality: 'high' }) as TankMaskVisual;
+        : await buildMaskTank(id);
     } finally { build.endTime = performance.now(); }
     const prepared = await renderMaskEntry(visual, spec, trace, sourceLifetime);
     sourceLifetime?.assertAlive();
     entry = prepared;
   } catch (error) {
+    failure = error;
     console.warn(`[tankThumbs] top-down mask build failed for ${spec.id}:`, errorMessage(error));
   } finally {
     // Full factory builds own their resources. The queue finalizer separately
     // releases only the per-mesh allocations owned by borrowed hierarchies.
     try { visual?.dispose(); } catch { /* released */ }
   }
-  // A cancelled source belongs to an old match, not a permanently bad spec.
-  // Preserve ordinary failed-GPU negative caching, but let a new live source retry.
-  if (entry || !sourceLifetime?.invalidated) cacheMaskResult(spec.id, entry);
+  if (entry) {
+    maskFailures.delete(spec.id);
+    cacheMaskResult(spec.id, entry);
+  } else {
+    // A cancelled source belongs to an old match, not a permanently bad spec.
+    // Preserve ordinary failed-GPU negative caching (expiring, attempt-capped),
+    // but let a new live source retry at once; either way the subscriber
+    // learns why.
+    const hard = !sourceLifetime?.invalidated;
+    recordMaskFailure(spec.id, failure ?? new Error('top_mask_render_unavailable'), hard);
+    if (hard) cacheMaskResult(spec.id, null);
+  }
   finishTopMaskLoad(trace, entry ? 'complete' : 'failed');
   return entry;
 }
@@ -1024,12 +1256,15 @@ export function prepareTopDownMasks(
   if (!spec || typeof document === 'undefined' || !maskEngineCtx) return Promise.resolve(null);
   const id = spec.id;
   const got = maskCache.get(id);
-  if (got) {
+  if (got && (got !== 'failed' || maskFailureBlocks(id))) {
     // Touch completed entries, while keeping pending ownership out of the LRU.
     maskCache.delete(id);
     maskCache.set(id, got);
     return Promise.resolve(got === 'failed' ? null : got);
   }
+  // An aged-out failure rebuilds: this pass owns the id until it settles, and a
+  // repeated failure re-inserts the sentinel with one more attempt counted.
+  if (got === 'failed') maskCache.delete(id);
   const pending = pendingMasks.get(id);
   if (pending) return pending;
   const trace = beginTopMaskLoad();
@@ -1047,6 +1282,7 @@ export function prepareTopDownMasks(
   } catch (error) {
     disposeMaskClone(clonedRoot);
     finishTopMaskLoad(trace, 'failed');
+    recordMaskFailure(id, error, true);
     cacheMaskResult(id, null);
     console.warn('[tankThumbs] mask clone failed:', errorMessage(error));
     return Promise.resolve(null);

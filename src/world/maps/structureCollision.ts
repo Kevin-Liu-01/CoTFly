@@ -6,7 +6,7 @@ import type { GeometryBuckets, StructureDimensions } from './exteriorDetailKit.t
  * their broad placement envelope only for terrain seating; these slices are
  * the substantially tighter gameplay shape used by movement and ray queries.
  */
-export interface StructureCollisionFootprint {
+interface StructureCollisionFootprint {
   readonly cx: number;
   readonly cz: number;
   readonly halfWidth: number;
@@ -15,7 +15,7 @@ export interface StructureCollisionFootprint {
   readonly maxY: number;
 }
 
-export interface StructureCollisionAudit {
+interface StructureCollisionAudit {
   readonly purpose: StructureCollisionPurpose;
   readonly footprints: readonly StructureCollisionFootprint[];
   readonly broadAreaM2: number;
@@ -24,7 +24,7 @@ export interface StructureCollisionAudit {
   readonly sourceParts: number;
 }
 
-export type StructureCollisionPurpose = 'movement' | 'ray';
+type StructureCollisionPurpose = 'movement' | 'ray';
 
 // These authored families contain intentional drive-through space, separated
 // buildings, exposed supports or accessible courtyards. Every other catalog
@@ -43,11 +43,12 @@ const STRUCTURE_OVERHEAD_IDS = Object.freeze(new Set([
 
 const MOVEMENT_BUCKETS = Object.freeze([
   'plaster', 'plaster2', 'plaster3', 'stone', 'wood', 'dark', 'baked',
+  'steel', 'structureMetal', // round 75: container shells and corrugated cladding are walls
 ]);
 const RAY_BUCKETS = Object.freeze([
   ...MOVEMENT_BUCKETS,
   'roof', 'glass', 'curtain', 'straw',
-  'structureWood', 'structureCanvas', 'structureMetal',
+  'structureWood', 'structureCanvas',
 ]);
 const MIN_STRUCTURAL_HEIGHT = 0.52;
 const MIN_FOOTPRINT_EDGE = 0.09;
@@ -423,7 +424,3 @@ export function auditStructureCollision(
     : auditMovementCollision(buckets, dimensions, structureId);
 }
 
-export const structureCollisionLimits = Object.freeze({
-  maxMovementFootprints: MAX_MOVEMENT_FOOTPRINTS,
-  maxRayFootprints: MAX_RAY_FOOTPRINTS,
-});
