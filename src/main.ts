@@ -2459,7 +2459,8 @@ const battlePhase = createBattlePhasePolicy({
   isBattleLoadVisible: () => !!document.querySelector('.cot-bl.on'),
 });
 
-const input = createInput({ lockElement: renderer.domElement });
+// CoTFly: the fly drives the embedded battle, so its canvas never takes the pointer lock.
+const input = createInput({ lockElement: flyEmbedRequested ? null : renderer.domElement });
 bus.on('ui:debugHud', (payload) => {
   const enabled = typeof payload === 'object' && payload !== null
     && Reflect.get(payload, 'on') === true;
