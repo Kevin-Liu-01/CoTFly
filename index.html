@@ -142,13 +142,7 @@
               <span
                 ><svg><use href="#i-fly" /></svg>FLY
                 <b id="specimen-id">001</b></span
-              ><span class="status" id="specimen-status">IDLE</span>
-            </div>
-            <div class="specimen-stage">
-              <canvas
-                id="specimen"
-                aria-label="Responsive fruit fly on a trackball. Drag to rotate; scroll to zoom."
-              ></canvas>
+              >
               <div class="fly-kit" id="fly-kit">
                 <button id="fly-type" class="picker" aria-labelledby="fly-type-legend fly-type-value"
                   ><span class="picker-legend" id="fly-type-legend">Species</span
@@ -160,6 +154,13 @@
                   ><svg class="picker-chevron"><use href="#i-chevron" /></svg>
                 </button>
               </div>
+              <span class="status" id="specimen-status" hidden>3D UNAVAILABLE</span>
+            </div>
+            <div class="specimen-stage">
+              <canvas
+                id="specimen"
+                aria-label="Responsive fruit fly on a trackball. Drag to rotate; scroll to zoom."
+              ></canvas>
               <div class="sugar-pop" id="sugar-pop" role="status">
                 SUGAR BOOST
               </div>

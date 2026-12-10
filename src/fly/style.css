@@ -203,11 +203,9 @@ main {min-width:0;min-height:0;display:grid;grid-template-columns:minmax(390px,3
 .picker-option.active {background:#262a1c;color:var(--legend)}
 .picker-option[aria-selected='true'] {color:var(--amber)}
 .picker-option[aria-selected='true']::before {content:'';position:absolute;left:6px;top:7px;bottom:7px;width:2px;border-radius:1px;background:var(--amber);box-shadow:0 0 5px var(--amber-glow)}
-/* Species and helmet ride the top of the fly's screen. */
-.fly-kit {position:absolute;top:var(--inset);left:var(--inset);right:var(--inset);z-index:2;display:flex;gap:8px;pointer-events:none}
-.fly-kit .picker {pointer-events:auto;max-width:calc(50% - 4px);height:26px;background:#0b0c08e6;box-shadow:0 0 0 1px #000,0 0 0 3px #33362a}
-.fly-kit .picker:hover {box-shadow:0 0 0 1px #000,0 0 0 3px #50543a}
-.fly-kit .picker[aria-expanded='true'] {box-shadow:0 0 0 1px #000,0 0 0 3px var(--amber)}
+/* Species and helmet share the FLY panel's top row. */
+.fly-kit {display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
+.fly-kit .picker {flex:0 1 auto;height:22px}
 .detail-top {display:flex;flex-direction:row;justify-content:space-between;gap:4px;font-size:8px;color:var(--legend-dim);min-width:0}
 #neuron-index {font:500 7px var(--data-font);color:var(--legend-off);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .neuron-detail h2 {font-size:14px;line-height:1.15;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin:0;color:var(--legend)}
@@ -271,13 +269,13 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
   .controls {grid-column:1/-1;grid-row:2;justify-self:stretch;justify-content:space-between;gap:12px;padding:8px 10px}.controls .button {flex:1;min-width:0;height:38px;padding:0}.controls .button > span {display:none}.controls .button svg {width:16px;height:16px}
   .panel-switch {display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:3px 4px}.panel-switch button {display:flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:2px;background:linear-gradient(#272a1d,#14160f);color:var(--legend-off);font-size:10px;box-shadow:inset 0 1px #ffffff14,0 0 0 1px #040503,0 0 0 3px #3b3e2b,0 0 0 4px #0b0c08}.panel-switch button[aria-pressed='true'] {color:var(--amber);text-shadow:0 0 6px var(--amber-glow);background:radial-gradient(ellipse at 50% 30%,#4a3715,#231a0a 80%)}.panel-switch svg {width:13px;height:13px}
   main,.expanded main {grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 118px;grid-template-areas:'active' 'stats';gap:12px}.specimen,.arena,.brain-panel {grid-area:active;display:none}.arena,body[data-panel='battle'] .arena {display:flex}body[data-panel='fly'] .specimen,body[data-panel='brain'] .brain-panel {display:flex}body[data-panel='fly'] .arena,body[data-panel='brain'] .arena {display:none}#expand {display:none}
-  .panel-top {height:34px;min-height:34px;font-size:9px}.tool-button {width:34px;height:26px}.model-tag {font-size:8px}.monitor {border-width:7px;border-radius:16px}
+  .panel-top {height:34px;min-height:34px;font-size:9px}.tool-button {width:34px;height:26px}.fly-kit .picker {height:26px}.model-tag {font-size:8px}.monitor {border-width:7px;border-radius:16px}
   .stats {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.stats article {padding:3px 10px;gap:9px}.stat-icon {width:18px;height:18px}.stat-value b {font-size:19px}.stat-label,.stat-note {font-size:8px}.stat-value small {font-size:8px}#reload {font-size:17px}.dial {width:38px;height:38px}.stat-lamp {width:14px;height:14px}
   .brain-layout {grid-template-columns:minmax(0,1fr) 158px;grid-template-rows:minmax(0,1fr) 88px}.neuron-detail {gap:9px}.activation > b {font-size:30px}.neuron-metrics {gap:8px;font-size:10px}.motor-deck {padding:9px 4px 5px;font-size:9px}.station-readout {padding:6px 4px}.station-readout > span {height:32px}.intent {min-height:30px}.expanded .brain-panel,.expanded .specimen {display:none}.expanded .arena {display:flex}
   footer,footer button {font-size:7px}
 }
 @media (max-width:520px) {
-  .lab {padding:10px;gap:9px}.masthead {gap:9px 10px}.wordmark {font-size:15px;gap:6px}.controls {gap:11px;padding:7px 9px}.status {font-size:8px}.load-note {font-size:9px}
+  .lab {padding:10px;gap:9px}.masthead {gap:9px 10px}.wordmark {font-size:15px;gap:6px}.controls {gap:11px;padding:7px 9px}.status {font-size:8px}.load-note {font-size:9px}.fly-kit .picker-legend {display:none}
   .brain-layout {grid-template-columns:1fr;grid-template-rows:minmax(100px,1fr) 132px 70px}.neuron-detail {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr);grid-template-rows:39px 16px 19px 4px;gap:5px 14px;padding:9px 10px;border-left:0;border-top:2px solid var(--face)}.cell-picker {grid-column:1;grid-row:1}.cell-picker {gap:3px}.detail-top {grid-column:1;grid-row:2;align-items:center}#neuron-index {display:none}.neuron-detail h2 {grid-column:1;grid-row:3;font-size:14px}.activation {grid-column:2;grid-row:1;align-self:end}.activation > b {font-size:27px}.activation small {display:none}.neuron-detail > .bar {grid-column:1;grid-row:4}.neuron-metrics {grid-column:2;grid-row:2/5;gap:3px;margin:0;font-size:9px}.neural-history {grid-row:3}#brain-network {inset:25px 0 45px;height:calc(100% - 70px)}.brain-tools {bottom:23px}.circuit-footer > span:first-child {font-size:8px;gap:4px}.stats article {padding-inline:9px;gap:7px}.stat-label {font-size:7px}
 }
 @media (prefers-reduced-motion:reduce) {button {transition:none}.button:active:not(:disabled),.tool-button:active {transform:none}.dial-needle,.picker-chevron {transition:none}}

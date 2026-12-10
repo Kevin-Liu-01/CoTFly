@@ -32,8 +32,8 @@ try {
   specimen = createSpecimen($<HTMLCanvasElement>("specimen"), signals, flyChoice);
   flyKit = mountFlyKit(flyChoice, (choice) => specimen?.setFly(choice));
 } catch {
-  $("specimen-status").textContent = "3D UNAVAILABLE";
   $("fly-kit").hidden = true;
+  $("specimen-status").hidden = false;
 }
 const game = $<HTMLIFrameElement>("game");
 let running = false,
@@ -144,10 +144,9 @@ function launch() {
   game.hidden = false;
   game.style.visibility = "hidden";
   $("loading-text").textContent = "Connecting battle systems…";
-  for (const id of ["arena-status", "brain-status", "specimen-status"]) $(id).classList.remove("live");
+  for (const id of ["arena-status", "brain-status"]) $(id).classList.remove("live");
   $("arena-status").textContent = "LOADING";
   $("brain-status").textContent = "STANDBY";
-  $("specimen-status").textContent = "PREPARING";
   status("PREPARING BATTLE");
   buttons(true);
   game.src = `/game.html?fly-agent=1&trial=${++generation}`;
@@ -174,7 +173,7 @@ function cancelTrial() {
   $("loading").hidden = true;
   $("arena-idle").hidden = false;
   $<HTMLButtonElement>("configure-trial").disabled = false;
-  for (const id of ["arena-status", "brain-status", "specimen-status"]) {
+  for (const id of ["arena-status", "brain-status"]) {
     $(id).textContent = "STANDBY";
     $(id).classList.remove("live");
   }
@@ -194,7 +193,7 @@ $("pause").addEventListener("click", () => {
     .querySelector("use")!
     .setAttribute("href", signals.paused ? "#i-play" : "#i-pause");
   status(signals.paused ? "PAUSED" : "FLY CONTROL");
-  for (const id of ["specimen-status", "arena-status", "brain-status"])
+  for (const id of ["arena-status", "brain-status"])
     $(id).textContent = signals.paused ? "PAUSED" : "LIVE";
 });
 $("sugar").addEventListener("click", () => {
@@ -279,7 +278,7 @@ window.addEventListener("message", (event) => {
     $("loading").hidden = true;
     buttons(false);
     status("FLY CONTROL");
-    for (const id of ["arena-status", "brain-status", "specimen-status"]) {
+    for (const id of ["arena-status", "brain-status"]) {
       $(id).textContent = "LIVE";
       $(id).classList.add("live");
     }
@@ -353,7 +352,7 @@ window.addEventListener("message", (event) => {
     if (running) command("pause", { paused: true });
     running = false;
     status("ROUND COMPLETE");
-    for (const id of ["arena-status", "brain-status", "specimen-status"]) {
+    for (const id of ["arena-status", "brain-status"]) {
       $(id).textContent = "COMPLETE";
       $(id).classList.remove("live");
     }
