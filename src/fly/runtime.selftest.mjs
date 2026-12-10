@@ -103,14 +103,18 @@ const telemetry = messages.at(-1).m;
 assert.equal(telemetry.type, "telemetry");
 assert.equal(telemetry.hp, 100);
 assert.equal("enabled" in telemetry, false, "telemetry carries no human-control flag");
+const viewListeners = [];
 const owner = {
   hidden: false,
-  hasFocus: () => true,
+  hasFocus: () => false,
   addEventListener() {},
   removeEventListener() {},
+  defaultView: { addEventListener: (type) => viewListeners.push(type), removeEventListener() {} },
 };
 const focus = createFlyFrameDocument({ parent: { document: owner } });
-assert.equal(focus.hasFocus(), true);
+assert.equal(focus.hasFocus(), true, "a visible lab keeps the arena playing without window focus");
+for (const type of ["pointerdown", "keydown", "blur", "focus"]) focus.inputTarget.addEventListener(type, () => {});
+assert.deepEqual(viewListeners, ["pointerdown", "keydown"], "window blur and focus never pause the arena");
 owner.hidden = true;
 assert.equal(focus.hasFocus(), false, "hidden lab suspends arena");
 console.log(
