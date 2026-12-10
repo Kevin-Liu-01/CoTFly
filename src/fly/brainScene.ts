@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 /**
  * The 3D models behind the neural-link view: the 124 simulated cells of the reduced circuit (measured MaleCNS
@@ -121,7 +122,7 @@ export function createBrainScene(input: BrainSceneInput) {
         varying vec3 vColor;
         void main() {
           vec4 s = cellAt(cell);
-          vColor = mix(colorMAL, colorPC1, kind) * (0.05 + s.r * 0.75 + s.g * 0.08);
+          vColor = mix(colorMAL, colorPC1, kind) * (0.04 + s.r * 0.3 + s.g * 0.05);
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           gl_PointSize = (0.22 + s.r * 0.18) * pointScale / -mv.z;
           gl_Position = projectionMatrix * mv;
@@ -237,7 +238,7 @@ export function createBrainScene(input: BrainSceneInput) {
           // The pulse front travels 0..1 along the arc over the first part of the spike age.
           float front = vState.b * 2.2;
           float pulse = exp(-pow((vAlong - front) * 9.0, 2.0)) * step(vState.b, 0.55);
-          float glow = 0.01 + vState.r * 0.12 + pulse * 0.75 + vState.a * 0.1;
+          float glow = 0.006 + vState.r * 0.025 + pulse * 0.2 + vState.a * 0.12;
           gl_FragColor = vec4(mix(colorMAL, vec3(1.0), pulse * 0.5) * glow, 0.0);
         }`,
     })),
@@ -276,7 +277,7 @@ export function createBrainScene(input: BrainSceneInput) {
           vec4 s = cellAt(cell);
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           float depth = clamp(1.25 - (-mv.z) * 0.07, 0.55, 1.0);
-          float level = 0.2 + s.g * 0.12 + s.r * 0.85 + s.a * 0.35;
+          float level = 0.13 + s.g * 0.07 + s.r * 0.32 + s.a * 0.4;
           vColor = mix(colorMAL, colorPC1, kind) * level * depth;
           vAlpha = clamp(level, 0.0, 1.0);
           gl_Position = projectionMatrix * mv;
@@ -315,7 +316,7 @@ export function createBrainScene(input: BrainSceneInput) {
           float rim = pow(1.0 - max(dot(n, normalize(vView)), 0.0), 2.2);
           float voltage = vState.g, burst = vState.r;
           vec3 base = vColor * (0.18 + key * 0.42 + voltage * 0.2);
-          vec3 color = base + vColor * rim * (0.35 + voltage * 0.4) + mix(vColor, vec3(1.0), 0.55) * burst * 1.1;
+          vec3 color = base + vColor * rim * (0.35 + voltage * 0.4) + mix(vColor, vec3(1.0), 0.4) * burst * 0.65;
           color += vec3(0.95, 0.86, 0.55) * vState.a * rim * 0.8;
           gl_FragColor = vec4(color, 1.0);
         }`,
@@ -339,19 +340,15 @@ export function createBrainScene(input: BrainSceneInput) {
 
   // ---- Selection: a camera-facing brass reticle, a drop line and a ring where it meets the stage ----------------------
   const reticleMat = keep(new THREE.MeshBasicMaterial({ color: "#e9d69d", transparent: true, opacity: 0.9, depthTest: false, side: THREE.DoubleSide }));
-  const reticle = new THREE.Group();
-  const ring = new THREE.Mesh(keep(new THREE.RingGeometry(0.07, 0.078, 48)), reticleMat);
-  reticle.add(ring);
-  const tickGeo = keep(new THREE.PlaneGeometry(0.006, 0.032));
+  const reticleParts: THREE.BufferGeometry[] = [new THREE.RingGeometry(0.07, 0.078, 48)];
   for (let k = 0; k < 4; k++) {
-    const tick = new THREE.Mesh(tickGeo, reticleMat);
     const ang = (k * Math.PI) / 2;
-    tick.position.set(Math.cos(ang) * 0.094, Math.sin(ang) * 0.094, 0);
-    tick.rotation.z = ang + Math.PI / 2;
-    reticle.add(tick);
+    reticleParts.push(new THREE.PlaneGeometry(0.006, 0.032).rotateZ(ang + Math.PI / 2).translate(Math.cos(ang) * 0.094, Math.sin(ang) * 0.094, 0));
   }
+  const reticleGeo = keep(mergeGeometries(reticleParts.map((g) => g.toNonIndexed()))!);
+  reticleParts.forEach((g) => g.dispose());
+  const reticle = new THREE.Mesh(reticleGeo, reticleMat);
   reticle.renderOrder = 10;
-  ring.renderOrder = 10;
   group.add(reticle);
   const dropGeo = keep(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]));
   const drop = new THREE.Line(dropGeo, keep(new THREE.LineDashedMaterial({ color: "#e9d69d", dashSize: 0.025, gapSize: 0.02, transparent: true, opacity: 0.55, depthWrite: false })));

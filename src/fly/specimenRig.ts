@@ -742,12 +742,18 @@ export function createRig(scene: THREE.Scene, signals: SpecimenSignals) {
   consoleGroup.add(bats);
   const toggleState = new Float32Array(TOGGLES).fill(NaN);
   const batQ = new THREE.Quaternion(), batE = new THREE.Euler(), batP = new THREE.Vector3(), one = new THREE.Vector3(1, 1, 1);
-  function setToggles(states: number[]) {
+  const nextToggles = new Float32Array(TOGGLES);
+  /** Each toggle is 1 (up) or -1 (down); only flipped bats rewrite their matrix. */
+  function setToggles(a: number, b: number, c: number, d: number) {
+    nextToggles[0] = a;
+    nextToggles[1] = b;
+    nextToggles[2] = c;
+    nextToggles[3] = d;
     let changed = false;
     for (let i = 0; i < TOGGLES; i++) {
-      if (toggleState[i] === states[i]) continue;
-      toggleState[i] = states[i]!;
-      batE.set(Math.PI / 2 - states[i]! * 0.55, 0, 0);
+      if (toggleState[i] === nextToggles[i]) continue;
+      toggleState[i] = nextToggles[i]!;
+      batE.set(Math.PI / 2 - nextToggles[i]! * 0.55, 0, 0);
       batQ.setFromEuler(batE);
       bats.setMatrixAt(i, mtx.compose(batP.set(toggleX(i), -0.32, 1.92), batQ, one));
       changed = true;
@@ -755,16 +761,18 @@ export function createRig(scene: THREE.Scene, signals: SpecimenSignals) {
     if (changed) bats.instanceMatrix.needsUpdate = true;
   }
 
-  // Trigger guard: a red flip cover hinged at the binnacle; it stands open while the trial is live.
+  // Trigger guard: a translucent red flip cover on a side hinge; it swings clear while the trial is live.
+  const guardHinge = CONTROL_POSITIONS.fire[0] + 0.21;
   const guard = new THREE.Group();
-  guard.position.set(CONTROL_POSITIONS.fire[0], DECK_Y + 0.1, 1.47);
+  guard.position.set(guardHinge, DECK_Y + 0.1, 1.3);
   consoleGroup.add(guard);
   const guardBatch = createBatch();
-  guardBatch.add(rbox(0.4, 0.014, 0.36, 0.006), redPaint, { z: -0.18 });
-  for (const s of [-1, 1]) guardBatch.add(rbox(0.014, 0.08, 0.36, 0.005), redPaint, { x: s * 0.193, y: -0.04, z: -0.18 });
-  guardBatch.add(cyl(0.016, 0.016, 0.44, 12).rotateZ(Math.PI / 2), steel, {});
+  const guardMat = std(0xc0301c, 0.25, 0.05, { transparent: true, opacity: 0.6, depthWrite: false });
+  guardBatch.add(rbox(0.4, 0.014, 0.36, 0.006), guardMat, { x: -0.2, shadow: false });
+  for (const s of [-1, 1]) guardBatch.add(rbox(0.4, 0.08, 0.014, 0.005), guardMat, { x: -0.2, y: -0.04, z: s * 0.173, shadow: false });
+  guardBatch.add(cyl(0.016, 0.016, 0.4, 12).rotateX(Math.PI / 2), steel, {});
   guardBatch.build(guard);
-  for (const s of [-1, 1]) cadd(rbox(0.04, 0.1, 0.05, 0.01), steel, { x: CONTROL_POSITIONS.fire[0] + s * 0.23, y: DECK_Y + 0.06, z: 1.47 });
+  for (const s of [-1, 1]) cadd(rbox(0.05, 0.1, 0.04, 0.01), steel, { x: guardHinge, y: DECK_Y + 0.06, z: 1.3 + s * 0.2 });
 
   // ---- Finish the static batches and the rivets ----------------------------------------------------------------------
   consoleBatch.build(consoleGroup);
@@ -785,6 +793,13 @@ export function createRig(scene: THREE.Scene, signals: SpecimenSignals) {
   scanCtx.fillStyle = "rgba(0,0,0,.28)";
   scanCtx.fillRect(0, 2, 4, 2);
   const scanPattern = displayCtx.createPattern(SCAN, "repeat")!;
+  const screenBg = displayCtx.createRadialGradient(384, 128, 40, 384, 128, 420);
+  screenBg.addColorStop(0, "#0b2216");
+  screenBg.addColorStop(1, "#020805");
+  const screenGlare = displayCtx.createLinearGradient(0, 0, 768, 256);
+  screenGlare.addColorStop(0.3, "rgba(255,255,255,0)");
+  screenGlare.addColorStop(0.42, "rgba(255,255,255,.06)");
+  screenGlare.addColorStop(0.5, "rgba(255,255,255,0)");
   const history = { left: new Float32Array(96), right: new Float32Array(96), throttle: new Float32Array(96), head: 0 };
   let lastDisplay = -1, reloadPeak = 0, sweep = 0;
   const glowStroke = (c: CanvasRenderingContext2D, color: string, width: number, draw: () => void) => {
@@ -799,10 +814,7 @@ export function createRig(scene: THREE.Scene, signals: SpecimenSignals) {
   function drawDisplay(now: number) {
     const c = displayCtx, live = signals.active && !signals.paused;
     const green = "#9fe39a", dim = "#2f5a3b", amber = "#f2c46a", red = "#ff6a4a";
-    const bg = c.createRadialGradient(384, 128, 40, 384, 128, 420);
-    bg.addColorStop(0, "#0b2216");
-    bg.addColorStop(1, "#020805");
-    c.fillStyle = bg;
+    c.fillStyle = screenBg;
     c.fillRect(0, 0, 768, 256);
     c.strokeStyle = "#173825";
     c.lineWidth = 1;
@@ -920,11 +932,7 @@ export function createRig(scene: THREE.Scene, signals: SpecimenSignals) {
       c.fillStyle = `rgba(255,214,150,${(flash * 0.35).toFixed(3)})`;
       c.fillRect(0, 0, 768, 256);
     }
-    const glare = c.createLinearGradient(0, 0, 768, 256);
-    glare.addColorStop(0.3, "rgba(255,255,255,0)");
-    glare.addColorStop(0.42, "rgba(255,255,255,.06)");
-    glare.addColorStop(0.5, "rgba(255,255,255,0)");
-    c.fillStyle = glare;
+    c.fillStyle = screenGlare;
     c.fillRect(0, 0, 768, 256);
     displayTexture.needsUpdate = true;
   }
@@ -1015,8 +1023,8 @@ export function createRig(scene: THREE.Scene, signals: SpecimenSignals) {
     stick.rotation.z = (signals.look ?? 0) * 0.4;
     lever.rotation.x = f.throttle * 0.55;
     // Guard, gauges and the air regulator.
-    guardAngle += ((signals.active ? 1.85 : 0) - guardAngle) * (1 - Math.exp(-f.dt * 6));
-    guard.rotation.x = guardAngle;
+    guardAngle += ((signals.active ? 2.2 : 0) - guardAngle) * (1 - Math.exp(-f.dt * 6));
+    guard.rotation.z = -guardAngle;
     needleThr += (f.throttle - needleThr) * (1 - Math.exp(-f.dt * 9));
     needleTurn += (f.steer - needleTurn) * (1 - Math.exp(-f.dt * 9));
     needles[0]!.rotation.y = -needleThr * Math.PI * 0.75;
@@ -1043,7 +1051,7 @@ export function createRig(scene: THREE.Scene, signals: SpecimenSignals) {
     }
     lamps.instanceColor!.needsUpdate = true;
     lampHalos.instanceColor!.needsUpdate = true;
-    setToggles([1, signals.active ? 1 : -1, 1, signals.paused ? 1 : -1]);
+    setToggles(1, signals.active ? 1 : -1, 1, signals.paused ? 1 : -1);
     // LED panorama: closed-loop optic flow from steering, stepped in whole LEDs.
     if (f.walking) gratingShift += (f.steer * 0.35 + f.throttle * 0.04) * f.dt;
     grating.offset.x = Math.round(gratingShift * LED_COLS) / LED_COLS;
@@ -1063,7 +1071,7 @@ export function createRig(scene: THREE.Scene, signals: SpecimenSignals) {
       drawRack(f.now);
     }
   }
-  setToggles([1, -1, 1, -1]);
+  setToggles(1, -1, 1, -1);
   for (let i = 0; i < LAMPS.length; i++) {
     lamps.setColorAt(i, off);
     lampHalos.setColorAt(i, new THREE.Color(0));

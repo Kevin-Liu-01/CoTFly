@@ -4,6 +4,7 @@ import { CONTROL_POSITIONS } from "./actuators.ts";
 import { createFlyModel, setRod } from "./flyModel.ts";
 import { canvasTexture } from "./rigKit.ts";
 import { BALL_CENTER, BALL_RADIUS, createRig } from "./specimenRig.ts";
+import type { RigFrame } from "./specimenRig.ts";
 import type { FlyStation } from "./actuators.ts";
 
 export interface SpecimenSignals {
@@ -42,7 +43,7 @@ export function createSpecimen(
   });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.setClearColor(0x0c1612);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.1;
@@ -177,8 +178,8 @@ export function createSpecimen(
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let smoothThrottle = 0,
     smoothSteer = 0;
+  const rigFrame: RigFrame = { now: 0, dt: 0, walking: false, throttle: 0, steer: 0, thorax: new THREE.Vector3(), overhead: 0 };
   const reach = new THREE.Vector3(),
-    thorax = new THREE.Vector3(),
     lookTarget = new THREE.Vector3(0, 0.55, 0.55);
   let last = 0,
     phase = 0,
@@ -270,16 +271,14 @@ export function createSpecimen(
         (i === 0 ? -1 : 1) *
         (walking && signals.sugar ? 0.11 + Math.sin(now * 0.09) * 0.1 : 0.025);
     });
-    fly.localToWorld(thorax.set(0, 0.33, 0.02));
-    rig.update({
-      now,
-      dt,
-      walking,
-      throttle: smoothThrottle,
-      steer: smoothSteer,
-      thorax,
-      overhead: Math.max(0, camera.position.y - 0.55) / camera.position.distanceTo(lookTarget),
-    });
+    fly.localToWorld(rigFrame.thorax.set(0, 0.33, 0.02));
+    rigFrame.now = now;
+    rigFrame.dt = dt;
+    rigFrame.walking = walking;
+    rigFrame.throttle = smoothThrottle;
+    rigFrame.steer = smoothSteer;
+    rigFrame.overhead = Math.max(0, camera.position.y - 0.55) / camera.position.distanceTo(lookTarget);
+    rig.update(rigFrame);
     camera.position.lerp(cameraTarget, 1 - Math.exp(-dt * 12));
     camera.lookAt(lookTarget);
     renderer.render(scene, camera);
