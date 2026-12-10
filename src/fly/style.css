@@ -43,7 +43,7 @@ svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;strok
 /* Control head */
 .masthead {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:18px;align-items:center;min-width:0}
 .wordmark {position:relative;display:flex;align-items:center;gap:8px;height:40px;padding:0 18px 0 20px;border-radius:2px;background:var(--bolt) 4px 50%/8px 8px no-repeat,var(--bolt) calc(100% - 4px) 50%/8px 8px no-repeat,linear-gradient(#e0c78a,#b8964f 55%,#a0813f);color:#231c0c;font-size:19px;font-weight:700;white-space:nowrap;box-shadow:inset 0 1px #fff3c7aa,inset 0 -1px #5d4818,0 0 0 1px #1a150a,0 2px 3px #0008}
-.wordmark svg {width:22px;height:22px;stroke-width:1.8}
+.wordmark .mark {width:32px;height:32px;margin:-2px 0;filter:drop-shadow(0 1px 0 #fff3c766)}
 .brand-cot {color:#e5c65b}
 .wordmark .brand-cot {color:#6b2f12}
 /* Two recessed trays: pushbuttons on the left, instruments on the right. */
@@ -255,7 +255,7 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 .expanded main {grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 66px;grid-template-areas:'battle' 'stats'}.expanded .specimen,.expanded .brain-panel {display:none}
 
 @media (min-width:901px) and (max-width:1250px) {
-  .masthead {gap:12px}.wordmark {font-size:16px;padding:0 14px 0 16px}.wordmark svg {width:19px}.controls,.header-status {gap:12px;padding:8px 10px}.controls .button {padding:0 9px;font-size:9px}.annunciator {display:none}.mission-clock {min-width:76px}
+  .masthead {gap:12px}.wordmark {font-size:16px;padding:0 14px 0 16px}.wordmark .mark {width:28px;height:28px}.controls,.header-status {gap:12px;padding:8px 10px}.controls .button {padding:0 9px;font-size:9px}.annunciator {display:none}.mission-clock {min-width:76px}
   main {grid-template-columns:minmax(360px,37fr) minmax(0,63fr)}.brain-layout {grid-template-columns:minmax(0,1fr) 148px}.cluster-heading > span:first-child {max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
 @media (min-width:901px) and (max-width:1100px) {.controls .button > span {display:none}.controls .button {width:34px;padding:0}}
@@ -265,7 +265,7 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 }
 @media (max-width:900px) {
   body {padding:8px}.lab {padding:12px;gap:10px;grid-template-rows:auto 36px minmax(0,1fr) 40px;border-radius:8px}
-  .masthead {grid-template-columns:1fr auto;gap:10px 12px}.wordmark {font-size:16px;height:36px;padding:0 14px 0 16px;justify-self:start}.wordmark svg {width:19px;height:19px}.header-status {grid-column:2;grid-row:1;gap:12px;padding:5px 8px}.annunciator {display:none}.mission-clock {height:32px;min-width:76px}.header-status time {font-size:17px}.header-status .button {height:32px}
+  .masthead {grid-template-columns:1fr auto;gap:10px 12px}.wordmark {font-size:16px;height:36px;padding:0 14px 0 16px;justify-self:start}.wordmark .mark {width:28px;height:28px}.header-status {grid-column:2;grid-row:1;gap:12px;padding:5px 8px}.annunciator {display:none}.mission-clock {height:32px;min-width:76px}.header-status time {font-size:17px}.header-status .button {height:32px}
   .controls {grid-column:1/-1;grid-row:2;justify-self:stretch;justify-content:space-between;gap:12px;padding:8px 10px}.controls .button {flex:1;min-width:0;height:38px;padding:0}.controls .button > span {display:none}.controls .button svg {width:16px;height:16px}
   .panel-switch {display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:3px 4px}.panel-switch button {display:flex;align-items:center;justify-content:center;gap:7px;border:0;border-radius:2px;background:linear-gradient(#272a1d,#14160f);color:var(--legend-off);font-size:10px;box-shadow:inset 0 1px #ffffff14,0 0 0 1px #040503,0 0 0 3px #3b3e2b,0 0 0 4px #0b0c08}.panel-switch button[aria-pressed='true'] {color:var(--amber);text-shadow:0 0 6px var(--amber-glow);background:radial-gradient(ellipse at 50% 30%,#4a3715,#231a0a 80%)}.panel-switch svg {width:13px;height:13px}
   main,.expanded main {grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 118px;grid-template-areas:'active' 'stats';gap:12px}.specimen,.arena,.brain-panel {grid-area:active;display:none}.arena,body[data-panel='battle'] .arena {display:flex}body[data-panel='fly'] .specimen,body[data-panel='brain'] .brain-panel {display:flex}body[data-panel='fly'] .arena,body[data-panel='brain'] .arena {display:none}#expand {display:none}
@@ -282,7 +282,7 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 
 @media (min-width:600px) and (max-width:900px) and (max-height:600px) {
   .lab {grid-template-rows:46px 30px minmax(0,1fr) 40px;gap:8px;padding:9px}
-  .masthead {grid-template-columns:auto minmax(0,1fr) auto;gap:10px}.controls {grid-column:2;grid-row:1;padding:5px 9px}.controls .button {height:28px}.header-status {grid-column:3;padding:5px 9px}.header-status .button {height:28px}.wordmark {font-size:14px;height:32px}.wordmark svg {width:17px}.mission-clock {height:32px}
+  .masthead {grid-template-columns:auto minmax(0,1fr) auto;gap:10px}.controls {grid-column:2;grid-row:1;padding:5px 9px}.controls .button {height:28px}.header-status {grid-column:3;padding:5px 9px}.header-status .button {height:28px}.wordmark {font-size:14px;height:32px}.wordmark .mark {width:26px;height:26px}.mission-clock {height:32px}
   main,.expanded main {grid-template-rows:minmax(0,1fr) 52px;gap:10px}.stats {grid-template-columns:repeat(4,minmax(0,1fr))}.stat-value b {font-size:17px}.stat-label,.stat-note {font-size:7px}.dial {width:32px;height:32px}.panel-top {height:26px;min-height:26px}.brain-layout {grid-template-rows:minmax(0,1fr) 47px;grid-template-columns:minmax(0,1fr) 170px}.neuron-detail {grid-template-rows:33px 8px 14px 23px 3px minmax(0,1fr);padding:6px;gap:3px}.cell-picker {gap:2px}.cell-picker .picker {height:21px}.neuron-detail h2 {font-size:12px}.activation > b {font-size:22px}.neuron-metrics {font-size:8px;gap:2px}.neural-history {padding:4px 8px;gap:2px;grid-template-rows:10px minmax(0,1fr) 8px}.history-label {font-size:7px}.motor-deck,.equipment-status {padding:4px}.intent {min-height:22px;padding:2px 8px}.station-readout {padding:3px 4px}.station-readout > span {height:22px}
 }
 @media (min-width:600px) and (max-width:900px) and (max-height:500px) {

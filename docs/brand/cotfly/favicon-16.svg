@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+  <!-- The 16 px tab icon, hinted to whole pixels: helmet, rim, badge, two eyes and their highlights. -->
+  <rect width="16" height="16" rx="3.5" fill="#1b1d13"/>
+  <rect x="0.5" y="0.5" width="15" height="15" rx="3" fill="none" stroke="#4a4c31"/>
+  <ellipse cx="4.75" cy="11" rx="3.25" ry="3.5" fill="#b02a1a"/>
+  <ellipse cx="11.25" cy="11" rx="3.25" ry="3.5" fill="#b02a1a"/>
+  <rect x="3" y="9" width="1" height="1" fill="#fff" fill-opacity="0.8"/>
+  <rect x="9.5" y="9" width="1" height="1" fill="#fff" fill-opacity="0.8"/>
+  <path d="M3 7A5 4 0 0 1 13 7Z" fill="#4f6040"/>
+  <rect x="2" y="7" width="12" height="1" fill="#23291f"/>
+  <rect x="7" y="4" width="2" height="2" fill="#d4ab57"/>
+</svg>

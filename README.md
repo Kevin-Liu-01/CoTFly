@@ -89,6 +89,7 @@ npm run preview    # Serve the built app locally
 | [`src/fly/controller.ts`](src/fly/controller.ts) | Sensing, recurrent motor control, obstacle recovery, and firing interlocks |
 | [`src/fly/flyModel.ts`](src/fly/flyModel.ts) | The procedural fly and its tanker helmet, shared by the cockpit and the card scene |
 | [`src/fly/specimen.ts`](src/fly/specimen.ts) | Cockpit, trackball, leg poses, and physical button presses |
+| [`docs/brand/cotfly/`](docs/brand/cotfly/concept.md) | The CoTFly mark, its construction, and the favicon and app icon masters |
 | [`src/fly/flyKit.ts`](src/fly/flyKit.ts) | Species and helmet pickers; the choice lasts for the page session |
 | [`src/fly/listbox.ts`](src/fly/listbox.ts) | The console's select-only pickers: keyboard, type-ahead and active-descendant listbox |
 | [`src/fly/brainView.ts`](src/fly/brainView.ts) | Anatomical neuron display, active-cell inspection, and spike history |
