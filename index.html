@@ -277,7 +277,7 @@
               <div id="arena-idle" class="arena-idle">
                 <img id="idle-map" class="idle-map" alt="" />
                 <div class="trial-idle-content">
-                  <img id="idle-tank" class="idle-tank" alt="Selected vehicle preview" />
+                  <img id="idle-tank" class="idle-tank" alt="" data-alt="Selected vehicle preview" />
                   <h2 id="idle-tank-name"></h2>
                   <span id="idle-map-name"></span>
                   <button id="wake" class="button primary"><svg><use href="#i-target" /></svg><span>CONFIGURE TRIAL</span></button>
@@ -294,7 +294,7 @@
               <div id="loading" class="loading-veil" hidden>
                 <img id="loading-map" class="loading-map" alt="" />
                 <div class="trial-loading-content">
-                  <img id="loading-tank" alt="Selected vehicle" />
+                  <img id="loading-tank" alt="" data-alt="Selected vehicle" />
                   <h3 id="loading-title">Preparing trial</h3>
                   <span id="loading-map-name" class="load-note"></span>
                   <div class="trial-progress-track" role="progressbar" aria-label="Trial loading progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="trial-progress"><i id="trial-progress-fill"></i></div>
@@ -430,8 +430,8 @@
     <dialog id="trial-setup" aria-labelledby="trial-heading">
       <div class="trial-dialog-heading"><h2 id="trial-heading">Initialize trial</h2><button id="trial-close" class="icon-button" aria-label="Close trial setup">×</button></div>
       <div class="trial-cards">
-        <article class="trial-card"><button id="choose-tank" class="trial-select" aria-haspopup="listbox" aria-expanded="false" aria-controls="trial-options"><svg><use href="#i-shield" /></svg><span>Vehicle</span><span class="select-chevron">⌄</span></button><img id="trial-tank-image" alt="Selected vehicle preview" /><div class="trial-card-copy"><b id="trial-tank-name"></b><small id="trial-tank-detail"></small></div></article>
-        <article class="trial-card map-card"><button id="choose-map" class="trial-select" aria-haspopup="listbox" aria-expanded="false" aria-controls="trial-options"><svg><use href="#i-target" /></svg><span>Battlefield</span><span class="select-chevron">⌄</span></button><img id="trial-map-image" alt="Selected battlefield preview" /><div class="trial-card-copy"><b id="trial-map-name"></b><small id="trial-map-detail"></small></div></article>
+        <article class="trial-card"><button id="choose-tank" class="trial-select" aria-haspopup="listbox" aria-expanded="false" aria-controls="trial-options"><svg><use href="#i-shield" /></svg><span>Vehicle</span><span class="select-chevron">⌄</span></button><img id="trial-tank-image" alt="" data-alt="Selected vehicle preview" /><div class="trial-card-copy"><b id="trial-tank-name"></b><small id="trial-tank-detail"></small></div></article>
+        <article class="trial-card map-card"><button id="choose-map" class="trial-select" aria-haspopup="listbox" aria-expanded="false" aria-controls="trial-options"><svg><use href="#i-target" /></svg><span>Battlefield</span><span class="select-chevron">⌄</span></button><img id="trial-map-image" alt="" data-alt="Selected battlefield preview" /><div class="trial-card-copy"><b id="trial-map-name"></b><small id="trial-map-detail"></small></div></article>
       </div>
       <div class="trial-dialog-footer"><span id="trial-summary"></span><button id="trial-launch" class="button primary"><svg><use href="#i-play" /></svg><span>INITIALIZE TRIAL</span></button></div>
       <div id="trial-dropdown" class="trial-dropdown" hidden><div class="trial-search-row"><input id="trial-search" type="search" autocomplete="off" aria-controls="trial-options" /><button id="trial-menu-close" class="icon-button" aria-label="Close selector">×</button></div><span id="trial-option-count" role="status"></span><div id="trial-options" role="listbox"></div><p id="trial-empty" hidden>No matches. Try another search.</p></div>
