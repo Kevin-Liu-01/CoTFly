@@ -1,8 +1,8 @@
 <div align="center">
 
-# CoTFly
+<img src="docs/brand/cotfly/mark.svg" width="112" alt="CoTFly mark: a fruit fly's head in an olive tanker helmet" />
 
-### Six legs. 124 neurons. One very questionable tank commander.
+# CoTFly
 
 A fruit fly in a tiny tank helmet plays **Claude of Tanks** from its own miniature armored cockpit.
 
@@ -13,7 +13,7 @@ A fruit fly in a tiny tank helmet plays **Claude of Tanks** from its own miniatu
 ![TypeScript](https://img.shields.io/badge/TypeScript-5b85b8?style=flat&labelColor=263125)
 ![Neurons](https://img.shields.io/badge/live_neurons-124-d9b572?style=flat&labelColor=263125)
 
-[![CoTFly console: a helmeted fly at its controls, live neural activity, and a scoped tank battle](docs/readme/cotfly-console.png)](https://fly.kevinliu.studio/)
+[![The CoTFly console mid-battle: the helmeted fly at its lab-rig controls, its 124-cell circuit firing, and the tank battle it drives](docs/readme/cotfly-console.png)](https://fly.kevinliu.studio/)
 
 </div>
 
@@ -25,11 +25,12 @@ Everything runs in your browser. No account, API key, or model server is needed 
 
 | Instrument | What you can do |
 | --- | --- |
-| **Trial control** | Browse illustrated, searchable selectors for **316 vehicles and 33 battlefields**, then launch directly into a battle. |
-| **Fly cockpit** | Orbit an original 3D fly with a tanker helmet, steering wheel, guarded controls, and moving legs. Physical contact gates aiming, firing, ammo changes, and repairs. |
-| **Battle monitor** | Watch the actual Claude of Tanks simulation with its team lists, armor, modules, equipment, ammunition, speedometer, and minimap. The fly scopes in to aim and releases the fire button during reloads. |
-| **Neural link** | Rotate the anatomical cluster, follow active cells, and inspect membrane voltage, firing rate, spike counts, and a six-second population raster. |
-| **Pilot controls** | Pause the trial, give the fly a 15-second sugar boost, or repeat with a fresh pilot and brain state. The battle view is watch-only: the fly drives. |
+| **Trial control** | Pick from **316 vehicles and 33 battlefields** in searchable, illustrated selectors, then launch the battle. |
+| **Fly lab** | The fly is tethered over an air-supported foam ball at its tank console, on an optical bench with an LED panorama, IR cameras and an instrument rack. Its legs walk the ball and reach the steering wheel, throttle, guarded fire button and switches. The console's screen, gauges and lamps follow its signals. Foreleg contact gates aiming, firing, ammo changes and repairs. Orbit the rig or look down from the top. |
+| **Species and helmet** | Choose one of six flies (fruit, house, green bottle, blue bottle, horse or hover fly) and one of six tanker helmets. The choice lasts for the page session. |
+| **Battle monitor** | The Claude of Tanks simulation itself, with team lists, armor, modules, equipment, ammunition, speedometer and minimap. It is watch-only: the fly drives, scopes in to aim and lets go of the fire button while it reloads. |
+| **Neural link** | The 124 simulated cells as shaded cell bodies on their MaleCNS neurite skeletons, with synapse paths that carry a pulse from each spiking cell. Only the cells spiking now light up. Rotate the circuit, follow the most active cell or pick one, and read its voltage, firing rate, spike count and connections beside a six-second population raster. |
+| **Pilot controls** | Pause the trial, give the fly a 15-second sugar boost, or repeat with a fresh pilot and brain state. |
 
 The console fills the desktop viewport. On phones, **Battle / Pilot / Neural** tabs keep each display usable within the same compact dashboard.
 
@@ -88,11 +89,13 @@ npm run preview    # Serve the built app locally
 | [`src/fly/connectome.ts`](src/fly/connectome.ts) | Deterministic spiking circuit and population output |
 | [`src/fly/controller.ts`](src/fly/controller.ts) | Sensing, recurrent motor control, obstacle recovery, and firing interlocks |
 | [`src/fly/flyModel.ts`](src/fly/flyModel.ts) | The procedural fly and its tanker helmet, shared by the cockpit and the card scene |
-| [`src/fly/specimen.ts`](src/fly/specimen.ts) | Cockpit, trackball, leg poses, and physical button presses |
+| [`src/fly/specimen.ts`](src/fly/specimen.ts) | The fly's stage: renderer, lights, camera, leg poses and physical button presses |
+| [`src/fly/specimenRig.ts`](src/fly/specimenRig.ts) | The lab rig and tank console: ball and air cup, bench, LED panorama, cameras, tether, rack, screen, gauges and lamps |
 | [`docs/brand/cotfly/`](docs/brand/cotfly/concept.md) | The CoTFly mark, its construction, and the favicon and app icon masters |
 | [`src/fly/flyKit.ts`](src/fly/flyKit.ts) | Species and helmet pickers; the choice lasts for the page session |
 | [`src/fly/listbox.ts`](src/fly/listbox.ts) | The console's select-only pickers: keyboard, type-ahead and active-descendant listbox |
-| [`src/fly/brainView.ts`](src/fly/brainView.ts) | Anatomical neuron display, active-cell inspection, and spike history |
+| [`src/fly/brainView.ts`](src/fly/brainView.ts) | Neural-link panel: camera, picking, active-cell inspection and spike history |
+| [`src/fly/brainScene.ts`](src/fly/brainScene.ts) | Neuron models: cell bodies, neurites, synapse paths, volume and stage, all driven by one per-cell state texture |
 | [`src/fly/trialSetup.ts`](src/fly/trialSetup.ts) | Searchable tank and map selectors with previews |
 | [`src/main.ts`](src/main.ts) | Embedded Claude of Tanks runtime |
 
@@ -110,8 +113,8 @@ Created by **Kevin B. Liu**. CoTFly builds on [Claude of Tanks](https://github.c
 
 - **Circuit data:** [Fruitless](https://github.com/nicodunks/fruitless) and [MaleCNS](https://male-cns.janelia.org/), credited under CC BY 4.0 in the [data notice](src/fly/data/NOTICE.md).
 - **Fly simulation inspiration:** [flybody](https://github.com/TuragaLab/flybody), [MuJoCo Menagerie](https://github.com/google-deepmind/mujoco_menagerie), and [NeuroMechFly](https://github.com/NeLy-EPFL/flygym).
-- **Fly and cockpit geometry:** original procedural models created for CoTFly.
+- **Fly, lab rig and neuron geometry:** original models authored in code for CoTFly.
 
 General code is MIT. Inherited game content includes explicit exceptions; consult [LICENSE-POLICY.md](LICENSE-POLICY.md), [LICENSE](LICENSE), and [third-party attribution](docs/ATTRIBUTION.md) before reusing assets. Existing notices and reserved-content terms are preserved.
 
-If you enjoy watching a fly operate heavy machinery, [give CoTFly a star](https://github.com/Kevin-Liu-01/CoTFly) — and visit the [original Claude of Tanks](https://github.com/Kevin-Liu-01/claude-of-tanks).
+If you enjoy watching a fly operate heavy machinery, [give CoTFly a star](https://github.com/Kevin-Liu-01/CoTFly) and visit the [original Claude of Tanks](https://github.com/Kevin-Liu-01/claude-of-tanks).
