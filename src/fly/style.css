@@ -300,20 +300,48 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 /* Trial control: idle sight picture, loading sequence and the setup plate. */
 #configure-trial:disabled {color:var(--legend-off)}
 .arena-idle {gap:0;isolation:isolate}
-.idle-map,.loading-map {position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2;opacity:.3;filter:sepia(.35) saturate(.8);transition:opacity .3s ease-out}
-.idle-map:not([data-state=ready]),.loading-map:not([data-state=ready]) {opacity:0}
-/* Preview slots (imageSlot.ts): the CSS fixes every box, so an image never moves the layout. A quiet frame shows while
-   it loads and stays if every source fails. */
-:is(.idle-tank,#loading-tank,.trial-card > img,.trial-option img) {display:block;border-radius:2px}
-:is(.idle-tank,#loading-tank,.trial-card > img,.trial-option img):not([data-state=ready]) {background:#ffffff06;box-shadow:inset 0 0 0 1px #ffffff0d;color:transparent}
+/* Preview slots (imageSlot.ts). The CSS fixes every slot's box, so an image never moves the layout, and a slot paints
+   an instrument placeholder from its data-state. Loading: a dim ghost (the vehicle's own silhouette as --ghost, the
+   generic hull until that loads, a survey grid for maps), one shared sweep and an ACQUIRING readout, all held back
+   100 ms so a cached image never flashes them. Ready: the image crossfades in over 160 ms. Missing: a NO SIGNAL plate.
+   Only transform and opacity animate. */
+:root {--hull:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 256 128'%3E%3Cpath d='M30 80h190l-12 20H46zM74 62h84l18 18H60zM150 66h92v6h-92zM48 102h160a12 12 0 0 1 0 14H48a12 12 0 0 1 0-14z'/%3E%3C/svg%3E")}
+.slot {position:relative;display:block;overflow:hidden;border-radius:2px;flex-shrink:0;isolation:isolate}
+.slot > img {display:block;width:100%;height:100%;object-fit:contain;opacity:0;transition:opacity .16s ease-out .1s}
+.slot[data-state=ready] > img {opacity:1;transition-delay:0s}
+.slot[data-instant] > img,.slot[data-instant]::before {transition:none}
+.slot::before,.slot::after {content:'';position:absolute;pointer-events:none;opacity:0}
+.slot::before {inset:16% 10%;background:var(--legend-dim);-webkit-mask:var(--ghost,var(--hull)) center/contain no-repeat;mask:var(--ghost,var(--hull)) center/contain no-repeat;transition:opacity .16s ease-out}
+.slot[data-kind=map]::before {inset:0;-webkit-mask:none;mask:none;background:repeating-radial-gradient(ellipse at 64% 58%,#0000 0 15px,var(--legend-dim) 15px 16px),repeating-linear-gradient(#0000 0 23px,var(--legend-dim) 23px 24px),repeating-linear-gradient(90deg,#0000 0 23px,var(--legend-dim) 23px 24px)}
+.slot::after {inset:0 auto 0 0;width:40%;background:linear-gradient(90deg,#0000,#ebe6cf09 70%,#ebe6cf15 97%,#0000);transform:translateX(-100%)}
+.slot-readout {position:absolute;left:8px;bottom:6px;font:600 8px/1 var(--data-font);font-style:normal;letter-spacing:.16em;color:var(--legend-off);opacity:0;pointer-events:none}
+.slot[data-state=loading] {background-color:#ffffff05;box-shadow:inset 0 0 0 1px #ffffff0b}
+.slot[data-state=loading]::before {opacity:.16;animation:slot-in .2s .1s backwards}
+.slot[data-kind=map][data-state=loading]::before {opacity:.07}
+.slot[data-state=loading]::after {opacity:1;animation:slot-in .2s .1s backwards,slot-sweep 2.8s .1s linear infinite}
+.slot[data-state=loading] .slot-readout {opacity:1;animation:slot-in .2s .1s backwards}
+.slot[data-state=loading] .slot-readout::before {content:'ACQUIRING'}
+.slot[data-state=missing] {background:repeating-linear-gradient(135deg,#ffffff08 0 1px,#0000 1px 7px);box-shadow:inset 0 0 0 1px #ffffff12}
+.slot[data-state=missing] .slot-readout {opacity:1;left:50%;bottom:50%;transform:translate(-50%,50%);padding:5px 8px;color:var(--legend-dim);background:var(--glass);box-shadow:inset 0 0 0 1px #ffffff1c;white-space:nowrap}
+.slot[data-state=missing] .slot-readout::before {content:'NO SIGNAL'}
+@keyframes slot-in {from {opacity:0}}
+@keyframes slot-sweep {from {transform:translateX(-100%)} to {transform:translateX(250%)}}
+/* The map backdrops sit behind the idle and loading cards: a grid while they load, no sweep or readout. */
+.slot-backdrop {position:absolute;inset:0;z-index:-2;border-radius:0}
+.slot-backdrop > img {object-fit:cover;filter:sepia(.35) saturate(.8);transition-duration:.3s}
+.slot-backdrop[data-state=ready] > img {opacity:.3}
+.slot-backdrop[data-state] {background:none;box-shadow:none}
+.slot-backdrop::after,.slot-backdrop .slot-readout {display:none}
+.slot-backdrop[data-state=missing]::before {opacity:.07}
 .arena-idle::after,.loading-veil::after {content:'';position:absolute;inset:0;z-index:-1;background:radial-gradient(ellipse at 50% 45%,#05070533,#050705e8 80%);pointer-events:none}
 .trial-idle-content {display:flex;flex-direction:column;align-items:center;text-align:center;gap:10px;padding:22px;width:100%;max-height:100%;overflow:auto}
-.idle-tank {width:min(330px,65%);height:clamp(80px,20vh,180px);object-fit:contain;filter:drop-shadow(0 12px 12px #000a)}
+.idle-tank {width:min(330px,65%);height:clamp(80px,20vh,180px)}
+.idle-tank > img {filter:drop-shadow(0 12px 12px #000a)}
 .trial-idle-content h2 {font-size:26px;font-weight:700;margin:0;color:var(--legend);min-height:1lh}
 #idle-map-name {font:600 10px var(--legend-font);letter-spacing:.08em;text-transform:uppercase;color:var(--legend-dim);margin-bottom:16px;min-height:1lh}
 .loading-veil {z-index:3;isolation:isolate;background:#060806}
 .trial-loading-content {width:min(410px,100%);display:flex;flex-direction:column;align-items:center;gap:10px}
-#loading-tank {width:240px;max-width:65%;height:clamp(70px,18vh,145px);object-fit:contain}
+.loading-tank {width:240px;max-width:65%;height:clamp(70px,18vh,145px)}
 #loading-map-name {font:600 10px var(--legend-font);letter-spacing:.08em;text-transform:uppercase}
 .trial-progress-track {width:100%;height:8px;margin-top:12px;overflow:hidden;border-radius:1px;background:repeating-linear-gradient(90deg,#ebe6cf26 0 1px,#0000 1px 5%),#0a0b07;box-shadow:inset 0 1px 2px #000,0 0 0 1px #000,0 0 0 3px #33362a}
 .trial-progress-track i {display:block;width:100%;height:100%;background:var(--amber);box-shadow:0 0 8px var(--amber-glow);transform:scaleX(0);transform-origin:left;transition:transform 180ms ease-out}
@@ -335,8 +363,9 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 .trial-select:hover,.trial-select[aria-expanded=true] {color:var(--amber);text-shadow:0 0 6px var(--amber-glow)}
 .trial-select svg {color:var(--legend-dim);width:14px}
 .select-chevron {margin-left:auto;font-size:20px}
-.trial-card > img {width:100%;height:155px;object-fit:contain;padding:8px;background:radial-gradient(ellipse,#2b2e2066,#0000)}
-.map-card > img {object-fit:cover;padding:0}
+.trial-card > .slot {width:100%;height:155px;padding:8px;border-radius:0;background-image:radial-gradient(ellipse,#2b2e2066,#0000)}
+.map-card > .slot {padding:0}
+.map-card > .slot > img {object-fit:cover}
 .trial-card-copy {padding:12px;display:grid;gap:6px;min-height:66px}
 .trial-card-copy b {font-size:14px;font-weight:500}
 .trial-card-copy small {font-size:10px;line-height:1.5;color:var(--legend-dim)}
@@ -352,8 +381,11 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 .trial-option {min-width:0;display:flex;align-items:center;gap:8px;min-height:61px;background:#15170f;border:0;border-radius:2px;padding:5px 8px;text-align:left;box-shadow:inset 0 0 0 1px #2b2e20}
 .trial-option:hover,.trial-option:focus-visible {background:#22251a}
 .trial-option[aria-selected=true] {background:#2a200d;box-shadow:inset 0 0 0 1px #8a6a2a}
-.trial-option img {width:64px;height:46px;object-fit:contain;flex-shrink:0}
-.trial-option > span:not(.option-check) {display:grid;gap:5px;min-width:0;flex:1}
+.trial-option .slot {width:64px;height:46px}
+.trial-option .slot[data-state=loading] .slot-readout {display:none}
+.trial-option .slot[data-state=missing] .slot-readout {font-size:6px;letter-spacing:.08em;padding:3px 4px}
+.trial-option .slot:not([data-onscreen])::after {animation:none}
+.trial-option > span:not(.option-check,.slot) {display:grid;gap:5px;min-width:0;flex:1}
 .trial-option b {font-size:11px;font-weight:500}
 .trial-option small {font-size:8px;color:var(--legend-dim)}
 .option-check {color:var(--amber);visibility:hidden;font-size:12px}
@@ -361,12 +393,12 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 #trial-empty {font-size:12px;text-align:center}
 @media(max-width:700px) {
   #trial-setup {padding:14px}.trial-dialog-heading {margin-bottom:14px}.trial-dialog-heading h2 {font-size:20px}
-  .trial-cards {gap:12px}.trial-card {grid-template-rows:38px 115px auto}.trial-card > img {height:115px}.trial-select {height:38px;font-size:10px;padding:0 9px}.trial-card-copy {padding:9px;min-height:75px}.trial-card-copy b {font-size:12px}.trial-card-copy small {font-size:9px}
+  .trial-cards {gap:12px}.trial-card {grid-template-rows:38px 115px auto}.trial-card > .slot {height:115px}.trial-select {height:38px;font-size:10px;padding:0 9px}.trial-card-copy {padding:9px;min-height:75px}.trial-card-copy b {font-size:12px}.trial-card-copy small {font-size:9px}
   .trial-dialog-footer {flex-direction:column;align-items:stretch;gap:14px;margin-top:18px}#trial-summary {max-width:none}.trial-dialog-footer .primary {width:100%}
   .trial-dropdown {inset:64px 14px 112px;padding:8px}#trial-options {grid-template-columns:1fr}.trial-option {min-height:59px}
   .trial-idle-content h2 {font-size:20px}
 }
 @media(max-height:540px) and (min-width:701px) {
-  #trial-setup {padding:14px}.trial-dialog-heading {margin-bottom:10px}.trial-dialog-heading h2 {font-size:19px}.trial-card {grid-template-columns:115px 1fr;grid-template-rows:34px 80px}.trial-select {grid-column:1/-1;height:34px}.trial-card > img {height:80px}.trial-card-copy {align-content:center}.trial-dialog-footer {margin-top:14px}.trial-dropdown {inset:62px 14px 78px}.trial-idle-content {gap:7px;padding:12px}.idle-tank {height:70px}.trial-idle-content h2 {font-size:18px}#idle-map-name {margin-bottom:4px}.trial-loading-content {gap:7px}#loading-tank {height:60px}.loading-stages {padding-top:4px}.loading-actions {margin-top:6px}
+  #trial-setup {padding:14px}.trial-dialog-heading {margin-bottom:10px}.trial-dialog-heading h2 {font-size:19px}.trial-card {grid-template-columns:115px 1fr;grid-template-rows:34px 80px}.trial-select {grid-column:1/-1;height:34px}.trial-card > .slot {height:80px}.trial-card-copy {align-content:center}.trial-dialog-footer {margin-top:14px}.trial-dropdown {inset:62px 14px 78px}.trial-idle-content {gap:7px;padding:12px}.idle-tank {height:70px}.trial-idle-content h2 {font-size:18px}#idle-map-name {margin-bottom:4px}.trial-loading-content {gap:7px}.loading-tank {height:60px}.loading-stages {padding-top:4px}.loading-actions {margin-top:6px}
 }
-@media(prefers-reduced-motion:reduce) {.trial-progress-track i {transition:none}}
+@media(prefers-reduced-motion:reduce) {.trial-progress-track i {transition:none}.slot::after {display:none}.slot > img,.slot::before {transition:none}}

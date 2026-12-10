@@ -97,7 +97,7 @@ npm run preview    # Serve the built app locally
 | [`src/fly/brainView.ts`](src/fly/brainView.ts) | Neural-link panel: camera, picking, active-cell inspection and spike history |
 | [`src/fly/brainScene.ts`](src/fly/brainScene.ts) | Neuron models: cell bodies, neurites, synapse paths, volume and stage, all driven by one per-cell state texture |
 | [`src/fly/trialSetup.ts`](src/fly/trialSetup.ts) | Searchable tank and map selectors with previews |
-| [`src/fly/imageSlot.ts`](src/fly/imageSlot.ts) | Preview images in fixed boxes: a quiet frame while loading, then fallbacks, never a broken image |
+| [`src/fly/imageSlot.ts`](src/fly/imageSlot.ts) | Preview images in fixed slots: a ghost-and-sweep placeholder while loading, a crossfade when ready, fallbacks, then a NO SIGNAL plate |
 | [`src/main.ts`](src/main.ts) | Embedded Claude of Tanks runtime |
 
 The game advances at 60 Hz. Auxiliary views use batched, demand-driven rendering and skip hidden displays. Trial messages validate origin, source, and trial identity; the pilot only receives spotted enemies with clear sightlines.

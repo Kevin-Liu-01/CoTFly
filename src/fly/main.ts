@@ -131,7 +131,7 @@ function launch() {
   $("loading-title").textContent = trial.tank.name;
   $("loading-map-name").textContent = trial.map.name;
   showImage($<HTMLImageElement>("loading-map"), [trial.map.image, trial.map.thumb]);
-  showImage($<HTMLImageElement>("loading-tank"), [trial.tank.image, trial.tank.thumb, trial.tank.icon]);
+  showImage($<HTMLImageElement>("loading-tank"), [trial.tank.image, trial.tank.thumb, trial.tank.icon], trial.tank.icon);
   $("tank-label").textContent = `${trial.tank.name} · ${trial.map.name}`;
   $<HTMLButtonElement>("configure-trial").disabled = true;
   showPanel("battle");
