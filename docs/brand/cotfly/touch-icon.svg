@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- CoTFly's app icon: docs/brand/cotfly/mark.svg at 0.8 on the console's dark ground. -->
-  <rect width="64" height="64" fill="#1b1d13"/>
+  <!-- CoTFly's home-screen icon: docs/brand/cotfly/mark.svg at 0.8 on a light ground, since iOS fills transparency with black. -->
+  <rect width="64" height="64" fill="#f2efe4"/>
   <svg x="6.4" y="7.4" width="51.2" height="51.2" viewBox="0 0 64 64">
   <defs>
     <clipPath id="cfm-eye-l"><ellipse cx="17" cy="41" rx="11" ry="14"/></clipPath>

@@ -27,6 +27,10 @@ The canvas is 64 by 64 units, and the drawing sits 3 units above centre so the c
 
 ## Sizes
 
-- `public/favicon.svg` is a 32 px master hinted to whole pixels: tile, helmet, rim, badge, two eyes, a face strip and highlights. It has no facets, ribs, strap or microphone.
-- `favicon-16.svg` is the 16 px hinted version, used for the 16 px entry of `public/favicon.ico`.
-- `app-icon.svg` and `touch-icon.svg` place the full mark at 0.8 scale on the console's dark ground (`#1b1d13`). They are the sources for `icon-192.png`, `icon-512.png` and `apple-touch-icon.png`.
+There is one drawing. `mark.svg` is the master, and every other file is that drawing at a different size. At 16 px the helmet, its rim, the two red eyes and the face still read; at 32 px the badge and eye highlights do too. Facets and the strap blur into tone below 64 px, which is intended.
+
+- `public/favicon.svg` is a copy of `mark.svg` on a transparent ground.
+- `public/favicon.ico` holds the mark at 16, 32 and 48 px, also transparent.
+- `icon-192.png` and `icon-512.png` are the mark at those sizes on a transparent ground, for the manifest.
+- `touch-icon.svg` places the mark at 0.8 scale on the light ground `#f2efe4`, because iOS fills transparent icons with black. It is the source for `apple-touch-icon.png` and for `icon-maskable-512.png`, which keeps every part of the mark inside the maskable safe circle.
+- The console masthead draws the same mark inline as the `#i-mark` symbol in `index.html`.
