@@ -6,6 +6,7 @@ import type { SpecimenSignals } from "./specimen.ts";
 import { createStation } from "./actuators.ts";
 import { createBrainView } from "./brainView.ts";
 import { initialFlyChoice, mountFlyKit } from "./flyKit.ts";
+import { showImage } from "./imageSlot.ts";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 mountRepositoryStars();
@@ -129,8 +130,8 @@ function launch() {
   progress(0, "Connecting battle systems…");
   $("loading-title").textContent = trial.tank.name;
   $("loading-map-name").textContent = trial.map.name;
-  $<HTMLImageElement>("loading-map").src = trial.map.image;
-  $<HTMLImageElement>("loading-tank").src = trial.tank.image;
+  showImage($<HTMLImageElement>("loading-map"), [trial.map.image, trial.map.thumb]);
+  showImage($<HTMLImageElement>("loading-tank"), [trial.tank.image, trial.tank.thumb, trial.tank.icon]);
   $("tank-label").textContent = `${trial.tank.name} · ${trial.map.name}`;
   $<HTMLButtonElement>("configure-trial").disabled = true;
   showPanel("battle");

@@ -97,11 +97,12 @@ npm run preview    # Serve the built app locally
 | [`src/fly/brainView.ts`](src/fly/brainView.ts) | Neural-link panel: camera, picking, active-cell inspection and spike history |
 | [`src/fly/brainScene.ts`](src/fly/brainScene.ts) | Neuron models: cell bodies, neurites, synapse paths, volume and stage, all driven by one per-cell state texture |
 | [`src/fly/trialSetup.ts`](src/fly/trialSetup.ts) | Searchable tank and map selectors with previews |
+| [`src/fly/imageSlot.ts`](src/fly/imageSlot.ts) | Preview images in fixed boxes: a quiet frame while loading, then fallbacks, never a broken image |
 | [`src/main.ts`](src/main.ts) | Embedded Claude of Tanks runtime |
 
 The game advances at 60 Hz. Auxiliary views use batched, demand-driven rendering and skip hidden displays. Trial messages validate origin, source, and trial identity; the pilot only receives spotted enemies with clear sightlines.
 
-The selector catalog is generated from game registries with `node tools/cotfly-catalog.mjs`. The fly checks verify registry parity and every preview asset. GitHub star counts use public repository metadata, with an hourly browser cache and a last-known-count fallback.
+The selector catalog is generated from game registries with `node tools/cotfly-catalog.mjs`. The fly checks verify registry parity and every preview asset in `public/`, and the build fails if any of them is missing from `dist/`. Each item names a full image, a picker thumbnail and, for tanks, a silhouette fallback; maps use the 1280 px cards rather than the 4K originals. GitHub star counts use public repository metadata, with an hourly browser cache and a last-known-count fallback.
 
 ### Deploy
 

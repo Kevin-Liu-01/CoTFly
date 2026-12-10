@@ -1,9 +1,10 @@
 import catalog from './data/trialCatalog.json';
-export interface TrialItem { id: string; name: string; detail: string; image: string; icon: string }
+import { showImage } from './imageSlot.ts';
+export interface TrialItem { id: string; name: string; detail: string; image: string; thumb: string; icon?: string }
 export interface TrialSelection { tank: TrialItem; map: TrialItem }
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 export function createTrialSetup(onLaunch: (selection: TrialSelection) => void) {
-  let tank = catalog.tanks.find(t => t.id === 'm1a1')!, map = catalog.maps.find(m => m.id === 'desert')!;
+  let tank: TrialItem = catalog.tanks.find(t => t.id === 'm1a1')!, map: TrialItem = catalog.maps.find(m => m.id === 'desert')!;
   let kind: 'tank' | 'map' = 'tank';
   const dialog = $<HTMLDialogElement>('trial-setup');
   const menu = $('trial-dropdown'), list = $('trial-options'), search = $<HTMLInputElement>('trial-search');
@@ -15,20 +16,20 @@ export function createTrialSetup(onLaunch: (selection: TrialSelection) => void) 
   };
   const sync = () => {
     for (const [key, item] of [['tank', tank], ['map', map]] as const) {
-      $<HTMLImageElement>('trial-' + key + '-image').src = item.image;
+      showImage($<HTMLImageElement>('trial-' + key + '-image'), [item.image, item.thumb, item.icon]);
       $('trial-' + key + '-name').textContent = item.name;
       $('trial-' + key + '-detail').textContent = item.detail;
       $('choose-' + key).setAttribute('aria-label', `Choose ${key}: ${item.name}`);
     }
     $('trial-summary').textContent = `${tank.name} · ${map.name}`;
-    $<HTMLImageElement>('idle-tank').src = tank.image;
-    $<HTMLImageElement>('idle-map').src = map.image;
+    showImage($<HTMLImageElement>('idle-tank'), [tank.image, tank.thumb, tank.icon]);
+    showImage($<HTMLImageElement>('idle-map'), [map.image, map.thumb]);
     $('idle-tank-name').textContent = tank.name;
     $('idle-map-name').textContent = map.name;
   };
   const render = () => {
     const query = search.value.trim().toLowerCase();
-    const items = (kind === 'tank' ? catalog.tanks : catalog.maps).filter(item => `${item.name} ${item.detail}`.toLowerCase().includes(query));
+    const items = (kind === 'tank' ? catalog.tanks : catalog.maps as TrialItem[]).filter(item => `${item.name} ${item.detail}`.toLowerCase().includes(query));
     list.replaceChildren();
     $('trial-option-count').textContent = `${items.length} ${kind === 'tank' ? 'vehicles' : 'battlefields'}`;
     for (const item of items) {
@@ -36,7 +37,8 @@ export function createTrialSetup(onLaunch: (selection: TrialSelection) => void) 
       option.type = 'button'; option.className = 'trial-option'; option.setAttribute('role', 'option');
       option.setAttribute('aria-selected', String(item.id === (kind === 'tank' ? tank : map).id));
       option.tabIndex = item.id === (kind === 'tank' ? tank : map).id || item === items[0] ? 0 : -1;
-      const img = document.createElement('img'); img.src = kind === 'map' ? item.icon : item.image; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+      const img = document.createElement('img'); img.alt = ''; img.loading = 'lazy'; img.decoding = 'async'; img.width = 64; img.height = 46;
+      showImage(img, [item.thumb, item.icon]);
       const copy = document.createElement('span'), name = document.createElement('b'), detail = document.createElement('small');
       name.textContent = item.name; detail.textContent = item.detail; copy.append(name, detail);
       const check = document.createElement('span'); check.className = 'option-check'; check.textContent = '✓'; check.setAttribute('aria-hidden','true');
