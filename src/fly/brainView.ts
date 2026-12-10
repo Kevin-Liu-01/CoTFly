@@ -71,6 +71,7 @@ export function createBrainView(
   const previous = new Uint32Array(CELLS.length),
     bursts = new Float32Array(CELLS.length),
     lastSpike = new Float64Array(CELLS.length).fill(-1e9);
+  let flareGain = 1;
   const select = (value: string) => {
     followActivity = value === "auto";
     if (!followActivity) selected = Number(value);
@@ -253,9 +254,12 @@ export function createBrainView(
     update(next: BrainTelemetry, time: number) {
       data = next;
       refreshActive(time);
+      let firing = 0;
       for (let i = 0; i < CELLS.length; i++) {
         const spike = (data.spikes[i] ?? 0) > previous[i]!;
-        bursts[i] = spike ? 1 : bursts[i]! * 0.72;
+        // A short flare: about 50 ms to half, so only cells spiking now light up.
+        bursts[i] = spike ? 1 : bursts[i]! * 0.5;
+        firing += bursts[i]!;
         if (spike) lastSpike[i] = time;
         circuit.setCell(
           i,
@@ -265,6 +269,10 @@ export function createBrainView(
           i === selected && (data.rates[i] ?? 0) >= 1,
         );
       }
+      // With a handful of cells firing each flare shows at full strength; as the population fires together each
+      // one is scaled down, so the sum stays below white and single cells remain distinguishable.
+      flareGain += (1 / Math.sqrt(1 + firing / 4) - flareGain) * 0.2;
+      circuit.setFlareGain(flareGain);
       circuit.commit();
       const bin = Math.floor(time * 30);
       if (bin > lastTime) {
@@ -288,6 +296,7 @@ export function createBrainView(
       lastRank = -1;
       previous.fill(0);
       bursts.fill(0);
+      flareGain = 1;
       lastSpike.fill(-1e9);
       lastTime = -1;
       ctx.clearRect(0, 0, 180, CELLS.length);

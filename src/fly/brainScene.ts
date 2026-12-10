@@ -32,6 +32,7 @@ uniform sampler2D cellState;
 uniform float cellCount;
 uniform vec3 colorMAL;
 uniform vec3 colorPC1;
+uniform float flareGain;
 vec4 cellAt(float i) { return texture2D(cellState, vec2((i + 0.5) / cellCount, 0.5)); }
 `;
 
@@ -64,6 +65,8 @@ export function createBrainScene(input: BrainSceneInput) {
     colorMAL: { value: MAL },
     colorPC1: { value: PC1 },
     pointScale: { value: 400 },
+    // How much one spike may add: 1 with a few cells firing, falling as more fire so the sum never saturates.
+    flareGain: { value: 1 },
   };
   const disposables: { dispose(): void }[] = [stateTexture];
   const keep = <T extends { dispose(): void }>(x: T) => (disposables.push(x), x);
@@ -122,9 +125,9 @@ export function createBrainScene(input: BrainSceneInput) {
         varying vec3 vColor;
         void main() {
           vec4 s = cellAt(cell);
-          vColor = mix(colorMAL, colorPC1, kind) * (0.04 + s.r * 0.3 + s.g * 0.05);
+          vColor = mix(colorMAL, colorPC1, kind) * (0.025 + s.r * flareGain * 0.16 + s.a * 0.12);
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
-          gl_PointSize = (0.22 + s.r * 0.18) * pointScale / -mv.z;
+          gl_PointSize = (0.2 + s.r * flareGain * 0.12) * pointScale / -mv.z;
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `${soft}
@@ -237,9 +240,9 @@ export function createBrainScene(input: BrainSceneInput) {
         void main() {
           // The pulse front travels 0..1 along the arc over the first part of the spike age.
           float front = vState.b * 2.2;
-          float pulse = exp(-pow((vAlong - front) * 9.0, 2.0)) * step(vState.b, 0.55);
-          float glow = 0.006 + vState.r * 0.025 + pulse * 0.2 + vState.a * 0.12;
-          gl_FragColor = vec4(mix(colorMAL, vec3(1.0), pulse * 0.5) * glow, 0.0);
+          float pulse = exp(-pow((vAlong - front) * 9.0, 2.0)) * step(vState.b, 0.55) * flareGain;
+          float glow = 0.005 + pulse * 0.14 + vState.a * (0.1 + pulse * 0.2);
+          gl_FragColor = vec4(mix(colorMAL, vec3(1.0), pulse * 0.3) * glow, 0.0);
         }`,
     })),
   );
@@ -277,9 +280,11 @@ export function createBrainScene(input: BrainSceneInput) {
           vec4 s = cellAt(cell);
           vec4 mv = modelViewMatrix * vec4(position, 1.0);
           float depth = clamp(1.25 - (-mv.z) * 0.07, 0.55, 1.0);
-          float level = 0.13 + s.g * 0.07 + s.r * 0.32 + s.a * 0.4;
+          // Linear in activity: resting fibres stay a faint skeleton, a spike adds a bounded flare and the
+          // followed cell keeps a steady lift of its own, so dense bundles cannot sum to white.
+          float level = 0.022 + s.g * 0.008 + s.r * flareGain * 0.05 + s.a * 0.16;
           vColor = mix(colorMAL, colorPC1, kind) * level * depth;
-          vAlpha = clamp(level, 0.0, 1.0);
+          vAlpha = 1.0;
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
@@ -302,22 +307,24 @@ export function createBrainScene(input: BrainSceneInput) {
         void main() {
           vState = cellAt(cell);
           vColor = mix(colorMAL, colorPC1, kind);
-          vec3 pos = position * (1.0 + vState.r * 0.55);
+          vec3 pos = position * (1.0 + vState.r * 0.4 + vState.a * 0.25);
           vec4 mv = modelViewMatrix * instanceMatrix * vec4(pos, 1.0);
           vNormal = normalize(normalMatrix * mat3(instanceMatrix) * normal);
           vView = normalize(-mv.xyz);
           gl_Position = projectionMatrix * mv;
         }`,
       fragmentShader: /* glsl */ `
+        uniform float flareGain;
         varying vec3 vNormal; varying vec3 vView; varying vec3 vColor; varying vec4 vState;
         void main() {
           vec3 n = normalize(vNormal);
           float key = max(dot(n, normalize(vec3(-0.4, 0.8, 0.6))), 0.0);
           float rim = pow(1.0 - max(dot(n, normalize(vView)), 0.0), 2.2);
           float voltage = vState.g, burst = vState.r;
-          vec3 base = vColor * (0.18 + key * 0.42 + voltage * 0.2);
-          vec3 color = base + vColor * rim * (0.35 + voltage * 0.4) + mix(vColor, vec3(1.0), 0.4) * burst * 0.65;
-          color += vec3(0.95, 0.86, 0.55) * vState.a * rim * 0.8;
+          float flare = burst * mix(0.35, 1.0, flareGain);
+          vec3 base = vColor * (0.12 + key * 0.3 + voltage * 0.06);
+          vec3 color = base + vColor * rim * 0.22 + mix(vColor, vec3(1.0), 0.2) * flare * 0.75;
+          color += vec3(0.95, 0.86, 0.55) * vState.a * (0.25 + rim * 0.9);
           gl_FragColor = vec4(color, 1.0);
         }`,
     })),
@@ -370,6 +377,10 @@ export function createBrainScene(input: BrainSceneInput) {
     },
     commit() {
       stateTexture.needsUpdate = true;
+    },
+    /** Scale every spike's flare (0..1); the view lowers it as more of the population fires at once. */
+    setFlareGain(gain: number) {
+      shared.flareGain.value = gain;
     },
     select(i: number, visible: boolean) {
       const at = input.somata[i]!;
