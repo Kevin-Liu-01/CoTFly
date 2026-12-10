@@ -12,6 +12,8 @@ export interface BrainTelemetry {
 export function createBrainView(
   canvas: HTMLCanvasElement,
   historyCanvas: HTMLCanvasElement,
+  /** Called once, after the first frame reaches a visible canvas. */
+  onShown?: () => void,
 ) {
   const $ = (id: string) => document.getElementById(id)!;
   let surfaceVisible = true;
@@ -248,6 +250,8 @@ export function createBrainView(
     circuit.beforeRender(camera);
     renderer.render(scene, camera);
     dirty = false;
+    // A hidden panel (the phone layout shows one at a time) has a zero-width canvas; wait until it is on screen.
+    if (onShown && canvas.clientWidth > 0) { onShown(); onShown = undefined; }
   }
   render();
   const api = {

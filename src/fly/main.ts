@@ -7,6 +7,7 @@ import { createStation } from "./actuators.ts";
 import { createBrainView } from "./brainView.ts";
 import { initialFlyChoice, mountFlyKit } from "./flyKit.ts";
 import { showImage } from "./imageSlot.ts";
+import { powerOn } from "./crt.ts";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) =>
   document.getElementById(id) as T;
 mountRepositoryStars();
@@ -22,21 +23,26 @@ const signals: SpecimenSignals = {
   gaitRight: 0,
   arms: createStation(),
 };
+const screenOf = (id: string) => $(id).closest<HTMLElement>(".specimen-stage, .brain-layout, .monitor")!;
 const brain = createBrainView(
   document.getElementById("brain-network") as HTMLCanvasElement,
   $<HTMLCanvasElement>("brain-history"),
+  () => powerOn(screenOf("brain-network")),
 );
 let specimen: ReturnType<typeof createSpecimen> | null = null;
 let flyKit: ReturnType<typeof mountFlyKit> | null = null;
 const flyChoice = initialFlyChoice();
 try {
-  specimen = createSpecimen($<HTMLCanvasElement>("specimen"), signals, flyChoice);
+  specimen = createSpecimen($<HTMLCanvasElement>("specimen"), signals, flyChoice, () => powerOn(screenOf("specimen")));
   flyKit = mountFlyKit(flyChoice, (choice) => specimen?.setFly(choice));
 } catch {
   $("fly-kit").hidden = true;
   $("specimen-status").hidden = false;
 }
 const game = $<HTMLIFrameElement>("game");
+const monitor = $("monitor");
+// The big screen warms up with the console, showing the standby picture.
+requestAnimationFrame(() => powerOn(monitor));
 let running = false,
   generation = 1,
   hasTelemetry = false,
@@ -141,6 +147,8 @@ function launch() {
   label("pause", "Pause");
   $("arena-idle").hidden = true;
   $("loading").hidden = false;
+  delete document.body.dataset.trial;
+  powerOn(monitor);
   $("retry").hidden = true;
   game.hidden = false;
   game.style.visibility = "hidden";
@@ -171,6 +179,7 @@ function cancelTrial() {
   trialPending = false;
   game.src = "about:blank";
   game.hidden = true;
+  delete document.body.dataset.trial;
   $("loading").hidden = true;
   $("arena-idle").hidden = false;
   $<HTMLButtonElement>("configure-trial").disabled = false;
@@ -277,6 +286,8 @@ window.addEventListener("message", (event) => {
     running = true;
     signals.active = true;
     $("loading").hidden = true;
+    document.body.dataset.trial = "live";
+    powerOn(monitor);
     buttons(false);
     status("FLY CONTROL");
     for (const id of ["arena-status", "brain-status"]) {
@@ -353,6 +364,7 @@ window.addEventListener("message", (event) => {
     if (running) command("pause", { paused: true });
     running = false;
     status("ROUND COMPLETE");
+    delete document.body.dataset.trial;
     for (const id of ["arena-status", "brain-status"]) {
       $(id).textContent = "COMPLETE";
       $(id).classList.remove("live");

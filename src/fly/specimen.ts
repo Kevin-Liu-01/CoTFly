@@ -34,6 +34,8 @@ export function createSpecimen(
   canvas: HTMLCanvasElement,
   signals: SpecimenSignals,
   choice: FlyChoice,
+  /** Called once, after the first frame reaches a visible canvas. */
+  onShown?: () => void,
 ) {
   let surfaceVisible = true;
   const renderer = new THREE.WebGLRenderer({
@@ -291,6 +293,8 @@ export function createSpecimen(
     }
     camera.lookAt(lookTarget);
     renderer.render(scene, camera);
+    // A hidden panel (the phone layout shows one at a time) has a zero-width canvas; wait until it is on screen.
+    if (onShown && canvas.clientWidth > 0) { onShown(); onShown = undefined; }
   }
   frame = requestAnimationFrame(animate);
   return {

@@ -115,7 +115,7 @@ main {min-width:0;min-height:0;display:grid;grid-template-columns:minmax(390px,3
 .station-readout [data-key='fire'].pressed {color:#2a0a05;background:radial-gradient(ellipse,#ffa08c,var(--red) 75%);box-shadow:0 0 10px var(--red-glow),0 0 0 1px #000,0 0 0 3px #33362a}
 .equipment-status {display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0 4px;font-size:8px;color:var(--legend-dim);flex-shrink:0}
 .equipment-status b {margin-left:5px;font-family:var(--data-font);font-weight:500;letter-spacing:0;text-transform:none;color:var(--legend)}
-.intent {display:flex;align-items:center;min-height:26px;padding:5px var(--inset);margin:2px 2px 0;border-radius:2px;background:var(--glass);color:#f5c578;font:500 10px var(--data-font);text-shadow:0 0 5px #ffb34044;flex-shrink:0;box-shadow:inset 0 1px 3px #000,0 0 0 1px #000,0 0 0 3px #33362a;white-space:nowrap;overflow:hidden}
+.intent {display:flex;align-items:center;min-height:26px;padding:5px var(--inset);margin:2px 2px 0;border-radius:2px;background:repeating-linear-gradient(#0000 0 2px,#0000004d 2px 3px),var(--glass);color:#f5c578;font:500 10px var(--data-font);text-shadow:0 0 5px #ffb34044;flex-shrink:0;box-shadow:inset 0 1px 3px #000,0 0 0 1px #000,0 0 0 3px #33362a;white-space:nowrap;overflow:hidden}
 #intent {overflow:hidden;text-overflow:ellipsis}
 
 /* The battlefield is seen through the gunner's primary sight. */
@@ -171,8 +171,6 @@ main {min-width:0;min-height:0;display:grid;grid-template-columns:minmax(390px,3
 /* Neural link: a phosphor scope */
 .brain-layout {display:grid;grid-template-columns:minmax(0,1fr) 164px;grid-template-rows:minmax(0,1fr) 88px;min-height:0;flex:1;overflow:hidden;background:#070c09}
 .circuit {position:relative;min-width:0;min-height:0;overflow:hidden;background:radial-gradient(ellipse at 50% 50%,#1e3a2e55,#0000 75%),linear-gradient(#86e8a00c 1px,#0000 1px),linear-gradient(90deg,#86e8a00c 1px,#0000 1px);background-size:100% 100%,36px 36px,36px 36px}
-/* Static scan lines; drawn once, never animated. */
-.circuit::after {content:'';position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#00000030 2px 3px)}
 .cluster-heading {position:absolute;top:9px;left:var(--inset);right:var(--inset);z-index:1;display:flex;justify-content:space-between;gap:6px;pointer-events:none;font-size:8px;color:#8fb59a}
 .cluster-heading b {font:500 10px var(--data-font);color:var(--green);letter-spacing:0}
 #brain-network {position:absolute;inset:27px 0 52px;width:100%;height:calc(100% - 79px);display:block;cursor:grab;touch-action:none}
@@ -225,6 +223,27 @@ main {min-width:0;min-height:0;display:grid;grid-template-columns:minmax(390px,3
 .history-label > span:last-child {color:#5f7d66}
 .history-axis {font:500 7px var(--data-font);color:#5f7d66;font-variant-numeric:tabular-nums}
 #brain-history {width:100%;height:100%;min-height:0;display:block;background:#09170f;image-rendering:pixelated;box-shadow:0 0 0 1px #000}
+
+/* Every screen is a small CRT (crt.ts). The scan-line sheet blends in overlay: it darkens mid and dark tones and barely
+   touches highlights, so bright pixels read as phosphor bleeding across the gaps. The glass on top adds the tube's edge
+   falloff and holds the power-on beam. Both are static, never take the pointer, and keep text legible. */
+.specimen-stage,.monitor,.brain-layout {isolation:isolate}
+.brain-layout {position:relative}
+.crt,.crt-lines {position:absolute;inset:0;pointer-events:none;border-radius:inherit}
+.crt-lines {mix-blend-mode:overlay;opacity:.45;background:repeating-linear-gradient(#0000 0 2px,#222 2px 3px)}
+.crt-lines::before,.crt-lines::after,.crt::before,.crt::after {content:'';position:absolute;inset:0;opacity:0}
+/* The hum bar the roll carries down once, and the overdriven picture of a tube just switched on. */
+.crt-lines::before {background:linear-gradient(#0000 38%,#000 50%,#0000 62%)}
+.crt-lines::after {background:#fff}
+.crt {background:radial-gradient(ellipse at 50% 48%,#0000 60%,#0000001a 80%,#0000004d),radial-gradient(ellipse 70% 45% at 28% 8%,#f2f5e40a,#0000 70%);box-shadow:inset 0 0 0 1px #0008,inset 0 0 14px #0006}
+.crt::before {background:#020302}
+.crt::after {background:linear-gradient(#e6efd6,#fbfff0 50%,#e6efd6)}
+.monitor > .crt,.monitor > .crt-lines {z-index:5}
+.brain-layout > .crt,.brain-layout > .crt-lines {z-index:3}
+/* While a trial is live the tube breathes a little; at rest it holds still and costs nothing. */
+body[data-trial='live'] .crt-lines::after {animation:crt-flicker 3.7s linear infinite}
+@keyframes crt-flicker {0%,100% {opacity:0} 9% {opacity:.05} 11% {opacity:0} 47% {opacity:.025} 52% {opacity:0} 78% {opacity:.04} 80% {opacity:0}}
+@media(prefers-reduced-motion:reduce) {body[data-trial='live'] .crt-lines::after {animation:none}}
 
 /* Footer plate */
 footer {display:flex;justify-content:space-between;align-items:center;gap:10px;min-width:0;font-size:8px;color:var(--legend-dim)}
