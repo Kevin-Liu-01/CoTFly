@@ -2,6 +2,7 @@ import * as THREE from "three";
 import anatomy from "./data/anatomy.json" with { type: "json" };
 import { CELLS, CONNECTIONS } from "./connectome.ts";
 import { createListbox } from "./listbox.ts";
+import { createBrainScene } from "./brainScene.ts";
 export interface BrainTelemetry {
   voltage: number[];
   rates: number[];
@@ -39,91 +40,22 @@ export function createBrainView(
   bounds.getCenter(center);
   let fitDistance = 5.8;
   const positions = CELLS.map((n) => transform(n.position));
-  function points(pts: THREE.Vector3[], material: THREE.PointsMaterial) {
-    const geo = new THREE.BufferGeometry().setFromPoints(pts);
-    const mesh = new THREE.Points(geo, material);
-    group.add(mesh);
-    return mesh;
-  }
-  const context = points(
-    anatomy.context.map(transform),
-    new THREE.PointsMaterial({
-      color: "#779c98",
-      size: 0.009,
-      transparent: true,
-      opacity: 0.22,
-      depthWrite: false,
-    }),
-  );
-  // All neurites share one point draw; each contiguous range belongs to a cell.
-  const fiberOffsets = new Uint32Array(CELLS.length + 1);
-  const fiberPoints: THREE.Vector3[] = [];
-  for (let i = 0; i < CELLS.length; i++) {
-    fiberOffsets[i] = fiberPoints.length;
-    for (const p of anatomy.neurites[i]!) fiberPoints.push(transform(p));
-  }
-  fiberOffsets[CELLS.length] = fiberPoints.length;
-  const fiberColors = new Float32Array(fiberPoints.length * 3);
-  const fibers = points(
-    fiberPoints,
-    new THREE.PointsMaterial({
-      vertexColors: true,
-      size: 0.01,
-      transparent: true,
-      opacity: 0.5,
-      depthWrite: false,
-      blending: THREE.NormalBlending,
-    }),
-  );
-  fibers.geometry.setAttribute(
-    "color",
-    new THREE.BufferAttribute(fiberColors, 3).setUsage(THREE.DynamicDrawUsage),
-  );
   const connectionCounts = new Uint16Array(CELLS.length);
   for (const e of CONNECTIONS) {
     connectionCounts[e.from]++;
     connectionCounts[e.to]++;
   }
-  const soma = points(
-    positions,
-    new THREE.PointsMaterial({
-      vertexColors: true,
-      size: 0.034,
-      transparent: true,
-      depthWrite: false,
-    }),
-  );
-  const colors = new Float32Array(CELLS.length * 3);
-  soma.geometry.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  const linkPositions: number[] = [];
-  for (const e of CONNECTIONS)
-    linkPositions.push(
-      ...positions[e.from]!.toArray(),
-      ...positions[e.to]!.toArray(),
-    );
-  const links = new THREE.LineSegments(
-    new THREE.BufferGeometry().setAttribute(
-      "position",
-      new THREE.Float32BufferAttribute(linkPositions, 3),
-    ),
-    new THREE.LineBasicMaterial({
-      color: "#9ab5a5",
-      transparent: true,
-      opacity: 0.025,
-      depthWrite: false,
-    }),
-  );
-  group.add(links);
-  const marker = new THREE.Mesh(
-    new THREE.SphereGeometry(0.065, 12, 8),
-    new THREE.MeshBasicMaterial({
-      color: "#e9d69d",
-      wireframe: true,
-      transparent: true,
-      opacity: 0.8,
-    }),
-  );
-  group.add(marker);
+  const circuit = createBrainScene({
+    somata: positions,
+    neurites: anatomy.neurites.slice(0, CELLS.length).map((cell) => cell.map(transform)),
+    context: anatomy.context.map(transform),
+    groups: Uint8Array.from(CELLS, (n) => (n.group === "mAL" ? 0 : 1)),
+    connections: CONNECTIONS,
+    degree: connectionCounts,
+    // Skeleton samples sit about 2 µm apart; longer gaps jump between branches.
+    breakDistance: 6000 / 18000,
+  });
+  group.add(circuit.group);
   let followActivity = true,
     lastRank = -1;
   const ranked = Array.from({ length: CELLS.length }, (_, i) => i);
@@ -137,7 +69,8 @@ export function createBrainView(
     output: 0,
   };
   const previous = new Uint32Array(CELLS.length),
-    bursts = new Float32Array(CELLS.length);
+    bursts = new Float32Array(CELLS.length),
+    lastSpike = new Float64Array(CELLS.length).fill(-1e9);
   const select = (value: string) => {
     followActivity = value === "auto";
     if (!followActivity) selected = Number(value);
@@ -148,7 +81,6 @@ export function createBrainView(
   function inspect() {
     const cell = CELLS[selected]!;
     const active = (data.rates[selected] ?? 0) >= 1;
-    marker.visible = active;
     $("neuron-name").textContent = active ? cell.instance : "Awaiting spikes";
     $("neuron-group").textContent = active
       ? cell.group === "mAL"
@@ -167,7 +99,7 @@ export function createBrainView(
     $("cell-links").textContent = active ? String(connectionCounts[selected]) : "—";
     $("active-count").textContent = String(data.rates.reduce((count, rate) => count + Number(rate >= 1), 0));
     $("brain-output").textContent = `${Math.round(data.output * 100)}%`;
-    marker.position.copy(positions[selected]!);
+    circuit.select(selected, active);
     picker.set(followActivity ? "auto" : String(selected));
     dirty = true;
   }
@@ -206,6 +138,7 @@ export function createBrainView(
     y = 0;
   const ray = new THREE.Raycaster();
   ray.params.Points!.threshold = 0.065;
+  group.updateMatrixWorld();
   const pointer = new THREE.Vector2();
   const down = (e: PointerEvent) => {
     drag = true;
@@ -237,7 +170,7 @@ export function createBrainView(
         (-(e.clientY - r.top) / r.height) * 2 + 1,
       );
       ray.setFromCamera(pointer, camera);
-      const hit = ray.intersectObject(soma)[0];
+      const hit = ray.intersectObject(circuit.pick)[0];
       if (hit?.index !== undefined) {
         selected = hit.index;
         followActivity = false;
@@ -278,9 +211,11 @@ export function createBrainView(
     camera.lookAt(0, 0, 0);
     dirty = true;
   };
+  let contextVisible = true;
   const toggleContext = () => {
-    context.visible = !context.visible;
-    $("brain-context").setAttribute("aria-pressed", String(context.visible));
+    contextVisible = !contextVisible;
+    circuit.setContextVisible(contextVisible);
+    $("brain-context").setAttribute("aria-pressed", String(contextVisible));
     dirty = true;
   };
   $("brain-reset").addEventListener("click", resetView);
@@ -300,6 +235,7 @@ export function createBrainView(
       camera.position.set(0, 0, fitDistance);
       camera.lookAt(0, 0, 0);
       camera.updateProjectionMatrix();
+      circuit.resize(h * renderer.getPixelRatio(), camera.fov);
       dirty = true;
     });
   });
@@ -308,11 +244,11 @@ export function createBrainView(
   function render() {
     frame = requestAnimationFrame(render);
     if (!dirty || document.hidden || !surfaceVisible) return;
+    circuit.beforeRender(camera);
     renderer.render(scene, camera);
     dirty = false;
   }
   render();
-  const color = new THREE.Color();
   const api = {
     update(next: BrainTelemetry, time: number) {
       data = next;
@@ -320,21 +256,16 @@ export function createBrainView(
       for (let i = 0; i < CELLS.length; i++) {
         const spike = (data.spikes[i] ?? 0) > previous[i]!;
         bursts[i] = spike ? 1 : bursts[i]! * 0.72;
-        color
-          .set(CELLS[i]!.group === "mAL" ? "#93afe1" : "#e9bb6c")
-          .multiplyScalar(0.55 + bursts[i]! * 0.45);
-        colors[i * 3] = color.r;
-        colors[i * 3 + 1] = color.g;
-        colors[i * 3 + 2] = color.b;
-        const brightness = 0.24 + bursts[i]! * 0.66;
-        for (let j = fiberOffsets[i]!; j < fiberOffsets[i + 1]!; j++) {
-          fiberColors[j * 3] = color.r * brightness;
-          fiberColors[j * 3 + 1] = color.g * brightness;
-          fiberColors[j * 3 + 2] = color.b * brightness;
-        }
+        if (spike) lastSpike[i] = time;
+        circuit.setCell(
+          i,
+          bursts[i]!,
+          ((data.voltage[i] ?? -65) + 65) / 15,
+          (time - lastSpike[i]!) / 0.45,
+          i === selected && (data.rates[i] ?? 0) >= 1,
+        );
       }
-      soma.geometry.getAttribute("color").needsUpdate = true;
-      fibers.geometry.getAttribute("color").needsUpdate = true;
+      circuit.commit();
       const bin = Math.floor(time * 30);
       if (bin > lastTime) {
         const shift = Math.min(180, bin - lastTime);
@@ -357,6 +288,7 @@ export function createBrainView(
       lastRank = -1;
       previous.fill(0);
       bursts.fill(0);
+      lastSpike.fill(-1e9);
       lastTime = -1;
       ctx.clearRect(0, 0, 180, CELLS.length);
       api.update(
@@ -382,16 +314,7 @@ export function createBrainView(
       canvas.removeEventListener("pointercancel", up);
       canvas.removeEventListener("wheel", wheel);
       canvas.removeEventListener("keydown", key);
-      scene.traverse((o) => {
-        if (
-          o instanceof THREE.Mesh ||
-          o instanceof THREE.Points ||
-          o instanceof THREE.LineSegments
-        ) {
-          o.geometry.dispose();
-          (o.material as THREE.Material).dispose();
-        }
-      });
+      circuit.dispose();
       renderer.dispose();
     },
   };

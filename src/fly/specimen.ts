@@ -1,6 +1,9 @@
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { CONTROL_POSITIONS } from "./actuators.ts";
-import { createFlyModel } from "./flyModel.ts";
+import { createFlyModel, setRod } from "./flyModel.ts";
+import { canvasTexture } from "./rigKit.ts";
+import { BALL_CENTER, BALL_RADIUS, createRig } from "./specimenRig.ts";
 import type { FlyStation } from "./actuators.ts";
 
 export interface SpecimenSignals {
@@ -39,127 +42,59 @@ export function createSpecimen(
   });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.setClearColor(0x101c18);
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.setClearColor(0x0c1612);
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.2;
+  renderer.toneMappingExposure = 1.1;
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0x101c18, 11, 22);
-  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 40);
-  const side = new THREE.Vector3(2.5, 2.2, 4.2),
+  // Dark green-black room: a vertical gradient behind fog that swallows the far bench.
+  scene.background = canvasTexture(4, 256, (c, w, h) => {
+    const g = c.createLinearGradient(0, 0, 0, h);
+    g.addColorStop(0, "#060c09");
+    g.addColorStop(0.55, "#13221b");
+    g.addColorStop(1, "#0a130f");
+    c.fillStyle = g;
+    c.fillRect(0, 0, w, h);
+  });
+  scene.fog = new THREE.Fog(0x0f1c16, 10, 26);
+  // A neutral studio environment, generated in code, so metal, brass and the fly's chitin catch reflections.
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmrem.dispose();
+  scene.environment = environment;
+  scene.environmentIntensity = 0.42;
+  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 60);
+  const side = new THREE.Vector3(2.72, 2.4, 4.57),
     top = new THREE.Vector3(0.01, 8.4, 0.2);
   const cameraTarget = side.clone();
   let dirtyFrames = 24;
   camera.position.copy(side);
   camera.lookAt(0, 0.55, 0.55);
-  scene.add(new THREE.HemisphereLight(0xfff8e4, 0x6c735c, 3));
-  const sun = new THREE.DirectionalLight(0xfff4db, 4.2);
-  sun.position.set(-3, 7, 5);
+  scene.add(new THREE.HemisphereLight(0xe6ecd2, 0x1a2418, 0.7));
+  const sun = new THREE.DirectionalLight(0xffe8c4, 3.4);
+  sun.position.set(-3.5, 7.5, 4.5);
+  sun.target.position.set(0, -1, 0.4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(1024, 1024);
-  sun.shadow.camera.left = -4;
-  sun.shadow.camera.right = 4;
-  sun.shadow.camera.top = 4;
-  sun.shadow.camera.bottom = -4;
-  sun.shadow.bias = -0.001;
-  scene.add(sun);
-  const fill = new THREE.DirectionalLight(0xffffff, 1.5);
-  fill.position.set(4, 2, -4);
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.left = -4.4;
+  sun.shadow.camera.right = 4.4;
+  sun.shadow.camera.top = 4.4;
+  sun.shadow.camera.bottom = -4.4;
+  sun.shadow.camera.near = 1;
+  sun.shadow.camera.far = 20;
+  sun.shadow.bias = -0.0005;
+  sun.shadow.normalBias = 0.02;
+  sun.shadow.radius = 3;
+  scene.add(sun, sun.target);
+  const fill = new THREE.DirectionalLight(0xbfd6cc, 0.9);
+  fill.position.set(5, 2.5, 3);
   scene.add(fill);
-  const mat = (color: number, roughness = 0.65, metalness = 0) =>
-    new THREE.MeshStandardMaterial({ color, roughness, metalness });
-  const black = mat(0x252b22, 0.6),
-    ballMat = mat(0x40515f, 0.87);
-  function ellipsoid(
-    parent: THREE.Object3D,
-    material: THREE.Material,
-    x: number,
-    y: number,
-    z: number,
-    sx: number,
-    sy: number,
-    sz: number,
-    detail = 28,
-  ) {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1, detail, 18),
-      material,
-    );
-    mesh.position.set(x, y, z);
-    mesh.scale.set(sx, sy, sz);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    parent.add(mesh);
-    return mesh;
-  }
-  function rod(
-    parent: THREE.Object3D,
-    a: THREE.Vector3,
-    b: THREE.Vector3,
-    radius: number,
-    material: THREE.Material,
-  ) {
-    const mesh = new THREE.Mesh(
-      new THREE.CylinderGeometry(radius * 0.65, radius, 1, 7),
-      material,
-    );
-    parent.add(mesh);
-    setRod(mesh, a, b);
-    mesh.castShadow = true;
-    return mesh;
-  }
-  const axis = new THREE.Vector3(0, 1, 0),
-    scratch = new THREE.Vector3();
-  function setRod(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3) {
-    scratch.copy(b).sub(a);
-    mesh.position.copy(a).add(b).multiplyScalar(0.5);
-    mesh.scale.y = scratch.length();
-    mesh.quaternion.setFromUnitVectors(axis, scratch.normalize());
-  }
-  const floor = new THREE.Mesh(
-    new THREE.PlaneGeometry(200, 200),
-    mat(0x101c18, 0.9),
-  );
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.y = -2.94;
-  floor.receiveShadow = true;
-  scene.add(floor);
-  const pedestal = new THREE.Mesh(
-    new THREE.CylinderGeometry(1.27, 1.45, 0.2, 64),
-    mat(0x24313d, 0.58, 0.4),
-  );
-  pedestal.position.y = -2.83;
-  pedestal.receiveShadow = true;
-  scene.add(pedestal);
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(1.29, 0.028, 8, 96),
-    black,
-  );
-  ring.rotation.x = Math.PI / 2;
-  ring.position.y = -2.67;
-  scene.add(ring);
-  const ball = new THREE.Group();
-  ball.position.y = -1.24;
-  scene.add(ball);
-  ellipsoid(ball, ballMat, 0, 0, 0, 1.55, 1.55, 1.55, 48);
-  const dots = new THREE.InstancedMesh(
-    new THREE.SphereGeometry(0.023, 5, 4),
-    mat(0x8092a1),
-    280,
-  );
-  const matrix = new THREE.Matrix4();
-  for (let i = 0; i < 280; i++) {
-    const y = 1 - (i / 279) * 2,
-      r = Math.sqrt(1 - y * y),
-      phi = i * 2.39996323;
-    matrix.makeTranslation(
-      Math.cos(phi) * r * 1.553,
-      y * 1.553,
-      Math.sin(phi) * r * 1.553,
-    );
-    dots.setMatrixAt(i, matrix);
-  }
-  ball.add(dots);
+  // Warm rim from behind keeps the fly's silhouette off the panorama.
+  const rim = new THREE.DirectionalLight(0xffc979, 2.4);
+  rim.position.set(1.5, 3.5, -6);
+  scene.add(rim);
+  const rig = createRig(scene, signals);
+  const { consoleGroup, wheelRotor, steeringWheel } = rig;
   let { root: fly, wings, legs, helmet } = createFlyModel(choice);
   fly.position.set(0, 0.72, 0);
   scene.add(fly);
@@ -171,266 +106,12 @@ export function createSpecimen(
           ? o.material
           : [o.material];
         materials.forEach((m) => {
-          if ("map" in m && m.map instanceof THREE.Texture) m.map.dispose();
+          for (const value of Object.values(m))
+            if (value instanceof THREE.Texture) value.dispose();
           m.dispose();
         });
       }
     });
-  // The console and its actual actuator destinations share one coordinate table.
-  const consoleGroup = new THREE.Group();
-  scene.add(consoleGroup);
-  const consoleBase = new THREE.Mesh(
-    new THREE.BoxGeometry(2.8, 0.22, 1.35),
-    mat(0x394437, 0.72, 0.3),
-  );
-  consoleBase.position.set(0, 0.04, 1.12);
-  consoleBase.castShadow = true;
-  consoleBase.receiveShadow = true;
-  consoleGroup.add(consoleBase);
-  for (const x of [-1.15, 1.15])
-    rod(
-      scene,
-      new THREE.Vector3(x, -2.6, 0.8),
-      new THREE.Vector3(x, 0.05, 0.8),
-      0.035,
-      black,
-    );
-  const buttons = new Map<
-    string,
-    THREE.Mesh<THREE.BoxGeometry, THREE.MeshStandardMaterial>
-  >();
-  function controlLabel(text: string, x: number, z: number) {
-    const label = document.createElement("canvas");
-    label.width = 256;
-    label.height = 64;
-    const ctx = label.getContext("2d")!;
-    ctx.clearRect(0, 0, 256, 64);
-    ctx.fillStyle = "#b6cbd9";
-    ctx.font = "bold 27px 'Cot UI', Arial, sans-serif";
-    ctx.textAlign = "center";
-    ctx.fillText(text, 128, 42);
-    const texture = new THREE.CanvasTexture(label);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    const material = new THREE.MeshBasicMaterial({
-      map: texture,
-      transparent: true,
-      depthWrite: false,
-    });
-    const plane = new THREE.Mesh(new THREE.PlaneGeometry(0.36, 0.09), material);
-    plane.rotation.x = -Math.PI / 2;
-    plane.position.set(x, 0.157, z);
-    consoleGroup.add(plane);
-  }
-  for (const key of ["fire", "missile", "repair", "aim", "look"] as const) {
-    const p = CONTROL_POSITIONS[key];
-    const color =
-      key === "fire"
-        ? 0xc75438
-        : key === "missile"
-          ? 0xc59136
-          : key === "repair"
-            ? 0x5d9576
-            : 0x436780;
-    const button = new THREE.Mesh(
-      new THREE.BoxGeometry(
-        key === "aim" ? 0.48 : key === "fire" ? 0.34 : 0.23,
-        0.07,
-        key === "aim" ? 0.33 : key === "fire" ? 0.3 : 0.2,
-      ),
-      mat(color, 0.45, 0.25),
-    );
-    button.position.set(p[0], p[1] - 0.02, p[2]);
-    button.castShadow = true;
-    consoleGroup.add(button);
-    buttons.set(key, button);
-    controlLabel(key.toUpperCase(), p[0], p[2] + 0.16);
-  }
-  const stick = rod(
-    consoleGroup,
-    new THREE.Vector3(-1, 0.23, 0.68),
-    new THREE.Vector3(-1, 0.38, 0.68),
-    0.02,
-    black,
-  );
-  ellipsoid(consoleGroup, black, -1, 0.38, 0.68, 0.055, 0.045, 0.055);
-  // Armored cockpit: raised instrument binnacle, fasteners, wheel and live scope.
-  const steel = mat(0x4d5743, 0.73, 0.28),
-    rubber = mat(0x101817, 0.86),
-    brass = mat(0xc5a565, 0.48, 0.35);
-  function box(
-    w: number,
-    h: number,
-    d: number,
-    x: number,
-    y: number,
-    z: number,
-    material: THREE.Material = steel,
-  ) {
-    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), material);
-    m.position.set(x, y, z);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    consoleGroup.add(m);
-    return m;
-  }
-  box(2.75, 0.22, 0.42, 0, 0.27, 1.64);
-  for (const sign of [-1, 1]) {
-    const cheek = box(0.12, 0.38, 1.36, sign * 1.42, 0.2, 1.12);
-    cheek.rotation.z = sign * -0.12;
-    box(0.18, 0.035, 1.45, sign * 1.42, 0.4, 1.12, rubber);
-    for (let i = 0; i < 7; i++) {
-      const bolt = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.025, 0.025, 0.015, 6),
-        brass,
-      );
-      bolt.position.set(sign * 1.42, 0.425, 0.5 + i * 0.2);
-      consoleGroup.add(bolt);
-    }
-    rod(
-      consoleGroup,
-      new THREE.Vector3(sign * 1.18, 0.24, 1.42),
-      new THREE.Vector3(sign * 1.18, 0.42, 1.42),
-      0.018,
-      brass,
-    );
-    for (let i = 0; i < 4; i++)
-      box(0.035, 0.015, 0.21, sign * 0.96 + i * 0.07, 0.392, 1.65, rubber);
-  }
-  for (const z of [0.55, 1.74])
-    for (const x of [-1.25, -0.6, 0, 0.6, 1.25]) {
-      const screw = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.02, 0.02, 0.014, 6),
-        brass,
-      );
-      screw.position.set(x, z > 1.7 ? 0.391 : 0.16, z);
-      consoleGroup.add(screw);
-    }
-  // Wheel local XY plane is tilted toward the fly. Middle legs grip its rim.
-  const steeringWheel = new THREE.Group();
-  steeringWheel.position.set(0, 0.39, 1.13);
-  steeringWheel.rotation.x = -0.6;
-  consoleGroup.add(steeringWheel);
-  const wheelRotor = new THREE.Group();
-  steeringWheel.add(wheelRotor);
-  const rim = new THREE.Mesh(
-    new THREE.TorusGeometry(0.34, 0.038, 10, 48),
-    rubber,
-  );
-  wheelRotor.add(rim);
-  for (let i = 0; i < 3; i++) {
-    const a = (i * Math.PI * 2) / 3;
-    rod(
-      wheelRotor,
-      new THREE.Vector3(),
-      new THREE.Vector3(Math.cos(a) * 0.31, Math.sin(a) * 0.31, 0),
-      0.025,
-      steel,
-    );
-  }
-  ellipsoid(wheelRotor, brass, 0, 0, 0, 0.078, 0.078, 0.046);
-  const centerStripe = new THREE.Mesh(
-    new THREE.BoxGeometry(0.04, 0.065, 0.065),
-    brass,
-  );
-  centerStripe.position.y = 0.34;
-  wheelRotor.add(centerStripe);
-  rod(
-    consoleGroup,
-    new THREE.Vector3(0, 0.1, 1.33),
-    steeringWheel.position,
-    0.055,
-    steel,
-  );
-  for (const sign of [-1, 1]) {
-    const guard = box(0.035, 0.09, 0.32, 0.65 + sign * 0.15, 0.24, 1.3, brass);
-    guard.rotation.z = sign * 0.12;
-  }
-  const displayCanvas = document.createElement("canvas");
-  displayCanvas.width = 768;
-  displayCanvas.height = 256;
-  const displayCtx = displayCanvas.getContext("2d")!;
-  const displayTexture = new THREE.CanvasTexture(displayCanvas);
-  displayTexture.colorSpace = THREE.SRGBColorSpace;
-  box(1.65, 0.045, 0.4, 0, 0.398, 1.64, rubber);
-  const display = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.55, 0.34),
-    new THREE.MeshBasicMaterial({ map: displayTexture }),
-  );
-  display.rotation.x = -Math.PI / 2;
-  display.position.set(0, 0.424, 1.64);
-  consoleGroup.add(display);
-  let lastDisplay = -1;
-  function updateDisplay(now: number) {
-    if (now - lastDisplay < 100) return;
-    lastDisplay = now;
-    const c = displayCtx;
-    c.fillStyle = "#071811";
-    c.fillRect(0, 0, 768, 256);
-    c.strokeStyle = "#315340";
-    c.lineWidth = 2;
-    for (let x = 0; x < 768; x += 32) {
-      c.beginPath();
-      c.moveTo(x, 0);
-      c.lineTo(x, 256);
-      c.stroke();
-    }
-    for (let y = 0; y < 256; y += 32) {
-      c.beginPath();
-      c.moveTo(0, y);
-      c.lineTo(768, y);
-      c.stroke();
-    }
-    c.fillStyle = "#a2cf9b";
-    c.font = "bold 24px 'Cot UI', Arial, sans-serif";
-    c.fillText("COMMANDER  /  FLY-01", 20, 31);
-    for (const [x, value, caption] of [
-      [103, Math.abs(signals.speed ?? 0) / 60, "KM/H"],
-      [312, signals.hp ?? 1, "ARMOR"],
-    ] as const) {
-      c.strokeStyle = "#70946b";
-      c.lineWidth = 5;
-      c.beginPath();
-      c.arc(x, 144, 68, Math.PI * 0.7, Math.PI * 2.3);
-      c.stroke();
-      const a = Math.PI * 0.7 + Math.min(1, value) * Math.PI * 1.6;
-      c.strokeStyle = "#e7b65f";
-      c.beginPath();
-      c.moveTo(x, 144);
-      c.lineTo(x + Math.cos(a) * 58, 144 + Math.sin(a) * 58);
-      c.stroke();
-      c.fillStyle = "#b9dab1";
-      c.font = "20px 'Cot UI', Arial, sans-serif";
-      c.fillText(caption, x - 30, 236);
-    }
-    c.strokeStyle = "#71946d";
-    c.lineWidth = 2;
-    for (const r of [28, 57, 86]) {
-      c.beginPath();
-      c.arc(574, 140, r, 0, Math.PI * 2);
-      c.stroke();
-    }
-    c.beginPath();
-    c.moveTo(486, 140);
-    c.lineTo(662, 140);
-    c.moveTo(574, 52);
-    c.lineTo(574, 228);
-    c.stroke();
-    if (signals.range != null) {
-      const r = Math.min(80, signals.range * 0.25);
-      c.fillStyle = "#f3c678";
-      c.fillRect(
-        571 + Math.sin(signals.bearing) * r,
-        137 - Math.cos(signals.bearing) * r,
-        7,
-        7,
-      );
-    }
-    c.font = "18px 'Cot UI', Arial, sans-serif";
-    c.fillStyle = "#b9dab1";
-    c.fillText(signals.active ? "TRACK" : "STBY", 696, 73);
-    c.fillText((signals.reload ?? 0) > 0 ? "LOAD" : "READY", 690, 135);
-    displayTexture.needsUpdate = true;
-  }
   const wheelGrip = new THREE.Vector3();
   let drag = false,
     px = 0,
@@ -496,7 +177,9 @@ export function createSpecimen(
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   let smoothThrottle = 0,
     smoothSteer = 0;
-  const reach = new THREE.Vector3();
+  const reach = new THREE.Vector3(),
+    thorax = new THREE.Vector3(),
+    lookTarget = new THREE.Vector3(0, 0.55, 0.55);
   let last = 0,
     phase = 0,
     frame = 0,
@@ -526,17 +209,12 @@ export function createSpecimen(
       ? Math.max(Math.abs(smoothThrottle), Math.abs(smoothSteer) * 0.65)
       : 0;
     phase += dt * (pace * 19 + (walking ? 0.5 : 0));
-    if (walking) {
-      ball.rotation.x -= signals.throttle * dt * 0.8;
-      ball.rotation.z += signals.steer * dt * 0.45;
-    }
     fly.position.y = 0.72 + (walking ? Math.sin(phase * 2) * 0.009 : 0);
     fly.rotation.y = smoothSteer * 0.14;
     helmet.rotation.z = walking ? Math.sin(phase) * pace * 0.025 : 0;
     wheelRotor.rotation.z = -smoothSteer * 1.15;
     steeringWheel.updateWorldMatrix(true, true);
     fly.updateWorldMatrix(true, false);
-    updateDisplay(now);
     for (const l of legs) {
       const step = phase + l.index * Math.PI + (l.side === 1 ? Math.PI : 0);
       const stride =
@@ -549,8 +227,8 @@ export function createSpecimen(
       );
       l.toe.set(l.side * 0.87, -0.62 + lift, 0.8 - l.index * 0.72 + stride);
       l.toe.y =
-        -1.24 +
-        Math.sqrt(Math.max(0.1, 1.55 ** 2 - l.toe.x ** 2 - l.toe.z ** 2)) -
+        BALL_CENTER.y +
+        Math.sqrt(Math.max(0.1, BALL_RADIUS ** 2 - l.toe.x ** 2 - l.toe.z ** 2)) -
         0.72 +
         lift;
       l.tip.copy(l.toe);
@@ -592,24 +270,18 @@ export function createSpecimen(
         (i === 0 ? -1 : 1) *
         (walking && signals.sugar ? 0.11 + Math.sin(now * 0.09) * 0.1 : 0.025);
     });
-    for (const [key, button] of buttons) {
-      const arm =
-        key === "aim" || key === "look"
-          ? signals.arms.left
-          : signals.arms.right;
-      const pressed =
-        signals.active && !signals.paused && arm.key === key && arm.contact;
-      button.position.y =
-        CONTROL_POSITIONS[key as keyof typeof CONTROL_POSITIONS][1] -
-        0.02 -
-        (pressed ? 0.035 : 0) -
-        (key === "fire" && pressed ? (signals.shotFlash ?? 0) * 0.025 : 0);
-      button.material.emissive.copy(button.material.color);
-      button.material.emissiveIntensity = pressed ? 0.8 + (key === "fire" ? (signals.shotFlash ?? 0) * 2.4 : 0) : 0;
-    }
-    stick.rotation.z = (signals.look ?? 0) * 0.4;
+    fly.localToWorld(thorax.set(0, 0.33, 0.02));
+    rig.update({
+      now,
+      dt,
+      walking,
+      throttle: smoothThrottle,
+      steer: smoothSteer,
+      thorax,
+      overhead: Math.max(0, camera.position.y - 0.55) / camera.position.distanceTo(lookTarget),
+    });
     camera.position.lerp(cameraTarget, 1 - Math.exp(-dt * 12));
-    camera.lookAt(0, 0.55, 0.55);
+    camera.lookAt(lookTarget);
     renderer.render(scene, camera);
   }
   frame = requestAnimationFrame(animate);
@@ -639,6 +311,8 @@ export function createSpecimen(
       canvas.removeEventListener("pointercancel", up);
       canvas.removeEventListener("wheel", wheel);
       disposeTree(scene);
+      (scene.background as THREE.Texture).dispose();
+      environment.dispose();
       renderer.dispose();
     },
   };

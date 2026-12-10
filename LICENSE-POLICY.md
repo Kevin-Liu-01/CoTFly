@@ -23,7 +23,10 @@ additions are first-party MIT material, except the MaleCNS circuit data in
 `src/fly/data/`, which stays under CC BY 4.0 as its
 [`NOTICE.md`](src/fly/data/NOTICE.md) states. Reserved Content below keeps its
 own terms inside CoTFly; CoTFly's share image `public/og.jpg` shows game
-models and is listed there.
+models and is listed there. The specimen rig and neural-link scenes
+(`src/fly/specimenRig.ts`, `src/fly/rigKit.ts`, `src/fly/brainScene.ts`) are
+authored in code with no imported meshes or textures; the only outside piece is
+three.js's MIT `RoomEnvironment`, built at runtime for reflections.
 
 ## Reserved Content
 
