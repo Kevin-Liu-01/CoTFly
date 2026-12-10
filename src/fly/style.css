@@ -77,7 +77,7 @@ svg {width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;strok
 .icon-button[aria-pressed='true'] {color:var(--amber);background:radial-gradient(ellipse,#4a3715,#231a0a 80%);box-shadow:0 0 8px var(--amber-glow),0 0 0 1px #040503,0 0 0 3px #3b3e2b,0 0 0 4px #0b0c08}
 
 /* Instrument modules */
-main {min-width:0;min-height:0;display:grid;grid-template-columns:minmax(390px,36fr) minmax(0,64fr);grid-template-rows:minmax(0,1fr) minmax(0,1.08fr) 66px;grid-template-areas:'fly battle' 'brain battle' 'stats stats';gap:14px}
+main {min-width:0;min-height:0;display:grid;grid-template-columns:minmax(390px,36fr) minmax(0,64fr);grid-template-rows:auto minmax(0,1fr) 66px;grid-template-areas:'fly battle' 'brain battle' 'brain stats';gap:14px}
 .experiment {display:contents}
 .panel {min-width:0;min-height:0;position:relative;overflow:hidden;padding:0 var(--inset) var(--inset);border-radius:5px;background:var(--grain),linear-gradient(#53563a,#43452d 40%,#3a3c27);box-shadow:inset 0 1px #9a9d7155,inset 1px 0 #8b8e6433,inset 0 -2px #0007,0 0 0 1px #0b0c08,0 3px 0 1px #0007}
 .panel::before {content:'';position:absolute;inset:3px;pointer-events:none;background:var(--bolt) 0 0/8px 8px no-repeat,var(--bolt) 100% 0/8px 8px no-repeat}
@@ -254,6 +254,10 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 .source-list a:hover {color:var(--amber)}
 .expanded main {grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) 66px;grid-template-areas:'battle' 'stats'}.expanded .specimen,.expanded .brain-panel {display:none}
 
+/* Desktop: the specimen stage is 16:10, capped by the viewport height so the neural link keeps its canvas. */
+@media (min-width:901px) {.specimen-stage {flex:none;aspect-ratio:16/10;max-height:calc(100dvh - 665px);min-height:150px}#brain-network {inset:0;height:100%}}
+/* Narrow desktop: the stats keep the full width so their notes fit, and the stage gives the neural link that room back. */
+@media (min-width:901px) and (max-width:1250px) {main {grid-template-areas:'fly battle' 'brain battle' 'stats stats'}.specimen-stage {max-height:calc(100dvh - 745px);min-height:110px}}
 @media (min-width:901px) and (max-width:1250px) {
   .masthead {gap:12px}.wordmark {font-size:16px;padding:0 14px 0 16px}.wordmark .mark {width:28px;height:28px}.controls,.header-status {gap:12px;padding:8px}.controls .button {padding:0 9px;font-size:9px}.annunciator {display:none}.mission-clock {min-width:76px}
   main {grid-template-columns:minmax(360px,37fr) minmax(0,63fr)}.brain-layout {grid-template-columns:minmax(0,1fr) 148px}.cluster-heading > span:first-child {max-width:80px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -261,8 +265,9 @@ dialog p {font-size:13px;line-height:1.7;color:#bfbca0}
 @media (min-width:901px) and (max-width:1100px) {.controls .button > span {display:none}.controls .button {width:34px;padding:0}}
 @media (min-width:901px) and (max-height:800px) {
   body {padding:12px}.lab {padding:12px 14px;gap:11px;grid-template-rows:50px minmax(0,1fr) 28px}.masthead .button {height:30px}.controls,.header-status {padding:7px}.wordmark {height:36px}.annunciator {height:30px}.mission-clock {height:30px}.header-status time {font-size:17px}
-  main {gap:12px;grid-template-rows:minmax(0,1fr) minmax(0,1.08fr) 58px}.panel-top {height:27px;min-height:27px}.brain-layout {grid-template-rows:minmax(0,1fr) 62px}.neuron-detail {grid-template-rows:36px 9px 15px 25px 3px minmax(0,1fr);gap:4px;padding:7px}.cell-picker {gap:3px}.cell-picker .picker {height:22px}#neuron-index {display:none}.activation > b {font-size:23px}.neuron-metrics {gap:4px;font-size:8px}.neuron-detail h2 {font-size:12px}.motor-deck {padding:7px 4px 4px}.equipment-status {padding:5px 4px 3px}.intent {min-height:23px;padding:3px 9px}.station-readout > span {height:23px}.stats article {padding:4px 12px}.stat-label,.stat-note {font-size:8px}.stat-value b {font-size:20px}.dial {width:40px;height:40px}
+  main {gap:12px;grid-template-rows:auto minmax(0,1fr) 58px}.specimen-stage {max-height:calc(100dvh - 570px)}.panel-top {height:27px;min-height:27px}.brain-layout {grid-template-rows:minmax(0,1fr) 62px}.neuron-detail {grid-template-rows:36px 9px 15px 25px 3px minmax(0,1fr);gap:4px;padding:7px}.cell-picker {gap:3px}.cell-picker .picker {height:22px}#neuron-index {display:none}.activation > b {font-size:23px}.neuron-metrics {gap:4px;font-size:8px}.neuron-detail h2 {font-size:12px}.motor-deck {padding:7px 4px 4px}.equipment-status {padding:5px 4px 3px}.intent {min-height:23px;padding:3px 9px}.station-readout > span {height:23px}.stats article {padding:4px 12px}.stat-label,.stat-note {font-size:8px}.stat-value b {font-size:20px}.dial {width:40px;height:40px}
 }
+@media (min-width:901px) and (max-width:1250px) and (max-height:800px) {.specimen-stage {max-height:calc(100dvh - 640px)}}
 @media (max-width:900px) {
   body {padding:8px}.lab {padding:12px;gap:10px;grid-template-rows:auto 36px minmax(0,1fr) 40px;border-radius:8px}
   .masthead {grid-template-columns:1fr auto;gap:10px 12px}.wordmark {font-size:16px;height:36px;padding:0 14px 0 16px;justify-self:start}.wordmark .mark {width:28px;height:28px}.header-status {grid-column:2;grid-row:1;gap:12px;padding:5px}.annunciator {display:none}.mission-clock {height:32px;min-width:76px}.header-status time {font-size:17px}.header-status .button {height:32px}

@@ -68,7 +68,12 @@ export function createSpecimen(
   const side = new THREE.Vector3(2.72, 2.4, 4.57),
     top = new THREE.Vector3(0.01, 8.4, 0.2);
   const cameraTarget = side.clone();
-  let dirtyFrames = 24;
+  let dirtyFrames = 24,
+    viewMode = "side",
+    fovTarget = 34;
+  // A landscape stage (desktop) frames the fly, ball and console tightly; square and portrait stages (phone) and the
+  // top view keep the wider angle so the whole console stays in frame.
+  const frameFov = () => (viewMode === "top" || camera.aspect < 1.45 ? 34 : 26);
   camera.position.copy(side);
   camera.lookAt(0, 0.55, 0.55);
   scene.add(new THREE.HemisphereLight(0xe6ecd2, 0x1a2418, 0.7));
@@ -170,7 +175,7 @@ export function createSpecimen(
       dirtyFrames = 24;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
-      camera.fov = camera.aspect > 2.3 ? 26 : 34;
+      camera.fov = fovTarget = frameFov();
       camera.updateProjectionMatrix();
     });
   });
@@ -280,6 +285,10 @@ export function createSpecimen(
     rigFrame.overhead = Math.max(0, camera.position.y - 0.55) / camera.position.distanceTo(lookTarget);
     rig.update(rigFrame);
     camera.position.lerp(cameraTarget, 1 - Math.exp(-dt * 12));
+    if (camera.fov !== fovTarget) {
+      camera.fov = Math.abs(fovTarget - camera.fov) < 0.05 ? fovTarget : camera.fov + (fovTarget - camera.fov) * (1 - Math.exp(-dt * 12));
+      camera.updateProjectionMatrix();
+    }
     camera.lookAt(lookTarget);
     renderer.render(scene, camera);
   }
@@ -287,6 +296,8 @@ export function createSpecimen(
   return {
     view(mode: string) {
       dirtyFrames = 24;
+      viewMode = mode;
+      fovTarget = frameFov();
       cameraTarget.copy(mode === "top" ? top : side);
     },
     /** Seat another fly, or the same fly in another kit; the next frames pose it like the last one. */
